@@ -61,10 +61,10 @@ jobs:
         # empty and the scan can only fail; skip it there. The merged result is still
         # scanned by the push-event run on master.
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]') }}
-        # The ASF SonarCloud project (organization "apache", key "apache_caldera") is now
-        # set up (INFRA-28688). Keep continue-on-error until a green scan against it is
-        # confirmed with a valid apache-org SONAR_TOKEN; then remove it so a Sonar failure
-        # fails the "Code Quality" check.
+        # The ASF SonarCloud project (organization "apache", key "apache_caldera") is set
+        # up (INFRA-28688). Keep continue-on-error until this step's own log shows a
+        # successful analysis. The "SonarCloud Code Analysis" check does not count: it
+        # comes from Automatic Analysis, which must be off for this scan to run.
         continue-on-error: true
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4  # v8.5.0
         env:
