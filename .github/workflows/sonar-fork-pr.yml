@@ -149,8 +149,8 @@ jobs:
           projectBaseDir: .
           args: >-
             -Dsonar.host.url=https://sonarcloud.io
-            -Dsonar.organization=mitre
-            -Dsonar.projectKey=mitre_caldera
+            -Dsonar.organization=apache
+            -Dsonar.projectKey=apache_caldera
             -Dsonar.sources=pr-src/app
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.pullrequest.key=${{ steps.meta.outputs.pr_number }}
