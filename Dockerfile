@@ -1,6 +1,6 @@
 # This file uses a staged build, using a different stage to build the UI (magma)
 # Build the UI
-FROM node:23 AS ui-build
+FROM node:25 AS ui-build
 
 WORKDIR /usr/src/app
 
