@@ -291,9 +291,9 @@ class RestService(RestServiceInterface, BaseService):
         if schedules:
             self.log.debug('A Schedule with the id "%s" already exists, skipping' % schedule_id)
         else:
-            scheduled = await self.get_service('data_svc').store(
-                Schedule(schedule=cron, task=operation, id=schedule_id)
-            )
+            schedule = Schedule(schedule=cron, task=operation, id=schedule_id)
+            schedule.access = operation.access   # owned like a v2 schedule: by the caller's access
+            scheduled = await self.get_service('data_svc').store(schedule)
             self.log.debug('Scheduled new operation (%s) for %s' % (operation.name, scheduled.schedule))
 
     @staticmethod
