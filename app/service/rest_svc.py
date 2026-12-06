@@ -5,7 +5,6 @@ import itertools
 import os
 import pathlib
 import uuid
-from datetime import time
 import re
 import logging
 
@@ -142,19 +141,55 @@ class RestService(RestServiceInterface, BaseService):
         return await self._explode_display_results(object_name, results)
 
     async def display_result(self, data, access=None):
+        """Takes {'link_id'} and the caller's access -> {link, output}; 404 unknown link, 403 not an owner."""
         link_id = str(data.pop('link_id'))
-        link = await self.get_service('app_svc').find_link(link_id)
-        if not link:
-            raise web.HTTPNotFound(body='Link not found')
-        if access is not None:
-            operation = await self.get_service('app_svc').find_op_with_link(link_id)
-            if not operation or not operation.match(access):
-                raise web.HTTPForbidden(body='Cannot view result due to insufficient permissions')
+        link = await self._get_authorized_link(link_id, access,
+                                               'Cannot view result due to insufficient permissions')
         try:
             content = self.get_service('file_svc').read_result_file('%s' % link_id)
             return dict(link=link.display, output=content)
         except FileNotFoundError:
             return dict(link=link.display, output='')
+
+    async def _get_authorized_link(self, link_id, access, forbidden_message):
+        """Takes a link id, the caller's access dict and the 403 text -> the Link if the caller may act on it.
+
+        Ownership is decided by link id (compared as strings): the operations whose chain or potential links
+        hold that id own it, and so does any agent holding a DIFFERENT object with that id (so the same link held
+        by an operation and an agent is decided by the operation); if no operation holds it, the agents whose
+        links hold it own it (direct tasking). Every owner must match the caller: for an id duplicated across
+        owners, a mismatch with any of them denies access. access=None is the trusted
+        in-process path; an empty access ({} or no groups) is denied. Raises HTTPNotFound for an unknown id and
+        HTTPForbidden otherwise. Logs the decision at DEBUG (never the command or output).
+        """
+        link = await self.get_service('app_svc').find_link(link_id)
+        if link is None:
+            raise web.HTTPNotFound(body='Link not found')
+        if access is None:
+            return link
+        if not access.get('access'):
+            self.log.debug('link %s: deny (empty access)', link.id)
+            raise web.HTTPForbidden(body=forbidden_message)
+        data_svc = self.get_service('data_svc')
+        sid = str(link.id)
+        op_links = []
+        owners = []
+        for op in await data_svc.locate('operations'):
+            held = [lnk for lnk in itertools.chain(op.chain, op.potential_links) if str(lnk.id) == sid]
+            if held:
+                owners.append(op)
+                op_links.extend(held)
+        kind = 'operation' if owners else 'agent'
+        for agent in await data_svc.locate('agents'):
+            held = [lnk for lnk in agent.links if str(lnk.id) == sid]
+            if any(not any(lnk is ol for ol in op_links) for lnk in held):
+                owners.append(agent)
+        allowed = bool(owners) and all(owner.match(access) for owner in owners)
+        self.log.debug('link %s: %s (%d %s owner(s), caller access %s)', link.id, 'allow' if allowed else 'deny',
+                       len(owners), kind, access.get('access'))
+        if not allowed:
+            raise web.HTTPForbidden(body=forbidden_message)
+        return link
 
     async def display_operation_report(self, data, access=None):
         op_id = data.pop('op_id')
@@ -190,11 +225,9 @@ class RestService(RestServiceInterface, BaseService):
             return agent.display
 
     async def update_chain_data(self, data, access=None):
-        link_id = data.pop('link_id')
-        operation = await self.get_service('app_svc').find_op_with_link(link_id)
-        if access is not None and (not operation or not operation.match(access)):
-            raise web.HTTPForbidden(body='Cannot modify link due to insufficient permissions')
-        link = await self.get_service('app_svc').find_link(link_id)
+        """Takes {'link_id', 'status', 'command'?} and the caller's access -> sets them; 404 unknown, 403 not owner."""
+        link = await self._get_authorized_link(data.pop('link_id'), access,
+                                               'Cannot modify link due to insufficient permissions')
         link.status = data.get('status')
         if data.get('command'):
             link.command = data.get('command')
@@ -208,6 +241,11 @@ class RestService(RestServiceInterface, BaseService):
         return [operation.display]
 
     async def create_schedule(self, access, data):
+        """Takes the caller's access and {'operation': {...}, 'schedule': {'hour', 'minute'}} -> stores a Schedule
+        that starts the operation every day at that time, as a cron expression (the form the scheduler and
+        /api/v2/schedules use). 400 unless hour is an int 0-23 and minute an int 0-59.
+        """
+        cron = self._daily_cron(data.get('schedule'))
         operation = await self._build_operation_object(access, data['operation'])
         schedule_id = str(uuid.uuid4())
         schedules = await self.get_service('data_svc').locate('schedules', match=dict(id=schedule_id))
@@ -215,10 +253,17 @@ class RestService(RestServiceInterface, BaseService):
             self.log.debug('A Schedule with the id "%s" already exists, skipping' % schedule_id)
         else:
             scheduled = await self.get_service('data_svc').store(
-                Schedule(schedule=time(data['schedule']['hour'], data['schedule']['minute'], 0),
-                         task=operation, id=schedule_id)
+                Schedule(schedule=cron, task=operation, id=schedule_id)
             )
             self.log.debug('Scheduled new operation (%s) for %s' % (operation.name, scheduled.schedule))
+
+    @staticmethod
+    def _daily_cron(when):
+        """Takes {'hour': 0-23, 'minute': 0-59} -> the cron expression for that time each day; 400 otherwise."""
+        hour, minute = (when.get('hour'), when.get('minute')) if isinstance(when, dict) else (None, None)
+        if type(hour) is not int or type(minute) is not int or not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise web.HTTPBadRequest(body='schedule needs an integer hour (0-23) and minute (0-59)')
+        return '%d %d * * *' % (minute, hour)
 
     async def list_payloads(self):
         file_svc = self.get_service('file_svc')
@@ -246,17 +291,27 @@ class RestService(RestServiceInterface, BaseService):
             raise web.HTTPForbidden(body='Cannot view potential links due to insufficient permissions')
         if operation.finish:
             return []
-        agents = await self.get_service('data_svc').locate('agents', match=dict(paw=paw)) if paw else operation.agents
+        # a paw outside the caller's access names no agent, so it lists nothing (as an unknown paw does)
+        agents = await self.get_service('data_svc').locate('agents', match={'paw': paw, **(access or {})}) if paw else operation.agents
         potential_abilities = await self.build_potential_abilities(operation)
         operation.potential_links = await self.build_potential_links(operation, agents, potential_abilities)
         return dict(links=[s_link.display for s_link in operation.potential_links])
 
     async def apply_potential_link(self, link, access=None):
+        """Takes a Link and the caller's access -> adds it to the operation holding its id; returns the link id.
+
+        404 if no operation holds the id. Unless access is None (the trusted in-process path), 403 when the
+        caller's access is empty, the operation does not match it, or the link's paw does not name an existing
+        agent that matches it (every agent with that paw must match, as for link owners in _get_authorized_link).
+        """
         operation = await self.get_service('app_svc').find_op_with_link(link.id)
         if not operation:
             raise web.HTTPNotFound(body='Operation not found')
-        if access is not None and not operation.match(access):
-            raise web.HTTPForbidden(body='Cannot apply link due to insufficient permissions')
+        if access is not None:
+            targets = await self.get_service('data_svc').locate('agents', match=dict(paw=link.paw))
+            if not access.get('access') or not operation.match(access) or not targets or \
+                    not all(agent.match(access) for agent in targets):
+                raise web.HTTPForbidden(body='Cannot apply link due to insufficient permissions')
         return await operation.apply(link)
 
     async def add_manual_command(self, access, data):
@@ -311,10 +366,17 @@ class RestService(RestServiceInterface, BaseService):
             return link.pin
         return 0
 
-    async def construct_agents_for_group(self, group):
-        if group:
-            return await self.get_service('data_svc').locate('agents', match=dict(group=group))
-        return await self.get_service('data_svc').locate('agents')
+    async def construct_agents_for_group(self, group, access=None):
+        """Takes a group ('' = every group) and an operation's access -> the agents that operation may hold.
+
+        An operation owned by a team (RED or BLUE, the access an agent is created with) holds only agents of
+        that access. access=None, and HIDDEN or APP (no agent has these; set by in-process callers or when no
+        access was given), keep the group-only selection.
+        """
+        match = dict(group=group) if group else dict()
+        if access in (self.Access.RED, self.Access.BLUE):
+            match['access'] = access
+        return await self.get_service('data_svc').locate('agents', match=match)
 
     async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, access=None):
         async def validate(op):
@@ -391,9 +453,9 @@ class RestService(RestServiceInterface, BaseService):
         group = data.pop('group', '')
         planner = await self.get_service('data_svc').locate('planners', match=dict(name=data.get('planner', 'atomic')))
         adversary = await self._construct_adversary_for_op(data.pop('adversary_id', ''))
-        agents = await self.construct_agents_for_group(group)
-        sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic')))
         allowed = self._get_allowed_from_access(access)
+        agents = await self.construct_agents_for_group(group, access=allowed)
+        sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic')))
 
         return Operation(name=name, planner=planner[0], agents=agents, adversary=adversary,
                          group=group, jitter=data.pop('jitter', '2/8'), source=next(iter(sources), None),

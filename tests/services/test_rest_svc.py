@@ -336,18 +336,23 @@ class TestRestSvc:
 
         ability_obj = event_loop.run_until_complete(data_svc.locate('abilities', match=dict(ability_id='456')))[0]
         executor_obj = list(ability_obj.executors)[0]
+        # the link's target agent must exist and match the caller (red agent: group defaults to red)
+        event_loop.run_until_complete(data_svc.store(Agent(paw='apply-paw', sleep_min=2, sleep_max=8, watchdog=0)))
         op = operation(name='Red Apply Op', agents=[], adversary=adversary(), id='red-apply-op',
                        access=internal_rest_svc.Access.RED, state='running')
         link_obj = link(command='', paw='apply-paw', ability=ability_obj, executor=executor_obj, id='red-apply-link')
         op.add_link(link_obj)
         event_loop.run_until_complete(data_svc.store(op))
 
-        with pytest.raises(web.HTTPForbidden):
-            event_loop.run_until_complete(internal_rest_svc.apply_potential_link(link_obj, access=blue_access))
+        try:
+            with pytest.raises(web.HTTPForbidden):
+                event_loop.run_until_complete(internal_rest_svc.apply_potential_link(link_obj, access=blue_access))
 
-        # owner passes the access gate; the running op applies the link
-        assert event_loop.run_until_complete(
-            internal_rest_svc.apply_potential_link(link_obj, access=red_access)) == 'red-apply-link'
+            # owner passes the access gate; the running op applies the link
+            assert event_loop.run_until_complete(
+                internal_rest_svc.apply_potential_link(link_obj, access=red_access)) == 'red-apply-link'
+        finally:
+            event_loop.run_until_complete(data_svc.remove('agents', dict(paw='apply-paw')))
 
     def test_apply_potential_link_missing_returns_404(self, event_loop, rest_svc, data_svc, app_svc,
                                                      link, adversary):
