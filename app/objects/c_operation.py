@@ -466,7 +466,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         def fact_to_dict(f):
             if f:
                 return dict(trait=f.trait, value=f.value, score=f.score)
-        existing = await services.get('data_svc').locate('sources', match=dict(name=self.name))
+        # update this operation's earlier source of the same name; a source of another access is left alone
+        existing = [s for s in await services.get('data_svc').locate('sources', match=dict(name=self.name))
+                    if s.access == self.access]
         source_id = existing[0].id if existing else str(uuid.uuid4())
         data = dict(
             id=source_id,

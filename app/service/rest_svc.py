@@ -41,6 +41,29 @@ class RestService(RestServiceInterface, BaseService):
         empty one). Such a caller is denied: only access=None, the trusted in-process path, skips the access check."""
         return access is not None and not access.get('access')
 
+    @staticmethod
+    def _access_as_criteria(access):
+        """Takes the caller's access -> the same mapping with its groups as a tuple, the form BaseObject.match reads as
+        several allowed values (in-process callers pass a list); None stays None."""
+        if access is not None and isinstance(access.get('access'), list):
+            return dict(access, access=tuple(access['access']))
+        return access
+
+    async def _check_stored_access(self, ram_key, id_field, items, access):
+        """Takes a store key, its id field, the items of a legacy save and the caller's access -> raises HTTPForbidden,
+        before anything is saved, when an item's id names a stored object the caller's access does not match.
+        access=None, the trusted in-process path, is not checked."""
+        if access is None:
+            return
+        criteria = self._access_as_criteria(access)
+        for item in items:
+            item_id = item.get('id') if isinstance(item, dict) else None
+            if not item_id:
+                continue
+            stored = await self.get_service('data_svc').locate(ram_key, match={id_field: item_id})
+            if stored and (self._names_no_group(criteria) or not all(obj.match(criteria) for obj in stored)):
+                raise web.HTTPForbidden(body='Cannot modify %s due to insufficient permissions' % ram_key)
+
     async def persist_adversary(self, access, data):
         """Persist adversaries. Accepts single adversary or bulk set of adversaries.
         For bulk, supply dict of form {"bulk": [{<adversary>}, {<adversary>},...]}.
@@ -49,6 +72,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        await self._check_stored_access('adversaries', 'adversary_id', data, access)
         r = []
         for adv in data:
             r.extend(await self._persist_adversary(access, adv))
@@ -75,6 +99,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        await self._check_stored_access('abilities', 'ability_id', data, access)
         r = []
         for ab in data:
             r.append(await self._persist_ability(access, ab))
@@ -88,6 +113,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        await self._check_stored_access('sources', 'id', data, access)
         r = []
         for source in data:
             r.extend(await self._persist_source(access, source))
@@ -101,6 +127,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        await self._check_stored_access('objectives', 'id', data, access)
         r = []
         for obj in data:
             r.extend(await self._persist_objective(access, obj))
