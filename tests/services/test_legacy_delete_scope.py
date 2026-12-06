@@ -118,7 +118,6 @@ async def test_delete_with_access_needs_an_id(rest, data_svc, ram_key):
         await _cleanup(data_svc, ram_key, own)
 
 
-
 def _write(path, text='x'):
     with open(path, 'w') as f:
         f.write(text)
