@@ -35,6 +35,12 @@ class RestService(RestServiceInterface, BaseService):
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
 
+    @staticmethod
+    def _names_no_group(access):
+        """Takes the caller's access -> True when it is a mapping that names no group ({}, no 'access' key, or an
+        empty one). Such a caller is denied: only access=None, the trusted in-process path, skips the access check."""
+        return access is not None and not access.get('access')
+
     async def persist_adversary(self, access, data):
         """Persist adversaries. Accepts single adversary or bulk set of adversaries.
         For bulk, supply dict of form {"bulk": [{<adversary>}, {<adversary>},...]}.
@@ -201,7 +207,7 @@ class RestService(RestServiceInterface, BaseService):
         if not operations:
             raise web.HTTPNotFound(body='Operation not found')
         op = operations[0]
-        if access is not None and not op.match(access):
+        if self._names_no_group(access) or (access is not None and not op.match(access)):
             raise web.HTTPForbidden(body='Cannot view operation report due to insufficient permissions')
         report_format = data.pop('format', 'full-report')
         if report_format == 'full-report':
@@ -220,6 +226,8 @@ class RestService(RestServiceInterface, BaseService):
         return dict(contacts=self.get_service('contact_svc').report.get(contact.get('contact'), dict()))
 
     async def update_agent_data(self, data, access=None):
+        if self._names_no_group(access):
+            return None
         paw = data.pop('paw', None)
         if paw is None:
             await self._update_global_props(**data)
@@ -291,7 +299,7 @@ class RestService(RestServiceInterface, BaseService):
         if not operations:
             raise web.HTTPNotFound(body='Operation not found')
         operation = operations[0]
-        if access is not None and not operation.match(access):
+        if self._names_no_group(access) or (access is not None and not operation.match(access)):
             raise web.HTTPForbidden(body='Cannot view potential links due to insufficient permissions')
         if operation.finish:
             return []
@@ -351,6 +359,8 @@ class RestService(RestServiceInterface, BaseService):
         return dict(link=link.unique)
 
     async def task_agent_with_ability(self, paw, ability_id, obfuscator, facts=(), access=None):
+        if self._names_no_group(access):
+            return []
         new_links = []
         agent_search = {'paw': paw, **(access or {})}
         ability_search = {'ability_id': ability_id, **(access or {})}
@@ -396,7 +406,7 @@ class RestService(RestServiceInterface, BaseService):
         operation = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
         if not operation:
             raise web.HTTPNotFound(body='Operation not found')
-        if access is not None and not operation[0].match(access):
+        if self._names_no_group(access) or (access is not None and not operation[0].match(access)):
             raise web.HTTPForbidden(body='Cannot modify operation due to insufficient permissions')
         if state:
             await validate(operation)
@@ -412,7 +422,8 @@ class RestService(RestServiceInterface, BaseService):
             self.log.debug('Updated operation=%s obfuscator to %s' % (op_id, operation[0].obfuscator))
 
     async def get_agent_configuration(self, data, access=None):
-        abilities = await self.get_service('data_svc').locate('abilities', {**data, **(access or {})})
+        abilities = [] if self._names_no_group(access) else \
+            await self.get_service('data_svc').locate('abilities', {**data, **(access or {})})
 
         raw_abilities = []
         for ability in abilities:
@@ -573,7 +584,7 @@ class RestService(RestServiceInterface, BaseService):
         The data must name an id; the search is the data (without any 'access' field), so it only finds objects with
         that id, and it is returned only when every object it finds matches the caller's access.
         """
-        if not data.get(identifier):
+        if not data.get(identifier) or self._names_no_group(access):
             return None
         search = {k: v for k, v in data.items() if k != 'access'}
         named = await self.get_service('data_svc').locate(ram_key, match=search)
