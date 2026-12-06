@@ -106,7 +106,10 @@ class AuthService(AuthServiceInterface, BaseService):
         setup_security(app, policy, DictionaryAuthorizationPolicy(self.user_map))
 
     async def create_user(self, username, password, group):
-        self.user_map[username] = self.User(username, password, (group, 'app'), )
+        """Adds the user with the permissions (group, 'app'). A group that names the APP access, in any letter case,
+        gives ('app',), so each access value is held once."""
+        permissions = ('app',) if str(group).lower() == 'app' else (group, 'app')
+        self.user_map[username] = self.User(username, password, permissions)
 
     @staticmethod
     async def logout_user(request):
@@ -194,7 +197,8 @@ class AuthService(AuthServiceInterface, BaseService):
         identity_policy = request.config_dict.get('aiohttp_security_identity_policy')
         identity = await identity_policy.identify(request)
         if identity in self.user_map:
-            return [self.Access[p.upper()] for p in self.user_map[identity].permissions]
+            # each access value once, in the order of the user's permissions (the group's first)
+            return list(dict.fromkeys(self.Access[p.upper()] for p in self.user_map[identity].permissions))
         elif verify_hash(self.get_config(CONFIG_API_KEY_RED), request.headers.get(HEADER_API_KEY)):
             return self.Access.RED, self.Access.APP
         elif verify_hash(self.get_config(CONFIG_API_KEY_BLUE), request.headers.get(HEADER_API_KEY)):
