@@ -2,6 +2,7 @@
 # a caller's access: the data must name an id, the delete removes only the objects with that id, and only when each
 # of them matches the caller's access. access=None (the trusted in-process path, e.g. the training plugin deleting
 # an operation by name) keeps a plain search on the data.
+import os
 import uuid
 
 import pytest
@@ -10,7 +11,9 @@ from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
+from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_link import Link
 from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
 
@@ -114,3 +117,45 @@ async def test_delete_with_access_needs_an_id(rest, data_svc, ram_key):
     finally:
         await _cleanup(data_svc, ram_key, own)
 
+
+
+def _write(path, text='x'):
+    with open(path, 'w') as f:
+        f.write(text)
+
+
+@pytest.mark.parametrize('access', [RED, None], ids=['caller-access', 'trusted'])
+async def test_delete_operation_removes_only_its_own_files_and_source(rest, data_svc, access):
+    """An operation's results are the files named by its own link ids; a source with the operation's id is the
+    operation's only when it has the operation's access."""
+    created_facts_dir = not os.path.isdir('data/facts')
+    os.makedirs('data/facts', exist_ok=True)
+    os.makedirs('data/results', exist_ok=True)
+    ability = _ability('ab-%s' % uuid.uuid4().hex[:8], 'collection')
+    other_link_id = str(uuid.uuid4())
+    op_id = other_link_id.split('-')[0][-1]           # a one-character id found in the other result's name
+    own_link = Link(command='', paw='p', ability=ability, executor=next(iter(ability.executors)),
+                    id=str(uuid.uuid4()))
+    op = Operation(id=op_id, name='op-%s' % uuid.uuid4().hex[:8], agents=[], adversary=None, access=A.RED)
+    op.add_link(own_link)
+    await data_svc.store(op)
+    other_source = Source(id=op_id, name='blue-source', facts=[])
+    other_source.access = A.BLUE
+    await data_svc.store(other_source)
+    files = dict(own_result='data/results/%s' % own_link.id, other_result='data/results/%s' % other_link_id,
+                 own_facts='data/facts/%s.yml' % op_id, other_facts='data/facts/x%sx.yml' % op_id)
+    for path in files.values():
+        _write(path)
+    try:
+        await rest.delete_operation(dict(id=op_id), access)
+        assert not await data_svc.locate('operations', match=dict(id=op_id))
+        assert {k for k, path in files.items() if os.path.exists(path)} == {'other_result', 'other_facts'}
+        assert await data_svc.locate('sources', match=dict(id=op_id)) == [other_source]
+    finally:
+        for path in files.values():
+            if os.path.exists(path):
+                os.remove(path)
+        if created_facts_dir and not os.listdir('data/facts'):
+            os.rmdir('data/facts')
+        await data_svc.remove('operations', dict(id=op_id))
+        await data_svc.remove('sources', dict(id=op_id))

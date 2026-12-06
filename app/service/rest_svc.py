@@ -151,9 +151,8 @@ class RestService(RestServiceInterface, BaseService):
                                                              data=data, access=access)
 
     async def delete_operation(self, data, access=None):
-        # No-op only when the caller supplied no identifying criteria; a non-empty data (id, name,
-        # or any field) proceeds, scoped by access. In-process callers that delete by name (e.g.
-        # training) go on as before.
+        # No-op when the caller supplied no criteria. With a caller's access the data must name the operation's
+        # id; the trusted in-process path (access=None) may delete by any field, e.g. by name (training).
         if not data:
             return 'Delete action completed'
         data_svc = self.get_service('data_svc')
@@ -163,13 +162,17 @@ class RestService(RestServiceInterface, BaseService):
             return 'Delete action completed'
         for operation in operations:
             op_id = str(operation.id)
+            link_ids = {str(link.id) for link in operation.chain}
             await data_svc.remove('operations', dict(id=op_id))
-            await data_svc.remove('sources', dict(id=op_id))
+            # a source with the operation's id belongs to it only when it has the operation's access
+            if any(s.access == operation.access for s in await data_svc.locate('sources', match=dict(id=op_id))):
+                await data_svc.remove('sources', dict(id=op_id))
+            # results are named by link id: remove only those of the operation's own links
             for f in glob.glob('data/results/*'):
-                if '%s-' % op_id in f:
+                if os.path.basename(f) in link_ids:
                     os.remove(f)
             for f in glob.glob('data/facts/*.yml'):
-                if '%s' % op_id in f:
+                if os.path.basename(f) == '%s.yml' % op_id:
                     os.remove(f)
         return 'Delete action completed'
 
