@@ -33,18 +33,29 @@ updates:
       # when the tests move to pytest-asyncio 1.x.
       - dependency-name: "pytest-asyncio"
         versions: [">=1.0"]
+      # Sphinx 9.1 requires Python 3.12 and 9.2 requires 3.13, but CI tests
+      # 3.11 to 3.13 and the Docker image runs Debian bookworm's Python 3.11.
+      # Revisit when the oldest supported Python changes.
+      - dependency-name: "Sphinx"
+        versions: [">=9.1"]
+    # Major updates are not grouped: each one gets its own pull request, so
+    # one that needs code changes does not hold back the others.
     groups:
+      # The fieldmanual docs toolchain moves together: sphinx_rtd_theme and
+      # myst-parser each declare the Sphinx versions they support. Patterns
+      # match Dependabot's normalised package names, so sphinx_rtd_theme is
+      # written sphinx-rtd-theme.
+      python-docs-toolchain:
+        patterns:
+          - "Sphinx"
+          - "sphinx-rtd-theme"
+          - "myst-parser"
       python-minor-patch:
         patterns:
           - "*"
         update-types:
           - "minor"
           - "patch"
-      python-major:
-        patterns:
-          - "*"
-        update-types:
-          - "major"
       python-security:
         applies-to: security-updates
         patterns:
