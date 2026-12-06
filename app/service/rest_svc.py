@@ -101,8 +101,12 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def delete_agent(self, data, access=None):
-        search = {**data, **(access or {})}
-        await self.get_service('data_svc').remove('agents', search)
+        if access is None:
+            await self.get_service('data_svc').remove('agents', data)
+        else:
+            search = await self._search_for_named_objects('agents', 'paw', data, access)
+            if search is not None:
+                await self.get_service('data_svc').remove('agents', search)
         return 'Delete action completed'
 
     async def delete_ability(self, data, access=None):
@@ -120,8 +124,8 @@ class RestService(RestServiceInterface, BaseService):
         if not data:
             return 'Delete action completed'
         data_svc = self.get_service('data_svc')
-        search = {**data, **(access or {})}
-        operations = await data_svc.locate('operations', match=search)
+        search = data if access is None else await self._search_for_named_objects('operations', 'id', data, access)
+        operations = await data_svc.locate('operations', match=search) if search is not None else []
         if not operations:
             return 'Delete action completed'
         for operation in operations:
@@ -562,10 +566,25 @@ class RestService(RestServiceInterface, BaseService):
                         adv['objective'] = objectives[0].display
         return results
 
+    async def _search_for_named_objects(self, ram_key, identifier, data, access):
+        """Takes a store key, its id field, a legacy delete's data and the caller's (non-None) access -> the search
+        that names the objects to remove, or None when nothing may be removed.
+
+        The data must name an id; the search is the data (without any 'access' field), so it only finds objects with
+        that id, and it is returned only when every object it finds matches the caller's access.
+        """
+        if not data.get(identifier):
+            return None
+        search = {k: v for k, v in data.items() if k != 'access'}
+        named = await self.get_service('data_svc').locate(ram_key, match=search)
+        if not named or not all(obj.match(access) for obj in named):
+            return None
+        return search
+
     async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data, access=None):
         data_svc = self.get_service('data_svc')
-        search = {**data, **(access or {})}
-        if not await data_svc.locate(ram_key, match=search):
+        search = data if access is None else await self._search_for_named_objects(ram_key, identifier, data, access)
+        if search is None or not await data_svc.locate(ram_key, match=search):
             return 'Delete action completed'
         await data_svc.remove(ram_key, search)
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
