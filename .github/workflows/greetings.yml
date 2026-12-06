@@ -14,6 +14,6 @@ jobs:
     steps:
     - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d
       with:
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-        issue-message: 'Looks like your first issue -- we aim to respond to issues as quickly as possible. In the meantime, check out our documentation here: http://caldera.readthedocs.io/'
-        pr-message: 'Wohoo! Your first PR -- thanks for contributing!'
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        issue_message: 'Looks like your first issue -- we aim to respond to issues as quickly as possible. In the meantime, check out our documentation here: http://caldera.readthedocs.io/'
+        pr_message: 'Wohoo! Your first PR -- thanks for contributing!'
