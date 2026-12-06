@@ -159,3 +159,31 @@ async def test_delete_operation_removes_only_its_own_files_and_source(rest, data
             os.rmdir('data/facts')
         await data_svc.remove('operations', dict(id=op_id))
         await data_svc.remove('sources', dict(id=op_id))
+
+
+async def test_delete_removes_the_file_of_its_own_type(rest, data_svc):
+    """An ability and an adversary may share an id; deleting one removes its own file, not the other's."""
+    os.makedirs('data/abilities/collection', exist_ok=True)
+    for ram_key, other_key in (('abilities', 'adversaries'), ('adversaries', 'abilities')):
+        shared = 'shared-%s' % uuid.uuid4().hex[:8]
+        paths = dict(abilities='data/abilities/collection/%s.yml' % shared,
+                     adversaries='data/adversaries/%s.yml' % shared)
+        own = KINDS[ram_key][3](shared, 'collection' if ram_key == 'abilities' else 'own')
+        own.access = A.RED
+        other = KINDS[other_key][3](shared, 'collection' if other_key == 'abilities' else 'other')
+        other.access = A.BLUE
+        for obj in (own, other):
+            await data_svc.store(obj)
+        for path in paths.values():
+            _write(path, '[]\n')
+        try:
+            await _delete(rest, ram_key, {KINDS[ram_key][0]: shared}, RED)
+            assert not await _present(data_svc, ram_key, [shared])
+            assert await _present(data_svc, other_key, [shared]) == {shared}
+            assert (os.path.exists(paths[ram_key]), os.path.exists(paths[other_key])) == (False, True), ram_key
+        finally:
+            for path in paths.values():
+                if os.path.exists(path):
+                    os.remove(path)
+            await _cleanup(data_svc, ram_key, [shared])
+            await _cleanup(data_svc, other_key, [shared])

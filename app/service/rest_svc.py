@@ -628,8 +628,9 @@ class RestService(RestServiceInterface, BaseService):
         if search is None or not await data_svc.locate(ram_key, match=search):
             return 'Delete action completed'
         await data_svc.remove(ram_key, search)
+        # look only in this type's folders (data/<ram_key>, plugins/*/data/<ram_key>): another type may use the id
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
-                                                                         location='data')
+                                                                         location=ram_key)
         if not file_path:
             file_path = 'data/%s/%s.yml' % (ram_key, data.get(identifier))
         if os.path.exists(file_path):
