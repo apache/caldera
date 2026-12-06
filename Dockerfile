@@ -1,6 +1,7 @@
 # This file uses a staged build, using a different stage to build the UI (magma)
-# Build the UI
-FROM node:23 AS ui-build
+# Build the UI. Use a Node.js LTS line (https://github.com/nodejs/release#release-schedule);
+# only the built dist/ is copied into the runtime image.
+FROM node:26 AS ui-build
 
 WORKDIR /usr/src/app
 
