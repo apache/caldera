@@ -27,8 +27,12 @@ class AgentApiManager(BaseApiManager):
 
         return dict(abilities=raw_abilities, app_config=app_config)
 
-    async def kill_agent(self, target_paw: str):
+    async def kill_agent(self, target_paw: str, access: dict = None):
+        """Takes a paw and the caller's access -> marks that agent to stop. 404 when no agent with that paw matches
+        the caller's access (as for an unknown paw); access=None, the trusted in-process path, is not checked."""
         agents = await self._data_svc.locate('agents', {'paw': target_paw})
+        if access is not None:
+            agents = [a for a in agents if access.get('access') and a.match(access)]
         if not agents:
             raise JsonHttpNotFound(f'Agent {target_paw} not found.')
         target = agents[0]

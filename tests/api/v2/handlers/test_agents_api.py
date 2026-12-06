@@ -183,6 +183,29 @@ class TestAgentsApi:
         resp = await api_v2_client.post('/api/v2/agents/kill/123')
         assert resp.status == HTTPStatus.UNAUTHORIZED
 
+    async def test_kill_agent_scoped_by_caller_access(self, api_v2_client):
+        data_svc = BaseService.get_service('data_svc')
+        agents = {}
+        for group in ('red', 'blue'):
+            agents[group] = Agent(paw='kill-%s' % group, group=group, sleep_min=2, sleep_max=8, watchdog=0,
+                                  executors=['sh'], platform='linux')
+            await data_svc.store(agents[group])
+        keys = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
+        try:
+            # an agent of another access is answered as an unknown paw, and is not marked to stop
+            for caller, other in (('red', 'blue'), ('blue', 'red')):
+                resp = await api_v2_client.post('/api/v2/agents/kill/kill-%s' % other, headers=keys[caller])
+                assert resp.status == HTTPStatus.NOT_FOUND
+                assert agents[other].watchdog == 0 and not agents[other]._marked_for_stop
+            # each caller can still stop its own agent
+            for caller in ('red', 'blue'):
+                resp = await api_v2_client.post('/api/v2/agents/kill/kill-%s' % caller, headers=keys[caller])
+                assert resp.status == HTTPStatus.OK
+                assert agents[caller]._marked_for_stop and agents[caller].watchdog == 1
+        finally:
+            for group in ('red', 'blue'):
+                await data_svc.remove('agents', dict(paw='kill-%s' % group))
+
     async def test_nonexistent_kill_agent(self, api_v2_client, api_cookies):
         resp = await api_v2_client.post('/api/v2/agents/kill/999', cookies=api_cookies)
         assert resp.status == HTTPStatus.NOT_FOUND
