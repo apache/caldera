@@ -108,5 +108,7 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def update_operation(self, op_id, state, autonomous, access=None):
+    def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, *, access=None):
+        """Change an operation's state, autonomous mode or obfuscator. access is the caller's access (keyword only;
+        None for trusted in-process callers)."""
         raise NotImplementedError

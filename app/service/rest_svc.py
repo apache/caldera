@@ -382,7 +382,7 @@ class RestService(RestServiceInterface, BaseService):
             match['access'] = access
         return await self.get_service('data_svc').locate('agents', match=match)
 
-    async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, access=None):
+    async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, *, access=None):
         async def validate(op):
             try:
                 if not len(op):
