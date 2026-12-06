@@ -8,9 +8,17 @@ from app.objects.secondclass.c_fact import Fact, FactSchema
 
 
 class PlannerSchema(ma.Schema):
-    planner_id = ma.fields.String(data_key='id')
+
+    class Meta:
+        # A dump_only field (module, planner_id) present in a request body is
+        # not a load error -- it's simply not writable. This matches
+        # AdversarySchema / ObjectiveSchema, which apply the same tolerance
+        # to their own dump_only, server-computed fields.
+        unknown = ma.EXCLUDE
+
+    planner_id = ma.fields.String(data_key='id', dump_only=True)
     name = ma.fields.String()
-    module = ma.fields.String()
+    module = ma.fields.String(dump_only=True)
     params = ma.fields.Dict()
     description = ma.fields.String()
     stopping_conditions = ma.fields.List(ma.fields.Nested(FactSchema()))
@@ -29,10 +37,26 @@ class PlannerSchema(ma.Schema):
         return None if kwargs.get('partial') is True else Planner(**data)
 
 
+class PlannerLoadSchema(PlannerSchema):
+    """Rebuilds a Planner from data the server already trusts: its own on-disk
+    YAML, or a dump of an existing in-memory Planner nested inside an
+    Operation/Schedule. `module` picks the planning algorithm that later gets
+    imported and executed, and `planner_id` identifies which on-disk file a
+    planner's data belongs to, so PlannerSchema keeps both dump_only to stop
+    an API client from setting them directly in a create/update request body.
+    This variant restores both as ordinary, loadable fields for that trusted,
+    disk-facing round trip, so the values already on disk survive being
+    re-read after an update and planners keep loading normally at startup.
+    """
+    planner_id = ma.fields.String(data_key='id')
+    module = ma.fields.String()
+
+
 class Planner(FirstClassObjectInterface, BaseObject):
 
     schema = PlannerSchema()
     display_schema = PlannerSchema(exclude=['module', 'ignore_enforcement_modules'])
+    load_schema = PlannerLoadSchema()
 
     @property
     def unique(self):

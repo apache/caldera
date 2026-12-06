@@ -166,6 +166,9 @@ class FileSvc(FileServiceInterface, BaseService):
         raise FileNotFoundError
 
     def read_result_file(self, link_id, location='data/results'):
+        if not isinstance(link_id, str) or not self._validate_filename(link_id):
+            self.log.warning('Result file name is not a plain file name, not reading: %.100r', link_id)
+            raise FileNotFoundError('No result file for link id %.100r' % (link_id,))
         buf = self._read(os.path.join(location, link_id))
         decoded_buf = buf.decode('utf-8')
         try:
@@ -180,6 +183,9 @@ class FileSvc(FileServiceInterface, BaseService):
             return self.encode_string(str(results))
 
     def write_result_file(self, link_id, output, location='data/results'):
+        if not isinstance(link_id, str) or not self._validate_filename(link_id):
+            self.log.warning('Result file name is not a plain file name, not writing: %.100r', link_id)
+            return
         output = bytes(output, encoding='utf-8')
         self._save(os.path.join(location, link_id), output)
 

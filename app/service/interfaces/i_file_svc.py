@@ -56,6 +56,8 @@ class FileServiceInterface(abc.ABC):
         """
         Read a result file. If file encryption is enabled, this method will return the plaintext
         content.  Returns contents as a base64 encoded dictionary.
+        Raises FileNotFoundError if there is no result file, or if link_id is not a plain
+        file name inside the results directory.
         :param link_id: The id of the link to return results from.
         :param location: The path to results directory.
         :return:
@@ -66,7 +68,8 @@ class FileServiceInterface(abc.ABC):
     def write_result_file(self, link_id, output, location):
         """
         Writes the results of a link execution to disk. If file encryption is enabled,
-        the results file will contain ciphertext.
+        the results file will contain ciphertext. If link_id is not a plain file name inside
+        the results directory, nothing is written and a warning is logged.
         :param link_id: The link id of the result being written.
         :param output: The content of the link's output.
         :param location: The path to the results directory.

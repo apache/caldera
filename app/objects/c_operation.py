@@ -15,7 +15,7 @@ import marshmallow as ma
 from app.objects.c_adversary import AdversarySchema
 from app.objects.c_agent import AgentSchema
 from app.objects.c_source import SourceSchema
-from app.objects.c_planner import PlannerSchema
+from app.objects.c_planner import PlannerLoadSchema
 from app.objects.c_objective import ObjectiveSchema
 from app.objects.secondclass.c_fact import OriginType
 from app.objects.interfaces.i_object import FirstClassObjectInterface
@@ -44,7 +44,10 @@ class OperationSchema(ma.Schema):
     host_group = ma.fields.List(ma.fields.Nested(AgentSchema()), attribute='agents', dump_only=True)
     adversary = ma.fields.Nested(AdversarySchema())
     jitter = ma.fields.String()
-    planner = ma.fields.Nested(PlannerSchema())
+    # PlannerLoadSchema (not PlannerSchema) because operation setup nests a
+    # server-side dump of the selected Planner -- including its trusted
+    # `module` value -- back into this schema to reconstruct the object.
+    planner = ma.fields.Nested(PlannerLoadSchema())
     start = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, dump_only=True)
     state = ma.fields.String()
     obfuscator = ma.fields.String()

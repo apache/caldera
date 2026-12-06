@@ -89,10 +89,8 @@ class BaseApiManager(BaseWorld):
 
     def update_object(self, obj: Any, data: dict):
         dumped_obj = obj.schema.dump(obj)
-        for key, value in dumped_obj.items():
-            if key not in data:
-                data[key] = value
-        return self.replace_object(obj, data)
+        dumped_obj.update(self._filter_loadable_fields(data, type(obj)))
+        return self.replace_object(obj, dumped_obj)
 
     def replace_object(self, obj: Any, data: dict):
         new_obj = obj.schema.load(data)
@@ -108,10 +106,25 @@ class BaseApiManager(BaseWorld):
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
 
         existing_obj_data = dict(self.strip_yml(file_path)[0])
-        existing_obj_data.update(data)
+        existing_obj_data.update(self._filter_loadable_fields(data, obj_class))
 
         await self._save_and_reload_object(file_path, existing_obj_data, obj_class, obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
+
+    @staticmethod
+    def _filter_loadable_fields(data: dict, obj_class: type) -> dict:
+        """Drop any key that the object's own schema does not treat as loadable
+        (i.e. fields declared dump_only), before it can be merged into that
+        object's existing representation -- on disk or in memory. This keeps
+        a client from using a create/update request to set a field that's
+        only meant to be read back, never written -- e.g. Planner.module.
+        """
+        loadable_keys = {
+            field.data_key or name
+            for name, field in obj_class.schema.fields.items()
+            if not field.dump_only
+        }
+        return {k: v for k, v in data.items() if k in loadable_keys}
 
     async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
         obj_id = getattr(obj, id_property)

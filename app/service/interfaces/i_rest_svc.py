@@ -32,19 +32,19 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def delete_agent(self, data):
+    def delete_agent(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def delete_ability(self, data):
+    def delete_ability(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def delete_adversary(self, data):
+    def delete_adversary(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def delete_operation(self, data):
+    def delete_operation(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
@@ -52,11 +52,11 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def display_result(self, data):
+    def display_result(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def display_operation_report(self, data):
+    def display_operation_report(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
@@ -64,11 +64,11 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def update_agent_data(self, data):
+    def update_agent_data(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def update_chain_data(self, data):
+    def update_chain_data(self, data, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
@@ -88,15 +88,15 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def get_potential_links(self, op_id, paw):
+    def get_potential_links(self, op_id, paw, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def apply_potential_link(self, link):
+    def apply_potential_link(self, link, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def task_agent_with_ability(self, paw, ability_id, obfuscator, facts):
+    def task_agent_with_ability(self, paw, ability_id, obfuscator, facts, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod
@@ -108,5 +108,5 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def update_operation(self, op_id, state, autonomous):
+    def update_operation(self, op_id, state, autonomous, access=None):
         raise NotImplementedError

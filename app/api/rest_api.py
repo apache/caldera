@@ -38,7 +38,8 @@ class RestApi(BaseWorld):
         self.app_svc.application.router.add_route('GET', '/', self.landing)
         self.app_svc.application.router.add_route('POST', '/enter', self.validate_login)
         self.app_svc.application.router.add_route('POST', '/logout', self.logout)
-        # unauthorized API endpoints
+        # unauthorized API endpoints (agents have no session/API key when they hit these;
+        # upload_file enforces authorization itself for the shared-payload-store branch)
         self.app_svc.application.router.add_route('*', '/file/download', self.download_file)
         self.app_svc.application.router.add_route('POST', '/file/upload', self.upload_file)
         # authorized API endpoints
@@ -67,10 +68,10 @@ class RestApi(BaseWorld):
             index = data.pop('index')
             options = dict(
                 DELETE=dict(
-                    agents=lambda d: self.rest_svc.delete_agent(d),
-                    operations=lambda d: self.rest_svc.delete_operation(d),
-                    abilities=lambda d: self.rest_svc.delete_ability(d),
-                    adversaries=lambda d: self.rest_svc.delete_adversary(d)
+                    agents=lambda d: self.rest_svc.delete_agent(d, access),
+                    operations=lambda d: self.rest_svc.delete_operation(d, access),
+                    abilities=lambda d: self.rest_svc.delete_ability(d, access),
+                    adversaries=lambda d: self.rest_svc.delete_adversary(d, access)
                 ),
                 PUT=dict(
                     adversaries=lambda d: self.rest_svc.persist_adversary(access, d),
@@ -78,21 +79,21 @@ class RestApi(BaseWorld):
                     sources=lambda d: self.rest_svc.persist_source(access, d),
                     objectives=lambda d: self.rest_svc.persist_objective(access, d),
                     planners=lambda d: self.rest_svc.update_planner(d),
-                    agents=lambda d: self.rest_svc.update_agent_data(d),
-                    chain=lambda d: self.rest_svc.update_chain_data(d),
+                    agents=lambda d: self.rest_svc.update_agent_data(d, access),
+                    chain=lambda d: self.rest_svc.update_chain_data(d, access),
                     operations=lambda d: self.rest_svc.create_operation(access, d),
                     schedule=lambda d: self.rest_svc.create_schedule(access, d),
-                    link=lambda d: self.rest_svc.apply_potential_link(Link.load(d)),
+                    link=lambda d: self.rest_svc.apply_potential_link(Link.load(d), access=access),
                     manual_command=lambda d: self.rest_svc.add_manual_command(access, d)
                 ),
                 POST=dict(
-                    operation_report=lambda d: self.rest_svc.display_operation_report(d),
-                    result=lambda d: self.rest_svc.display_result(d),
+                    operation_report=lambda d: self.rest_svc.display_operation_report(d, access=access),
+                    result=lambda d: self.rest_svc.display_result(d, access=access),
                     contact=lambda d: self.rest_svc.download_contact_report(d),
-                    link=lambda d: self.rest_svc.get_potential_links(**d),
-                    operation=lambda d: self.rest_svc.update_operation(**d),
-                    task=lambda d: self.rest_svc.task_agent_with_ability(**d),
-                    agent_configuration=lambda d: self.rest_svc.get_agent_configuration(d),
+                    link=lambda d: self.rest_svc.get_potential_links(**d, access=access),
+                    operation=lambda d: self.rest_svc.update_operation(**d, access=access),
+                    task=lambda d: self.rest_svc.task_agent_with_ability(**d, access=access),
+                    agent_configuration=lambda d: self.rest_svc.get_agent_configuration(d, access=access),
                     exfil_files=lambda d: self.rest_svc.list_exfil_files(d)
                 )
             )
@@ -100,6 +101,10 @@ class RestApi(BaseWorld):
                 search = {**data, **access}
                 return web.json_response(await self.rest_svc.display_objects(index, search))
             return web.json_response(await options[request.method][index](data))
+        except web.HTTPException:
+            # Let handler-raised HTTP responses (e.g. 403/404 from access scoping) propagate
+            # unchanged; only non-HTTP exceptions are converted to a 500 below.
+            raise
         except ma.ValidationError as e:
             raise web.HTTPBadRequest(content_type='application/json', text=json.dumps(e.messages))
         except TypeError as e:
@@ -114,7 +119,9 @@ class RestApi(BaseWorld):
     @check_authorization
     async def rest_core_info(self, request):
         try:
-            return web.json_response(await self.rest_svc.display_objects(request.match_info['index'], dict(request.query)))
+            access = dict(access=tuple(await self.auth_svc.get_permissions(request)))
+            search = {**dict(request.query), **access}
+            return web.json_response(await self.rest_svc.display_objects(request.match_info['index'], search))
         except ma.ValidationError as e:
             raise web.HTTPBadRequest(content_type='application/json', text=json.dumps(e.messages))
         except Exception as e:
@@ -123,6 +130,11 @@ class RestApi(BaseWorld):
     async def upload_file(self, request):
         dir_name = request.headers.get('Directory', None)
         if dir_name:
+            # Writing into the shared payload store is an operator action (e.g. the
+            # GUI's "upload a new payload" flow), not part of the agent contract below,
+            # so it needs the same authorization check every other operator-facing
+            # route in this class enforces.
+            await self.auth_svc.check_permissions('app', request)
             return await self.file_svc.save_multipart_file_upload(request, 'data/payloads/')
         agent = request.headers.get('X-Request-ID', str(uuid.uuid4()))
         created_dir = os.path.normpath('/' + agent).lstrip('/')
@@ -146,6 +158,8 @@ class RestApi(BaseWorld):
         exfil_dir = self.get_config('exfil_dir')
 
         def is_in_exfil_dir(f):
+            if not exfil_dir:
+                return False
             return f.startswith(exfil_dir + os.sep) or f == exfil_dir
 
         if request.query.get('file'):

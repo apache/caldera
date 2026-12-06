@@ -1,5 +1,6 @@
 import os
 import pytest
+import yaml
 
 from http import HTTPStatus
 
@@ -80,6 +81,52 @@ class TestPlannersApi:
             assert resp.status == HTTPStatus.OK
             planner = (await BaseService.get_service('data_svc').locate('planners'))[0]
             assert planner.description == updated_planner["description"]
+
+    async def test_update_planner_cannot_set_module(self, api_v2_client, api_cookies, test_planner, mocker):
+        # A PATCH keeps the planner's stored `module`, which the server reads when an
+        # operation starts. That is so for each
+        # PATCH -- even while a legitimate field in the same request still updates.
+        disk_data = test_planner.schema.dump(test_planner)
+        disk_data['module'] = 'plugins.stockpile.app.planners.atomic'
+        with mocker.patch('app.api.v2.managers.base_api_manager.BaseApiManager.strip_yml') as mock_strip_yml:
+            mock_strip_yml.return_value = [disk_data]
+            resp = await api_v2_client.patch('/api/v2/planners/123', cookies=api_cookies,
+                                             json={'module': 'os', 'description': 'a legitimate update'})
+            assert resp.status == HTTPStatus.OK
+
+            # The on-disk record (what a future reload/restart picks module up
+            # from) must still carry the original module, not the client's.
+            with open('data/planners/123.yml') as fle:
+                saved_planner = yaml.safe_load(fle)
+            assert saved_planner['module'] == 'plugins.stockpile.app.planners.atomic'
+            assert saved_planner['module'] != 'os'
+            assert saved_planner['description'] == 'a legitimate update'
+
+            planner = (await BaseService.get_service('data_svc').locate('planners'))[0]
+            assert planner.description == 'a legitimate update'
+
+    async def test_update_planner_cannot_set_id(self, api_v2_client, api_cookies, test_planner, mocker):
+        # `id` is what the on-disk filename and future planner_id lookups key
+        # off of, so a PATCH does not change it,
+        # even while a legitimate field in the same request still updates.
+        disk_data = test_planner.schema.dump(test_planner)
+        with mocker.patch('app.api.v2.managers.base_api_manager.BaseApiManager.strip_yml') as mock_strip_yml:
+            mock_strip_yml.return_value = [disk_data]
+            resp = await api_v2_client.patch('/api/v2/planners/123', cookies=api_cookies,
+                                             json={'id': 'client-chosen-id', 'description': 'a legitimate update'})
+            assert resp.status == HTTPStatus.OK
+
+            # The on-disk record (what a future reload/restart picks id up
+            # from) must still carry the original id, not the client's.
+            with open('data/planners/123.yml') as fle:
+                saved_planner = yaml.safe_load(fle)
+            assert saved_planner['id'] == '123'
+            assert saved_planner['id'] != 'client-chosen-id'
+            assert saved_planner['description'] == 'a legitimate update'
+
+            planner = (await BaseService.get_service('data_svc').locate('planners'))[0]
+            assert planner.planner_id == '123'
+            assert planner.description == 'a legitimate update'
 
     async def test_unauthorized_update_planner(self, api_v2_client, updated_planner):
         resp = await api_v2_client.patch('/api/v2/planners/123', json=updated_planner)

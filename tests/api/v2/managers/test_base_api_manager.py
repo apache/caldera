@@ -1,8 +1,11 @@
+from unittest.mock import AsyncMock
+
 import pytest
 import marshmallow as ma
 
 from app.api.v2.errors import DataValidationError
 from app.api.v2.managers.base_api_manager import BaseApiManager
+from app.objects.c_planner import Planner
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 from app.utility.base_world import BaseWorld
@@ -56,6 +59,54 @@ class TestObject(FirstClassObjectInterface, BaseObject):
             return self.retrieve(ram[ram_key], self.unique)
         existing.update('name', self.name)
         existing.update('value', self.value)
+        return existing
+
+
+class RestrictedFieldSchema(ma.Schema):
+    __test__ = False
+
+    class Meta:
+        # A dump_only field (secret) present in a request body is not a load
+        # error -- it's simply not writable. Matches PlannerSchema and every
+        # other schema in the codebase that declares a dump_only field.
+        unknown = ma.EXCLUDE
+
+    name = ma.fields.String()
+    description = ma.fields.String()
+    secret = ma.fields.String(dump_only=True)
+
+    @ma.post_load()
+    def build_restricted_field_object(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else RestrictedFieldObject(**data)
+
+
+class RestrictedFieldObject(FirstClassObjectInterface, BaseObject):
+    """A minimal on-disk object with a dump_only field, used to prove that
+    update_on_disk_object() won't let a client write a dump_only field
+    regardless of which object type it belongs to."""
+    __test__ = False
+
+    schema = RestrictedFieldSchema()
+    display_schema = RestrictedFieldSchema()
+
+    @property
+    def unique(self):
+        return self.hash('%s' % self.name)
+
+    def __init__(self, name='', description='', secret=''):
+        super().__init__()
+        self.name = name
+        self.description = description
+        self.secret = secret
+
+    def store(self, ram):
+        ram_key = 'restricted_field_objects'
+        existing = self.retrieve(ram[ram_key], self.unique)
+        if not existing:
+            ram[ram_key].append(self)
+            return self.retrieve(ram[ram_key], self.unique)
+        existing.update('description', self.description)
+        existing.update('secret', self.secret)
         return existing
 
 
@@ -250,6 +301,126 @@ def test_replace_object(agent):
 
     assert len(stub_data_svc.ram['tests']) == 1
     assert not stub_data_svc.ram['tests'][0].value
+
+
+def test_find_and_update_object_blocks_dump_only_field_write():
+    """In-memory counterpart of test_update_on_disk_object_blocks_dump_only_field_write:
+    the generic update_object()/replace_object() path (used by Operation and
+    Schedule PATCH) must never let a client-supplied value for a dump_only
+    field reach the stored object, the same way update_on_disk_object()
+    already guarantees for the on-disk path."""
+    existing_obj = RestrictedFieldObject(name='obj0', description='original', secret='original-secret')
+    stub_data_svc = StubDataService()
+    stub_data_svc.ram['restricted_field_objects'] = [existing_obj]
+    manager = BaseApiManager(data_svc=stub_data_svc, file_svc=None)
+
+    data = {'description': 'updated', 'secret': 'client-supplied'}
+    manager.find_and_update_object('restricted_field_objects', data, {'name': 'obj0'})
+
+    updated = stub_data_svc.ram['restricted_field_objects'][0]
+    assert updated.description == 'updated'
+    assert updated.secret != 'client-supplied'
+
+
+def test_filter_loadable_fields_drops_dump_only_keys():
+    data = {'name': 'obj0', 'description': 'new description', 'secret': 'client-supplied'}
+
+    filtered = BaseApiManager._filter_loadable_fields(data, RestrictedFieldObject)
+
+    assert filtered == {'name': 'obj0', 'description': 'new description'}
+    assert 'secret' not in filtered
+
+
+def test_filter_loadable_fields_respects_data_key():
+    # Planner.planner_id (data_key='id') and Planner.module are both
+    # dump_only -- a client can't use either the API key ('id') or the
+    # attribute name to write them through a create/update request.
+    data = {'id': '123', 'module': 'os', 'description': 'legit update'}
+
+    filtered = BaseApiManager._filter_loadable_fields(data, Planner)
+
+    assert filtered == {'description': 'legit update'}
+    assert 'id' not in filtered
+    assert 'module' not in filtered
+
+
+async def test_update_on_disk_object_blocks_dump_only_field_write(mocker):
+    existing_obj = RestrictedFieldObject(name='obj0', description='original', secret='original-secret')
+    stub_data_svc = StubDataService()
+    stub_data_svc.ram['restricted_field_objects'] = [existing_obj]
+    manager = BaseApiManager(data_svc=stub_data_svc, file_svc=None)
+
+    with mocker.patch.object(BaseApiManager, 'strip_yml') as mock_strip_yml, \
+            mocker.patch.object(manager, '_get_existing_object_file_path', new_callable=AsyncMock) as mock_get_path, \
+            mocker.patch.object(manager, '_save_and_reload_object', new_callable=AsyncMock) as save_and_reload:
+        mock_strip_yml.return_value = [{'name': 'obj0', 'description': 'original', 'secret': 'original-secret'}]
+        mock_get_path.return_value = 'data/restricted_field_objects/obj0.yml'
+
+        await manager.update_on_disk_object(existing_obj, {'description': 'updated', 'secret': 'client-supplied'},
+                                            'restricted_field_objects', 'name', RestrictedFieldObject)
+
+        written_data = save_and_reload.call_args.args[1]
+        assert written_data['description'] == 'updated'
+        assert written_data['secret'] == 'original-secret'
+
+
+async def test_update_planner_on_disk_object_cannot_set_module(mocker):
+    """A PATCH-style
+    update to a Planner's on-disk object keeps its stored
+    `module`."""
+    existing_planner = Planner(name='atomic', planner_id='123', module='plugins.stockpile.app.planners.atomic',
+                               description='original')
+    stub_data_svc = StubDataService()
+    stub_data_svc.ram['planners'] = [existing_planner]
+    manager = BaseApiManager(data_svc=stub_data_svc, file_svc=None)
+
+    with mocker.patch.object(BaseApiManager, 'strip_yml') as mock_strip_yml, \
+            mocker.patch.object(manager, '_get_existing_object_file_path', new_callable=AsyncMock) as mock_get_path, \
+            mocker.patch.object(manager, '_save_and_reload_object', new_callable=AsyncMock) as save_and_reload:
+        mock_strip_yml.return_value = [dict(id='123', name='atomic', module='plugins.stockpile.app.planners.atomic',
+                                            description='original', params={}, stopping_conditions=[],
+                                            ignore_enforcement_modules=[], allow_repeatable_abilities=False,
+                                            plugin='')]
+        mock_get_path.return_value = 'data/planners/123.yml'
+
+        await manager.update_on_disk_object(existing_planner, {'module': 'os', 'description': 'a legitimate update'},
+                                            'planners', 'planner_id', Planner)
+
+        written_data = save_and_reload.call_args.args[1]
+        assert written_data['module'] == 'plugins.stockpile.app.planners.atomic'
+        assert written_data['module'] != 'os'
+        assert written_data['description'] == 'a legitimate update'
+
+
+async def test_update_planner_on_disk_object_cannot_set_id(mocker):
+    """A PATCH-style update to a
+    Planner's on-disk object keeps its stored planner_id
+    (the on-disk 'id' field). A full restart reloads every planner
+    YAML fresh, and the id in it is that planner's real
+    identity."""
+    existing_planner = Planner(name='atomic', planner_id='123', module='plugins.stockpile.app.planners.atomic',
+                               description='original')
+    stub_data_svc = StubDataService()
+    stub_data_svc.ram['planners'] = [existing_planner]
+    manager = BaseApiManager(data_svc=stub_data_svc, file_svc=None)
+
+    with mocker.patch.object(BaseApiManager, 'strip_yml') as mock_strip_yml, \
+            mocker.patch.object(manager, '_get_existing_object_file_path', new_callable=AsyncMock) as mock_get_path, \
+            mocker.patch.object(manager, '_save_and_reload_object', new_callable=AsyncMock) as save_and_reload:
+        mock_strip_yml.return_value = [dict(id='123', name='atomic', module='plugins.stockpile.app.planners.atomic',
+                                            description='original', params={}, stopping_conditions=[],
+                                            ignore_enforcement_modules=[], allow_repeatable_abilities=False,
+                                            plugin='')]
+        mock_get_path.return_value = 'data/planners/123.yml'
+
+        await manager.update_on_disk_object(existing_planner,
+                                            {'id': 'client-chosen-id', 'description': 'a legitimate update'},
+                                            'planners', 'planner_id', Planner)
+
+        written_data = save_and_reload.call_args.args[1]
+        assert written_data['id'] == '123'
+        assert written_data['id'] != 'client-chosen-id'
+        assert written_data['description'] == 'a legitimate update'
 
 
 def test_sanitize_id():

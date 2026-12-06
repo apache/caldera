@@ -1,6 +1,8 @@
 import base64
+import os
 import pytest
 
+from aiohttp import web
 from unittest.mock import AsyncMock, MagicMock
 
 from app.api.rest_api import RestApi
@@ -18,7 +20,7 @@ from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
-async def setup_rest_svc_test(data_svc):
+async def setup_rest_svc_test(init_base_world, data_svc):
     BaseWorld.apply_config(name='main', config={'app.contact.http': '0.0.0.0',
                                                 'plugins': ['sandcat', 'stockpile'],
                                                 'crypt_salt': 'BLAH',
@@ -122,8 +124,290 @@ class TestRestSvc:
                            'name': 'My Test Operation', 'jitter': '2/8', 'state': 'finished', 'autonomous': True,
                            'last_ran': None, 'obfuscator': 'plain-text', 'auto_close': False, 'visibility': 50,
                            'chain': [], 'potential_links': []}
-        event_loop.run_until_complete(internal_rest_svc.delete_operation(delete_criteria))
+        event_loop.run_until_complete(internal_rest_svc.delete_operation(
+            access=dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
+            data=delete_criteria))
         assert event_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation_id))) == []
+
+    def test_display_objects_scopes_operations_by_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='Red Owned Operation', planner='test', source='123', state='finished')))
+        operation_id = operation[0]['id']
+
+        # A BLUE-only caller must not see the RED-owned operation
+        blue_results = event_loop.run_until_complete(
+            internal_rest_svc.display_objects('operations', {'id': operation_id, **blue_access}))
+        assert blue_results == []
+
+        # The RED owner must still see it
+        red_results = event_loop.run_until_complete(
+            internal_rest_svc.display_objects('operations', {'id': operation_id, **red_access}))
+        assert len(red_results) == 1
+        assert red_results[0]['id'] == operation_id
+
+    def test_delete_operation_denies_other_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='Red Owned Delete Target', planner='test', source='123', state='finished')))
+        operation_id = operation[0]['id']
+
+        # A BLUE caller cannot delete a RED-owned operation
+        response = event_loop.run_until_complete(internal_rest_svc.delete_operation(
+            access=blue_access, data=dict(id=operation_id)))
+        assert 'Delete action completed' == response
+        assert len(event_loop.run_until_complete(
+            data_svc.locate('operations', match=dict(id=operation_id)))) == 1
+
+        # The RED owner can delete it
+        response = event_loop.run_until_complete(internal_rest_svc.delete_operation(
+            access=red_access, data=dict(id=operation_id)))
+        assert 'Delete action completed' == response
+        assert event_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation_id))) == []
+
+    def test_delete_operation_by_name_inprocess(self, event_loop, rest_svc, data_svc):
+        """Regression: an in-process caller (access=None) such as training deletes by name only."""
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='TrainingNamedOp', planner='test', source='123', state='finished')))
+        operation_id = operation[0]['id']
+
+        # training-style call: name only, no access -> must delete the matched op by name
+        response = event_loop.run_until_complete(internal_rest_svc.delete_operation(data=dict(name='TrainingNamedOp')))
+        assert 'Delete action completed' == response
+        assert event_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation_id))) == []
+
+    def test_delete_operation_empty_is_noop(self, event_loop, rest_svc, data_svc):
+        """An empty body must delete nothing, even with an access group supplied."""
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='EmptyGuardOp', planner='test', source='123', state='finished')))
+        operation_id = operation[0]['id']
+
+        response = event_loop.run_until_complete(internal_rest_svc.delete_operation({}, access={'access': (internal_rest_svc.Access.RED,)}))
+        assert 'Delete action completed' == response
+        # nothing was deleted
+        assert len(event_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation_id)))) == 1
+
+    def test_delete_adversary_positional(self, event_loop, rest_svc, data_svc, file_svc):
+        """Regression: delete_adversary binds data positionally with access defaulting to None."""
+        internal_rest_svc = rest_svc(event_loop)
+        event_loop.run_until_complete(data_svc.store(
+            Adversary(adversary_id='pos-adv', name='positional', description='test', atomic_ordering=[])))
+        data = """
+---
+- id: pos-adv
+  name: positional
+  description: test
+  atomic_ordering:
+        """
+        adversary_file = 'data/adversaries/pos-adv.yml'
+        with open(adversary_file, 'w') as f:
+            f.write(data)
+
+        response = event_loop.run_until_complete(internal_rest_svc.delete_adversary(dict(adversary_id='pos-adv')))
+        assert 'Delete action completed' == response
+        assert event_loop.run_until_complete(
+            data_svc.locate('adversaries', match=dict(adversary_id='pos-adv'))) == []
+        assert not os.path.exists(adversary_file)
+
+    def test_display_operation_report_denies_other_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='Red Report Op', planner='test', source='123', state='finished')))
+        op_id = operation[0]['id']
+
+        with pytest.raises(web.HTTPForbidden):
+            event_loop.run_until_complete(internal_rest_svc.display_operation_report(
+                {'op_id': op_id, 'format': 'unsupported'}, access=blue_access))
+
+        # owner passes the access gate (unsupported format short-circuits afterward)
+        result = event_loop.run_until_complete(internal_rest_svc.display_operation_report(
+            {'op_id': op_id, 'format': 'unsupported'}, access=red_access))
+        assert result == ''
+
+    def test_display_operation_report_missing_returns_404(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        with pytest.raises(web.HTTPNotFound):
+            event_loop.run_until_complete(internal_rest_svc.display_operation_report(
+                {'op_id': 'does-not-exist'}, access=red_access))
+
+    def test_update_operation_denies_other_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='Red Update Op', planner='test', source='123', state='finished')))
+        op_id = operation[0]['id']
+
+        with pytest.raises(web.HTTPForbidden):
+            event_loop.run_until_complete(internal_rest_svc.update_operation(op_id, access=blue_access))
+
+        # owner passes the access gate (no state/autonomous/obfuscator change -> returns None)
+        assert event_loop.run_until_complete(internal_rest_svc.update_operation(op_id, access=red_access)) is None
+
+    def test_update_operation_missing_returns_404(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        with pytest.raises(web.HTTPNotFound):
+            event_loop.run_until_complete(internal_rest_svc.update_operation('does-not-exist', access=red_access))
+
+    def test_get_potential_links_denies_other_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+        operation = event_loop.run_until_complete(internal_rest_svc.create_operation(
+            access=red_access,
+            data=dict(name='Red Links Op', planner='test', source='123', state='finished')))
+        op_id = operation[0]['id']
+
+        with pytest.raises(web.HTTPForbidden):
+            event_loop.run_until_complete(internal_rest_svc.get_potential_links(op_id, access=blue_access))
+
+        # owner passes the access gate; marking the op finished short-circuits the planning machinery
+        op_obj = event_loop.run_until_complete(data_svc.locate('operations', match=dict(id=op_id)))[0]
+        op_obj.finish = internal_rest_svc.get_current_timestamp()
+        assert event_loop.run_until_complete(internal_rest_svc.get_potential_links(op_id, access=red_access)) == []
+
+    def test_get_potential_links_missing_returns_404(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        with pytest.raises(web.HTTPNotFound):
+            event_loop.run_until_complete(internal_rest_svc.get_potential_links('does-not-exist', access=red_access))
+
+    def test_display_result_denies_other_access(self, event_loop, rest_svc, data_svc, app_svc, file_svc,
+                                                operation, link, adversary):
+        internal_rest_svc = rest_svc(event_loop)
+        internal_rest_svc.add_service('app_svc', app_svc)
+        internal_rest_svc.add_service('data_svc', data_svc)
+        internal_rest_svc.add_service('file_svc', file_svc)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        ability_obj = event_loop.run_until_complete(data_svc.locate('abilities', match=dict(ability_id='456')))[0]
+        executor_obj = list(ability_obj.executors)[0]
+        op = operation(name='Red Result Op', agents=[], adversary=adversary(), id='red-result-op',
+                       access=internal_rest_svc.Access.RED, state='running')
+        link_obj = link(command='', paw='result-paw', ability=ability_obj, executor=executor_obj, id='red-result-link')
+        op.add_link(link_obj)
+        event_loop.run_until_complete(data_svc.store(op))
+
+        with pytest.raises(web.HTTPForbidden):
+            event_loop.run_until_complete(internal_rest_svc.display_result({'link_id': 'red-result-link'},
+                                                                           access=blue_access))
+
+        result = event_loop.run_until_complete(internal_rest_svc.display_result({'link_id': 'red-result-link'},
+                                                                                access=red_access))
+        assert 'link' in result
+
+    def test_display_result_missing_returns_404(self, event_loop, rest_svc, data_svc, app_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        internal_rest_svc.add_service('app_svc', app_svc)
+        internal_rest_svc.add_service('data_svc', data_svc)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        with pytest.raises(web.HTTPNotFound):
+            event_loop.run_until_complete(internal_rest_svc.display_result({'link_id': 'no-such-link'},
+                                                                           access=red_access))
+
+    def test_apply_potential_link_denies_other_access(self, event_loop, rest_svc, data_svc, app_svc,
+                                                      operation, link, adversary):
+        internal_rest_svc = rest_svc(event_loop)
+        internal_rest_svc.add_service('app_svc', app_svc)
+        internal_rest_svc.add_service('data_svc', data_svc)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        ability_obj = event_loop.run_until_complete(data_svc.locate('abilities', match=dict(ability_id='456')))[0]
+        executor_obj = list(ability_obj.executors)[0]
+        op = operation(name='Red Apply Op', agents=[], adversary=adversary(), id='red-apply-op',
+                       access=internal_rest_svc.Access.RED, state='running')
+        link_obj = link(command='', paw='apply-paw', ability=ability_obj, executor=executor_obj, id='red-apply-link')
+        op.add_link(link_obj)
+        event_loop.run_until_complete(data_svc.store(op))
+
+        with pytest.raises(web.HTTPForbidden):
+            event_loop.run_until_complete(internal_rest_svc.apply_potential_link(link_obj, access=blue_access))
+
+        # owner passes the access gate; the running op applies the link
+        assert event_loop.run_until_complete(
+            internal_rest_svc.apply_potential_link(link_obj, access=red_access)) == 'red-apply-link'
+
+    def test_apply_potential_link_missing_returns_404(self, event_loop, rest_svc, data_svc, app_svc,
+                                                     link, adversary):
+        internal_rest_svc = rest_svc(event_loop)
+        internal_rest_svc.add_service('app_svc', app_svc)
+        internal_rest_svc.add_service('data_svc', data_svc)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+
+        ability_obj = event_loop.run_until_complete(data_svc.locate('abilities', match=dict(ability_id='456')))[0]
+        executor_obj = list(ability_obj.executors)[0]
+        orphan_link = link(command='', paw='orphan-paw', ability=ability_obj, executor=executor_obj, id='orphan-link')
+        with pytest.raises(web.HTTPNotFound):
+            event_loop.run_until_complete(internal_rest_svc.apply_potential_link(orphan_link, access=red_access))
+
+    def test_get_agent_configuration_scopes_by_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        red_ability = Ability(ability_id='red-cfg', name='red config', executors=[
+            Executor(name='sh', platform='linux', command='id')])
+        red_ability.access = internal_rest_svc.Access.RED
+        event_loop.run_until_complete(data_svc.store(red_ability))
+
+        # RED owner sees its ability
+        red_cfg = event_loop.run_until_complete(
+            internal_rest_svc.get_agent_configuration(dict(ability_id='red-cfg'), access=red_access))
+        assert len(red_cfg['abilities']) == 1
+
+        # BLUE caller does not
+        blue_cfg = event_loop.run_until_complete(
+            internal_rest_svc.get_agent_configuration(dict(ability_id='red-cfg'), access=blue_access))
+        assert blue_cfg['abilities'] == []
+
+        # in-process caller (access=None) is unrestricted
+        inproc_cfg = event_loop.run_until_complete(
+            internal_rest_svc.get_agent_configuration(dict(ability_id='red-cfg')))
+        assert len(inproc_cfg['abilities']) == 1
+
+    def test_task_agent_with_ability_denies_other_access(self, event_loop, rest_svc, data_svc, planning_svc,
+                                                         knowledge_svc, obfuscator):
+        internal_rest_svc = rest_svc(event_loop)
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        # Use a throwaway RED agent so tasking never mutates the shared setup agent's links.
+        task_agent = Agent(paw='task-agent', sleep_min=2, sleep_max=8, watchdog=0, executors=['psh'],
+                           platform='windows')
+        event_loop.run_until_complete(data_svc.store(task_agent))
+        try:
+            # a BLUE caller cannot locate the RED agent, so nothing is tasked
+            blue_links = event_loop.run_until_complete(
+                internal_rest_svc.task_agent_with_ability('task-agent', '123', 'plain-text', access=blue_access))
+            assert blue_links == []
+
+            # in-process caller (access=None) is unrestricted and finds the agent
+            inproc_links = event_loop.run_until_complete(
+                internal_rest_svc.task_agent_with_ability('task-agent', '123', 'plain-text'))
+            assert len(inproc_links) >= 1
+        finally:
+            event_loop.run_until_complete(data_svc.remove('agents', dict(paw='task-agent')))
 
     def test_create_operation(self, event_loop, rest_svc, data_svc):
         want = {'name': 'Test',
@@ -160,7 +444,9 @@ class TestRestSvc:
 
     def test_delete_ability(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)
-        response = event_loop.run_until_complete(internal_rest_svc.delete_ability(data=dict(ability_id='123')))
+        response = event_loop.run_until_complete(internal_rest_svc.delete_ability(
+            access=dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
+            data=dict(ability_id='123')))
         assert 'Delete action completed' == response
 
     def test_persist_objective_single_new(self, event_loop, rest_svc, file_svc):
@@ -216,13 +502,80 @@ class TestRestSvc:
         """
         with open('data/adversaries/123.yml', 'w') as f:
             f.write(data)
-        response = event_loop.run_until_complete(internal_rest_svc.delete_adversary(data=dict(adversary_id='123')))
+        response = event_loop.run_until_complete(internal_rest_svc.delete_adversary(
+            access=dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
+            data=dict(adversary_id='123')))
         assert 'Delete action completed' == response
+
+    def test_delete_adversary_denies_other_access(self, event_loop, rest_svc, data_svc, file_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        red_adversary = Adversary(adversary_id='red-adv-only', name='red owned', description='test',
+                                  atomic_ordering=[])
+        red_adversary.access = internal_rest_svc.Access.RED
+        event_loop.run_until_complete(data_svc.store(red_adversary))
+
+        data = """
+---
+- id: red-adv-only
+  name: red owned
+  description: test
+  atomic_ordering:
+        """
+        adversary_file = 'data/adversaries/red-adv-only.yml'
+        with open(adversary_file, 'w') as f:
+            f.write(data)
+
+        # A BLUE caller cannot delete a RED-owned adversary, in memory or on disk
+        response = event_loop.run_until_complete(internal_rest_svc.delete_adversary(
+            access=blue_access, data=dict(adversary_id='red-adv-only')))
+        assert 'Delete action completed' == response
+        assert event_loop.run_until_complete(
+            data_svc.locate('adversaries', match=dict(adversary_id='red-adv-only'))) != []
+        assert os.path.exists(adversary_file)
+
+        # The RED owner can delete it, in memory and on disk
+        response = event_loop.run_until_complete(internal_rest_svc.delete_adversary(
+            access=red_access, data=dict(adversary_id='red-adv-only')))
+        assert 'Delete action completed' == response
+        assert event_loop.run_until_complete(
+            data_svc.locate('adversaries', match=dict(adversary_id='red-adv-only'))) == []
+        assert not os.path.exists(adversary_file)
 
     def test_delete_agent(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)
-        response = event_loop.run_until_complete(internal_rest_svc.delete_agent(data=dict(paw='123')))
+        response = event_loop.run_until_complete(internal_rest_svc.delete_agent(
+            access=dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
+            data=dict(paw='123')))
         assert 'Delete action completed' == response
+
+    def test_update_agent_data_denies_other_access(self, event_loop, rest_svc, data_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        red_access = dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))
+        blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
+
+        # The agent stored in setup_rest_svc_test has paw='123' and defaults to group='red'
+        agent = event_loop.run_until_complete(data_svc.locate('agents', match=dict(paw='123')))[0]
+        assert agent.sleep_min == 2
+        assert agent.sleep_max == 8
+
+        # A BLUE caller cannot modify a RED-owned agent
+        response = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            dict(paw='123', sleep_min=99, sleep_max=99, watchdog=1), blue_access))
+        assert response is None
+        assert agent.sleep_min == 2
+        assert agent.sleep_max == 8
+        assert agent.watchdog == 0
+
+        # The RED owner can still modify it
+        response = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            dict(paw='123', sleep_min=99, sleep_max=99, watchdog=1), red_access))
+        assert response == agent.display
+        assert agent.sleep_min == 99
+        assert agent.sleep_max == 99
+        assert agent.watchdog == 1
 
     def test_get_potential_links(self, event_loop, rest_svc, planning_svc, data_svc):
         internal_rest_svc = rest_svc(event_loop)
@@ -254,7 +607,8 @@ class TestRestSvc:
         }
         want = ['123']
         internal_rest_svc = rest_svc(event_loop)
-        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(update_data))
+        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            update_data, dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))))
         assert agent_config.get('bootstrap_abilities') == want
 
     def test_set_multiple_bootstrap_ability(self, event_loop, rest_svc):
@@ -269,7 +623,8 @@ class TestRestSvc:
         }
         want = ['123', '456', '789']
         internal_rest_svc = rest_svc(event_loop)
-        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(update_data))
+        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            update_data, dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))))
         assert agent_config.get('bootstrap_abilities') == want
 
     def test_clear_bootstrap_deadman_ability(self, event_loop, rest_svc):
@@ -284,7 +639,8 @@ class TestRestSvc:
         }
         want = []
         internal_rest_svc = rest_svc(event_loop)
-        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(update_data))
+        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            update_data, dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))))
         assert agent_config.get('bootstrap_abilities') == want
         assert agent_config.get('deadman_abilities') == want
 
@@ -300,7 +656,8 @@ class TestRestSvc:
         }
         want = ['123']
         internal_rest_svc = rest_svc(event_loop)
-        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(update_data))
+        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            update_data, dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))))
         assert agent_config.get('deadman_abilities') == want
 
     def test_set_multiple_deadman_ability(self, event_loop, rest_svc):
@@ -315,7 +672,8 @@ class TestRestSvc:
         }
         want = ['123', '456', '789']
         internal_rest_svc = rest_svc(event_loop)
-        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(update_data))
+        agent_config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            update_data, dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))))
         assert agent_config.get('deadman_abilities') == want
 
     def test_list_exfil_files_with_operation_id_returns_correct_files(self, event_loop, rest_svc, data_svc):
@@ -416,3 +774,56 @@ class TestRestSvc:
         good_request = make_request('/tmp/caldera/somefile')
         event_loop.run_until_complete(rest_api.download_exfil_file(good_request))
         mock_file_svc.read_file.assert_called_once()
+
+    def test_is_in_exfil_dir_fails_closed_when_exfil_dir_empty(self, event_loop, rest_svc):
+        """An empty exfil_dir names no directory. So no file is inside it, and a download
+        is refused with 404, whatever file it names. The test calls the function of the
+        route itself, with stand-ins for the services, and looks at the status of its
+        answer. The service that reads the files counts how often it is asked, which is
+        never.
+        """
+        BaseWorld.apply_config(name='main', config={
+            'app.contact.http': '0.0.0.0',
+            'plugins': [],
+            'crypt_salt': 'BLAH',
+            'api_key': 'ADMIN123',
+            'encryption_key': 'ADMIN123',
+            'exfil_dir': '',
+        })
+
+        mock_auth_svc = MagicMock()
+        mock_auth_svc.check_permissions = AsyncMock(return_value=None)
+        mock_file_svc = MagicMock()
+        mock_file_svc.read_file = AsyncMock(return_value=('outside-exfil-dir.txt', b'file contents'))
+
+        services = {
+            'data_svc': MagicMock(),
+            'app_svc': MagicMock(),
+            'auth_svc': mock_auth_svc,
+            'file_svc': mock_file_svc,
+            'rest_svc': MagicMock(),
+        }
+        rest_api = RestApi.__new__(RestApi)
+        rest_api.log = MagicMock()
+        rest_api.data_svc = services['data_svc']
+        rest_api.app_svc = services['app_svc']
+        rest_api.auth_svc = mock_auth_svc
+        rest_api.file_svc = mock_file_svc
+        rest_api.rest_svc = services['rest_svc']
+
+        def make_request(file_path):
+            encoded = base64.b64encode(file_path.encode()).decode()
+            req = MagicMock()
+            req.query = {'file': encoded}
+            from aiohttp.web_request import Request
+            req.__class__ = Request
+            return req
+
+        response = event_loop.run_until_complete(
+            rest_api.download_exfil_file(make_request('/var/tmp/outside-exfil-dir.txt'))
+        )
+        assert response.status == 404, (
+            "A path outside the exfil directory is refused with 404 when exfil_dir is empty, "
+            "got %s" % response.status
+        )
+        mock_file_svc.read_file.assert_not_called()

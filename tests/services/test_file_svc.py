@@ -1,7 +1,9 @@
 import base64
 import json
+import logging
 import os
 import pytest
+import uuid
 import yaml
 
 from aiohttp import web
@@ -110,6 +112,85 @@ class TestFileService:
         output_data = file_svc.read_result_file(link_id=link_id, location=tmpdir)
         decoded_output_data = json.loads(base64.b64decode(output_data))
         assert decoded_output_data == expected_output
+
+    def test_read_write_result_file_uuid_link_id(self, tmp_path, file_svc):
+        """A result stored under a link id (a UUID) can be written and read back."""
+        link_id = str(uuid.uuid4())
+        output = 'output testing unit'
+        file_svc.write_result_file(link_id=link_id, output=output, location=str(tmp_path))
+
+        assert os.path.isfile(tmp_path / link_id)
+        output_data = file_svc.read_result_file(link_id=link_id, location=str(tmp_path))
+        decoded_output_data = json.loads(base64.b64decode(output_data))
+        assert decoded_output_data == {'stdout': output, 'stderr': '', 'exit_code': ''}
+
+    @pytest.mark.parametrize('link_id', [
+        '../result-name-check',
+        'nested/result-name-check',
+        '..\\result-name-check',
+        '',
+        'result-name-check\x00',
+        None,
+        123,
+    ])
+    def test_write_result_file_requires_plain_file_name(self, tmp_path, file_svc, caplog, link_id):
+        """A result whose name is not a plain file name is not written; a warning is logged."""
+        results_dir = tmp_path / 'results'
+        results_dir.mkdir()
+
+        with caplog.at_level(logging.WARNING, logger='file_svc'):
+            file_svc.write_result_file(link_id=link_id, output='output testing unit', location=str(results_dir))
+
+        assert not (tmp_path / 'result-name-check').exists()
+        assert list(results_dir.iterdir()) == []
+        assert any(r.name == 'file_svc' and r.levelno == logging.WARNING for r in caplog.records)
+
+    @pytest.mark.parametrize('link_id', [
+        '../result-name-check',
+        'nested/../../result-name-check',
+        '',
+        'result-name-check\x00',
+        None,
+        123,
+        ('result-name-check',),
+    ])
+    def test_read_result_file_requires_plain_file_name(self, tmp_path, file_svc, caplog, link_id):
+        """Reading a result whose name is not a plain file name raises FileNotFoundError."""
+        results_dir = tmp_path / 'results'
+        (results_dir / 'nested').mkdir(parents=True)
+        (tmp_path / 'result-name-check').write_text('output testing unit')
+
+        with caplog.at_level(logging.WARNING, logger='file_svc'):
+            with pytest.raises(FileNotFoundError):
+                file_svc.read_result_file(link_id=link_id, location=str(results_dir))
+
+        assert any(r.name == 'file_svc' and r.levelno == logging.WARNING for r in caplog.records)
+
+    def test_write_result_file_absolute_name_not_written(self, tmp_path, file_svc, caplog):
+        """An absolute path given as a result name is not written; a warning is logged."""
+        results_dir = tmp_path / 'results'
+        results_dir.mkdir()
+        target = tmp_path / 'result-name-check'
+
+        with caplog.at_level(logging.WARNING, logger='file_svc'):
+            file_svc.write_result_file(link_id=str(target), output='output testing unit', location=str(results_dir))
+
+        assert not target.exists()
+        assert list(results_dir.iterdir()) == []
+        assert any(r.name == 'file_svc' and r.levelno == logging.WARNING for r in caplog.records)
+
+    def test_read_result_file_absolute_name_not_read(self, tmp_path, file_svc, caplog):
+        """An absolute path given as a result name is not read; a warning is logged."""
+        results_dir = tmp_path / 'results'
+        results_dir.mkdir()
+        target = tmp_path / 'result-name-check'
+        target.write_text('output testing unit')
+
+        with caplog.at_level(logging.WARNING, logger='file_svc'):
+            with pytest.raises(FileNotFoundError):
+                file_svc.read_result_file(link_id=str(target), location=str(results_dir))
+
+        assert any(r.name == 'file_svc' and r.levelno == logging.WARNING for r in caplog.records)
 
     def test_upload_decode_plaintext(self, event_loop, file_svc, data_svc):
         content = b'this will be encoded and decoded as plaintext'

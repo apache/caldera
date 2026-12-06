@@ -181,3 +181,23 @@ async def test_update_main_config_throws_validation_error_empty_prop(base_world,
 
     with pytest.raises(errors.DataValidationError):
         await manager.update_main_config(prop='', value=1234)
+
+
+@pytest.mark.parametrize('value', ['', 'relative/path', '/', '/etc'])
+def test_update_main_config_throws_exception_on_read_only_exfil_dir(base_world, data_svc, value):
+    """exfil_dir is a setting that the API shows and does not change. It is set in the
+    configuration file, while the server is stopped. A request to change it is refused,
+    whatever the value is.
+    """
+    BaseWorld.set_config('main', 'exfil_dir', '/tmp/caldera')
+    manager = ConfigApiManager(data_svc, None)
+
+    with pytest.raises(ConfigUpdateNotAllowed):
+        manager.update_main_config(prop='exfil_dir', value=value)
+    assert BaseWorld.get_config(name='main', prop='exfil_dir') == '/tmp/caldera'
+
+
+def test_get_filtered_config_includes_read_only_exfil_dir(base_world, data_svc):
+    BaseWorld.set_config('main', 'exfil_dir', '/tmp/caldera')
+    manager = ConfigApiManager(data_svc, None)
+    assert manager.get_filtered_config('main')['exfil_dir'] == '/tmp/caldera'

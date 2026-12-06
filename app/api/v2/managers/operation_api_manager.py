@@ -50,6 +50,12 @@ class OperationApiManager(BaseApiManager):
 
     async def update_object(self, obj: Any, data: dict):
         await self.validate_operation_state(data, obj)
+        # An operation's planner is fixed at creation time and isn't part of
+        # what this PATCH is meant to change (see setup_operation, which
+        # always re-derives it server-side rather than trusting a client
+        # value) -- so drop whatever the client sent for it and let the
+        # generic merge below backfill the operation's existing planner.
+        data.pop('planner', None)
         return super().update_object(obj, data)
 
     async def get_operation_links(self, operation_id: str, access: dict):

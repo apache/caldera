@@ -42,7 +42,7 @@ class AbilityApiManager(BaseApiManager):
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
         existing_obj_data = AbilitySchema().dump(obj)
-        existing_obj_data.update(data)
+        existing_obj_data.update(self._filter_loadable_fields(data, obj_class))
         self._validate_ability_data(create=False, data=existing_obj_data)
         if existing_obj_data.get('tactic') not in file_path:
             await self.remove_object_from_disk_by_id(obj_id, ram_key)

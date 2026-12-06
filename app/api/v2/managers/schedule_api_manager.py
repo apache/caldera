@@ -14,8 +14,15 @@ class ScheduleApiManager(OperationApiManager):
         return super(OperationApiManager, self).find_and_update_object(ram_key, data, search)
 
     def update_object(self, obj: Any, data: dict):
+        task_data = data.get('task')
+        if isinstance(task_data, dict):
+            # Same rationale as OperationApiManager.update_object: the task's
+            # planner isn't part of what this PATCH is meant to change, so
+            # drop whatever the client sent for it and let the merge below
+            # backfill the schedule's existing planner.
+            task_data.pop('planner', None)
         dumped_obj = obj.schema.dump(obj)
-        data = self._merge_dictionaries(dumped_obj, data)
+        data = self._merge_dictionaries(dumped_obj, self._filter_loadable_fields(data, type(obj)))
         return self.replace_object(obj, data)
 
     def create_object_from_schema(self, schema: SchemaMeta, data: dict, access: BaseWorld.Access):

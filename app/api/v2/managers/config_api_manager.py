@@ -17,6 +17,10 @@ SENSITIVE_CONFIG_PROPS = frozenset([
     'users'
 ])
 
+READ_ONLY_CONFIG_PROPS = frozenset([
+    'exfil_dir'
+])
+
 
 def filter_keys(mapping, keys_to_remove):
     filtered = {}
@@ -36,6 +40,11 @@ def filter_sensitive_props(config_map):
 def is_sensitive_prop(prop):
     """Return True if the input prop is a sensitive configuration property."""
     return prop in SENSITIVE_CONFIG_PROPS
+
+
+def is_read_only_prop(prop):
+    """Return True if the input prop may be read, but not updated, through the API."""
+    return prop in READ_ONLY_CONFIG_PROPS
 
 
 class ConfigUpdateNotAllowed(Exception):
@@ -66,7 +75,7 @@ class ConfigApiManager(BaseApiManager):
     def update_main_config(self, prop, value):
         validation.check_not_empty_string(prop, name='prop')
 
-        if is_sensitive_prop(prop):
+        if is_sensitive_prop(prop) or is_read_only_prop(prop):
             raise ConfigUpdateNotAllowed(prop)
 
         if prop == 'plugin':

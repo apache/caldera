@@ -50,6 +50,8 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def update_planner(self, data):
+        # Planners, contact reports and exfiltrated files are each one store
+        # shared by every team.
         planner = (await self.get_service('data_svc').locate('planners', dict(name=data['name'])))[0]
         planner_id = planner.planner_id
         file_path = await self._get_file_path(planner_id)
@@ -99,45 +101,69 @@ class RestService(RestServiceInterface, BaseService):
             r.extend(await self._persist_objective(access, obj))
         return r
 
-    async def delete_agent(self, data):
-        await self.get_service('data_svc').remove('agents', data)
+    async def delete_agent(self, data, access=None):
+        search = {**data, **(access or {})}
+        await self.get_service('data_svc').remove('agents', search)
         return 'Delete action completed'
 
-    async def delete_ability(self, data):
-        return await self._delete_data_from_memory_and_disk(ram_key='abilities', identifier='ability_id', data=data)
+    async def delete_ability(self, data, access=None):
+        return await self._delete_data_from_memory_and_disk(ram_key='abilities', identifier='ability_id',
+                                                             data=data, access=access)
 
-    async def delete_adversary(self, data):
-        return await self._delete_data_from_memory_and_disk(ram_key='adversaries', identifier='adversary_id', data=data)
+    async def delete_adversary(self, data, access=None):
+        return await self._delete_data_from_memory_and_disk(ram_key='adversaries', identifier='adversary_id',
+                                                             data=data, access=access)
 
-    async def delete_operation(self, data):
-        await self.get_service('data_svc').remove('operations', data)
-        await self.get_service('data_svc').remove('sources', dict(id=str(data.get('id'))))
-        for f in glob.glob('data/results/*'):
-            if '%s-' % data.get('id') in f:
-                os.remove(f)
-        for f in glob.glob('data/facts/*.yml'):
-            if '%s' % data.get('id') in f:
-                os.remove(f)
+    async def delete_operation(self, data, access=None):
+        # No-op only when the caller supplied no identifying criteria; a non-empty data (id, name,
+        # or any field) proceeds, scoped by access. In-process callers that delete by name (e.g.
+        # training) go on as before.
+        if not data:
+            return 'Delete action completed'
+        data_svc = self.get_service('data_svc')
+        search = {**data, **(access or {})}
+        operations = await data_svc.locate('operations', match=search)
+        if not operations:
+            return 'Delete action completed'
+        for operation in operations:
+            op_id = str(operation.id)
+            await data_svc.remove('operations', dict(id=op_id))
+            await data_svc.remove('sources', dict(id=op_id))
+            for f in glob.glob('data/results/*'):
+                if '%s-' % op_id in f:
+                    os.remove(f)
+            for f in glob.glob('data/facts/*.yml'):
+                if '%s' % op_id in f:
+                    os.remove(f)
         return 'Delete action completed'
 
     async def display_objects(self, object_name, data):
         results = [o.display for o in await self.get_service('data_svc').locate(object_name, match=data)]
         return await self._explode_display_results(object_name, results)
 
-    async def display_result(self, data):
+    async def display_result(self, data, access=None):
         link_id = str(data.pop('link_id'))
         link = await self.get_service('app_svc').find_link(link_id)
-        if link:
-            try:
-                content = self.get_service('file_svc').read_result_file('%s' % link_id)
-                return dict(link=link.display, output=content)
-            except FileNotFoundError:
-                return dict(link=link.display, output='')
-        return dict()
+        if not link:
+            raise web.HTTPNotFound(body='Link not found')
+        if access is not None:
+            operation = await self.get_service('app_svc').find_op_with_link(link_id)
+            if not operation or not operation.match(access):
+                raise web.HTTPForbidden(body='Cannot view result due to insufficient permissions')
+        try:
+            content = self.get_service('file_svc').read_result_file('%s' % link_id)
+            return dict(link=link.display, output=content)
+        except FileNotFoundError:
+            return dict(link=link.display, output='')
 
-    async def display_operation_report(self, data):
+    async def display_operation_report(self, data, access=None):
         op_id = data.pop('op_id')
-        op = (await self.get_service('data_svc').locate('operations', match=dict(id=op_id)))[0]
+        operations = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
+        if not operations:
+            raise web.HTTPNotFound(body='Operation not found')
+        op = operations[0]
+        if access is not None and not op.match(access):
+            raise web.HTTPForbidden(body='Cannot view operation report due to insufficient permissions')
         report_format = data.pop('format', 'full-report')
         if report_format == 'full-report':
             generator_func = op.report
@@ -150,19 +176,25 @@ class RestService(RestServiceInterface, BaseService):
                                     output=data.get('agent_output'))
 
     async def download_contact_report(self, contact):
+        # Planners, contact reports and exfiltrated files are each one store
+        # shared by every team.
         return dict(contacts=self.get_service('contact_svc').report.get(contact.get('contact'), dict()))
 
-    async def update_agent_data(self, data):
+    async def update_agent_data(self, data, access=None):
         paw = data.pop('paw', None)
         if paw is None:
             await self._update_global_props(**data)
             return self.get_config(name='agents')
-        for agent in await self.get_service('data_svc').locate('agents', match=dict(paw=paw)):
+        for agent in await self.get_service('data_svc').locate('agents', match={'paw': paw, **(access or {})}):
             await agent.gui_modification(**data)
             return agent.display
 
-    async def update_chain_data(self, data):
-        link = await self.get_service('app_svc').find_link(data.pop('link_id'))
+    async def update_chain_data(self, data, access=None):
+        link_id = data.pop('link_id')
+        operation = await self.get_service('app_svc').find_op_with_link(link_id)
+        if access is not None and (not operation or not operation.match(access)):
+            raise web.HTTPForbidden(body='Cannot modify link due to insufficient permissions')
+        link = await self.get_service('app_svc').find_link(link_id)
         link.status = data.get('status')
         if data.get('command'):
             link.command = data.get('command')
@@ -205,8 +237,13 @@ class RestService(RestServiceInterface, BaseService):
         agent = (await data_svc.locate('agents', match=dict(paw=paw)))[0]
         return await agent.capabilities(await self.get_service('data_svc').locate('abilities'))
 
-    async def get_potential_links(self, op_id, paw=None):
-        operation = (await self.get_service('data_svc').locate('operations', match=dict(id=op_id)))[0]
+    async def get_potential_links(self, op_id, paw=None, access=None):
+        operations = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
+        if not operations:
+            raise web.HTTPNotFound(body='Operation not found')
+        operation = operations[0]
+        if access is not None and not operation.match(access):
+            raise web.HTTPForbidden(body='Cannot view potential links due to insufficient permissions')
         if operation.finish:
             return []
         agents = await self.get_service('data_svc').locate('agents', match=dict(paw=paw)) if paw else operation.agents
@@ -214,8 +251,12 @@ class RestService(RestServiceInterface, BaseService):
         operation.potential_links = await self.build_potential_links(operation, agents, potential_abilities)
         return dict(links=[s_link.display for s_link in operation.potential_links])
 
-    async def apply_potential_link(self, link):
+    async def apply_potential_link(self, link, access=None):
         operation = await self.get_service('app_svc').find_op_with_link(link.id)
+        if not operation:
+            raise web.HTTPNotFound(body='Operation not found')
+        if access is not None and not operation.match(access):
+            raise web.HTTPForbidden(body='Cannot apply link due to insufficient permissions')
         return await operation.apply(link)
 
     async def add_manual_command(self, access, data):
@@ -250,12 +291,14 @@ class RestService(RestServiceInterface, BaseService):
 
         return dict(link=link.unique)
 
-    async def task_agent_with_ability(self, paw, ability_id, obfuscator, facts=()):
+    async def task_agent_with_ability(self, paw, ability_id, obfuscator, facts=(), access=None):
         new_links = []
-        for agent in await self.get_service('data_svc').locate('agents', dict(paw=paw)):
+        agent_search = {'paw': paw, **(access or {})}
+        ability_search = {'ability_id': ability_id, **(access or {})}
+        for agent in await self.get_service('data_svc').locate('agents', agent_search):
             self.log.debug('Tasking %s with %s' % (paw, ability_id))
             links = await agent.task(
-                abilities=await self.get_service('data_svc').locate('abilities', match=dict(ability_id=ability_id)),
+                abilities=await self.get_service('data_svc').locate('abilities', match=ability_search),
                 obfuscator=obfuscator,
                 facts=facts
             )
@@ -273,7 +316,7 @@ class RestService(RestServiceInterface, BaseService):
             return await self.get_service('data_svc').locate('agents', match=dict(group=group))
         return await self.get_service('data_svc').locate('agents')
 
-    async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None):
+    async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, access=None):
         async def validate(op):
             try:
                 if not len(op):
@@ -285,6 +328,10 @@ class RestService(RestServiceInterface, BaseService):
             except Exception as e:
                 self.log.error(repr(e))
         operation = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
+        if not operation:
+            raise web.HTTPNotFound(body='Operation not found')
+        if access is not None and not operation[0].match(access):
+            raise web.HTTPForbidden(body='Cannot modify operation due to insufficient permissions')
         if state:
             await validate(operation)
             operation[0].state = state
@@ -298,8 +345,8 @@ class RestService(RestServiceInterface, BaseService):
             operation[0].obfuscator = obfuscator
             self.log.debug('Updated operation=%s obfuscator to %s' % (op_id, operation[0].obfuscator))
 
-    async def get_agent_configuration(self, data):
-        abilities = await self.get_service('data_svc').locate('abilities', data)
+    async def get_agent_configuration(self, data, access=None):
+        abilities = await self.get_service('data_svc').locate('abilities', {**data, **(access or {})})
 
         raw_abilities = []
         for ability in abilities:
@@ -315,6 +362,8 @@ class RestService(RestServiceInterface, BaseService):
         return dict(abilities=raw_abilities, app_config=app_config)
 
     async def list_exfil_files(self, data):
+        # Planners, contact reports and exfiltrated files are each one store
+        # shared by every team.
         files = self.get_service('file_svc').list_exfilled_files()
         if data.get('operation_id'):
             folders = await self._get_operation_exfil_folders(data['operation_id'])
@@ -451,8 +500,12 @@ class RestService(RestServiceInterface, BaseService):
                         adv['objective'] = objectives[0].display
         return results
 
-    async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data):
-        await self.get_service('data_svc').remove(ram_key, data)
+    async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data, access=None):
+        data_svc = self.get_service('data_svc')
+        search = {**data, **(access or {})}
+        if not await data_svc.locate(ram_key, match=search):
+            return 'Delete action completed'
+        await data_svc.remove(ram_key, search)
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
                                                                          location='data')
         if not file_path:

@@ -34,7 +34,7 @@ from app.api.v2.handlers.schedule_api import ScheduleApi
 from app.api.v2.handlers.payload_api import PayloadApi
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
-from app.objects.c_planner import PlannerSchema
+from app.objects.c_planner import PlannerSchema, PlannerLoadSchema
 from app.objects.c_source import SourceSchema, Source
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService
@@ -463,7 +463,7 @@ def test_planner(event_loop):
                         'allow_repeatable_abilities': False,
                         'ignore_enforcement_modules': [],
                         'id': '123'}
-    test_planner = PlannerSchema().load(expected_planner)
+    test_planner = PlannerLoadSchema().load(expected_planner)
     event_loop.run_until_complete(BaseService.get_service('data_svc').store(test_planner))
     return test_planner
 
