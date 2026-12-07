@@ -90,6 +90,21 @@ custom: {{unknown: '{SECRET}'}}
         self.assertEqual(len(report['invalid_numeric_fields']), 3)
         self.assertNotIn(SECRET, json.dumps(report))
 
+    def test_quoted_decimal_size_limits_are_reported_as_integers(self):
+        report = bundle.project_configuration({'client_max_size_mb': '64', 'api_upload_max_size_mb': '032', 'port': '8888'})
+        self.assertEqual(report['numeric_settings'], {'client_max_size_mb': 64, 'api_upload_max_size_mb': 32})
+        self.assertEqual(report['invalid_numeric_fields'], ['port'])
+        for value in report['numeric_settings'].values():
+            self.assertIs(type(value), int)
+
+    def test_non_decimal_size_strings_stay_invalid_and_do_not_leak(self):
+        for value in ('', '0', '-1', '+64', ' 64', '64\n', '6_4', '64MB', '6.4', '0x40', '٦٤', '2147483648', '9' * 11, SECRET):
+            with self.subTest(value=value):
+                report = bundle.project_configuration({'client_max_size_mb': value, 'api_upload_max_size_mb': value})
+                self.assertEqual(report['numeric_settings'], {})
+                self.assertEqual(report['invalid_numeric_fields'], ['client_max_size_mb', 'api_upload_max_size_mb'])
+                self.assertNotIn(SECRET, json.dumps(report))
+
     def test_recursive_or_long_plugin_lists_do_not_leak(self):
         recursive = []
         recursive.append(recursive)

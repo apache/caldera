@@ -150,6 +150,8 @@ The archive contains only generated JSON reports:
   and Node/npm/Go version probe results. Custom version strings are omitted.
 - `configuration.json`: bounded numeric main settings, host-binding category,
   recognized enabled plugin names and credential-field presence booleans.
+  Quoted decimal size limits (`client_max_size_mb`, `api_upload_max_size_mb`)
+  are reported as the integers Caldera applies.
   Arbitrary configuration fields, values, custom plugin names and users are omitted.
 - `plugins.json`: entrypoint presence for known plugins and Magma build presence.
 - `filesystem.json`: directory presence/access checks for the current process.

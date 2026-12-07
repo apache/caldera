@@ -26,6 +26,9 @@ PACKAGES = ('aiohttp', 'aiohttp-apispec', 'aiohttp-jinja2', 'aiohttp-session', '
             'Markdown', 'reportlab', 'lxml', 'svglib', 'Sphinx', 'sphinx-rtd-theme', 'myst-parser', 'ldap3', 'pyasn1', 'docker')
 NUMBERS = {'port': (1, 65535), 'ability_refresh': (1, 2147483647), 'session_expiration_days': (1, 2147483647),
            'client_max_size_mb': (1, 2147483647), 'api_upload_max_size_mb': (1, 2147483647)}
+# server.py reads these through int(), so a quoted decimal such as "64" is a limit Caldera really applies.
+DECIMAL_STRINGS = frozenset(('client_max_size_mb', 'api_upload_max_size_mb'))
+DECIMAL = re.compile(r'[0-9]{1,10}')
 CATEGORIES = {'missing_plugin': 'Problem locating the', 'plugin_import_error': 'Error importing plugin',
               'plugin_enable_error': 'Error enabling plugin', 'ui_missing': 'Magma plugin dist not found',
               'permission_error': 'PermissionError', 'missing_module': 'ModuleNotFoundError',
@@ -95,6 +98,8 @@ def numeric_configuration(config):
         if name not in config:
             continue
         value = config[name]
+        if name in DECIMAL_STRINGS and type(value) is str and DECIMAL.fullmatch(value):
+            value = int(value)
         if type(value) is int and minimum <= value <= maximum:
             report['numeric_settings'][name] = value
         else:
