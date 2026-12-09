@@ -1,0 +1,175 @@
+# Tests for the ids of legacy saves and deletes (PUT and DELETE /api/rest for adversaries, sources and objectives).
+# An object's id is also its file name, so a legacy save accepts letters, digits, '-' and '_' only and answers 400
+# for any other id before anything is written. Saves and deletes use only the files of the object's own type.
+import os
+import uuid
+
+import pytest
+from aiohttp import web
+
+from app.objects.c_adversary import Adversary
+from app.objects.c_objective import Objective
+from app.objects.c_operation import Operation
+from app.objects.c_source import Source
+from app.objects.secondclass.c_goal import Goal
+from app.service.rest_svc import RestService
+from app.utility.base_world import BaseWorld
+
+A = BaseWorld.Access
+RED = dict(access=(A.RED, A.APP))
+
+
+def _adversary(item_id):
+    return dict(id=item_id, name='n', description='d', atomic_ordering=[])
+
+
+def _source(item_id):
+    return dict(id=item_id, name='n', facts=[])
+
+
+def _objective(item_id):
+    return dict(id=item_id, name='n', description='d', goals=[])
+
+
+# ram key -> (persist method, item factory, id field in memory)
+KINDS = {
+    'adversaries': ('persist_adversary', _adversary, 'adversary_id'),
+    'sources': ('persist_source', _source, 'id'),
+    'objectives': ('persist_objective', _objective, 'id'),
+}
+
+
+@pytest.fixture
+async def rest(init_base_world, data_svc, file_svc):
+    svc = RestService()
+    svc.add_service('data_svc', data_svc)
+    svc.add_service('file_svc', file_svc)
+    if not await data_svc.locate('objectives', match=dict(name='default')):
+        await data_svc.store(Objective(id=str(uuid.uuid4()), name='default', goals=[Goal()]))
+    created = []
+    yield svc, created
+    for path in created:
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def _refused_ids(stem):
+    return ['%s.yml' % stem, '%s x' % stem, '%s\n' % stem, '%sä' % stem, 5, True, ['x']]
+
+
+@pytest.mark.parametrize('ram_key', list(KINDS))
+@pytest.mark.parametrize('access', [RED, dict(access=[A.RED])])   # HTTP form and in-process form
+async def test_save_refuses_an_id_with_other_characters(rest, ram_key, access):
+    svc, created = rest
+    method, factory, id_field = KINDS[ram_key]
+    stem = 'zz_%s' % uuid.uuid4().hex[:8]
+    before = sorted(os.listdir(os.path.join('data', ram_key)))
+    for refused in _refused_ids(stem):
+        with pytest.raises(web.HTTPBadRequest):
+            await getattr(svc, method)(access, factory(refused))
+        assert not await svc.get_service('data_svc').locate(ram_key, match={id_field: refused})
+    assert sorted(os.listdir(os.path.join('data', ram_key))) == before
+
+    # a bulk save with one refused id writes none of its items, including an accepted one before it
+    good = '%s-%s' % (ram_key, uuid.uuid4().hex[:8])
+    good_file = os.path.join('data', ram_key, '%s.yml' % good)
+    created.append(good_file)
+    with pytest.raises(web.HTTPBadRequest):
+        await getattr(svc, method)(access, dict(bulk=[factory(good), factory('%s.x' % stem)]))
+    assert not os.path.exists(good_file)
+    assert not await svc.get_service('data_svc').locate(ram_key, match={id_field: good})
+
+    # an accepted id and no id still save
+    await getattr(svc, method)(access, factory(good))
+    assert os.path.exists(good_file)
+    before = {getattr(o, id_field) for o in await svc.get_service('data_svc').locate(ram_key)}
+    await getattr(svc, method)(access, factory(''))
+    new = {getattr(o, id_field) for o in await svc.get_service('data_svc').locate(ram_key)} - before
+    assert len(new) == 1
+    created.append(os.path.join('data', ram_key, '%s.yml' % new.pop()))
+    assert os.path.exists(created[-1])
+
+
+@pytest.mark.parametrize('ram_key', list(KINDS))
+async def test_save_uses_only_its_own_types_files(rest, ram_key):
+    # a file of another type with the same name is not this type's object: a new file is made instead
+    svc, created = rest
+    method, factory, _ = KINDS[ram_key]
+    item_id = 'zz-%s' % uuid.uuid4().hex[:8]
+    others = [k for k in KINDS if k != ram_key]
+    for other in others:
+        path = os.path.join('data', other, '%s.yml' % item_id)
+        created.append(path)
+        with open(path, 'w') as f:
+            f.write('keep: me\n')
+    own = os.path.join('data', ram_key, '%s.yml' % item_id)
+    created.append(own)
+    await getattr(svc, method)(RED, factory(item_id))
+    assert os.path.exists(own)
+    for other in others:
+        with open(os.path.join('data', other, '%s.yml' % item_id)) as f:
+            assert f.read() == 'keep: me\n'
+
+
+@pytest.mark.parametrize('access', [RED, None])
+async def test_delete_with_another_id_removes_its_own_file_only(rest, data_svc, access):
+    # an object loaded from a hand-written file named with other characters: its own file goes on delete,
+    # a file of another type with the same name stays
+    svc, created = rest
+    odd = 'zz.odd %s' % uuid.uuid4().hex[:8]
+    own = os.path.join('data', 'adversaries', '%s.yml' % odd)
+    other = os.path.join('data', 'sources', '%s.yml' % odd)
+    created.extend([own, other])
+    for path in (own, other):
+        with open(path, 'w') as f:
+            f.write('keep: me\n')
+    adversary = Adversary(adversary_id=odd, name='n', description='d', atomic_ordering=[])
+    adversary.access = A.RED
+    await data_svc.store(adversary)
+    await svc.delete_adversary(dict(adversary_id=odd), access)
+    assert not os.path.exists(own) and os.path.exists(other)
+    assert not await data_svc.locate('adversaries', match=dict(adversary_id=odd))
+
+
+@pytest.mark.parametrize('access', [RED, None])
+async def test_delete_without_a_file_of_its_own_removes_no_file(rest, data_svc, access):
+    svc, created = rest
+    odd = 'zz.odd %s' % uuid.uuid4().hex[:8]
+    other = os.path.join('data', 'sources', '%s.yml' % odd)
+    created.append(other)
+    with open(other, 'w') as f:
+        f.write('keep: me\n')
+    adversary = Adversary(adversary_id=odd, name='n', description='d', atomic_ordering=[])
+    adversary.access = A.RED
+    await data_svc.store(adversary)
+    await svc.delete_adversary(dict(adversary_id=odd), access)
+    assert os.path.exists(other)
+
+
+async def test_delete_still_removes_the_file_of_an_accepted_id(rest):
+    svc, created = rest
+    good = 'adv-%s' % uuid.uuid4().hex[:8]
+    await svc.persist_adversary(RED, _adversary(good))
+    path = os.path.join('data', 'adversaries', '%s.yml' % good)
+    created.append(path)
+    assert os.path.exists(path)
+    await svc.delete_adversary(dict(adversary_id=good), RED)
+    assert not os.path.exists(path)
+
+
+async def test_operation_finish_saves_a_new_source_when_the_old_id_is_refused(rest, data_svc):
+    # an earlier same-name source whose id a legacy save refuses is left as it is; the operation saves a new one
+    svc, created = rest
+    name = 'op-%s' % uuid.uuid4().hex[:8]
+    odd = 'zz.odd %s' % uuid.uuid4().hex[:8]
+    old = Source(id=odd, name=name, facts=[])
+    old.access = A.RED
+    await data_svc.store(old)
+    services = dict(data_svc=data_svc, rest_svc=svc, file_svc=svc.get_service('file_svc'))
+    op = Operation(name=name, agents=[], adversary=None, access=A.RED)
+    await op._save_new_source(services)
+    new = [s for s in await data_svc.locate('sources', match=dict(name=name)) if s.id != odd]
+    assert len(new) == 1 and new[0].access == A.RED
+    created.append(os.path.join('data', 'sources', '%s.yml' % new[0].id))
+    assert os.path.exists(created[-1])
+    await data_svc.remove('sources', dict(id=odd))

@@ -466,9 +466,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         def fact_to_dict(f):
             if f:
                 return dict(trait=f.trait, value=f.value, score=f.score)
-        # update this operation's earlier source of the same name; a source of another access is left alone
+        # update this operation's earlier source of the same name, when a legacy save accepts its id; a source of
+        # another access is left alone
         existing = [s for s in await services.get('data_svc').locate('sources', match=dict(name=self.name))
-                    if s.access == self.access]
+                    if s.access == self.access and isinstance(s.id, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', s.id)]
         source_id = existing[0].id if existing else str(uuid.uuid4())
         data = dict(
             id=source_id,

@@ -49,6 +49,19 @@ class RestService(RestServiceInterface, BaseService):
             return dict(access, access=tuple(access['access']))
         return access
 
+    @staticmethod
+    def _is_file_id(value):
+        """True when value can name an object's file under data/: letters, digits, '-' and '_' only."""
+        return isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', value) is not None
+
+    def _check_file_ids(self, items):
+        """Raises HTTPBadRequest, before anything is written, if an item of a legacy save gives an id that cannot
+        name a file. An item without an id gets a new uuid."""
+        for item in items:
+            item_id = item.get('id') if isinstance(item, dict) else None
+            if item_id and not self._is_file_id(item_id):
+                raise web.HTTPBadRequest(body='An id may contain only letters, digits, "-" and "_"')
+
     async def _check_stored_access(self, ram_key, id_field, items, access):
         """Takes a store key, its id field, the items of a legacy save and the caller's access -> raises HTTPForbidden,
         before anything is saved, when an item's id names a stored object the caller's access does not match.
@@ -72,6 +85,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        self._check_file_ids(data)
         await self._check_stored_access('adversaries', 'adversary_id', data, access)
         r = []
         for adv in data:
@@ -113,6 +127,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        self._check_file_ids(data)
         await self._check_stored_access('sources', 'id', data, access)
         r = []
         for source in data:
@@ -127,6 +142,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        self._check_file_ids(data)
         await self._check_stored_access('objectives', 'id', data, access)
         r = []
         for obj in data:
@@ -631,9 +647,9 @@ class RestService(RestServiceInterface, BaseService):
         # look only in this type's folders (data/<ram_key>, plugins/*/data/<ram_key>): another type may use the id
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
                                                                          location=ram_key)
-        if not file_path:
+        if not file_path and self._is_file_id(data.get(identifier)):
             file_path = 'data/%s/%s.yml' % (ram_key, data.get(identifier))
-        if os.path.exists(file_path):
+        if file_path and os.path.exists(file_path):
             os.remove(file_path)
         return 'Delete action completed'
 
@@ -650,7 +666,7 @@ class RestService(RestServiceInterface, BaseService):
             adv['id'] = str(uuid.uuid4())
         obj_default = (await self._services.get('data_svc').locate('objectives', match=dict(name='default')))[0]
         adv['atomic_ordering'] = [list(ab_dict.values())[0] for ab_dict in adv['atomic_ordering']]
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='adversaries')
         if file_path:
             # exists
             current_adv = dict(self.strip_yml(file_path)[0])
@@ -722,7 +738,7 @@ class RestService(RestServiceInterface, BaseService):
             return []
 
         # Update or create ability
-        _, file_path = await self.get_service('file_svc').find_file_path('{}.yml'.format(ab['id']), location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('{}.yml'.format(ab['id']), location='abilities')
         if file_path:
             # Ability exists, update
             current_ability = dict(self.strip_yml(file_path)[0][0])
@@ -762,7 +778,7 @@ class RestService(RestServiceInterface, BaseService):
     async def _persist_item(self, access, object_class_name, object_class, item):
         if not item.get('id') or not item['id']:
             item['id'] = str(uuid.uuid4())
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % item['id'], location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % item['id'], location=object_class_name)
         if file_path:
             current_item = dict(self.strip_yml(file_path)[0])
             allowed = (await self.get_service('data_svc').locate(object_class_name, dict(id=item['id'])))[0].access
