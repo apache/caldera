@@ -1,3 +1,3 @@
 # Compatibility manifest until Training declares its own requirements.txt.
-reportlab==4.0.4
+reportlab==4.5.1
 Markdown==3.8.1

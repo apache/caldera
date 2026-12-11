@@ -2,4 +2,3 @@
 -r requirements-core.txt
 -r requirements-training.txt
 -r requirements-fieldmanual.txt
-lxml==6.1.0  # debrief

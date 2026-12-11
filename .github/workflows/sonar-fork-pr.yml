@@ -140,7 +140,7 @@ jobs:
       - name: SonarQube Scan (fork PR, trusted base)
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4  # v8.5.0
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           # Run from the TRUSTED base checkout so the trusted root
@@ -149,8 +149,8 @@ jobs:
           projectBaseDir: .
           args: >-
             -Dsonar.host.url=https://sonarcloud.io
-            -Dsonar.organization=mitre
-            -Dsonar.projectKey=mitre_caldera
+            -Dsonar.organization=apache
+            -Dsonar.projectKey=apache_caldera
             -Dsonar.sources=pr-src/app
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.pullrequest.key=${{ steps.meta.outputs.pr_number }}

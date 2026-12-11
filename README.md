@@ -4,11 +4,11 @@
 [![codecov](https://codecov.io/gh/apache/caldera/branch/master/graph/badge.svg)](https://codecov.io/gh/apache/caldera)
 [![Documentation Status](https://readthedocs.org/projects/caldera/badge/?version=stable)](http://caldera.readthedocs.io/?badge=stable)
 
-# Caldera&trade;
+# Apache Caldera (Incubating)
 
-Caldera&trade; is a cyber security platform designed to easily automate adversary emulation, assist manual red-teams, and automate incident response.
+Apache Caldera (Incubating) is a cyber security platform designed to easily automate adversary emulation, assist manual red-teams, and automate incident response.
 
-It is built on the [MITRE ATT&CK™ framework](https://attack.mitre.org/) and is an active research project at MITRE.
+It is built on the [MITRE ATT&CK™ framework](https://attack.mitre.org/) and was originally developed at MITRE.
 
 The framework consists of two components:
 
@@ -77,7 +77,7 @@ Concise installation steps:
 git clone https://github.com/apache/caldera.git --recursive
 cd caldera
 pip3 install -r requirements.txt
-pip3 install -r requirements-debrief.txt  # optional: PDF reports in the debrief plugin
+pip3 install -r plugins/debrief/requirements.txt  # the debrief plugin, enabled by default
 python3 server.py --insecure --build
 ```
 
@@ -108,12 +108,13 @@ LDAP login is optional. To use it, also install the LDAP requirements, which are
 pip3 install -r requirements-ldap.txt
 ```
 
-The debrief plugin, which `conf/default.yml` enables, needs the `svglib` package to build PDF reports. It is kept in a separate file because it is licensed under the LGPL 3.0:
+Some plugins have their own `requirements.txt`. Install it for each one you enable. The debrief plugin is enabled by default and does not load without its requirements:
 ```Bash
-pip3 install -r requirements-debrief.txt
+pip3 install -r plugins/debrief/requirements.txt
 ```
+This installs `svglib`, which draws the graphs in debrief's PDF reports and is licensed under the LGPL 3.0.
 
-These two commands apply to an installation on the host. The Docker images do not include either set of packages. See [Docker Installation](#docker-installation) for how to add them to an image.
+These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
 
 Finally, start the server.
 ```Bash
@@ -178,8 +179,8 @@ trusted installation inputs, just as when passed directly to pip.
 
 `requirements-core.txt` excludes plugin-only dependencies. The original
 `pip install -r requirements.txt` command remains the full legacy installation,
-including the same pins through the core, Training and Fieldmanual files and
-the Debrief lxml pin. Docker, documentation builds and the existing dependency
+including the same pins through the core, Training and Fieldmanual files.
+Docker, documentation builds and the existing dependency
 audit continue using this full entrypoint. Plugin-owned manifests may declare
 additional dependencies beyond this legacy set. This opt-in installer does not
 change which packages the default Docker image includes.
@@ -213,13 +214,13 @@ docker stop <container ID>
 
 There are two variants available, *full* and *slim*. The *slim* variant doesn't include files necessary for the `emu` and `atomic` plugins, which will be downloaded on-demand if the plugins are ever enabled. The *full* variant is suitable for operation in environments without an internet connection. Slim images on GHCR are prefixed with "slim".
 
-The Docker images of version 5.4.0 and later install `requirements.txt` but not the optional `requirements-ldap.txt` and `requirements-debrief.txt`, which LDAP login and the PDF reports of the debrief plugin need. Installing those packages on the host does not add them to a container. To use these features with Docker, build your own image on top of a Caldera image and install the files you need. Both files are in the image's working directory, `/usr/src/app`. Save the following as `Dockerfile.extended`, keeping only the lines you need:
+The Docker images of version 5.4.0 and later leave out two packages that are licensed under the LGPL 3.0: `ldap3`, which LDAP login needs, and `svglib`, which draws the graphs in the PDF reports of the debrief plugin. Without `svglib`, debrief still builds PDF reports, with a note in place of each graph. Installing those packages on the host does not add them to a container. To use these features with Docker, build your own image on top of a Caldera image and install the files you need. Both files are in the image's working directory, `/usr/src/app`. Save the following as `Dockerfile.extended`, keeping only the lines you need:
 ```Dockerfile
 FROM ghcr.io/apache/caldera:latest
 # LDAP login
 RUN pip3 install --break-system-packages --no-cache-dir -r requirements-ldap.txt
-# PDF reports of the debrief plugin
-RUN pip3 install --break-system-packages --no-cache-dir -r requirements-debrief.txt
+# Graphs in the PDF reports of the debrief plugin
+RUN pip3 install --break-system-packages --no-cache-dir -r plugins/debrief/requirements.txt
 ```
 Then build and run it:
 ```sh
@@ -259,7 +260,7 @@ The Caldera team highly reccommends standing up the Caldera server on a secure e
 
 ### Vulnerability Disclosures
 
-Refer to our [Vulnerability Disclosure Documentation](SECURITY.md) for submitting bugs.
+To report a security issue, see [SECURITY.md](SECURITY.md). Apache Caldera follows the [Apache Software Foundation security process](https://www.apache.org/security/). Please do not report security issues in public GitHub issues.
 
 #### Recent Vulnerability Disclosures
 
@@ -269,6 +270,8 @@ Refer to our [Vulnerability Disclosure Documentation](SECURITY.md) for submittin
 
 Refer to our [contributor documentation](CONTRIBUTING.md).
 
-## Caldera Benefactor Program
+## Disclaimer
 
-If you are interested in partnering to support, sustain, and evolve MITRE Caldera&trade;'s open source capabilities, please contact us at caldera@mitre.org.
+Apache Caldera (incubating) is an effort undergoing incubation at The Apache Software Foundation (ASF), sponsored by the Apache Incubator. Incubation is required of all newly accepted projects until a further review indicates that the infrastructure, communications, and decision-making process have stabilized in a manner consistent with other successful ASF projects. While incubation status is not necessarily a reflection of the completeness or stability of the code, it does indicate that the project has yet to be fully endorsed by the ASF.
+
+See the [DISCLAIMER-WIP](DISCLAIMER-WIP) file for the full disclaimer and the list of known issues.
