@@ -155,6 +155,19 @@ def _build_app_svc_before_loop(running_loop):
     return svc, construction_loop
 
 
+def _started_by_resume(running_loop, svc, during_wait):
+    started = []
+
+    async def fake_run(op, services):
+        started.append(op.id)
+
+    with mock.patch.object(Operation, 'run', fake_run):
+        with mock.patch('app.service.app_svc.asyncio.sleep', new=during_wait):
+            running_loop.run_until_complete(svc.resume_operations())
+        running_loop.run_until_complete(asyncio.sleep(0))
+    return started
+
+
 class TestOperationStartup:
     def test_resume_operations_starts_on_running_loop(self, event_loop, data_svc):
         svc, construction_loop = _build_app_svc_before_loop(event_loop)
@@ -174,6 +187,53 @@ class TestOperationStartup:
             construction_loop.close()
             event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
         assert operation.id in started
+
+    def test_resume_operations_leaves_an_operation_created_during_the_wait(self, event_loop, data_svc):
+        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        restored = Operation(name='restored', id='restored-op')
+        created = Operation(name='created during the wait', id='created-during-the-wait-op')
+        event_loop.run_until_complete(data_svc.store(restored))
+
+        async def create_an_operation(_seconds):
+            await data_svc.store(created)
+
+        try:
+            started = _started_by_resume(event_loop, svc, during_wait=create_an_operation)
+        finally:
+            construction_loop.close()
+            for operation in (restored, created):
+                event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
+        assert restored.id in started
+        assert created.id not in started
+
+    def test_resume_operations_leaves_an_operation_finished_during_the_wait(self, event_loop, data_svc):
+        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        restored = Operation(name='restored', id='finished-during-the-wait-op')
+        event_loop.run_until_complete(data_svc.store(restored))
+
+        async def finish_the_operation(_seconds):
+            restored.finish = restored.get_current_timestamp()
+
+        try:
+            started = _started_by_resume(event_loop, svc, during_wait=finish_the_operation)
+        finally:
+            construction_loop.close()
+            event_loop.run_until_complete(data_svc.remove('operations', dict(id=restored.id)))
+        assert restored.id not in started
+
+    def test_resume_operations_leaves_an_operation_deleted_during_the_wait(self, event_loop, data_svc):
+        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        restored = Operation(name='restored', id='deleted-during-the-wait-op')
+        event_loop.run_until_complete(data_svc.store(restored))
+
+        async def delete_the_operation(_seconds):
+            await data_svc.remove('operations', dict(id=restored.id))
+
+        try:
+            started = _started_by_resume(event_loop, svc, during_wait=delete_the_operation)
+        finally:
+            construction_loop.close()
+        assert restored.id not in started
 
     def test_scheduled_operation_uses_stored_objects_and_running_loop(self, event_loop, data_svc):
         svc, construction_loop = _build_app_svc_before_loop(event_loop)

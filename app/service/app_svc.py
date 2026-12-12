@@ -123,10 +123,13 @@ class AppService(AppServiceInterface, BaseService):
             await asyncio.sleep(interval)
 
     async def resume_operations(self):
+        data_svc = self.get_service('data_svc')
+        restored_ids = {op.id for op in await data_svc.locate('operations', match=dict(finish=None))}
         await asyncio.sleep(10)
-        for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None)):
-            # Force the task onto the actively running asyncio loop
-            asyncio.get_running_loop().create_task(op.run(self.get_services()))
+        for op in await data_svc.locate('operations', match=dict(finish=None)):
+            if op.id in restored_ids:
+                # Force the task onto the actively running asyncio loop
+                asyncio.get_running_loop().create_task(op.run(self.get_services()))
 
     async def load_plugins(self, plugins):
         def trim(p):
