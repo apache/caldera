@@ -450,6 +450,7 @@ class TestRestSvc:
         assert want == operation[0]
 
     def test_create_operation_runs_on_the_loop_that_serves_it(self, event_loop, data_svc):
+        """A RestService built before the serving loop starts a new v1 operation on the loop that serves the request."""
         built_before_serving = RestService()
         serving_loop = asyncio.new_event_loop()
         asyncio.set_event_loop(serving_loop)

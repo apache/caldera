@@ -157,9 +157,11 @@ def _build_app_svc_before_loop(running_loop):
 
 
 def _started_by_resume(running_loop, svc, during_wait):
+    """Run resume_operations with Operation.run faked and during_wait as its wait; return the ids it started."""
     started = []
 
     async def fake_run(op, services):
+        """Record the operation's id instead of running it."""
         started.append(op.id)
 
     with mock.patch.object(Operation, 'run', fake_run):
@@ -190,12 +192,14 @@ class TestOperationStartup:
         assert operation.id in started
 
     def test_resume_operations_leaves_an_operation_created_during_the_wait(self, event_loop, data_svc):
+        """resume_operations starts the operation restored at startup but not one created during its wait."""
         svc, construction_loop = _build_app_svc_before_loop(event_loop)
         restored = Operation(name='restored', id='restored-op')
         created = Operation(name='created during the wait', id='created-during-the-wait-op')
         event_loop.run_until_complete(data_svc.store(restored))
 
         async def create_an_operation(_seconds):
+            """Store a new operation while resume_operations waits."""
             await data_svc.store(created)
 
         try:
@@ -208,11 +212,13 @@ class TestOperationStartup:
         assert created.id not in started
 
     def test_resume_operations_leaves_an_operation_finished_during_the_wait(self, event_loop, data_svc):
+        """resume_operations does not start a restored operation that finished during its wait."""
         svc, construction_loop = _build_app_svc_before_loop(event_loop)
         restored = Operation(name='restored', id='finished-during-the-wait-op')
         event_loop.run_until_complete(data_svc.store(restored))
 
         async def finish_the_operation(_seconds):
+            """Mark the restored operation finished while resume_operations waits."""
             restored.finish = restored.get_current_timestamp()
 
         try:
@@ -223,11 +229,13 @@ class TestOperationStartup:
         assert restored.id not in started
 
     def test_resume_operations_leaves_an_operation_deleted_during_the_wait(self, event_loop, data_svc):
+        """resume_operations does not start a restored operation that was deleted during its wait."""
         svc, construction_loop = _build_app_svc_before_loop(event_loop)
         restored = Operation(name='restored', id='deleted-during-the-wait-op')
         event_loop.run_until_complete(data_svc.store(restored))
 
         async def delete_the_operation(_seconds):
+            """Delete the restored operation while resume_operations waits."""
             await data_svc.remove('operations', dict(id=restored.id))
 
         try:
@@ -281,7 +289,10 @@ class TestOperationStartup:
 
 
 class TestConstruction:
+    """Checks that AppService can be built where no event loop is running."""
+
     def test_builds_in_a_thread_with_no_event_loop(self):
+        """AppService builds in a worker thread that has no event loop."""
         with ThreadPoolExecutor(max_workers=1) as executor:
             svc = executor.submit(AppService, None).result()
         assert isinstance(svc, AppService)
