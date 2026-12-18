@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import pytest
@@ -217,3 +218,10 @@ class TestOperationStartup:
         assert scheduled.adversary.atomic_ordering == ['sched-ability']
         assert scheduled.planner.module == 'app.planners.atomic'
         assert scheduled.source.name == 'scheduled source'
+
+
+class TestConstruction:
+    def test_builds_in_a_thread_with_no_event_loop(self):
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            svc = executor.submit(AppService, None).result()
+        assert isinstance(svc, AppService)
