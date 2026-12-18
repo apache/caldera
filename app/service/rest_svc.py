@@ -29,11 +29,6 @@ class RestService(RestServiceInterface, BaseService):
     def __init__(self):
         logging.getLogger('asyncio').setLevel(logging.WARNING)
         self.log = self.add_service('rest_svc', self)
-        try:
-            self.loop = asyncio.get_event_loop()
-        except RuntimeError:
-            self.loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(self.loop)
 
     @staticmethod
     def _names_no_group(access):
@@ -295,7 +290,7 @@ class RestService(RestServiceInterface, BaseService):
         operation = await self._build_operation_object(access, data)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
-        self.loop.create_task(operation.run(self.get_services()))
+        asyncio.create_task(operation.run(self.get_services()))
         return [operation.display]
 
     async def create_schedule(self, access, data):
