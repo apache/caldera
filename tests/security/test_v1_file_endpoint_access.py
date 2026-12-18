@@ -41,7 +41,7 @@ class TestV1FileEndpointAccessIntegration:
         data.add_field('data', b'uploaded payload bytes', filename='not-a-real-agent.bin')
         try:
             resp = await api_v2_client.post('/file/upload', data=data, headers=DIRECTORY_UPLOAD_HEADERS,
-                                             allow_redirects=False)
+                                            allow_redirects=False)
             # check_authorization's failure path (via auth_svc.check_permissions) redirects
             # unauthenticated callers to the login page rather than the file write.
             assert resp.status in (302, 401, 403)
@@ -56,7 +56,7 @@ class TestV1FileEndpointAccessIntegration:
         data.add_field('data', b'legitimate operator-driven payload upload', filename='operator-upload.bin')
         try:
             resp = await api_v2_client.post('/file/upload', data=data, headers=DIRECTORY_UPLOAD_HEADERS,
-                                             cookies=api_cookies)
+                                            cookies=api_cookies)
             assert resp.status == 200
             assert os.path.exists(target)
         finally:

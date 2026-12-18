@@ -357,7 +357,7 @@ class TestRestSvc:
             event_loop.run_until_complete(data_svc.remove('agents', dict(paw='apply-paw')))
 
     def test_apply_potential_link_missing_returns_404(self, event_loop, rest_svc, data_svc, app_svc,
-                                                     link, adversary):
+                                                      link, adversary):
         internal_rest_svc = rest_svc(event_loop)
         internal_rest_svc.add_service('app_svc', app_svc)
         internal_rest_svc.add_service('data_svc', data_svc)

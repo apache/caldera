@@ -155,11 +155,11 @@ class RestService(RestServiceInterface, BaseService):
 
     async def delete_ability(self, data, access=None):
         return await self._delete_data_from_memory_and_disk(ram_key='abilities', identifier='ability_id',
-                                                             data=data, access=access)
+                                                            data=data, access=access)
 
     async def delete_adversary(self, data, access=None):
         return await self._delete_data_from_memory_and_disk(ram_key='adversaries', identifier='adversary_id',
-                                                             data=data, access=access)
+                                                            data=data, access=access)
 
     async def delete_operation(self, data, access=None):
         # No-op when the caller supplied no criteria. With a caller's access the data must name the operation's
