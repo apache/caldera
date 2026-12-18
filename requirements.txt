@@ -18,7 +18,7 @@ reportlab==4.5.1  # training
 rich==13.7.0
 Markdown==3.8.1  # training
 dnspython==2.9.2
-asyncssh==2.24.1
+asyncssh==2.24.2
 aioftp==0.27.2
 packaging==26.3
 croniter~=3.0.3
