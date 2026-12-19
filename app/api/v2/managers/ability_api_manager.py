@@ -66,14 +66,14 @@ class AbilityApiManager(BaseApiManager):
             if not data.get('executors'):
                 raise JsonHttpBadRequest(f'Cannot create ability {data["id"]}: at least one executor required')
         # Validate ID, used for file creation
-        validator = re.compile(r'^[a-zA-Z0-9-_]+$')
-        if 'id' in data and not validator.match(data['id']):
+        validator = re.compile(r'[a-zA-Z0-9-_]+')
+        if 'id' in data and not validator.fullmatch(data['id']):
             raise JsonHttpBadRequest(f'Invalid ability ID {data["id"]}. IDs can only contain '
                                      'alphanumeric characters, hyphens, and underscores.')
 
         # Validate tactic, used for directory creation, lower case if present
         if 'tactic' in data:
-            if not validator.match(data['tactic']):
+            if not validator.fullmatch(data['tactic']):
                 raise JsonHttpBadRequest(f'Invalid ability tactic {data["tactic"]}. Tactics can only contain '
                                          'alphanumeric characters, hyphens, and underscores.')
             data['tactic'] = data['tactic'].lower()

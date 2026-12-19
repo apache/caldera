@@ -31,8 +31,8 @@ def _objective(item_id):
     return dict(id=item_id, name='n', description='d', goals=[])
 
 
-def _ability(item_id):
-    return dict(id=item_id, name='n', tactic='collection', technique=dict(attack_id='T1', name='t'),
+def _ability(item_id, tactic='collection'):
+    return dict(id=item_id, name='n', tactic=tactic, technique=dict(attack_id='T1', name='t'),
                 platforms=dict(linux=dict(sh=dict(command='whoami'))))
 
 
@@ -133,6 +133,26 @@ async def test_ability_save_refuses_an_id_that_ends_in_a_newline(rest):
     assert os.path.exists(accepted)
     assert await data_svc.locate('abilities', match=dict(ability_id=stem))
     await data_svc.remove('abilities', dict(ability_id=stem))
+
+
+async def test_ability_save_refuses_a_tactic_that_ends_in_a_newline(rest):
+    """An ability's tactic is also the name of its folder: a save of a tactic that ends in a newline gives no ability
+    and makes no folder or file."""
+    svc, _ = rest
+    data_svc = svc.get_service('data_svc')
+    stem = 'zz_%s' % uuid.uuid4().hex[:8]
+    folder = os.path.join('data', 'abilities', 'collection\n')
+    path = os.path.join(folder, '%s.yml' % stem)
+    try:
+        assert await svc.persist_ability(RED, _ability(stem, tactic='collection\n')) == [[]]
+        assert not os.path.exists(folder)
+        assert not await data_svc.locate('abilities', match=dict(ability_id=stem))
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+        if os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
+        await data_svc.remove('abilities', dict(ability_id=stem))
 
 
 @pytest.mark.parametrize('access', [RED, None])

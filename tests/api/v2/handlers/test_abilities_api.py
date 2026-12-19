@@ -123,6 +123,27 @@ class TestAbilitiesApi:
         resp = await api_v2_client.post('/api/v2/abilities', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.BAD_REQUEST
 
+    @pytest.mark.parametrize('field, value', [('ability_id', '456\n'), ('tactic', 'collection\n')],
+                             ids=['id', 'tactic'])
+    async def test_create_ability_refuses_a_value_that_ends_in_a_newline(self, api_v2_client, api_cookies,
+                                                                         new_ability_payload, field, value):
+        """An ability's id and tactic name its file and folder: a create whose id or tactic ends in a newline
+        answers 400 and writes no file."""
+        new_ability_payload[field] = value
+        paths = ['data/abilities/collection/456\n.yml', 'data/abilities/collection\n/456.yml']
+        try:
+            resp = await api_v2_client.post('/api/v2/abilities', cookies=api_cookies, json=new_ability_payload)
+            assert resp.status == HTTPStatus.BAD_REQUEST
+            assert not any(os.path.exists(path) for path in paths)
+        finally:
+            for path in paths:
+                if os.path.exists(path):
+                    os.remove(path)
+            if os.path.isdir('data/abilities/collection\n'):
+                os.rmdir('data/abilities/collection\n')
+            for ability_id in ('456', '456\n'):
+                await BaseService.get_service('data_svc').remove('abilities', {'ability_id': ability_id})
+
     async def test_update_ability(self, api_v2_client, api_cookies, test_ability, updated_ability_payload):
         resp = await api_v2_client.patch('/api/v2/abilities/123', cookies=api_cookies, json=updated_ability_payload)
         assert resp.status == HTTPStatus.OK
