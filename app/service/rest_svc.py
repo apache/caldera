@@ -715,7 +715,7 @@ class RestService(RestServiceInterface, BaseService):
 
         # Validate ID, used for file creation
         validator = re.compile(r'^[a-zA-Z0-9-_]+$')
-        if not ab.get('id') or not validator.match(ab.get('id')):
+        if not ab.get('id') or not re.fullmatch(r'[a-zA-Z0-9-_]+', ab.get('id')):
             self.log.debug('Invalid ability ID "%s". IDs can only contain '
                            'alphanumeric characters, hyphens, and underscores.' % ab.get('id'))
             return []

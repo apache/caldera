@@ -31,6 +31,11 @@ def _objective(item_id):
     return dict(id=item_id, name='n', description='d', goals=[])
 
 
+def _ability(item_id):
+    return dict(id=item_id, name='n', tactic='collection', technique=dict(attack_id='T1', name='t'),
+                platforms=dict(linux=dict(sh=dict(command='whoami'))))
+
+
 # ram key -> (persist method, item factory, id field in memory)
 KINDS = {
     'adversaries': ('persist_adversary', _adversary, 'adversary_id'),
@@ -109,6 +114,25 @@ async def test_save_uses_only_its_own_types_files(rest, ram_key):
     for other in others:
         with open(os.path.join('data', other, '%s.yml' % item_id)) as f:
             assert f.read() == 'keep: me\n'
+
+
+async def test_ability_save_refuses_an_id_that_ends_in_a_newline(rest):
+    """An ability's id is also its file name: a save of an id that ends in a newline gives no ability and writes
+    no file. The same id without the newline still saves."""
+    svc, created = rest
+    data_svc = svc.get_service('data_svc')
+    stem = 'zz_%s' % uuid.uuid4().hex[:8]
+    folder = os.path.join('data', 'abilities', 'collection')
+    refused, accepted = os.path.join(folder, '%s\n.yml' % stem), os.path.join(folder, '%s.yml' % stem)
+    created.extend([refused, accepted])
+
+    assert await svc.persist_ability(RED, _ability('%s\n' % stem)) == [[]]
+    assert not os.path.exists(refused)
+    assert not await data_svc.locate('abilities', match=dict(ability_id='%s\n' % stem))
+    await svc.persist_ability(RED, _ability(stem))
+    assert os.path.exists(accepted)
+    assert await data_svc.locate('abilities', match=dict(ability_id=stem))
+    await data_svc.remove('abilities', dict(ability_id=stem))
 
 
 @pytest.mark.parametrize('access', [RED, None])
