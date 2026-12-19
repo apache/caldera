@@ -42,11 +42,28 @@ def xor_file(input_file, output_file=None, key=None):
     return buf
 
 
+def parse_hex_key(value):
+    try:
+        key = bytes.fromhex(value)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError('-key-hex must be a valid hex string') from err
+    if not key:
+        raise argparse.ArgumentTypeError('-key-hex must not be empty')
+    return key
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('-key', default=DEFAULT_KEY)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('-key', default=DEFAULT_KEY)
+    group.add_argument(
+        '-key-hex',
+        type=parse_hex_key,
+        help='Key as hex, used as raw bytes (for standalone use; the server decodes .xored files with DEFAULT_KEY)',
+    )
     parser.add_argument('input')
     parser.add_argument('output')
 
     args = parser.parse_args()
-    xor_file(args.input, output_file=args.output, key=args.key)
+    key = args.key_hex if args.key_hex is not None else args.key
+    xor_file(args.input, output_file=args.output, key=key)
