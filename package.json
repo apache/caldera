@@ -4,13 +4,13 @@
   "repository": "https://github.com/mitre/caldera",
   "license": "Apache-2.0",
   "devDependencies": {
-    "eslint": "^8.50.0",
+    "eslint": "^10.16.0",
     "eslint-config-airbnb-base": "^15.0.0",
-    "eslint-plugin-html": "^6.2.0",
+    "eslint-plugin-html": "^8.2.1",
     "eslint-plugin-import": "^2.28.1",
     "eslint-plugin-jinja2": "^0.1.0",
-    "stylelint": "^15.10.3",
-    "stylelint-config-standard": "^24.0.0"
+    "stylelint": "^18.1.0",
+    "stylelint-config-standard": "^41.1.0"
   },
   "scripts": {
     "lint-js": "eslint ./static/js/*.js ./templates/*.html",
