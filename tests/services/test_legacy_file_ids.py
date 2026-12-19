@@ -146,6 +146,25 @@ async def test_delete_without_a_file_of_its_own_removes_no_file(rest, data_svc, 
     assert os.path.exists(other)
 
 
+@pytest.mark.parametrize('access', [RED, None])
+async def test_delete_with_a_relative_path_id_removes_no_file_outside_its_folder(rest, data_svc, access):
+    """An object loaded from a hand-written file may have an id such as '../<name>'. Deleting it removes the
+    object, but no file outside its own type's folder: data/<name>.yml stays."""
+    svc, created = rest
+    stem = 'zz_%s' % uuid.uuid4().hex[:8]
+    outside = os.path.join('data', '%s.yml' % stem)
+    created.append(outside)
+    with open(outside, 'w') as f:
+        f.write('keep: me\n')
+    odd = '../%s' % stem
+    adversary = Adversary(adversary_id=odd, name='n', description='d', atomic_ordering=[])
+    adversary.access = A.RED
+    await data_svc.store(adversary)
+    await svc.delete_adversary(dict(adversary_id=odd), access)
+    assert os.path.exists(outside)
+    assert not await data_svc.locate('adversaries', match=dict(adversary_id=odd))
+
+
 async def test_delete_still_removes_the_file_of_an_accepted_id(rest):
     svc, created = rest
     good = 'adv-%s' % uuid.uuid4().hex[:8]
