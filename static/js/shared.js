@@ -88,96 +88,42 @@ function getFilteredAbilities(abilities, searchTerm, tactic, technique, platform
 }
 
 /**
- * Parse timestamp into human-friendly date format
- * Modified from original code: https://stackoverflow.com/questions/7641791/javascript-library-for-human-friendly-relative-date-formatting
- * @param date {string} - i.e. '2021-08-03 19:37:08'
- * @returns {string} (i.e.) '5 hrs ago';
-*                    (i.e. if older than 1 day): 'yesterday 10:03:23';
- *                   (i.e. if older than 2 days): 'Aug 25 10:03:23'
+ * Describe a UTC timestamp relative to the current time.
+ * @param date {string} - UTC time as 'YYYY-MM-DD HH:MM:SS'; a 'T' separator, fractional
+ *                        seconds and a trailing 'Z' are also accepted
+ * @returns {string} - less than a day old: a relative phrase, such as '5 minutes ago';
+ *                     one to two days old: 'yesterday 10:03:23';
+ *                     older: 'Aug 25 10:03:23'.
+ *                     Text that is not such a timestamp is returned unchanged.
  */
 function getHumanFriendlyTime(date) {
     if (!date) return '';
-    let split = date.split('-');
+    const fields = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z?$/.exec(String(date).trim());
+    if (!fields) return String(date);
+    const [year, month, day, hours, minutes, seconds] = fields.slice(1).map(Number);
+    const instant = new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds));
+    const clock = instant.toISOString().substring(11, 19);
+    const ageSeconds = Math.max(0, (Date.now() - instant.getTime()) / 1000);
+    const secondsPerDay = 24 * 60 * 60;
+    const relative = new Intl.RelativeTimeFormat('en', {numeric: 'auto'});
 
-    let hMonth = Number(split[1]) - 1;
-    let hDate = Number(split[2].split(' ')[0]);
-    let hTime = split[2].split(' ')[1].split(':');
-
-    const givenDate = Date.UTC(split[0], hMonth, hDate, hTime[0], hTime[1], hTime[2]);
-    // Make a fuzzy time
-    let delta = Math.round((Date.now() - givenDate) / 1000);
-
-    let minute = 60,
-        hour = minute * 60,
-        day = hour * 24;
-
-    let fuzzy;
-
-    if (delta < 30) {
-        fuzzy = 'just now';
-    } else if (delta < minute) {
-        fuzzy = delta + ' seconds ago';
-    } else if (delta < 2 * minute) {
-        fuzzy = 'a minute ago'
-    } else if (delta < hour) {
-        fuzzy = Math.floor(delta / minute) + ' min ago';
-    } else if (Math.floor(delta / hour) === 1) {
-        fuzzy = '1 hr ago'
-    } else if (delta < day) {
-        fuzzy = Math.floor(delta / hour) + ' hrs ago';
-    } else if (delta < day * 2) {
-        fuzzy = 'yesterday ' + (hTime.join(':'));
-    } else {
-        switch (hMonth) {
-            case 0:
-                hMonth = 'Jan';
-                break;
-            case 1:
-                hMonth = 'Feb';
-                break;
-            case 2:
-                hMonth = 'Mar';
-                break;
-            case 3:
-                hMonth = 'Apr';
-                break;
-            case 4:
-                hMonth = 'May';
-                break;
-            case 5:
-                hMonth = 'Jun';
-                break;
-            case 6:
-                hMonth = 'Jul';
-                break;
-            case 7:
-                hMonth = 'Aug';
-                break;
-            case 8:
-                hMonth = 'Sep';
-                break;
-            case 9:
-                hMonth = 'Oct';
-                break;
-            case 10:
-                hMonth = 'Nov';
-                break;
-            case 11:
-                hMonth = 'Dec';
-                break;
-            default:
-                hMonth = '';
-                break;
-        }
-        fuzzy = hMonth + ' ' + hDate + ' ' + hTime.join(':');
+    if (ageSeconds >= 2 * secondsPerDay) {
+        const monthAndDay = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+        return `${monthAndDay.format(instant)} ${clock}`;
     }
-    return fuzzy;
+    if (ageSeconds >= secondsPerDay) {
+        return `${relative.format(-1, 'day')} ${clock}`;
+    }
+    const units = [['hour', 60 * 60], ['minute', 60], ['second', 1]];
+    const [unit, unitSeconds] = units.find(([, size]) => ageSeconds >= size) || ['second', 1];
+    const count = Math.floor(ageSeconds / unitSeconds);
+    return relative.format(unit === 'second' && count < 30 ? 0 : -count, unit);
 }
 
 /**
  * Parse timestamp into human-friendly date ISO8601-safe format
  * @param dateTime {string} - Expected ISO8601 input in UTC time: (i.e.) 2021-08-25T10:03:23Z
- * @returns {string} - (i.e.) '5 hrs ago'
+ * @returns {string} - (i.e.) '5 hours ago'
  */
 function getHumanFriendlyTimeISO8601(dateTime) {
 	return getHumanFriendlyTime(dateTime.replace('T', ' ').replace('Z', ''));
@@ -219,57 +165,65 @@ function validateInputs(obj, requiredFields) {
     return fieldErrors;
 }
 
+/**
+ * Save `href` (a URL or a data: URL) as a file named `filename`, using a temporary link.
+ */
+function startDownload(href, filename) {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+}
+
+function jsonDataUrl(text) {
+    return 'data:text/json;charset=utf-8,' + encodeURIComponent(text);
+}
+
 function downloadJson(filename, data) {
-    let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data, null, 2));
-    let downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href", dataStr);
-    downloadAnchorNode.setAttribute("download", filename + ".json");
-    document.body.appendChild(downloadAnchorNode);
-    downloadAnchorNode.click();
-    downloadAnchorNode.remove();
+    startDownload(jsonDataUrl(JSON.stringify(data, null, 2)), `${filename}.json`);
 }
 
 function downloadReport(endpoint, filename, data = {}, jsonifyData = false) {
-    function downloadObjectAsJson(data) {
+    restRequest('POST', data, (report) => {
         stream('Downloading report: ' + filename);
-        const parsedData = jsonifyData ? JSON.stringify(data, null, 2) : data;
-        let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(parsedData);
-        let downloadAnchorNode = document.createElement('a');
-        downloadAnchorNode.setAttribute("href", dataStr);
-        downloadAnchorNode.setAttribute("download", filename + ".json");
-        document.body.appendChild(downloadAnchorNode);
-        downloadAnchorNode.click();
-        downloadAnchorNode.remove();
-    }
-
-    restRequest('POST', data, downloadObjectAsJson, endpoint);
+        startDownload(jsonDataUrl(jsonifyData ? JSON.stringify(report, null, 2) : report), `${filename}.json`);
+    }, endpoint);
 }
 
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * A random (version 4) UUID in lowercase text form. crypto.randomUUID() is only available
+ * in secure contexts (HTTPS or localhost); crypto.getRandomValues() works everywhere.
+ */
 function uuidv4() {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-        let r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
-        return v.toString(16);
-    });
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
 /* SECTIONS */
 
-// Alternative to JQuery parseHTML(keepScripts=true)
+/**
+ * Set the HTML content of `elem` and run the <script> elements it contains. Scripts inserted
+ * through innerHTML do not run, so each one is replaced by a new script element.
+ */
 function setInnerHTML(elem, html) {
     elem.innerHTML = html;
-    const scripts = Array.from(elem.querySelectorAll("script"));
-    if (scripts) {
-        scripts.forEach(oldScript => {
-            const newScript = document.createElement("script");
-            Array.from(oldScript.attributes)
-                .forEach( attr => newScript.setAttribute(attr.name, attr.value) );
-            newScript.appendChild(document.createTextNode(oldScript.innerHTML));
-            oldScript.parentNode.replaceChild(newScript, oldScript);
-        });
+    for (const inert of elem.querySelectorAll('script')) {
+        const runnable = document.createElement('script');
+        for (const {name, value} of inert.attributes) {
+            runnable.setAttribute(name, value);
+        }
+        runnable.text = inert.text;
+        inert.replaceWith(runnable);
     }
 }
 
@@ -279,16 +233,19 @@ function removeSection(identifier) {
     $('#' + identifier).remove();
 }
 
-function b64DecodeUnicode(str) { //https://stackoverflow.com/a/30106551
-    if (str != null) {
-        // An error check is needed in case the wrong codec (i.e. not UTF-8) was used at source
-        try {
-            return decodeURIComponent(atob(str).split('').map(function (c) {
-                return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
-            }).join(''));
-        } catch {
-            return atob(str);
-        }
-    } else return "";
+/**
+ * Decode base64 text whose bytes are UTF-8. If the bytes are not valid UTF-8, the result is
+ * one character per byte, as atob() returns it.
+ * @param str {string} - base64 text
+ * @returns {string} - the decoded text; '' for null or undefined
+ */
+function b64DecodeUnicode(str) {
+    if (str === null || str === undefined) return '';
+    const binary = atob(str);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    try {
+        return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
+    } catch (e) {
+        return binary;
+    }
 }
-

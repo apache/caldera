@@ -142,12 +142,7 @@
                     let filename = filePath.split(/[\/\\]/);
                     filename = filename[filename.length - 1];
                     let uri = `/file/download_exfil?file=${btoa(filePath)}`;
-                    let downloadAnchorNode = document.createElement('a');
-                    downloadAnchorNode.setAttribute('href', uri);
-                    downloadAnchorNode.setAttribute('download', filename);
-                    document.body.appendChild(downloadAnchorNode);
-                    downloadAnchorNode.click();
-                    downloadAnchorNode.remove();
+                    startDownload(uri, filename);
                 });
             }
         };
