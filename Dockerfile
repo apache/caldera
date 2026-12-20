@@ -89,9 +89,15 @@ RUN if [ ! -d "/usr/src/app/plugins/emu/data/adversary-emulation-plans" ] && [ "
             /usr/src/app/plugins/emu/data/adversary-emulation-plans;                  \
 fi
 
-# Download emu payloads
-# emu doesn't seem capable of running this itself - always download
-RUN cd /usr/src/app/plugins/emu; ./download_payloads.sh
+# emu's download_payloads.sh fetches third-party tools, some under licenses that do not
+# allow redistribution, so the image leaves them out unless EMU_PAYLOADS=true is given.
+# An image built with them is for your own use only; do not redistribute it.
+ARG EMU_PAYLOADS=false
+RUN if [ "$EMU_PAYLOADS" = "true" ]; then \
+        cd /usr/src/app/plugins/emu && ./download_payloads.sh; \
+    else \
+        echo "Skipping the emu payloads (build with --build-arg EMU_PAYLOADS=true to download them)"; \
+fi
 
 # The commands above (git clone) will generate *huge* .git folders - remove them
 RUN (find . -type d -name ".git") | xargs rm -rf
