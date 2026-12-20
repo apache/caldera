@@ -221,19 +221,6 @@ jQuery 1.12.4 (includes Sizzle)
   Notice:  Copyright jQuery Foundation and other contributors
   License: licenses/LICENSE-jquery-1.12.4.txt
 
-jQuery 3.3.1 (includes Sizzle)
-  Files:   static/jquery/jquery.min.js
-  Notice:  Copyright JS Foundation and other contributors
-  License: licenses/LICENSE-jquery-3.3.1.txt
-  Note:    The minified file was reformatted after it was copied in. Its
-           one-line banner refers to jquery.org/license and does not carry
-           the license text.
-
-jQuery UI theme images (1.12.x base theme icon set; exact release not recorded)
-  Files:   static/jquery/images/ui-icons_*_256x240.png
-  Notice:  Copyright jQuery Foundation and other contributors
-  License: licenses/LICENSE-jquery-ui.txt
-
 Alpine.js 3.1.0
   Files:   static/js/lib/alpine.min.js
   Notice:  Copyright (c) 2019-2021 Caleb Porzio and contributors
@@ -262,12 +249,6 @@ bulma-toast 2.3.1
   License: licenses/LICENSE-bulma-tooltip.txt
   Note:    Modified locally (one white-space value). The minified banner names
            the MIT License but does not carry the license text.
-
-Muuri 0.8.0
-  Files:   static/js/lib/muuri.min.js
-  Notice:  Copyright (c) 2015-present, Haltu Oy;
-           Copyright (c) 2016-present, Niklas Rämö
-  License: licenses/LICENSE-muuri.txt
 
 Font Awesome Free 5.15.3 (CSS)
   Files:   static/css/lib/fa-all.min.css
