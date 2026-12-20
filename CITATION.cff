@@ -1,8 +1,10 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
+type: software
 authors:
-- name: "MITRE Corporation"
-title: "MITRE Caldera: A Scalable, Automated Adversary Emulation Platform"
-version: 5.0.0
-date-released: 2024-02-14
-url: "https://github.com/mitre/caldera"
+- name: "The Apache Software Foundation"
+- name: "The MITRE Corporation"
+title: "Apache Caldera (incubating): A Scalable, Automated Adversary Emulation Platform"
+version: 5.4.0
+license: Apache-2.0
+url: "https://github.com/apache/caldera"

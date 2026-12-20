@@ -28,11 +28,10 @@ an asynchronous command-and-control (C2) server with a REST API and a web interf
 :star: Create your own plugin! Plugin generator: **[Skeleton](https://github.com/mitre/skeleton)** :star:
 
 ### Default
-These plugins are supported and maintained by the Caldera team.
+These plugins are separate repositories under [github.com/mitre](https://github.com/mitre), outside the ASF. This repository includes them as git submodules, each pinned to a fixed commit, and the source release lists those commits in `plugin-revisions.txt`.
 - **[Access](https://github.com/mitre/access)** (red team initial access tools and techniques)
 - **[Atomic](https://github.com/mitre/atomic)** (Atomic Red Team project TTPs)
 - **[Builder](https://github.com/mitre/builder)** (dynamically compile payloads)
-- **[Caldera for OT](https://github.com/mitre/caldera-ot)** (ICS/OT capabilities for Caldera)
 - **[Compass](https://github.com/mitre/compass)** (ATT&CK visualizations)
 - **[Debrief](https://github.com/mitre/debrief)** (operations insights)
 - **[Emu](https://github.com/mitre/emu)** (CTID emulation plans)
@@ -48,9 +47,10 @@ These plugins are supported and maintained by the Caldera team.
 - **[Training](https://github.com/mitre/training)** (certification and training course)
 
 ### More
-These plugins are ready to use but are not included by default and are not maintained by the Caldera team.
+These plugins are not included in this repository or its source release. They are maintained in their own repositories; install the ones you need yourself.
 - **[Arsenal](https://github.com/mitre-atlas/arsenal)** (MITRE ATLAS techniques and profiles)
 - **[BountyHunter](https://github.com/fkie-cad/bountyhunter)** (The Bounty Hunter)
+- **[Caldera for OT](https://github.com/mitre/caldera-ot)** (ICS/OT capabilities for Caldera)
 - **[CalTack](https://github.com/mitre/caltack.git)** (embedded ATT&CK website)
 - **[SAML](https://github.com/mitre/saml)** (SAML authentication)
 
@@ -77,7 +77,7 @@ Concise installation steps:
 git clone https://github.com/apache/caldera.git --recursive
 cd caldera
 pip3 install -r requirements.txt
-pip3 install -r plugins/debrief/requirements.txt  # the debrief plugin, enabled by default
+pip3 install lxml==6.2.1  # needed by the debrief plugin, which is enabled by default
 python3 tools/fetch_webfonts.py  # icon fonts for the web interface
 python3 server.py --insecure --build
 ```
@@ -109,11 +109,14 @@ LDAP login is optional. To use it, also install the LDAP requirements, which are
 pip3 install -r requirements-ldap.txt
 ```
 
-Some plugins have their own `requirements.txt`. Install it for each one you enable. The debrief plugin is enabled by default and does not load without its requirements:
+Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief below. The debrief plugin is enabled by default and does not load without `lxml`:
+```Bash
+pip3 install lxml==6.2.1
+```
+The debrief plugin's `requirements.txt` also lists `svglib`, which draws the graphs in debrief's PDF reports. `svglib` is licensed under the LGPL 3.0 and is optional: without it, debrief still builds PDF reports, with a note in place of each graph. To add the graphs, install the plugin's full requirements:
 ```Bash
 pip3 install -r plugins/debrief/requirements.txt
 ```
-This installs `svglib`, which draws the graphs in debrief's PDF reports and is licensed under the LGPL 3.0.
 
 These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
 
@@ -214,6 +217,17 @@ To report a security issue, see [SECURITY.md](SECURITY.md). Apache Caldera follo
 #### Recent Vulnerability Disclosures
 
 `🚨Security Notice🚨`: (17 Feb 2025 10:00 EST) Please pull v5.1.0+ for a recent security patch for [CVE-2025-27364](https://www.cve.org/CVERecord?id=CVE-2025-27364). Please update your Caldera instance, especially if you host Caldera on a publicly accessible network. [Vulnerability walkthrough.](https://medium.com/@apachecaldera/mitre-caldera-security-advisory-remote-code-execution-cve-2025-27364-5f679e2e2a0e)
+
+## Cryptographic Software Notice
+
+This distribution includes cryptographic software. The country in which you currently reside may have restrictions on the import, possession, use, and/or re-export to another country, of encryption software. BEFORE using any encryption software, please check your country's laws, regulations and policies concerning the import, possession, or use, and re-export of encryption software, to see if this is permitted. See <http://www.wassenaar.org/> for more information.
+
+The Apache Software Foundation has classified this software as Export Commodity Control Number (ECCN) 5D002, which includes information security software using or performing cryptographic functions with asymmetric algorithms. The form and manner of this Apache Software Foundation distribution makes it eligible for export under the "publicly available" Section 742.15(b) exemption (see the BIS Export Administration Regulations, Section 742.15(b)) for both object code and source code.
+
+The following provides more details on the included cryptographic software:
+
+- Apache Caldera uses [pyca/cryptography](https://cryptography.io/), which is built on [OpenSSL](https://www.openssl.org/), to encrypt and decrypt stored files and payloads (Fernet, AES, PBKDF2).
+- Apache Caldera uses [AsyncSSH](https://github.com/ronf/asyncssh) for the SSH tunnel contact, an SSH server that agents can connect through.
 
 ## Contributing
 
