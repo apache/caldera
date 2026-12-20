@@ -1,0 +1,29 @@
+# Apache RAT exclusions for Apache Caldera (incubating), used by
+# .github/workflows/rat.yml (--input-exclude-file). One pattern per line,
+# relative to the top of the source tree; lines starting with '#' are comments.
+#
+# Legal texts (RAT treats LICENSE and NOTICE as notes already)
+DISCLAIMER-WIP
+licenses/**
+# Third-party files listed in LICENSE, which carry their own notices
+static/jquery/**
+static/js/lib/**
+static/css/lib/**
+static/scss/bulma/**
+static/css/multi-select.css
+# Font Awesome web fonts: installed by tools/fetch_webfonts.py, not in the repository
+static/css/webfonts/**
+# Plugins: git submodules outside this repository and its source release
+plugins/**
+# JSON files cannot hold a comment
+**/*.json
+# Empty placeholders, ignore lists, and files written by tools
+**/.gitkeep
+**/.gitignore
+.dockerignore
+.gitmodules
+plugin-revisions.txt
+rat-excludes.txt
+# GitHub issue and pull request templates: a header would be copied into every issue or PR
+.github/ISSUE_TEMPLATE/*.md
+.github/pull_request_template.md

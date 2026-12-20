@@ -1,0 +1,66 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Checks with Apache RAT (Release Audit Tool) that every file carries a license
+# header, apart from the files listed in rat-excludes.txt.
+name: License Headers
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rat:
+    name: Apache RAT
+    runs-on: ubuntu-latest
+    env:
+      RAT_VERSION: '0.18'
+      # From https://downloads.apache.org/creadur/apache-rat-0.18/apache-rat-0.18-bin.tar.gz.sha512
+      RAT_SHA512: 315b16536526838237c42b5e6b613d29adc77e25a6e44a866b2b7f8b162e03d3629d49c9faea86ceb864a36b2c42838b8ce43d6f2db544e961f2259e242748f4
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download Apache RAT
+        run: |
+          archive="apache-rat-${RAT_VERSION}-bin.tar.gz"
+          for mirror in https://dlcdn.apache.org https://archive.apache.org/dist; do
+            curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${archive}" "${mirror}/creadur/apache-rat-${RAT_VERSION}/${archive}" && break
+          done
+          echo "${RAT_SHA512}  ${RUNNER_TEMP}/${archive}" | sha512sum -c -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
+
+      - name: Check license headers
+        run: |
+          java -jar "${RUNNER_TEMP}/apache-rat-${RAT_VERSION}/apache-rat-${RAT_VERSION}.jar" \
+            --input-exclude-file rat-excludes.txt \
+            --input-exclude-parsed-scm GIT \
+            -- .
