@@ -294,6 +294,8 @@ MultiSelect (lou/multi-select) 0.9.12
   Files:   static/jquery/jquery.multi-select.js (modified locally)
            static/css/multi-select.css (modified locally from the upstream
            css/multi-select.css)
+           static/img/switch.png (the upstream img/switch.png, same
+           pixels, re-encoded; used by multi-select.css)
   Notice:  Copyright (c) 2012 Louis Cuny
   License: licenses/LICENSE-multi-select.txt
 
