@@ -78,6 +78,7 @@ git clone https://github.com/apache/caldera.git --recursive
 cd caldera
 pip3 install -r requirements.txt
 pip3 install -r plugins/debrief/requirements.txt  # the debrief plugin, enabled by default
+python3 tools/fetch_webfonts.py  # icon fonts for the web interface
 python3 server.py --insecure --build
 ```
 
@@ -115,6 +116,12 @@ pip3 install -r plugins/debrief/requirements.txt
 This installs `svglib`, which draws the graphs in debrief's PDF reports and is licensed under the LGPL 3.0.
 
 These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
+
+The web interface draws its icons with the Font Awesome Free 5.15.3 web fonts. They are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
+```Bash
+python3 tools/fetch_webfonts.py
+```
+The script downloads the `@fortawesome/fontawesome-free` 5.15.3 package from the npm registry and checks its SHA-512 digest before it copies the fonts. Without network access, download `fontawesome-free-5.15.3.tgz` elsewhere and run `python3 tools/fetch_webfonts.py --from-file fontawesome-free-5.15.3.tgz`. Without the fonts, Caldera works, but its icons show as empty boxes. The Docker image installs them while it is built.
 
 Finally, start the server.
 ```Bash

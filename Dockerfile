@@ -70,6 +70,9 @@ RUN pip3 install --break-system-packages --no-cache-dir -r requirements.txt
 # Install lxml for the debrief plugin. svglib is LGPL 3.0, so it is left out.
 RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: lxml==6.2.1
 
+# Install the Font Awesome web fonts for the web interface (not part of the source release)
+RUN python3 tools/fetch_webfonts.py
+
 # For offline atomic (disable it by default in slim image)
 # Disable atomic if this is not downloaded
 RUN if [ ! -d "/usr/src/app/plugins/atomic/data/atomic-red-team" ] && [ "$VARIANT" = "full" ]; then   \

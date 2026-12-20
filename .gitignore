@@ -45,3 +45,6 @@ _*/
 
 # source release output (tools/release/make-source-release.sh)
 /dist/
+
+# Font Awesome web fonts, installed by tools/fetch_webfonts.py (not part of the source release)
+/static/css/webfonts/

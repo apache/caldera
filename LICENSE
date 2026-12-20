@@ -254,6 +254,9 @@ Font Awesome Free 5.15.3 (CSS)
   Files:   static/css/lib/fa-all.min.css
   Notice:  Copyright (c) Font Awesome
   License: licenses/LICENSE-font-awesome.txt
+  Note:    The web fonts this stylesheet loads (SIL Open Font License 1.1)
+           are not part of this release. tools/fetch_webfonts.py installs
+           them into static/css/webfonts/.
 
 --------------------------------------------------------------------------------
 ISC License
@@ -279,13 +282,3 @@ MultiSelect (lou/multi-select) 0.9.12
            pixels, re-encoded; used by multi-select.css)
   Notice:  Copyright (c) 2012 Louis Cuny
   License: licenses/LICENSE-multi-select.txt
-
---------------------------------------------------------------------------------
-SIL Open Font License 1.1
---------------------------------------------------------------------------------
-
-Font Awesome Free 5.15.3 (web fonts)
-  Files:   static/css/webfonts/fa-brands-400.*, fa-regular-400.*,
-           fa-solid-900.* (eot, svg, ttf, woff, woff2)
-  Notice:  Copyright (c) Font Awesome
-  License: licenses/LICENSE-font-awesome.txt
