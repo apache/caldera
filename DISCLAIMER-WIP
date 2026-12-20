@@ -12,36 +12,34 @@ policy. For example, releases may have incomplete or un-reviewed licensing
 conditions. What follows is a list of issues the project is currently aware
 of (this list is likely to be incomplete):
 
- - Source files do not yet carry the ASF source header, and the build has no
-   Apache RAT configuration to check headers and licenses.
-
- - The source release bundles the Font Awesome Free 5.15.3 web fonts
-   (static/css/webfonts/), which are under the SIL Open Font License 1.1.
-   ASF policy treats this license as Category B, which is meant for
-   convenience binaries rather than source releases.
-
  - The source release bundles third-party JavaScript and CSS in minified form
    without the matching unminified source: static/js/lib/alpine.min.js,
-   bulma-toast.min.js, confetti.browser.min.js and muuri.min.js;
-   static/jquery/jquery.min.js; static/css/lib/bulma-tooltip.min.css and
-   fa-all.min.css. alpine.min.js and confetti.browser.min.js carry no
-   copyright or license notice, and the others carry only a short banner;
-   LICENSE and the licenses/ directory supply the full notices.
-   static/css/lib/custom-bulma.css and its .map file are generated from the
-   Sass sources under static/scss/.
+   bulma-toast.min.js and confetti.browser.min.js;
+   static/css/lib/bulma-tooltip.min.css and fa-all.min.css. alpine.min.js
+   and confetti.browser.min.js carry no copyright or license notice, and the
+   others carry only a short banner; LICENSE and the licenses/ directory
+   supply the full notices. static/css/lib/custom-bulma.css and its .map file
+   are generated from the Sass sources under static/scss/.
 
  - Some bundled third-party files have been modified locally
    (static/jquery/jquery.multi-select.js, static/css/multi-select.css,
-   static/css/lib/bulma-tooltip.min.css), and static/jquery/jquery.min.js
-   has been reformatted. LICENSE identifies them.
+   static/css/lib/bulma-tooltip.min.css). LICENSE identifies them.
 
- - The origin and license of the images under static/img/ have not been
-   reviewed. Some of them are operating system logos that are trademarks of
-   their owners.
+ - The origin and license of seven images under static/img/ have not been
+   reviewed: caldera-logo.png, duk.png, favicon.png, hacker.png, payload.png,
+   weather.jpg and x.png. (switch.png comes from MultiSelect and is listed in
+   LICENSE.)
 
  - Plugins, including the web interface (magma), are git submodules hosted
    outside the ASF. They are not part of this source release and have not
-   been reviewed for it. conf/default.yml enables several of them.
+   been reviewed for it. conf/default.yml enables several of them. At the
+   commits this release pins (listed in plugin-revisions.txt), 11 of the 16
+   plugin repositories carry no license file: access, builder, compass,
+   debrief, fieldmanual, gameboard, human, manx, response, ssl and training.
+
+ - The Dockerfile builds a container image that adds the plugins and
+   third-party software downloaded at build time. Such images are not part
+   of this source release, are not ASF releases, and have not been reviewed.
 
 If you are planning to incorporate this work into your product/project,
 please be aware that you will need to conduct a thorough licensing review to
