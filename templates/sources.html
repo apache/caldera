@@ -1304,13 +1304,7 @@
             downloadSource() {
                 apiV2('GET', `/api/v2/sources/${this.selectedSourceId}`)
                     .then((res) => {
-                      const dataURL = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(res, null, 2))}`
-                      const fileName = `${this.selectedSource.name}.json`
-                      const elem = document.createElement('a');
-                      elem.setAttribute('href', dataURL);
-                      elem.setAttribute('download', fileName);
-                      elem.click();
-                      elem.remove();
+                      downloadJson(this.selectedSource.name, res);
                     }).catch((error) => {
                       toast('Error downloading source');
                       console.error(error)

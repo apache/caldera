@@ -185,30 +185,38 @@ function validateInputs(obj, requiredFields) {
 }
 
 /**
- * Save `href` (a URL or a data: URL) as a file named `filename`, using a temporary link.
+ * Hand a file to the browser's download handling.
+ * @param source {Blob|string} - the file's content as a Blob, or the URL of a file on the server
+ * @param filename {string} - the file name the browser offers
  */
-function startDownload(href, filename) {
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = filename;
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
+function startDownload(source, filename) {
+    const contentUrl = source instanceof Blob ? URL.createObjectURL(source) : null;
+    const target = Object.assign(document.createElement('a'), {
+        href: contentUrl || source,
+        download: filename
+    });
+    target.click();
+    if (contentUrl) {
+        // The browser reads the Blob after this function returns, so release its URL a minute later.
+        setTimeout(() => URL.revokeObjectURL(contentUrl), 60 * 1000);
+    }
 }
 
-function jsonDataUrl(text) {
-    return 'data:text/json;charset=utf-8,' + encodeURIComponent(text);
+/**
+ * A Blob holding `text` as a JSON file (UTF-8).
+ */
+function jsonBlob(text) {
+    return new Blob([text], {type: 'text/json;charset=utf-8'});
 }
 
 function downloadJson(filename, data) {
-    startDownload(jsonDataUrl(JSON.stringify(data, null, 2)), `${filename}.json`);
+    startDownload(jsonBlob(JSON.stringify(data, null, 2)), `${filename}.json`);
 }
 
 function downloadReport(endpoint, filename, data = {}, jsonifyData = false) {
     restRequest('POST', data, (report) => {
         stream('Downloading report: ' + filename);
-        startDownload(jsonDataUrl(jsonifyData ? JSON.stringify(report, null, 2) : report), `${filename}.json`);
+        startDownload(jsonBlob(jsonifyData ? JSON.stringify(report, null, 2) : report), `${filename}.json`);
     }, endpoint);
 }
 
@@ -231,19 +239,30 @@ function uuidv4() {
 /* SECTIONS */
 
 /**
- * Set the HTML content of `elem` and run the <script> elements it contains. Scripts inserted
- * through innerHTML do not run, so each one is replaced by a new script element.
+ * Replace the content of `elem` with the markup in `html`, including its scripts.
+ * The markup is parsed into a detached fragment first. The HTML parser marks the script
+ * elements it creates there as never to be run, so each one is rebuilt with
+ * scriptFromMarkup() before the fragment goes into `elem`. The rebuilt scripts run when
+ * `elem` is in the document, or as soon as it is added to it.
  */
 function setInnerHTML(elem, html) {
-    elem.innerHTML = html;
-    for (const inert of elem.querySelectorAll('script')) {
-        const runnable = document.createElement('script');
-        for (const {name, value} of inert.attributes) {
-            runnable.setAttribute(name, value);
-        }
-        runnable.text = inert.text;
-        inert.replaceWith(runnable);
-    }
+    const parsed = document.createElement('template');
+    parsed.innerHTML = html;
+    const content = document.importNode(parsed.content, true);
+    content.querySelectorAll('script').forEach((script) => {
+        script.replaceWith(scriptFromMarkup(script));
+    });
+    elem.replaceChildren(content);
+}
+
+/**
+ * A new script element with the attributes and code of `script`.
+ */
+function scriptFromMarkup(script) {
+    const rebuilt = document.createElement('script');
+    script.getAttributeNames().forEach((name) => rebuilt.setAttribute(name, script.getAttribute(name)));
+    rebuilt.textContent = script.textContent;
+    return rebuilt;
 }
 
 

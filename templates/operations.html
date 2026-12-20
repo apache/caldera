@@ -1852,20 +1852,11 @@
             //
 
             createDownloadReport(data, fileName, isCSV = false) {
-                let dataURL;
-
-                if (!isCSV) {
-                    dataURL = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(data, null, 2))}`;
-                    fileName += '.json';
+                if (isCSV) {
+                    startDownload(data, `${fileName}.csv`);
                 } else {
-                    dataURL = window.URL.createObjectURL(data);
-                    fileName += '.csv';
+                    downloadJson(fileName, data);
                 }
-
-                const elem = document.createElement('a');
-                elem.setAttribute('href', dataURL);
-                elem.setAttribute('download', fileName);
-                elem.click();
             },
 
             updateAgentGroups(agents) {
