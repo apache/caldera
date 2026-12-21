@@ -17,7 +17,6 @@
 
 import pytest
 from aiohttp import web
-from marshmallow import ValidationError
 
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService, CONFIG_API_KEY_RED
@@ -27,6 +26,7 @@ from app.service.event_svc import EventService
 from app.service.contact_svc import ContactService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.api.v2.errors import RequestValidationError
 from app.api.v2.handlers.fact_api import FactApi
 from app.api.v2.managers.fact_api_manager import FactApiManager
 from app.api.v2.responses import json_request_validation_middleware
@@ -499,8 +499,9 @@ def test_filter_relationship_updates():
 @pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
                                      dict(source=dict(value='x', score='high'))])
 def test_filter_relationship_updates_rejects_non_numeric_score(updates):
-    with pytest.raises(ValidationError):
+    with pytest.raises(RequestValidationError) as error:
         FactApiManager.filter_relationship_updates(updates)
+    assert error.value.errors
 
 
 async def test_patch_relationship_allowed_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
