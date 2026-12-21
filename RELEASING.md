@@ -127,6 +127,8 @@ gpg --verify apache-caldera-<VERSION>-incubating-src.tar.gz.asc apache-caldera-<
 sha512sum --check apache-caldera-<VERSION>-incubating-src.tar.gz.sha512
 ```
 
+On macOS, use `shasum -a 512 --check` in place of `sha512sum --check`.
+
 They also check that the file name includes "incubating", that LICENSE,
 NOTICE and the disclaimer are present and correct, that the archive matches
 the tag, and that the tests run. The only file in the archive that is not in
@@ -138,7 +140,14 @@ same commits.
 
 Close each vote with a `[RESULT][VOTE]` email that lists the votes. If the
 candidate fails, fix the problems, tag the next candidate (`rc2` after `rc1`,
-and so on) and start again from step 2.
+and so on) and start again from step 2. A candidate that will not be
+released is closed with a `[CANCELLED][VOTE]` email on each list where its
+vote is open, and its folder is removed from the dev directory:
+
+```sh
+svn rm https://dist.apache.org/repos/dist/dev/incubator/caldera/<VERSION>-<RC> \
+       -m "Remove Apache Caldera (incubating) <VERSION> <RC>"
+```
 
 ## 5. Publish
 
@@ -159,7 +168,9 @@ the same commit as that candidate's tag.
   archive through `https://www.apache.org/dyn/closer.lua/incubator/caldera/<VERSION>/...`,
   and link the `.asc`, `.sha512` and `KEYS` files on
   `https://downloads.apache.org/incubator/caldera/`.
-- Create the GitHub release for the tag.
+- If you create a GitHub release for the tag, link it to the download page
+  and attach no files: the project publishes release files only on the ASF
+  distribution servers.
 - Do not run the "Create and publish a Docker image" workflow. Publishing
   container images is on hold until the dev list agrees where they are
   published and what they contain. Docker images are not part of the ASF
