@@ -121,7 +121,7 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def construct_agents_for_group(self, group):
+    def construct_agents_for_group(self, group, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod

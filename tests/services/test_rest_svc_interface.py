@@ -23,6 +23,8 @@ from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.service.rest_svc import RestService
 
 ABSTRACT = sorted(RestServiceInterface.__abstractmethods__)
+# Parameters a RestService method may take beyond its interface, by method name. Each one needs a default.
+ALLOWED_EXTRAS = {}
 
 
 def _params(func):
@@ -33,12 +35,23 @@ def test_service_keeps_the_interface_parameters():
     differ = {}
     for name in ABSTRACT:
         declared = _params(getattr(RestServiceInterface, name))
-        implemented = list(inspect.signature(getattr(RestService, name)).parameters.values())
-        # the service may add parameters after the declared ones, each with a default
-        if _params(getattr(RestService, name))[:len(declared)] != declared or \
-                any(p.default is inspect.Parameter.empty for p in implemented[len(declared):]):
+        implemented = [p for p in _params(getattr(RestService, name)) if p[0] not in ALLOWED_EXTRAS.get(name, ())]
+        if implemented != declared:
             differ[name] = (declared, _params(getattr(RestService, name)))
     assert differ == {}
+
+
+def test_service_takes_every_call_the_interface_allows():
+    required = {}
+    for name in ABSTRACT:
+        declared = inspect.signature(getattr(RestServiceInterface, name)).parameters
+        implemented = inspect.signature(getattr(RestService, name)).parameters
+        optional = [p for p in declared if declared[p].default is not inspect.Parameter.empty]
+        optional += list(ALLOWED_EXTRAS.get(name, ()))
+        missing = [p for p in optional if p not in implemented or implemented[p].default is inspect.Parameter.empty]
+        if missing:
+            required[name] = missing
+    assert required == {}
 
 
 def test_update_operation_takes_access_by_keyword_only():
