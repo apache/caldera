@@ -20,7 +20,9 @@ from app.objects.c_operation import InvalidOperationStateError
 from json import JSONDecodeError
 from app.api.v2.responses import JsonHttpBadRequest
 from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema
 from aiohttp import web
+from marshmallow import ValidationError
 
 import copy
 import json
@@ -65,6 +67,24 @@ class FactApiManager(BaseApiManager):
         """Keep only the fields a client may set on a fact: those the fact schema loads.
         Read-only (dump-only) fields, internal attributes and unknown names are dropped."""
         return BaseApiManager._filter_loadable_fields(updates, Fact)
+
+    @staticmethod
+    def filter_relationship_updates(updates: dict) -> dict:
+        """Keep only the fields a client may set on a relationship: those the relationship schema loads and, for
+        the facts nested in it (source, target), those the fact schema loads. Read-only (dump-only) fields, internal
+        attributes and unknown names are dropped at both levels.
+
+        :raises marshmallow.ValidationError: a kept value is not valid for its field, e.g. a score that is not an
+            integer.
+        """
+        filtered = BaseApiManager._filter_loadable_fields(updates, Relationship)
+        for fact_field in ('source', 'target'):
+            if isinstance(filtered.get(fact_field), dict):
+                filtered[fact_field] = BaseApiManager._filter_loadable_fields(filtered[fact_field], Fact)
+        errors = RelationshipSchema(partial=True).validate(filtered)
+        if errors:
+            raise ValidationError(errors)
+        return filtered
 
     async def verify_operation_state(self, new_fact):
         if self._data_svc.is_uuid4(new_fact.source):

@@ -17,6 +17,7 @@
 
 import pytest
 from aiohttp import web
+from marshmallow import ValidationError
 
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService, CONFIG_API_KEY_RED
@@ -469,3 +470,112 @@ async def test_patch_relationship(knowledge_webapp, aiohttp_client, fire_event_m
     current = cur['found']
     assert len(current) == 1
     assert patched == current
+
+
+RELATIONSHIP_DATA = dict(source=dict(trait='domain.user.name', value='bobross'), edge='has_password',
+                         target=dict(trait='domain.user.password', value='12345'))
+
+
+async def _stored_relationship(client):
+    await client.post('/relationships', json=RELATIONSHIP_DATA, headers=headers)
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    stored = await knowledge_svc.get_relationships(criteria=dict(edge='has_password'))
+    assert len(stored) == 1
+    return stored[0]
+
+
+def test_filter_relationship_updates():
+    fact_allowed = dict(trait='t', value='v', score=2, source='s', origin_type='USER', links=['l'], relationships=['r'],
+                        limit_count=1, collected_by=['p'], technique_id='T1')
+    fact_ignored = dict(unique='u', name='n', created='2000-01-01T00:00:00Z', _knowledge_id='k', not_a_fact_field='x')
+    allowed = dict(edge='e', score=3, origin='o')
+    ignored = dict(unique='u', _knowledge_id='k', not_a_relationship_field='x')
+    updates = {**allowed, **ignored, 'source': {**fact_allowed, **fact_ignored},
+               'target': {**fact_allowed, **fact_ignored}}
+    assert FactApiManager.filter_relationship_updates(updates) == {**allowed, 'source': fact_allowed,
+                                                                   'target': fact_allowed}
+
+
+@pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
+                                     dict(source=dict(value='x', score='high'))])
+def test_filter_relationship_updates_rejects_non_numeric_score(updates):
+    with pytest.raises(ValidationError):
+        FactApiManager.filter_relationship_updates(updates)
+
+
+async def test_patch_relationship_allowed_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    stored = await _stored_relationship(client)
+    patch_data = dict(criteria=dict(edge='has_password'),
+                      updates=dict(edge='has_admin_password', score=4, origin='updated-origin',
+                                   source=dict(score=2), target=dict(value='54321', source='updated-source')))
+    resp = await client.patch('/relationships', json=patch_data, headers=headers)
+    assert resp.status == 200
+    patched = (await resp.json())['updated']
+    assert len(patched) == 1
+    assert patched[0]['edge'] == 'has_admin_password'
+    assert patched[0]['score'] == 4
+    assert patched[0]['origin'] == 'updated-origin'
+    assert patched[0]['source']['score'] == 2
+    assert patched[0]['target']['value'] == '54321'
+    assert patched[0]['target']['source'] == 'updated-source'
+    assert stored.edge == 'has_admin_password'
+    assert stored.target.value == '54321'
+
+
+async def test_patch_relationship_ignores_read_only_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    stored = await _stored_relationship(client)
+    created = stored.target.created
+    patch_data = dict(criteria=dict(edge='has_password'),
+                      updates=dict(edge='has_admin_password', unique='other',
+                                   target=dict(value='54321', name='other.name', unique='other',
+                                               created='2000-01-01T00:00:00Z')))
+    resp = await client.patch('/relationships', json=patch_data, headers=headers)
+    assert resp.status == 200
+    patched = (await resp.json())['updated']
+    assert len(patched) == 1
+    assert patched[0]['edge'] == 'has_admin_password'
+    assert patched[0]['target']['value'] == '54321'
+    assert patched[0]['target']['trait'] == 'domain.user.password'
+    assert patched[0]['target']['name'] == 'domain.user.password'
+    assert stored.target.name == 'domain.user.password'
+    assert stored.target.created == created
+
+
+async def test_patch_relationship_ignores_internal_and_unknown_fields(knowledge_webapp, aiohttp_client,
+                                                                      fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    stored = await _stored_relationship(client)
+    relationship_id = stored._knowledge_id
+    fact_id = stored.target._knowledge_id
+    patch_data = dict(criteria=dict(edge='has_password'),
+                      updates=dict(edge='has_admin_password', _knowledge_id='replaced', not_a_relationship_field='x',
+                                   target=dict(value='54321', _knowledge_id='replaced', not_a_fact_field='x')))
+    resp = await client.patch('/relationships', json=patch_data, headers=headers)
+    assert resp.status == 200
+    patched = (await resp.json())['updated']
+    assert len(patched) == 1
+    assert patched[0]['edge'] == 'has_admin_password'
+    assert patched[0]['target']['value'] == '54321'
+    assert 'not_a_fact_field' not in patched[0]['target']
+    assert stored._knowledge_id == relationship_id
+    assert stored.target._knowledge_id == fact_id
+    assert not hasattr(stored, 'not_a_relationship_field')
+    assert not hasattr(stored.target, 'not_a_fact_field')
+
+
+@pytest.mark.parametrize('updates', [dict(edge='has_admin_password', score='high'),
+                                     dict(edge='has_admin_password', target=dict(value='54321', score='high'))],
+                         ids=['relationship-score', 'fact-score'])
+async def test_patch_relationship_rejects_non_numeric_score(knowledge_webapp, aiohttp_client, fire_event_mock,
+                                                            updates):
+    client = await aiohttp_client(knowledge_webapp)
+    stored = await _stored_relationship(client)
+    resp = await client.patch('/relationships', json=dict(criteria=dict(edge='has_password'), updates=updates),
+                              headers=headers)
+    assert resp.status == 400
+    assert stored.edge == 'has_password'
+    assert stored.score == 1
+    assert stored.target.value == '12345'
+    assert stored.target.score == 1

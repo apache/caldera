@@ -273,7 +273,9 @@ class FactApi(BaseObjectApi):
                           summary='Update One or More Relationships',
                           description=('Update existing relationships using the format provided in the '
                                        '`RelationshipSchema`. This will update all relationships that match the '
-                                       'criteria specified in the payload.'))
+                                       'criteria specified in the payload. Only fields a client may set when '
+                                       'creating a relationship, or a fact for `source` and `target`, can be updated; '
+                                       'read-only and unknown fields in `updates` are ignored.'))
     @aiohttp_apispec.request_schema(RelationshipUpdateSchema(partial=True))
     @aiohttp_apispec.response_schema(RelationshipSchema,
                                      description='Returns the updated relationship(s), dumped in `RelationshipSchema` '
@@ -283,20 +285,21 @@ class FactApi(BaseObjectApi):
         relationship_data = await self._api_manager.extract_data(request)
         if 'criteria' in relationship_data and 'updates' in relationship_data:
             try:
+                updates = self._api_manager.filter_relationship_updates(relationship_data['updates'])
                 await knowledge_svc_handle.update_relationship(criteria=relationship_data['criteria'],
-                                                               updates=relationship_data['updates'])
+                                                               updates=updates)
                 temp = await self._api_manager.copy_object(relationship_data['criteria'])
-                for k in relationship_data['updates']:
-                    if isinstance(relationship_data['updates'][k], dict):
+                for k in updates:
+                    if isinstance(updates[k], dict):
                         handle = dict()
                         if k in relationship_data['criteria'] and \
                                 isinstance(relationship_data['criteria'][k], dict):
                             handle = relationship_data['criteria'][k]
-                        for j in relationship_data['updates'][k]:
-                            handle[j] = relationship_data['updates'][k][j]
+                        for j in updates[k]:
+                            handle[j] = updates[k][j]
                         temp[k] = handle
                     else:
-                        temp[k] = relationship_data['updates'][k]
+                        temp[k] = updates[k]
                 store = await knowledge_svc_handle.get_relationships(criteria=temp)
                 resp = await self._api_manager.verify_relationship_integrity(store)
                 return web.json_response(dict(updated=resp))
