@@ -25,9 +25,9 @@
 
 # Apache Caldera (Incubating)
 
-Apache Caldera (Incubating) is a cyber security platform designed to easily automate adversary emulation, assist manual red-teams, and automate incident response.
+Apache Caldera™ (Incubating) is a cyber security platform designed to easily automate adversary emulation, assist manual red-teams, and automate incident response.
 
-It is built on the [MITRE ATT&CK™ framework](https://attack.mitre.org/) and was originally developed at MITRE.
+It is built on the [MITRE ATT&CK® framework](https://attack.mitre.org/) and was originally developed at MITRE.
 
 The framework consists of two components:
 
@@ -38,7 +38,7 @@ an asynchronous command-and-control (C2) server with a REST API and a web interf
 ## Resources & Socials
 * 📜 [Documentation, training, and use-cases](https://caldera.readthedocs.io/en/latest/)
 * 🎬 [Tutorial Videos](https://www.youtube.com/playlist?list=PLF2bj1pw7-ZvLTjIwSaTXNLN2D2yx-wXH)
-* ✍️ [Caldera's blog](https://medium.com/@mitrecaldera/welcome-to-the-official-mitre-caldera-blog-page-f34c2cdfef09)
+* ✍️ [MITRE's Caldera blog, from before incubation](https://medium.com/@mitrecaldera/welcome-to-the-official-mitre-caldera-blog-page-f34c2cdfef09)
 * 🌐 [Homepage](https://caldera.apache.org)
 
 
@@ -233,7 +233,7 @@ To report a security issue, see [SECURITY.md](SECURITY.md). Apache Caldera follo
 
 #### Recent Vulnerability Disclosures
 
-`🚨Security Notice🚨`: (17 Feb 2025 10:00 EST) Please pull v5.1.0+ for a recent security patch for [CVE-2025-27364](https://www.cve.org/CVERecord?id=CVE-2025-27364). Please update your Caldera instance, especially if you host Caldera on a publicly accessible network. [Vulnerability walkthrough.](https://medium.com/@mitrecaldera/mitre-caldera-security-advisory-remote-code-execution-cve-2025-27364-5f679e2e2a0e)
+`🚨Security Notice🚨`: (17 Feb 2025 10:00 EST) Please pull v5.1.0+ for a recent security patch for [CVE-2025-27364](https://www.cve.org/CVERecord?id=CVE-2025-27364). Please update your Caldera instance, especially if you host Caldera on a publicly accessible network. [Vulnerability walkthrough on MITRE's Caldera blog.](https://medium.com/@mitrecaldera/mitre-caldera-security-advisory-remote-code-execution-cve-2025-27364-5f679e2e2a0e)
 
 ## Cryptographic Software Notice
 
@@ -255,3 +255,7 @@ Refer to our [contributor documentation](CONTRIBUTING.md).
 Apache Caldera (incubating) is an effort undergoing incubation at The Apache Software Foundation (ASF), sponsored by the Apache Incubator. Incubation is required of all newly accepted projects until a further review indicates that the infrastructure, communications, and decision-making process have stabilized in a manner consistent with other successful ASF projects. While incubation status is not necessarily a reflection of the completeness or stability of the code, it does indicate that the project has yet to be fully endorsed by the ASF.
 
 See the [DISCLAIMER-WIP](DISCLAIMER-WIP) file for the full disclaimer and the list of known issues.
+
+## Trademarks
+
+MITRE ATT&CK and ATT&CK are registered trademarks of The MITRE Corporation.
