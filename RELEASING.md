@@ -160,9 +160,10 @@ the same commit as that candidate's tag.
   and link the `.asc`, `.sha512` and `KEYS` files on
   `https://downloads.apache.org/incubator/caldera/`.
 - Create the GitHub release for the tag.
-- Publish the Docker images by running the "Create and publish a Docker
-  image" workflow by hand with the release tag and the link to the IPMC
-  `[RESULT][VOTE]` email.
+- Do not run the "Create and publish a Docker image" workflow. Publishing
+  container images is on hold until the dev list agrees where they are
+  published and what they contain. Docker images are not part of the ASF
+  release: the release is the signed source archive.
 - Announce the release from your @apache.org address to announce@apache.org
   (moderated, so it can take hours to appear), with copies to
   dev@caldera.apache.org and general@incubator.apache.org. Link the download
