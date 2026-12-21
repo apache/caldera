@@ -214,12 +214,27 @@ class AuthService(AuthServiceInterface, BaseService):
         raise response
 
     async def check_permissions(self, group, request):
+        """Allow a request that has a valid API key, or a session whose user holds the permission ``group``.
+
+        Any other request is refused: the configured login handler is asked for a login redirect, and the HTTP
+        exception it raises is the response (the default login handler redirects to the login page). If the login
+        handler returns instead of raising, the request is refused with the original HTTP 401 (no signed-in user)
+        or HTTP 403 (the signed-in user lacks the permission), so the guarded handler never runs for a refused request.
+
+        :param group: the permission the request needs, e.g. 'app'
+        :param request:
+        :return: True for a valid API key, otherwise None
+        :raises web.HTTPException: the refusal for a request without a valid API key or permitted session
+        """
         try:
             if self.request_has_valid_api_key(request):
                 return True
             await check_permission(request, group)
-        except (HTTPUnauthorized, HTTPForbidden):
-            return await self.login_redirect(request, use_template=False)
+        except (HTTPUnauthorized, HTTPForbidden) as refusal:
+            await self.login_redirect(request, use_template=False)
+            self.log.debug('Login handler "%s" returned a login redirect without raising; refusing the request',
+                           self._login_handler.name)
+            raise refusal
 
     async def get_permissions(self, request):
         identity_policy = request.config_dict.get('aiohttp_security_identity_policy')

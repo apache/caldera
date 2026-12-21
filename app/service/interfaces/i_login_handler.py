@@ -39,6 +39,10 @@ class LoginHandlerInterface(abc.ABC, BaseObject):
     async def handle_login_redirect(self, request, **kwargs):
         """Handle redirect to login
 
+        When the auth service refuses a request that has no valid session (check_permissions), the HTTP exception
+        raised here is sent to the client. If this method returns instead, the request is refused with HTTP 401
+        (or 403), and the returned value is not sent.
+
         :param request:
         :return: the response/location of where the user is trying to navigate
         :raises: HTTP exception, such as HTTPFound for redirect, or HTTPUnauthorized
