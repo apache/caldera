@@ -368,7 +368,8 @@ def test_filter_fact_updates():
                    limit_count=1, collected_by=['p'], technique_id='T1')
     read_only = dict(unique='u', name='n', created='2000-01-01T00:00:00Z')
     unknown = dict(_knowledge_id='k', not_a_fact_field='x')
-    assert FactApiManager.filter_fact_updates({**allowed, **read_only, **unknown}) == allowed
+    manager = FactApiManager(data_svc=None, file_svc=None, knowledge_svc=None)
+    assert manager.filter_fact_updates({**allowed, **read_only, **unknown}) == allowed
 
 
 async def test_patch_fact_allowed_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
@@ -492,15 +493,16 @@ def test_filter_relationship_updates():
     ignored = dict(unique='u', _knowledge_id='k', not_a_relationship_field='x')
     updates = {**allowed, **ignored, 'source': {**fact_allowed, **fact_ignored},
                'target': {**fact_allowed, **fact_ignored}}
-    assert FactApiManager.filter_relationship_updates(updates) == {**allowed, 'source': fact_allowed,
-                                                                   'target': fact_allowed}
+    manager = FactApiManager(data_svc=None, file_svc=None, knowledge_svc=None)
+    assert manager.filter_relationship_updates(updates) == {**allowed, 'source': fact_allowed, 'target': fact_allowed}
 
 
 @pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
                                      dict(source=dict(value='x', score='high'))])
 def test_filter_relationship_updates_rejects_non_numeric_score(updates):
+    manager = FactApiManager(data_svc=None, file_svc=None, knowledge_svc=None)
     with pytest.raises(RequestValidationError) as error:
-        FactApiManager.filter_relationship_updates(updates)
+        manager.filter_relationship_updates(updates)
     assert error.value.errors
 
 

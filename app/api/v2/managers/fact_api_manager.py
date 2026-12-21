@@ -62,14 +62,12 @@ class FactApiManager(BaseApiManager):
                 self.log.warning(f"Unable to properly display relationship {x}. Specific error encountered - {e}.")
         return out
 
-    @staticmethod
-    def filter_fact_updates(updates: dict) -> dict:
+    def filter_fact_updates(self, updates: dict) -> dict:
         """Keep only the fields a client may set on a fact: those the fact schema loads.
         Read-only (dump-only) fields, internal attributes and unknown names are dropped."""
-        return BaseApiManager._filter_loadable_fields(updates, Fact)
+        return self._filter_loadable_fields(updates, Fact)
 
-    @staticmethod
-    def filter_relationship_updates(updates: dict) -> dict:
+    def filter_relationship_updates(self, updates: dict) -> dict:
         """Keep only the fields a client may set on a relationship: those the relationship schema loads and, for
         the facts nested in it (source, target), those the fact schema loads. Read-only (dump-only) fields, internal
         attributes and unknown names are dropped at both levels.
@@ -77,10 +75,10 @@ class FactApiManager(BaseApiManager):
         :raises RequestValidationError: a kept value is not valid for its field, e.g. a score that is not an
             integer.
         """
-        filtered = BaseApiManager._filter_loadable_fields(updates, Relationship)
+        filtered = self._filter_loadable_fields(updates, Relationship)
         for fact_field in ('source', 'target'):
             if isinstance(filtered.get(fact_field), dict):
-                filtered[fact_field] = BaseApiManager._filter_loadable_fields(filtered[fact_field], Fact)
+                filtered[fact_field] = self._filter_loadable_fields(filtered[fact_field], Fact)
         errors = RelationshipSchema(partial=True).validate(filtered)
         if errors:
             raise RequestValidationError(message='Invalid relationship updates: %s' % errors, errors=errors)
