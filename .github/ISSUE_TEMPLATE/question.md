@@ -13,5 +13,10 @@ assignees: ''
 <!--
 Please see our documentation here: https://caldera.readthedocs.io/en/latest/
 
-If you'd like to help us improve our documentation please open a pull request here: https://github.com/mitre/fieldmanual
+You can also ask on the developer list, dev@caldera.apache.org (subscribe by
+sending an empty email to dev-subscribe@caldera.apache.org). The list archive is
+at https://lists.apache.org/list.html?dev@caldera.apache.org
+
+To report a mistake in the documentation, open an issue in
+https://github.com/apache/caldera/issues
 -->

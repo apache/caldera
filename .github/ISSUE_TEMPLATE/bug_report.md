@@ -8,9 +8,14 @@ assignees: ''
 ---
 
 <!--
-Is this a UI bug? Please report it here: https://github.com/mitre/magma/issues/new/choose
+Report bugs in Caldera, its web interface and its documentation here, in
+https://github.com/apache/caldera/issues
 
-Is this an issue with documentation? Please report it here: https://github.com/mitre/fieldmanual/issues/new/choose 
+To discuss a problem first, write to the developer list, dev@caldera.apache.org
+(subscribe by sending an empty email to dev-subscribe@caldera.apache.org).
+
+Do not report a security vulnerability in a public issue. Email
+security@apache.org instead; see SECURITY.md and https://www.apache.org/security/
 -->
 
 **Describe the bug**

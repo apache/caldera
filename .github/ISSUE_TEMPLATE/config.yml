@@ -19,3 +19,9 @@ contact_links:
   - name: Documentation
     url: https://caldera.readthedocs.io/en/latest/
     about: Your question may be answered in the documentation
+  - name: Developer mailing list (dev@caldera.apache.org)
+    url: https://lists.apache.org/list.html?dev@caldera.apache.org
+    about: Ask questions and discuss Caldera with the project. Subscribe by sending an empty email to dev-subscribe@caldera.apache.org
+  - name: Report a security vulnerability
+    url: https://www.apache.org/security/
+    about: Do not open a public issue. Email security@apache.org as the ASF security process and SECURITY.md describe
