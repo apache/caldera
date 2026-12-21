@@ -15,11 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for access scoping of (1) applying a potential link (RestService.apply_potential_link: the link's paw must
-# name an existing agent that matches the caller) and (2) the agents an operation holds (an operation owned by a
-# team, RED or BLUE, holds only that team's agents: legacy create and schedule, v2 setup, refresh, scheduled runs)
-# and (3) listing potential links for a paw (RestService.get_potential_links: the paw must match the caller).
-# The trusted in-process paths (access=None; HIDDEN or APP operations) keep their behaviour.
+"""Tests for access scoping of (1) applying a potential link (RestService.apply_potential_link: the link's paw must
+name an existing agent that matches the caller) and (2) the agents an operation holds (an operation owned by a
+team, RED or BLUE, holds only that team's agents: legacy create and schedule, v2 setup, refresh, scheduled runs)
+and (3) listing potential links for a paw (RestService.get_potential_links: the paw must match the caller).
+The trusted in-process paths (access=None; HIDDEN or APP operations) keep their behaviour."""
 import asyncio
 import uuid
 from unittest import mock

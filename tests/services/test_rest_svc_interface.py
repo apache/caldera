@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests that RestService keeps the parameters its interface (RestServiceInterface) declares, in the same order and
-# of the same kind, so a caller written against the interface binds its arguments to the intended parameters.
+"""Tests that RestService keeps the parameters its interface (RestServiceInterface) declares, in the same order and
+of the same kind, so a caller written against the interface binds its arguments to the intended parameters."""
 import inspect
 
 from app.service.interfaces.i_rest_svc import RestServiceInterface

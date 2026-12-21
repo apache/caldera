@@ -15,10 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for legacy deletes (RestService.delete_agent, delete_ability, delete_adversary, delete_operation) made with
-# a caller's access: the data must name an id, the delete removes only the objects with that id, and only when each
-# of them matches the caller's access. access=None (the trusted in-process path, e.g. the training plugin deleting
-# an operation by name) keeps a plain search on the data.
+"""Tests for legacy deletes (RestService.delete_agent, delete_ability, delete_adversary, delete_operation) made with
+a caller's access: the data must name an id, the delete removes only the objects with that id, and only when each
+of them matches the caller's access. access=None (the trusted in-process path, e.g. the training plugin deleting
+an operation by name) keeps a plain search on the data."""
 import os
 import uuid
 

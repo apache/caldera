@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for restoring saved state (DataService.restore_state): an unfinished operation owned by a team (RED or BLUE)
-# holds that team's agents in its group afterwards, as it would after a new agent arrives, whatever agents the saved
-# state lists for it. Finished, HIDDEN and APP operations keep the agents they were saved with.
+"""Tests for restoring saved state (DataService.restore_state): an unfinished operation owned by a team (RED or BLUE)
+holds that team's agents in its group afterwards, as it would after a new agent arrives, whatever agents the saved
+state lists for it. Finished, HIDDEN and APP operations keep the agents they were saved with."""
 import os
 import shutil
 

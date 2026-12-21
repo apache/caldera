@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for link authorization by owner (RestService._get_authorized_link via display_result and
-# update_chain_data): a link is owned by the operation(s) holding it, else by the agent(s) holding it.
+"""Tests for link authorization by owner (RestService._get_authorized_link via display_result and
+update_chain_data): a link is owned by the operation(s) holding it, else by the agent(s) holding it."""
 import uuid
 
 import pytest

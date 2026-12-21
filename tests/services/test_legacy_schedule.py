@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for schedules made through the legacy PUT /api/rest index 'schedule' (RestService.create_schedule), which
-# stored a datetime.time before 5.4.0, and for the scheduler (AppService.run_scheduler), which must skip a schedule
-# it cannot run (a time of day is converted to cron) and keep running the others.
+"""Tests for schedules made through the legacy PUT /api/rest index 'schedule' (RestService.create_schedule), which
+stored a datetime.time before 5.4.0, and for the scheduler (AppService.run_scheduler), which must skip a schedule
+it cannot run (a time of day is converted to cron) and keep running the others."""
 import asyncio
 from datetime import datetime, time
 from unittest import mock

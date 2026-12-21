@@ -15,10 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for the ids of legacy saves and deletes (PUT and DELETE /api/rest for abilities, adversaries, sources and
-# objectives).
-# An object's id is also its file name, so a legacy save accepts letters, digits, '-' and '_' only and answers 400
-# for any other id before anything is written. Saves and deletes use only the files of the object's own type.
+"""Tests for the ids of legacy saves and deletes (PUT and DELETE /api/rest for abilities, adversaries, sources and
+objectives).
+An object's id is also its file name, so a legacy save accepts letters, digits, '-' and '_' only and answers 400
+for any other id before anything is written. Saves and deletes use only the files of the object's own type."""
 import os
 import uuid
 from http import HTTPStatus

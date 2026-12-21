@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# The endpoints guarded by check_authorization (/api/rest, /api/{index}, the campaign and advanced pages) and the
-# payload upload need a valid API key or a signed-in session. Without one, the login handler's login redirect is
-# the response; a login handler that returns from the redirect instead of raising leaves the request refused.
+"""The endpoints guarded by check_authorization (/api/rest, /api/{index}, the campaign and advanced pages) and the
+payload upload need a valid API key or a signed-in session. Without one, the login handler's login redirect is
+the response; a login handler that returns from the redirect instead of raising leaves the request refused."""
 
 import os
 from http import HTTPStatus

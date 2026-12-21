@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests that the RestService functions scoped by a caller's access deny an access mapping that names no group
-# ({}, a mapping without the 'access' key, or an empty one): only access=None, the trusted in-process path, skips the
-# access check. Each function is also called with the owner's access and with access=None, which still act.
+"""Tests that the RestService functions scoped by a caller's access deny an access mapping that names no group
+({}, a mapping without the 'access' key, or an empty one): only access=None, the trusted in-process path, skips the
+access check. Each function is also called with the owner's access and with access=None, which still act."""
 import uuid
 from unittest import mock
 from unittest.mock import AsyncMock
