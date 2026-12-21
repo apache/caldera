@@ -382,9 +382,7 @@ async def test_update_on_disk_object_blocks_dump_only_field_write(mocker):
 
 
 async def test_update_planner_on_disk_object_cannot_set_module(mocker):
-    """A PATCH-style
-    update to a Planner's on-disk object keeps its stored
-    `module`."""
+    """A PATCH-style update to a Planner's on-disk object keeps its stored `module`."""
     existing_planner = Planner(name='atomic', planner_id='123', module='plugins.stockpile.app.planners.atomic',
                                description='original')
     stub_data_svc = StubDataService()
@@ -410,11 +408,8 @@ async def test_update_planner_on_disk_object_cannot_set_module(mocker):
 
 
 async def test_update_planner_on_disk_object_cannot_set_id(mocker):
-    """A PATCH-style update to a
-    Planner's on-disk object keeps its stored planner_id
-    (the on-disk 'id' field). A full restart reloads every planner
-    YAML fresh, and the id in it is that planner's real
-    identity."""
+    """A PATCH-style update to a Planner's on-disk object keeps its stored
+    planner_id (the on-disk 'id' field), which a restart reads back."""
     existing_planner = Planner(name='atomic', planner_id='123', module='plugins.stockpile.app.planners.atomic',
                                description='original')
     stub_data_svc = StubDataService()

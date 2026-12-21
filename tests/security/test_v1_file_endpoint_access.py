@@ -46,11 +46,10 @@ def payload_on_disk():
 
 
 class TestV1FileEndpointAccessIntegration:
-    """Exercise the real /file/upload and /file/download routes with the whole
-    app around them (real
-    router, real auth_svc). An upload with a 'Directory' header writes into
-    the shared payload store and needs a signed-in session or an API key;
-    /file/download needs neither."""
+    """Exercise the real /file/upload and /file/download routes through the
+    full app stack (real router, real auth_svc). An upload with a 'Directory'
+    header needs a signed-in session or an API key; /file/download needs
+    neither."""
 
     async def test_upload_with_directory_header_requires_auth(self, api_v2_client):
         target = os.path.join(PAYLOADS_DIR, 'not-a-real-agent.bin')
@@ -88,10 +87,9 @@ class TestV1FileEndpointAccessIntegration:
 
 
 class TestV1FileEndpointAccessHandler:
-    """Drive upload_file directly to confirm that an upload without a 'Directory'
-    header (an agent's exfiltrated file) does not call auth_svc. That is the
-    contract with the agents: they send a file with only an
-    X-Request-ID header."""
+    """Drive upload_file directly to confirm that an upload without a
+    'Directory' header (an agent's exfiltrated file) does not call auth_svc:
+    agents send only an X-Request-ID header."""
 
     def _build_api(self):
         api = RestApi.__new__(RestApi)

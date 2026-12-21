@@ -760,11 +760,8 @@ class TestRestSvc:
         mock_file_svc.read_file.assert_called_once()
 
     def test_is_in_exfil_dir_fails_closed_when_exfil_dir_empty(self, event_loop, rest_svc):
-        """An empty exfil_dir names no directory. So no file is inside it, and a download
-        is refused with 404, whatever file it names. The test calls the function of the
-        route itself, with stand-ins for the services, and looks at the status of its
-        answer. The service that reads the files counts how often it is asked, which is
-        never.
+        """An empty exfil_dir names no directory, so no file is inside it and a download
+        is refused with 404.
         """
         BaseWorld.apply_config(name='main', config={
             'app.contact.http': '0.0.0.0',

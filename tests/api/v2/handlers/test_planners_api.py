@@ -100,9 +100,8 @@ class TestPlannersApi:
             assert planner.description == updated_planner["description"]
 
     async def test_update_planner_cannot_set_module(self, api_v2_client, api_cookies, test_planner, mocker):
-        # A PATCH keeps the planner's stored `module`, which the server reads when an
-        # operation starts. That is so for each
-        # PATCH -- even while a legitimate field in the same request still updates.
+        # A PATCH keeps the planner's stored `module`, while a legitimate field
+        # in the same request still updates.
         disk_data = test_planner.schema.dump(test_planner)
         disk_data['module'] = 'plugins.stockpile.app.planners.atomic'
         with mocker.patch('app.api.v2.managers.base_api_manager.BaseApiManager.strip_yml') as mock_strip_yml:
