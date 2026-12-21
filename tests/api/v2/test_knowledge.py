@@ -27,6 +27,7 @@ from app.service.contact_svc import ContactService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.api.v2.handlers.fact_api import FactApi
+from app.api.v2.managers.fact_api_manager import FactApiManager
 from app.api.v2.responses import json_request_validation_middleware
 from app.api.v2.security import authentication_required_middleware_factory
 from app.objects.secondclass.c_fact import WILDCARD_STRING
@@ -359,6 +360,72 @@ async def test_patch_fact(knowledge_webapp, aiohttp_client, fire_event_mock):
     current = cur['found']
     assert len(current) == 1
     assert patched == current
+
+
+def test_filter_fact_updates():
+    allowed = dict(trait='t', value='v', score=2, source='s', origin_type='USER', links=['l'], relationships=['r'],
+                   limit_count=1, collected_by=['p'], technique_id='T1')
+    read_only = dict(unique='u', name='n', created='2000-01-01T00:00:00Z')
+    unknown = dict(_knowledge_id='k', not_a_fact_field='x')
+    assert FactApiManager.filter_fact_updates({**allowed, **read_only, **unknown}) == allowed
+
+
+async def test_patch_fact_allowed_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    patch_data = dict(criteria=dict(trait='host.name', value='alpha'),
+                      updates=dict(value='beta', score=5, source='updated-source'))
+    resp = await client.patch('/facts', json=patch_data, headers=headers)
+    assert resp.status == 200
+    patched = (await resp.json())['updated']
+    assert len(patched) == 1
+    assert patched[0]['value'] == 'beta'
+    assert patched[0]['score'] == 5
+    assert patched[0]['source'] == 'updated-source'
+
+
+async def test_patch_fact_ignores_read_only_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    before = (await (await client.get('/facts', json=dict(trait='host.name'), headers=headers)).json())['found']
+    patch_data = dict(criteria=dict(trait='host.name'),
+                      updates=dict(value='beta', name='other.name', created='2000-01-01T00:00:00Z'))
+    resp = await client.patch('/facts', json=patch_data, headers=headers)
+    assert resp.status == 200
+    patched = (await resp.json())['updated']
+    assert len(patched) == 1
+    assert patched[0]['value'] == 'beta'
+    assert patched[0]['trait'] == 'host.name'
+    assert patched[0]['name'] == 'host.name'
+    assert patched[0]['created'] == before[0]['created']
+
+
+async def test_patch_fact_ignores_internal_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    stored = (await knowledge_svc.get_facts(criteria=dict(trait='host.name')))[0]
+    knowledge_id = stored._knowledge_id
+    patch_data = dict(criteria=dict(trait='host.name'), updates=dict(value='beta', _knowledge_id='replaced'))
+    resp = await client.patch('/facts', json=patch_data, headers=headers)
+    assert resp.status == 200
+    assert stored.value == 'beta'
+    assert stored._knowledge_id == knowledge_id
+
+
+async def test_patch_fact_ignores_unknown_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    stored = (await knowledge_svc.get_facts(criteria=dict(trait='host.name')))[0]
+    patch_data = dict(criteria=dict(trait='host.name'), updates=dict(value='beta', not_a_fact_field='x'))
+    resp = await client.patch('/facts', json=patch_data, headers=headers)
+    assert resp.status == 200
+    patched = (await resp.json())['updated']
+    assert len(patched) == 1
+    assert patched[0]['value'] == 'beta'
+    assert 'not_a_fact_field' not in patched[0]
+    assert not hasattr(stored, 'not_a_fact_field')
 
 
 async def test_patch_relationship(knowledge_webapp, aiohttp_client, fire_event_mock):

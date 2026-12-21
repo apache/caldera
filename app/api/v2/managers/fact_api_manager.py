@@ -19,6 +19,7 @@ from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.objects.c_operation import InvalidOperationStateError
 from json import JSONDecodeError
 from app.api.v2.responses import JsonHttpBadRequest
+from app.objects.secondclass.c_fact import Fact
 from aiohttp import web
 
 import copy
@@ -58,6 +59,12 @@ class FactApiManager(BaseApiManager):
             except Exception as e:
                 self.log.warning(f"Unable to properly display relationship {x}. Specific error encountered - {e}.")
         return out
+
+    @staticmethod
+    def filter_fact_updates(updates: dict) -> dict:
+        """Keep only the fields a client may set on a fact: those the fact schema loads.
+        Read-only (dump-only) fields, internal attributes and unknown names are dropped."""
+        return BaseApiManager._filter_loadable_fields(updates, Fact)
 
     async def verify_operation_state(self, new_fact):
         if self._data_svc.is_uuid4(new_fact.source):

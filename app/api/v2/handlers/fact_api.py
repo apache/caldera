@@ -243,7 +243,9 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['facts'],
                           summary='Update One or More Facts',
                           description=('Update existing facts using the format provided in the `FactSchema`. '
-                                       'This will update all facts that match the criteria specified in the payload.'))
+                                       'This will update all facts that match the criteria specified in the payload. '
+                                       'Only fields a client may set when creating a fact can be updated; read-only '
+                                       'and unknown fields in `updates` are ignored.'))
     @aiohttp_apispec.request_schema(FactUpdateRequestSchema(partial=True))
     @aiohttp_apispec.response_schema(FactSchema,
                                      description='Returns the updated fact(s), dumped in `FactSchema` format.')
@@ -252,11 +254,12 @@ class FactApi(BaseObjectApi):
         fact_data = await self._api_manager.extract_data(request)
         if 'criteria' in fact_data and 'updates' in fact_data:
             try:
+                updates = self._api_manager.filter_fact_updates(fact_data['updates'])
                 await knowledge_svc_handle.update_fact(criteria=fact_data['criteria'],
-                                                       updates=fact_data['updates'])
+                                                       updates=updates)
                 temp = await self._api_manager.copy_object(fact_data['criteria'])
-                for k in fact_data['updates']:
-                    temp[k] = fact_data['updates'][k]
+                for k in updates:
+                    temp[k] = updates[k]
                 store = await knowledge_svc_handle.get_facts(criteria=temp)
                 resp = await self._api_manager.verify_fact_integrity(store)
                 return web.json_response(dict(updated=resp))
