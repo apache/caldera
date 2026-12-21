@@ -29,8 +29,9 @@ class LoginHandlerInterface(abc.ABC, BaseObject):
     async def handle_login(self, request, **kwargs):
         """Handle login request
 
-        If this method raises anything other than an HTTP redirection, 401, 403 or 2xx response, the login is
-        refused with HTTP 503 (see AuthService.login_user) and the default login handler is not tried.
+        If a custom (non-default) handler's handle_login raises anything other than an HTTP redirection, 401, 403 or
+        2xx response, the login is refused with HTTP 503 (see AuthService.login_user) and the default login handler
+        is not tried.
 
         :param request:
         :return: the response/location of where the user is trying to navigate
