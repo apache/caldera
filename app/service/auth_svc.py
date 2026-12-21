@@ -136,11 +136,17 @@ class AuthService(AuthServiceInterface, BaseService):
     async def login_user(self, request):
         """Log a user in and save the session
 
+        The configured login handler decides every login. If a custom (non-default) login handler fails
+        with an unexpected exception, the login is refused: the request is not passed to the default login
+        handler, any identity the failing handler stored in the session is dropped, and the response is
+        HTTP 503 (Service Unavailable).
+
         :param request:
         :raises web.HTTPRedirection: the HTTP response/location of where the user is trying to navigate
         :raises web.HTTPUnauthorized: HTTP unauthorized response as provided by the login handler.
         :raises web.HTTPForbidden: HTTP forbidden response as provided by the login handler.
         :raises web.HTTPSuccessful: HTTP successful response as provided by the login handler.
+        :raises web.HTTPServiceUnavailable: a custom login handler failed with an unexpected exception.
         """
         try:
             self.log.debug('Using login handler "%s" for login', self._login_handler.name)
@@ -150,17 +156,22 @@ class AuthService(AuthServiceInterface, BaseService):
         except Exception as e:
             self.log.exception('Exception when handling login request.')
 
-            # Fallback if not already using default login handler
             if not isinstance(self._login_handler, DefaultLoginHandler):
-                self.log.debug('Falling back to default login handler')
-                return await self._default_login_handler.handle_login(request)
+                # Refuse the login. Do not hand it to the default login handler, and make sure the session
+                # does not keep an identity the failing handler may have stored before it failed.
+                self.log.warning('Login refused because login handler "%s" failed', self._login_handler.name)
+                refusal = web.HTTPServiceUnavailable()
+                await forget(request, refusal)
+                raise refusal
             else:
                 # We ran into an unexpected exception when using the default login handler.
                 raise e
 
     async def login_redirect(self, request, use_template=True):
         """Redirect user to login page using the configured login handler. Will fall back to the
-        default login handler if an unexpected exception is raised.
+        default login handler if an unexpected exception is raised. The fallback only shows, or redirects
+        to, the default login page; it never signs anyone in, and the login itself is still decided by the
+        configured login handler (see login_user).
 
         :param request:
         :param use_template: Determines if the login handler should return an html template rather than raise
