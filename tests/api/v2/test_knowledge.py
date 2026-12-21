@@ -17,6 +17,7 @@
 
 import pytest
 from aiohttp import web
+from http import HTTPStatus
 
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService, CONFIG_API_KEY_RED
@@ -29,7 +30,8 @@ from app.utility.base_world import BaseWorld
 from app.api.v2.handlers.fact_api import FactApi
 from app.api.v2.responses import json_request_validation_middleware
 from app.api.v2.security import authentication_required_middleware_factory
-from app.objects.secondclass.c_fact import WILDCARD_STRING
+from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
+from app.objects.secondclass.c_relationship import Relationship
 from app.service.knowledge_svc import KnowledgeService
 
 cakr = 'abc123'
@@ -514,8 +516,10 @@ async def test_patch_relationship_ignores_read_only_fields(knowledge_webapp, aio
     assert stored.target.created == created
 
 
-async def test_patch_relationship_ignores_internal_and_unknown_fields(knowledge_webapp, aiohttp_client,
-                                                                      fire_event_mock):
+async def test_patch_relationship_handler_drops_internal_and_unknown_fields(knowledge_webapp, aiohttp_client,
+                                                                            fire_event_mock):
+    """The handler itself drops them; this app has no request body check (the full server rejects unknown
+    relationship fields first, see test_patch_relationship_request_body_check)."""
     client = await aiohttp_client(knowledge_webapp)
     stored = await _stored_relationship(client)
     relationship_id = stored._knowledge_id
@@ -541,6 +545,8 @@ async def test_patch_relationship_ignores_internal_and_unknown_fields(knowledge_
                          ids=['relationship-score', 'fact-score'])
 async def test_patch_relationship_rejects_non_numeric_score(knowledge_webapp, aiohttp_client, fire_event_mock,
                                                             updates):
+    """The handler answers 400; this app has no request body check (the full server answers 422 first, see
+    test_patch_relationship_request_body_check)."""
     client = await aiohttp_client(knowledge_webapp)
     stored = await _stored_relationship(client)
     resp = await client.patch('/relationships', json=dict(criteria=dict(edge='has_password'), updates=updates),
@@ -550,3 +556,27 @@ async def test_patch_relationship_rejects_non_numeric_score(knowledge_webapp, ai
     assert stored.score == 1
     assert stored.target.value == '12345'
     assert stored.target.score == 1
+
+
+@pytest.mark.parametrize('updates, status', [
+    (dict(edge='checked_edge', not_a_relationship_field='x'), HTTPStatus.UNPROCESSABLE_ENTITY),
+    (dict(edge='checked_edge', score='high'), HTTPStatus.UNPROCESSABLE_ENTITY),
+    (dict(edge='checked_edge', unique='u'), HTTPStatus.OK),
+    (dict(edge='checked_edge', target=dict(value='54321', not_a_fact_field='x')), HTTPStatus.OK),
+], ids=['unknown-relationship-field', 'non-numeric-score', 'read-only-field', 'unknown-fact-field'])
+async def test_patch_relationship_request_body_check(api_v2_client, api_cookies, updates, status):
+    """Through the full middleware stack, the request body check rejects unknown relationship fields and a
+    non-numeric score with 422 before the handler runs; read-only fields and unknown fact fields are ignored."""
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    await knowledge_svc.add_relationship(Relationship(source=Fact(trait='domain.user.name', value='checked'),
+                                                      edge='unchecked_edge',
+                                                      target=Fact(trait='domain.user.password', value='12345')))
+    try:
+        resp = await api_v2_client.patch('/api/v2/relationships', cookies=api_cookies,
+                                         json=dict(criteria=dict(edge='unchecked_edge'), updates=updates))
+        assert resp.status == status
+        edges = {r.edge for r in await knowledge_svc.get_relationships(criteria=dict(source=dict(value='checked')))}
+        assert edges == ({'checked_edge'} if status == HTTPStatus.OK else {'unchecked_edge'})
+    finally:
+        for edge in ('unchecked_edge', 'checked_edge'):
+            await knowledge_svc.delete_relationship(criteria=dict(edge=edge))

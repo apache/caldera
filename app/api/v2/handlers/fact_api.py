@@ -274,8 +274,9 @@ class FactApi(BaseObjectApi):
                           description=('Update existing relationships using the format provided in the '
                                        '`RelationshipSchema`. This will update all relationships that match the '
                                        'criteria specified in the payload. Only fields a client may set when '
-                                       'creating a relationship, or a fact for `source` and `target`, can be updated; '
-                                       'read-only and unknown fields in `updates` are ignored.'))
+                                       'creating a relationship, or a fact for `source` and `target`, can be updated. '
+                                       'Read-only fields in `updates` are ignored, as are unknown fields of the '
+                                       '`source` and `target` facts; unknown relationship fields are rejected.'))
     @aiohttp_apispec.request_schema(RelationshipUpdateSchema(partial=True))
     @aiohttp_apispec.response_schema(RelationshipSchema,
                                      description='Returns the updated relationship(s), dumped in `RelationshipSchema` '
