@@ -84,8 +84,8 @@ class RestrictedFieldSchema(ma.Schema):
 
     class Meta:
         # A dump_only field (secret) present in a request body is not a load
-        # error -- it's simply not writable. Matches PlannerSchema and every
-        # other schema in the codebase that declares a dump_only field.
+        # error -- it's simply not writable, as with PlannerSchema,
+        # AdversarySchema and ObjectiveSchema, which also exclude unknown fields.
         unknown = ma.EXCLUDE
 
     name = ma.fields.String()
