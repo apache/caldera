@@ -58,6 +58,16 @@ Policies this follows:
   ```
 
   Never remove a key that signed a release that is still available.
+- **Cryptography export notice.** Caldera includes cryptographic software.
+  Before a release candidate is tagged on GitHub or staged on dist/dev,
+  Caldera must be listed on the ASF exports page
+  (<https://www.apache.org/licenses/exports/>) and the Section 742.15
+  notification must be sent, as <https://infra.apache.org/crypto.html>
+  describes. The exports page is generated from `data/eccn/eccnmatrix.yaml`
+  in apache/www-site, which needs site-dev karma (ask a mentor). The
+  notification goes to the addresses on the crypto page, with the dev list
+  in copy. Later versions need no new notice unless the cryptography they
+  include changes.
 
 ## 1. Prepare the release
 
@@ -66,6 +76,10 @@ Policies this follows:
   current. `LICENSE` must list every bundled third-party file, with license
   texts under `licenses/`, and the release must not contain Category X
   material or compiled code.
+- Check that the exports page lists Caldera and that the "Cryptographic
+  Software Notice" in `README.md` still describes the cryptography the
+  release includes. If the release adds or changes cryptography, update the
+  exports entry and send a new notification before step 2.
 - Run the test suite.
 - Write the release notes.
 
