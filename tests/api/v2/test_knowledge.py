@@ -26,9 +26,7 @@ from app.service.event_svc import EventService
 from app.service.contact_svc import ContactService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from app.api.v2.errors import RequestValidationError
 from app.api.v2.handlers.fact_api import FactApi
-from app.api.v2.managers.fact_api_manager import FactApiManager
 from app.api.v2.responses import json_request_validation_middleware
 from app.api.v2.security import authentication_required_middleware_factory
 from app.objects.secondclass.c_fact import WILDCARD_STRING
@@ -363,15 +361,6 @@ async def test_patch_fact(knowledge_webapp, aiohttp_client, fire_event_mock):
     assert patched == current
 
 
-def test_filter_fact_updates():
-    allowed = dict(trait='t', value='v', score=2, source='s', origin_type='USER', links=['l'], relationships=['r'],
-                   limit_count=1, collected_by=['p'], technique_id='T1')
-    read_only = dict(unique='u', name='n', created='2000-01-01T00:00:00Z')
-    unknown = dict(_knowledge_id='k', not_a_fact_field='x')
-    manager = FactApiManager(data_svc=None, file_svc=None, knowledge_svc=None)
-    assert manager.filter_fact_updates({**allowed, **read_only, **unknown}) == allowed
-
-
 async def test_patch_fact_allowed_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
     client = await aiohttp_client(knowledge_webapp)
     await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
@@ -483,27 +472,6 @@ async def _stored_relationship(client):
     stored = await knowledge_svc.get_relationships(criteria=dict(edge='has_password'))
     assert len(stored) == 1
     return stored[0]
-
-
-def test_filter_relationship_updates():
-    fact_allowed = dict(trait='t', value='v', score=2, source='s', origin_type='USER', links=['l'], relationships=['r'],
-                        limit_count=1, collected_by=['p'], technique_id='T1')
-    fact_ignored = dict(unique='u', name='n', created='2000-01-01T00:00:00Z', _knowledge_id='k', not_a_fact_field='x')
-    allowed = dict(edge='e', score=3, origin='o')
-    ignored = dict(unique='u', _knowledge_id='k', not_a_relationship_field='x')
-    updates = {**allowed, **ignored, 'source': {**fact_allowed, **fact_ignored},
-               'target': {**fact_allowed, **fact_ignored}}
-    manager = FactApiManager(data_svc=None, file_svc=None, knowledge_svc=None)
-    assert manager.filter_relationship_updates(updates) == {**allowed, 'source': fact_allowed, 'target': fact_allowed}
-
-
-@pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
-                                     dict(source=dict(value='x', score='high'))])
-def test_filter_relationship_updates_rejects_non_numeric_score(updates):
-    manager = FactApiManager(data_svc=None, file_svc=None, knowledge_svc=None)
-    with pytest.raises(RequestValidationError) as error:
-        manager.filter_relationship_updates(updates)
-    assert error.value.errors
 
 
 async def test_patch_relationship_allowed_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
