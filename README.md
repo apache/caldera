@@ -139,15 +139,16 @@ With no file argument, the validator checks `conf/local.yml`. A missing file is
 reported as an error; it does not fall back to a different configuration.
 Text diagnostics use `file:line:column`, identify the field and suggest a fix.
 For example, a boolean or out-of-range `port` is rejected with a recommendation
-to use an integer from 1 to 65535. Missing fields are reported at the document
-start. JSON contains `file`, `valid` and a list of structured `problems`.
+to use an integer from 1 to 65535. Missing fields are reported at the start of
+the file (line 1, column 1). JSON contains `file`, `valid` and a list of structured `problems`.
 Exit codes are 0 for valid checked fields, 1 for validation/read/dependency errors,
 and 2 for invalid command arguments.
 
 The validator checks YAML syntax, duplicate explicit keys (including nested
-mappings), required `host`, `port`, `plugins` and `users` fields, common string
-settings, positive interval/upload settings, user mappings, plugin names and
-host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
+mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh` and
+`requirements` fields, common string settings, positive interval/upload
+settings, a positive (possibly fractional) `session_expiration_days`, the
+`requirements` mapping, user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
 UTF-8 files up to 1 MiB and uses PyYAML from `requirements.txt`; missing PyYAML
 produces a diagnostic. Credential values and source excerpts are not printed.
 

@@ -72,10 +72,13 @@ class _Validator:
             self.report('configuration', 'Main configuration must be a YAML mapping.', 'Use key: value entries at the top level.', root)
             return
         self.marks = {key.value: value for key, value in root.value if isinstance(key, self.yaml.ScalarNode)}
-        for field in ('host', 'port', 'plugins', 'users'):
-            self.invalid(field, field in config, 'Required field is missing.', 'Add this field; see conf/default.yml for its structure.')
+        for field in ('host', 'port', 'plugins', 'users', 'ability_refresh', 'requirements'):
+            self.invalid(field, field in config, 'Required field is missing (reported at the start of the file).',
+                         'Add this field; see conf/default.yml for its structure.')
         self.strings(config)
         self.integers(config)
+        self.session_expiration(config)
+        self.requirements(config)
         self.plugins(config)
         self.traits(config)
         self.users(config)
@@ -89,14 +92,26 @@ class _Validator:
                 self.invalid(field, isinstance(value, str) and bool(value.strip()), 'Expected a non-empty string.', 'Provide a non-empty YAML string.')
 
     def integers(self, config):
-        integers = {'port': (1, 65535), 'ability_refresh': (1, None), 'session_expiration_days': (1, None),
-                    'client_max_size_mb': (1, None), 'api_upload_max_size_mb': (1, None)}
+        integers = {'port': (1, 65535), 'ability_refresh': (1, None), 'client_max_size_mb': (1, None), 'api_upload_max_size_mb': (1, None)}
         for field, (minimum, maximum) in integers.items():
             if field in config:
                 value = config[field]
                 valid = type(value) is int and value >= minimum and (maximum is None or value <= maximum)
                 remedy = f'Use an integer from {minimum} to {maximum}.' if maximum else f'Use an integer of at least {minimum}.'
                 self.invalid(field, valid, 'Invalid integer setting (booleans are not integers here).', remedy)
+
+    def session_expiration(self, config):
+        if 'session_expiration_days' in config:
+            value = config['session_expiration_days']
+            valid = type(value) in (int, float) and value > 0 and value != float('inf')
+            self.invalid('session_expiration_days', valid, 'Expected a positive number of days (booleans are not numbers here).',
+                         'Use a positive number such as 1 or 0.5.')
+
+    def requirements(self, config):
+        if 'requirements' in config:
+            value = config['requirements']
+            self.invalid('requirements', isinstance(value, dict), 'Expected a mapping of requirement names to settings.',
+                         'Use the requirements structure in conf/default.yml.')
 
     def plugins(self, config):
         if 'plugins' in config:

@@ -11,7 +11,8 @@ from unittest.mock import patch
 from app.utility import config_validator as validator
 
 
-VALID = 'host: 0.0.0.0\nport: 8888\nplugins: [stockpile]\nusers: {red: {red: password}}\n'
+VALID = ('host: 0.0.0.0\nport: 8888\nplugins: [stockpile]\nusers: {red: {red: password}}\n'
+         'ability_refresh: 60\nrequirements: {python: {attr: version}}\n')
 
 
 class TestConfigValidator(unittest.TestCase):
@@ -44,10 +45,32 @@ class TestConfigValidator(unittest.TestCase):
             self.assertEqual(self.check(VALID.replace('port: 8888', f'port: {value}')), [])
 
     def test_positive_integer_settings(self):
-        for field in ('ability_refresh', 'session_expiration_days', 'client_max_size_mb', 'api_upload_max_size_mb'):
+        for field in ('client_max_size_mb', 'api_upload_max_size_mb'):
             for value in ('0', '-1', 'false', '1.2'):
                 with self.subTest(field=field, value=value):
                     self.assertEqual(self.check(VALID + f'{field}: {value}\n')[0].field, field)
+        for value in ('0', '-1', 'false', '1.2'):
+            with self.subTest(field='ability_refresh', value=value):
+                self.assertEqual(self.check(VALID.replace('ability_refresh: 60', f'ability_refresh: {value}'))[0].field, 'ability_refresh')
+
+    def test_fractional_session_expiration_days(self):
+        for value in ('0.5', '1', '1.2'):
+            with self.subTest(value=value):
+                self.assertEqual(self.check(VALID + f'session_expiration_days: {value}\n'), [])
+        for value in ('0', '-0.5', 'false', '.inf', '.nan', '"1"'):
+            with self.subTest(value=value):
+                self.assertEqual(self.check(VALID + f'session_expiration_days: {value}\n')[0].field, 'session_expiration_days')
+
+    def test_required_runtime_fields(self):
+        for field, line in (('ability_refresh', 'ability_refresh: 60\n'), ('requirements', 'requirements: {python: {attr: version}}\n')):
+            with self.subTest(field=field):
+                problems = self.check(VALID.replace(line, ''))
+                self.assertEqual([(p.field, p.line) for p in problems], [(field, 1)])
+                self.assertIn('start of the file', problems[0].message)
+        for value in ('null', '[python]', 'python'):
+            with self.subTest(value=value):
+                problems = self.check(VALID.replace('{python: {attr: version}}', value))
+                self.assertEqual([p.field for p in problems], ['requirements'])
 
     def test_plugin_validation(self):
         for value in ('null', '[../outside]', '[true]', '[stockpile, stockpile]', 'stockpile'):
@@ -61,14 +84,14 @@ class TestConfigValidator(unittest.TestCase):
         self.assertEqual(self.check(VALID + 'api_key_red: false\n')[0].field, 'api_key_red')
 
     def test_missing_fields_and_non_mappings(self):
-        self.assertEqual(len(self.check('{}')), 4)
+        self.assertEqual(len(self.check('{}')), 6)
         for value in ('', 'null', '[one, two]', 'plain text'):
             with self.subTest(value=value):
                 self.assertTrue(self.check(value))
 
     def test_duplicate_keys_nested_and_locations(self):
         problems = self.check(VALID + 'port: 9999\n')
-        self.assertEqual(problems[0].line, 5)
+        self.assertEqual(problems[0].line, 7)
         self.assertIn('Duplicate', problems[0].message)
         self.assertTrue(self.check(VALID + 'custom: {a: 1, a: 2}\n'))
         self.assertTrue(self.check(VALID + 'custom: {true: 1, True: 2}\n'))
