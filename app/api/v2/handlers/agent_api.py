@@ -88,7 +88,7 @@ class AgentApi(BaseObjectApi):
     async def kill_agent(self, request: web.Request):
         target_paw = request.match_info.get('paw')
         access = await self.get_request_permissions(request)
-        kill_resp = await self._api_manager.kill_agent(target_paw, access=access)
+        kill_resp = await self._api_manager.kill_agent(target_paw, access)
         return web.json_response(kill_resp)
 
     @aiohttp_apispec.docs(tags=['agents'],
