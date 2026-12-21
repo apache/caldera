@@ -15,17 +15,18 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from app.api.v2.errors import RequestValidationError
-from app.api.v2.managers.base_api_manager import BaseApiManager
-from app.objects.c_operation import InvalidOperationStateError
-from json import JSONDecodeError
-from app.api.v2.responses import JsonHttpBadRequest
-from app.objects.secondclass.c_fact import Fact
-from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema
-from aiohttp import web
-
 import copy
 import json
+from json import JSONDecodeError
+
+from aiohttp import web
+
+from app.api.v2.errors import RequestValidationError
+from app.api.v2.managers.base_api_manager import BaseApiManager
+from app.api.v2.responses import JsonHttpBadRequest
+from app.objects.c_operation import InvalidOperationStateError
+from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema
 
 
 class FactApiManager(BaseApiManager):
