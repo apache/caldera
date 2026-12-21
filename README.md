@@ -168,11 +168,7 @@ docker run -it -p 8888:8888 caldera
 
 Adjust the port forwarding (`-p`) and build args (`--build-arg`) as desired to make ports accessible or change the Caldera variant. The ports that you expose depend on which contacts you plan on using (see `Dockerfile` and `docker-compose.yml` for reference).
 
-Pre-Built Image (from GitHub Container Registry):
-```sh
-docker run -p 8888:8888 ghcr.io/apache/caldera:latest
-```
-This container may be slightly outdated, we recommend building the container yourself.
+No Apache Caldera container image is published yet, so build the image yourself as shown above.
 
 To gracefully terminate your docker container, do the following:
 ```sh
@@ -183,13 +179,13 @@ docker ps
 docker stop <container ID>
 ```
 
-There are two variants available, *full* and *slim*. The *slim* variant doesn't include files necessary for the `emu` and `atomic` plugins, which will be downloaded on-demand if the plugins are ever enabled. The *full* variant is suitable for operation in environments without an internet connection, apart from the `emu` payloads described below. Slim images on GHCR are prefixed with "slim".
+There are two variants available, *full* and *slim*. The *slim* variant doesn't include files necessary for the `emu` and `atomic` plugins, which will be downloaded on-demand if the plugins are ever enabled. The *full* variant is suitable for operation in environments without an internet connection, apart from the `emu` payloads described below.
 
 The `emu` plugin's emulation plans use third-party tools that its `download_payloads.sh` script fetches. Some of their licenses do not allow redistribution, so images leave them out by default. To include them in an image for your own use, add `--build-arg EMU_PAYLOADS=true` to `docker build`, and do not redistribute that image. You can also run the script in a running container: `docker exec <container ID> sh -c 'cd plugins/emu && ./download_payloads.sh'`.
 
-The Docker images of version 5.4.0 and later leave out two packages that are licensed under the LGPL 3.0: `ldap3`, which LDAP login needs, and `svglib`, which draws the graphs in the PDF reports of the debrief plugin. Without `svglib`, debrief still builds PDF reports, with a note in place of each graph. Installing those packages on the host does not add them to a container. To use these features with Docker, build your own image on top of a Caldera image and install the files you need. Both files are in the image's working directory, `/usr/src/app`. Save the following as `Dockerfile.extended`, keeping only the lines you need:
+The Docker images of version 5.4.0 and later leave out two packages that are licensed under the LGPL 3.0: `ldap3`, which LDAP login needs, and `svglib`, which draws the graphs in the PDF reports of the debrief plugin. Without `svglib`, debrief still builds PDF reports, with a note in place of each graph. Installing those packages on the host does not add them to a container. To use these features with Docker, build your own image on top of the Caldera image you built and install the files you need. Both files are in the image's working directory, `/usr/src/app`. Save the following as `Dockerfile.extended`, keeping only the lines you need:
 ```Dockerfile
-FROM ghcr.io/apache/caldera:latest
+FROM caldera
 # LDAP login
 RUN pip3 install --break-system-packages --no-cache-dir -r requirements-ldap.txt
 # Graphs in the PDF reports of the debrief plugin
@@ -200,7 +196,7 @@ Then build and run it:
 docker build -t caldera-extended -f Dockerfile.extended .
 docker run -it -p 8888:8888 caldera-extended
 ```
-To extend an image that you built locally, use its name in the `FROM` line, for example `FROM caldera`.
+The `FROM` line names the image built above (`caldera`); use your own image name if you chose another.
 
 **Docker Container Notes**
 - The Caldera container will automatically generate keys/usernames/password on first start.
