@@ -73,11 +73,10 @@ class FileServiceInterface(abc.ABC):
         """
         Read a result file. If file encryption is enabled, this method will return the plaintext
         content.  Returns contents as a base64 encoded dictionary.
-        Raises FileNotFoundError if there is no result file, or if link_id is not a plain
-        file name inside the results directory.
         :param link_id: The id of the link to return results from.
         :param location: The path to results directory.
         :return:
+        :raises FileNotFoundError: no result file, or link_id is not a plain file name in the results directory
         """
         raise NotImplementedError
 

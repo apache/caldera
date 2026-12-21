@@ -47,7 +47,8 @@ class LoginHandlerInterface(abc.ABC, BaseObject):
         (or 403), and the returned value is not sent.
 
         :param request:
-        :return: the response/location of where the user is trying to navigate
+        :return: the response/location of where the user is trying to navigate, for callers that send it
+            (check_permissions does not)
         :raises: HTTP exception, such as HTTPFound for redirect, or HTTPUnauthorized
         """
         raise NotImplementedError
