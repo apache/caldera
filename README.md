@@ -148,7 +148,7 @@ The validator checks YAML syntax, duplicate explicit keys (including nested
 mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh` and
 `requirements` fields, common string settings, positive interval/upload
 settings, a positive (possibly fractional) `session_expiration_days`, the
-`requirements` mapping, user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
+`requirements` mapping (each entry a mapping with a `version`), user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
 UTF-8 files up to 1 MiB and uses PyYAML from `requirements.txt`; missing PyYAML
 produces a diagnostic. Credential values and source excerpts are not printed.
 

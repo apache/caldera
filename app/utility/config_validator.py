@@ -62,6 +62,11 @@ class _Validator:
             for child in node.value:
                 self.duplicates(child, loader, visited)
 
+    def scalar_keys(self, node):
+        if not isinstance(node, self.yaml.MappingNode):
+            return {}
+        return {key.value: value for key, value in node.value if isinstance(key, self.yaml.ScalarNode)}
+
     def invalid(self, field, valid, message, remedy):
         if not valid:
             self.report(field, message, remedy, self.marks.get(field))
@@ -71,7 +76,7 @@ class _Validator:
         if not isinstance(config, dict):
             self.report('configuration', 'Main configuration must be a YAML mapping.', 'Use key: value entries at the top level.', root)
             return
-        self.marks = {key.value: value for key, value in root.value if isinstance(key, self.yaml.ScalarNode)}
+        self.marks = self.scalar_keys(root)
         for field in ('host', 'port', 'plugins', 'users', 'ability_refresh', 'requirements'):
             self.invalid(field, field in config, 'Required field is missing (reported at the start of the file).',
                          'Add this field; see conf/default.yml for its structure.')
@@ -112,6 +117,27 @@ class _Validator:
             value = config['requirements']
             self.invalid('requirements', isinstance(value, dict), 'Expected a mapping of requirement names to settings.',
                          'Use the requirements structure in conf/default.yml.')
+            if isinstance(value, dict):
+                self.requirement_entries(value)
+
+    def requirement_entries(self, requirements):
+        outer = self.marks.get('requirements')
+        nodes = self.scalar_keys(outer)
+        for name, settings in requirements.items():
+            field = f'requirements.{name}'
+            node = nodes.get(str(name), outer)
+            if not isinstance(settings, dict):
+                self.report(field, 'Expected a mapping of requirement settings.',
+                            'Use a mapping with a version, like the entries in conf/default.yml.', node)
+            elif not self.valid_version(settings.get('version')):
+                self.report(field, 'Requirement has no usable version (the server reports it when the check fails).',
+                            'Add version: with a non-empty string or a number, such as 3.11.0.', node)
+
+    @staticmethod
+    def valid_version(version):
+        if isinstance(version, str):
+            return bool(version.strip())
+        return type(version) in (int, float)
 
     def plugins(self, config):
         if 'plugins' in config:

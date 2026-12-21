@@ -11,8 +11,9 @@ from unittest.mock import patch
 from app.utility import config_validator as validator
 
 
+REQUIREMENTS = '{python: {attr: version, version: 3.11.0}}'
 VALID = ('host: 0.0.0.0\nport: 8888\nplugins: [stockpile]\nusers: {red: {red: password}}\n'
-         'ability_refresh: 60\nrequirements: {python: {attr: version}}\n')
+         f'ability_refresh: 60\nrequirements: {REQUIREMENTS}\n')
 
 
 class TestConfigValidator(unittest.TestCase):
@@ -62,15 +63,26 @@ class TestConfigValidator(unittest.TestCase):
                 self.assertEqual(self.check(VALID + f'session_expiration_days: {value}\n')[0].field, 'session_expiration_days')
 
     def test_required_runtime_fields(self):
-        for field, line in (('ability_refresh', 'ability_refresh: 60\n'), ('requirements', 'requirements: {python: {attr: version}}\n')):
+        for field, line in (('ability_refresh', 'ability_refresh: 60\n'), ('requirements', f'requirements: {REQUIREMENTS}\n')):
             with self.subTest(field=field):
                 problems = self.check(VALID.replace(line, ''))
                 self.assertEqual([(p.field, p.line) for p in problems], [(field, 1)])
                 self.assertIn('start of the file', problems[0].message)
         for value in ('null', '[python]', 'python'):
             with self.subTest(value=value):
-                problems = self.check(VALID.replace('{python: {attr: version}}', value))
+                problems = self.check(VALID.replace(REQUIREMENTS, value))
                 self.assertEqual([p.field for p in problems], ['requirements'])
+
+    def test_requirement_entries(self):
+        for value in ('null', '[version]', '3.11', '{attr: version}', '{version: null}', '{version: ""}', '{version: true}'):
+            with self.subTest(value=value):
+                problems = self.check(VALID.replace(REQUIREMENTS, f'{{python: {value}}}'))
+                self.assertEqual([(p.field, p.line) for p in problems], [('requirements.python', 6)])
+        for value in ('1.19', '3.11.0', '"3.11.0"', '2'):
+            with self.subTest(value=value):
+                self.assertEqual(self.check(VALID.replace(REQUIREMENTS, f'{{python: {{version: {value}}}}}')), [])
+        block = VALID.replace(f'requirements: {REQUIREMENTS}\n', 'requirements:\n  go: {version: 1.19}\n  python: {attr: version}\n')
+        self.assertEqual([(p.field, p.line) for p in self.check(block)], [('requirements.python', 8)])
 
     def test_plugin_validation(self):
         for value in ('null', '[../outside]', '[true]', '[stockpile, stockpile]', 'stockpile'):
@@ -97,7 +109,9 @@ class TestConfigValidator(unittest.TestCase):
         self.assertTrue(self.check(VALID + 'custom: {true: 1, True: 2}\n'))
 
     def test_aliases_and_merges(self):
-        self.assertEqual(self.check('base: &base {port: 9000}\n<<: *base\n' + VALID), [])
+        merged_port = 'base: &base {port: 9000}\n<<: *base\n'
+        self.assertEqual(self.check(merged_port + VALID.replace('port: 8888\n', '')), [])
+        self.assertEqual(self.check(merged_port + VALID), [])
         self.assertEqual(self.check(VALID + 'custom: &loop {next: *loop}\n'), [])
 
     def test_yaml_errors_and_secret_suppression(self):
