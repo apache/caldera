@@ -21,10 +21,9 @@
 # DEFAULT branch (master). Repo metadata/features (github:) are not branch-specific.
 
 # --- REQUIRED IN PRACTICE: route GitHub activity to the archived ASF mailing lists -----------------
-# Podling governance expects development to be visible/archived on-list. Caldera's real lists are
-# dev@/users@/commits@/private@caldera.apache.org (no dedicated issues@/notifications@ list yet), so
-# commit traffic -> commits@ and issue/PR traffic -> dev@ (request a notifications@ list from Infra
-# later if dev@ gets too noisy).
+# Podling governance expects development to be visible/archived on-list. Commit traffic goes to
+# commits@caldera.apache.org; issue, pull request, Actions job and discussion traffic goes to
+# notifications@caldera.apache.org. Project discussion and decisions stay on dev@caldera.apache.org.
 notifications:
   commits:      commits@caldera.apache.org
   issues:       notifications@caldera.apache.org
