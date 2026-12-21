@@ -21,6 +21,15 @@ name: Create and publish a Docker image
 # published after the release vote has passed. The workflow is started by
 # hand for a final release tag and asks for the vote result link; creating a
 # GitHub release or prerelease does not publish an image.
+#
+# ON HOLD: do not publish images until the dev@caldera.apache.org list agrees
+# where they are published (this workflow pushes to ghcr.io/apache/caldera;
+# the Incubator distribution guide names Docker Hub apache/caldera) and what
+# they may contain. The build checks out every plugin submodule and downloads
+# third-party files (in both variants, more in the full one); none of that is
+# part of the voted source release. The "Stop while publishing is on hold"
+# step below fails every run until then; remove it in the change that records
+# the list's decision.
 on:
   workflow_dispatch:
     inputs:
@@ -53,6 +62,12 @@ jobs:
       packages: write
 
     steps:
+      - name: Stop while publishing is on hold
+        # See the ON HOLD note at the top of this file.
+        run: |
+          echo "::error::Image publishing is on hold until dev@caldera.apache.org agrees where images are published and what they contain."
+          exit 1
+
       - name: Check release inputs
         env:
           TAG: ${{ inputs.tag }}
