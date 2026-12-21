@@ -23,6 +23,10 @@ This is the checklist for a release manager (RM). An ASF release is the
 signed source archive. Docker images and other builds are convenience
 binaries made from an approved release.
 
+In the commands below, replace `<VERSION>` with the release version (for
+example `5.4.0`) and `<RC>` with the release candidate (`rc1` for the first
+candidate of a version, `rc2` for the next, and so on).
+
 Policies this follows:
 
 - Incubator release policy: <https://incubator.apache.org/policy/incubation.html#releases>
@@ -68,16 +72,16 @@ Policies this follows:
 ## 2. Tag and build the release candidate
 
 ```sh
-git tag -s 5.4.0-rc1 -m "Apache Caldera (incubating) 5.4.0 RC1"
-git push origin 5.4.0-rc1
-tools/release/make-source-release.sh 5.4.0 5.4.0-rc1
+git tag -s <VERSION>-<RC> -m "Apache Caldera (incubating) <VERSION> <RC>"
+git push origin <VERSION>-<RC>
+tools/release/make-source-release.sh <VERSION> <VERSION>-<RC>
 ```
 
-The script writes these files to `dist/5.4.0/`:
+The script writes these files to `dist/<VERSION>/`:
 
-- `apache-caldera-5.4.0-incubating-src.tar.gz`
-- `apache-caldera-5.4.0-incubating-src.tar.gz.asc`
-- `apache-caldera-5.4.0-incubating-src.tar.gz.sha512`
+- `apache-caldera-<VERSION>-incubating-src.tar.gz`
+- `apache-caldera-<VERSION>-incubating-src.tar.gz.asc`
+- `apache-caldera-<VERSION>-incubating-src.tar.gz.sha512`
 
 The archive holds the tracked files of the core repository at the tag, plus
 one generated file, `plugin-revisions.txt`. Plugin submodules are not part of
@@ -93,10 +97,10 @@ signing key. `--no-sign` gives a dry run that cannot be released.
 ```sh
 svn checkout --depth empty https://dist.apache.org/repos/dist/dev/incubator/caldera caldera-dev
 cd caldera-dev
-mkdir 5.4.0-rc1
-cp /path/to/caldera/dist/5.4.0/apache-caldera-5.4.0-incubating-src.tar.gz* 5.4.0-rc1/
-svn add 5.4.0-rc1
-svn commit -m "Stage Apache Caldera (incubating) 5.4.0 RC1"
+mkdir <VERSION>-<RC>
+cp /path/to/caldera/dist/<VERSION>/apache-caldera-<VERSION>-incubating-src.tar.gz* <VERSION>-<RC>/
+svn add <VERSION>-<RC>
+svn commit -m "Stage Apache Caldera (incubating) <VERSION> <RC>"
 ```
 
 The Apache Trusted Releases platform (<https://releases.apache.org>, in beta)
@@ -119,35 +123,40 @@ Reviewers check:
 
 ```sh
 gpg --import KEYS
-gpg --verify apache-caldera-5.4.0-incubating-src.tar.gz.asc apache-caldera-5.4.0-incubating-src.tar.gz
-sha512sum --check apache-caldera-5.4.0-incubating-src.tar.gz.sha512
+gpg --verify apache-caldera-<VERSION>-incubating-src.tar.gz.asc apache-caldera-<VERSION>-incubating-src.tar.gz
+sha512sum --check apache-caldera-<VERSION>-incubating-src.tar.gz.sha512
 ```
 
 They also check that the file name includes "incubating", that LICENSE,
 NOTICE and the disclaimer are present and correct, that the archive matches
 the tag, and that the tests run. The only file in the archive that is not in
 the tag is `plugin-revisions.txt`; its entries match the output of
-`git ls-tree 5.4.0-rc1 plugins/`. The server, and the tests that use plugin
-files, need the plugins. Fetch them into the unpacked archive as `README.md`
-describes, or clone the tag with `--recursive`, which gives the same commits.
+`git ls-tree <VERSION>-<RC> plugins/`. The server, and the tests that use
+plugin files, need the plugins. Fetch them into the unpacked archive as
+`README.md` describes, or clone the tag with `--recursive`, which gives the
+same commits.
 
 Close each vote with a `[RESULT][VOTE]` email that lists the votes. If the
-candidate fails, fix the problems, tag `5.4.0-rc2` and start again from step 2.
+candidate fails, fix the problems, tag the next candidate (`rc2` after `rc1`,
+and so on) and start again from step 2.
 
 ## 5. Publish
 
 After both votes pass:
 
 ```sh
-svn mv https://dist.apache.org/repos/dist/dev/incubator/caldera/5.4.0-rc1 \
-       https://dist.apache.org/repos/dist/release/incubator/caldera/5.4.0 \
-       -m "Release Apache Caldera (incubating) 5.4.0"
-git tag -s 5.4.0 5.4.0-rc1^{} -m "Apache Caldera (incubating) 5.4.0"
-git push origin 5.4.0
+svn mv https://dist.apache.org/repos/dist/dev/incubator/caldera/<VERSION>-<RC> \
+       https://dist.apache.org/repos/dist/release/incubator/caldera/<VERSION> \
+       -m "Release Apache Caldera (incubating) <VERSION>"
+git tag -s <VERSION> <VERSION>-<RC>^{} -m "Apache Caldera (incubating) <VERSION>"
+git push origin <VERSION>
 ```
 
+`<RC>` here is the candidate that passed both votes. The release tag goes on
+the same commit as that candidate's tag.
+
 - Wait at least an hour for the CDN, then update the download page. Link the
-  archive through `https://www.apache.org/dyn/closer.lua/incubator/caldera/5.4.0/...`,
+  archive through `https://www.apache.org/dyn/closer.lua/incubator/caldera/<VERSION>/...`,
   and link the `.asc`, `.sha512` and `KEYS` files on
   `https://downloads.apache.org/incubator/caldera/`.
 - Create the GitHub release for the tag.
