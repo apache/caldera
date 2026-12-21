@@ -58,6 +58,7 @@ We use the basic feature branch GIT flow. Fork this repository and create a feat
 
 * Tests should cover any code changes that you have made. The test that you write should fail without your patch.
 * [Run tests](#run-the-tests)
+* Running the server with `--insecure` (or `-E default`) rewrites `conf/default.yml` with hashed keys and passwords and drops its comments, including the license header, so do not commit that file after such a run.
 
 # Run the tests
 Tests can be run by executing:
