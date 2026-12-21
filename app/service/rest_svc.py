@@ -125,6 +125,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        self._check_file_ids(data)
         await self._check_stored_access('abilities', 'ability_id', data, access)
         r = []
         for ab in data:

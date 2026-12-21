@@ -15,11 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Tests for the ids of legacy saves and deletes (PUT and DELETE /api/rest for adversaries, sources and objectives).
+# Tests for the ids of legacy saves and deletes (PUT and DELETE /api/rest for abilities, adversaries, sources and
+# objectives).
 # An object's id is also its file name, so a legacy save accepts letters, digits, '-' and '_' only and answers 400
 # for any other id before anything is written. Saves and deletes use only the files of the object's own type.
 import os
 import uuid
+from http import HTTPStatus
 
 import pytest
 from aiohttp import web
@@ -30,6 +32,7 @@ from app.objects.c_operation import Operation
 from app.objects.c_source import Source
 from app.objects.secondclass.c_goal import Goal
 from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 A = BaseWorld.Access
@@ -133,23 +136,42 @@ async def test_save_uses_only_its_own_types_files(rest, ram_key):
             assert f.read() == 'keep: me\n'
 
 
-async def test_ability_save_refuses_an_id_that_ends_in_a_newline(rest):
-    """An ability's id is also its file name: a save of an id that ends in a newline gives no ability and writes
-    no file. The same id without the newline still saves."""
+def _listing(folder):
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+
+async def test_ability_save_refuses_an_id_with_other_characters(rest):
+    """An ability's id is also its file name: a save of an id with other characters answers 400 and writes no file,
+    as for adversaries, sources and objectives. The same id without them still saves."""
     svc, created = rest
     data_svc = svc.get_service('data_svc')
     stem = 'zz_%s' % uuid.uuid4().hex[:8]
     folder = os.path.join('data', 'abilities', 'collection')
-    refused, accepted = os.path.join(folder, '%s\n.yml' % stem), os.path.join(folder, '%s.yml' % stem)
-    created.extend([refused, accepted])
+    accepted = os.path.join(folder, '%s.yml' % stem)
+    created.extend([os.path.join(folder, '%s\n.yml' % stem), accepted])
+    before = _listing(folder)
+    for refused in _refused_ids(stem):
+        with pytest.raises(web.HTTPBadRequest):
+            await svc.persist_ability(RED, _ability(refused))
+        assert not await data_svc.locate('abilities', match=dict(ability_id=refused))
+    with pytest.raises(web.HTTPBadRequest):
+        await svc.persist_ability(RED, dict(bulk=[_ability(stem), _ability('%s.x' % stem)]))
+    assert _listing(folder) == before
+    assert not await data_svc.locate('abilities', match=dict(ability_id=stem))
 
-    assert await svc.persist_ability(RED, _ability('%s\n' % stem)) == [[]]
-    assert not os.path.exists(refused)
-    assert not await data_svc.locate('abilities', match=dict(ability_id='%s\n' % stem))
     await svc.persist_ability(RED, _ability(stem))
     assert os.path.exists(accepted)
     assert await data_svc.locate('abilities', match=dict(ability_id=stem))
     await data_svc.remove('abilities', dict(ability_id=stem))
+
+
+async def test_legacy_put_of_an_ability_with_another_id_answers_400(api_v2_client):
+    stem = 'zz_%s' % uuid.uuid4().hex[:8]
+    for refused in ('%s.yml' % stem, '%s\n' % stem):
+        resp = await api_v2_client.put('/api/rest', headers={'KEY': 'ADMIN123'},
+                                       json=dict(index='abilities', **_ability(refused)))
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        assert not await BaseService.get_service('data_svc').locate('abilities', match=dict(ability_id=refused))
 
 
 async def test_ability_save_refuses_a_tactic_that_ends_in_a_newline(rest):
