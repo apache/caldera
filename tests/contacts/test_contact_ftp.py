@@ -16,8 +16,11 @@
 # under the License.
 
 import pytest
+import json
+import logging
 import os
 import shutil
+from unittest import mock
 
 from app.contacts import contact_ftp
 from app.utility.base_world import BaseWorld
@@ -101,3 +104,63 @@ class TestFtpServer:
         assert ftp_c2_my_server.ftp_server_dir == os.path.join(os.getcwd(), 'ftp_dir_testing')
         assert os.path.exists(ftp_c2_my_server.ftp_server_dir)
         shutil.rmtree(ftp_c2_my_server.ftp_server_dir)
+
+
+@pytest.fixture
+def ftp_handler(tmp_path):
+    return contact_ftp.FtpHandler((), None, None, logging.getLogger('test_contact_ftp'), '127.0.0.1', 2222,
+                                  'caldera_user', 'caldera', str(tmp_path / 'ftp_root'))
+
+
+def _files_under(path):
+    return sorted(str(p.relative_to(path)) for p in path.rglob('*'))
+
+
+class TestFtpHandlerFiles:
+    @staticmethod
+    def test_write_file_writes_into_agent_directory(ftp_handler, tmp_path):
+        ftp_handler.write_file('agent1', 'Response.txt', 'contents')
+        written = tmp_path / 'ftp_root' / 'agent1' / 'Response.txt'
+        assert written.read_text() == 'contents'
+        assert _files_under(tmp_path) == ['ftp_root', 'ftp_root/agent1', 'ftp_root/agent1/Response.txt']
+
+    @staticmethod
+    def test_write_file_refuses_names_that_are_not_plain_file_names(ftp_handler, tmp_path):
+        not_plain = ['', '.', '..', '../other', 'a/b', 'a\\b', 'a\x00b', str(tmp_path / 'other'), None, 7]
+        for name in not_plain:
+            ftp_handler.write_file(name, 'Response.txt', 'contents')
+            ftp_handler.write_file('agent1', name, 'contents')
+        assert _files_under(tmp_path) == ['ftp_root']
+
+    @staticmethod
+    def test_write_file_stays_in_agent_directory_through_links(ftp_handler, tmp_path):
+        other = tmp_path / 'other'
+        other.mkdir()
+        (tmp_path / 'ftp_root' / 'agent1').symlink_to(other, target_is_directory=True)
+        (tmp_path / 'ftp_root' / 'agent2').mkdir()
+        (tmp_path / 'ftp_root' / 'agent2' / 'Response.txt').symlink_to(other / 'Response.txt')
+        ftp_handler.write_file('agent1', 'Response.txt', 'contents')
+        ftp_handler.write_file('agent2', 'Response.txt', 'contents')
+        assert list(other.iterdir()) == []
+
+    @staticmethod
+    async def test_payload_file_written_into_agent_directory(ftp_handler, tmp_path):
+        ftp_handler.file_svc = mock.Mock()
+        ftp_handler.file_svc.get_file = mock.AsyncMock(return_value=('sandcat.go', b'payload', 'sandcat.go'))
+        request = json.dumps(dict(paw='agent1', file='sandcat.go')).encode()
+        await ftp_handler.handle_agent_file(['', 'ftp_root', 'agent1', 'Payload.txt'], request)
+        assert (tmp_path / 'ftp_root' / 'agent1' / 'sandcat.go').read_text() == str(b'payload')
+
+    @staticmethod
+    async def test_payload_file_not_written_for_names_that_are_not_plain(ftp_handler, tmp_path):
+        ftp_handler.file_svc = mock.Mock()
+        ftp_handler.file_svc.get_file = mock.AsyncMock(return_value=('sandcat.go', b'payload', 'sandcat.go'))
+        requests = [dict(paw='agent1', file='../sandcat.go'),
+                    dict(paw='agent1', file='other:../sandcat.go'),
+                    dict(paw='../agent1', file='sandcat.go'),
+                    dict(paw=str(tmp_path / 'other'), file='sandcat.go'),
+                    dict(file='sandcat.go')]
+        for request in requests:
+            await ftp_handler.handle_agent_file(['', 'ftp_root', 'agent1', 'Payload.txt'],
+                                                json.dumps(request).encode())
+        assert _files_under(tmp_path) == ['ftp_root']

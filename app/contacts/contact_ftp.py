@@ -214,16 +214,41 @@ class FtpHandler(aioftp.Server):
         return agent.paw, response
 
     def write_file(self, paw, file_name, contents):
-        agent_dir_path = os.path.join(self.ftp_server_dir, paw)
+        file_path = self._agent_file_path(paw, file_name)
+        if not file_path:
+            self.logger.warning('Not writing file %.100r for paw %.100r: not a plain file name in the agent '
+                                'directory', file_name, paw)
+            return
+        agent_dir_path = os.path.dirname(file_path)
         try:
             if not os.path.exists(agent_dir_path):
                 os.makedirs(agent_dir_path)
-            file_path = os.path.join(agent_dir_path, file_name)
             with open(file_path, 'w+') as f:
                 f.write(contents)
             self.logger.debug('File written to: %s' % agent_dir_path)
         except IOError:
             self.logger.error('Failed to write file %s for paw %s', file_name, paw)
+
+    def _agent_file_path(self, paw, file_name):
+        """Takes an agent paw and a file name -> the path of that file in the agent's directory under the FTP
+        server directory, or None when either is not a plain file name or the path resolves anywhere else."""
+        if not (self._is_plain_name(paw) and self._is_plain_name(file_name)):
+            return None
+        root = os.path.realpath(self.ftp_server_dir)
+        agent_dir_path = os.path.join(root, paw)
+        file_path = os.path.join(agent_dir_path, file_name)
+        if os.path.dirname(os.path.realpath(file_path)) != agent_dir_path:
+            return None
+        return file_path
+
+    @staticmethod
+    def _is_plain_name(name):
+        """True when name is one non-empty path component: not '.' or '..', no path separator, no NUL."""
+        if not isinstance(name, str) or not name or len(name) > 255:
+            return False
+        if name in ('.', '..'):
+            return False
+        return not any(c in name for c in ('/', '\\', '\x00'))
 
     async def get_payload_file(self, payload_dict):
         return await self.file_svc.get_file(payload_dict)
