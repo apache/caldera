@@ -23,8 +23,6 @@ import pytest
 from aiohttp import web
 from unittest.mock import AsyncMock, MagicMock
 
-from tests.services.test_rest_svc import setup_rest_svc_test  # noqa: F401  (reuse fixture)
-
 from app.objects.secondclass.c_link import Link as _Link
 
 _STATES = _Link.states.fget(None)   # Link.states is a property returning a constant dict

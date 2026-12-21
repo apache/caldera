@@ -27,9 +27,6 @@ import croniter
 import pytest
 from aiohttp import web
 
-from tests.services.test_app_svc import _StopScheduler, _build_app_svc_before_loop
-from tests.services.test_rest_svc import setup_rest_svc_test  # noqa: F401  (reuse fixture)
-
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_schedule import Schedule
@@ -80,8 +77,9 @@ class TestLegacyScheduleCreate:
 
 class TestSchedulerSkipsBadSchedules:
 
-    def test_bad_schedules_do_not_stop_the_scheduler(self, event_loop, data_svc):
-        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+    def test_bad_schedules_do_not_stop_the_scheduler(self, event_loop, data_svc, build_app_svc_before_loop,
+                                                     stop_scheduler):
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
         svc.log = MagicMock()
         hour = (datetime.now().hour + 12) % 24   # a time of day that is not due while the test runs
         # stored before 5.4.0 by the legacy PUT: a datetime.time, which croniter cannot read
@@ -100,12 +98,12 @@ class TestSchedulerSkipsBadSchedules:
         async def no_agents(op, services):
             op.agents = []
 
-        sleep = mock.AsyncMock(side_effect=[None, _StopScheduler])   # two full passes, then stop
+        sleep = mock.AsyncMock(side_effect=[None, stop_scheduler])   # two full passes, then stop
         try:
             with mock.patch.object(Operation, 'run', fake_run), \
                     mock.patch.object(Operation, 'update_operation_agents', no_agents):
                 with mock.patch('app.service.app_svc.asyncio.sleep', new=sleep):
-                    with pytest.raises(_StopScheduler):
+                    with pytest.raises(stop_scheduler):
                         event_loop.run_until_complete(svc.run_scheduler())
                 event_loop.run_until_complete(asyncio.sleep(0))
         finally:

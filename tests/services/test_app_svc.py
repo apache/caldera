@@ -158,21 +158,6 @@ class TestAppService:
                 assert not operation.untrusted_agents
 
 
-class _StopScheduler(Exception):
-    pass
-
-
-def _build_app_svc_before_loop(running_loop):
-    """Construct AppService the way server.py does: before run_tasks() creates the loop that runs it."""
-    construction_loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(construction_loop)
-    try:
-        svc = AppService(None)
-    finally:
-        asyncio.set_event_loop(running_loop)
-    return svc, construction_loop
-
-
 def _started_by_resume(running_loop, svc, during_wait):
     """Run resume_operations with Operation.run faked and during_wait as its wait; return the ids it started."""
     started = []
@@ -189,8 +174,8 @@ def _started_by_resume(running_loop, svc, during_wait):
 
 
 class TestOperationStartup:
-    def test_resume_operations_starts_on_running_loop(self, event_loop, data_svc):
-        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+    def test_resume_operations_starts_on_running_loop(self, event_loop, data_svc, build_app_svc_before_loop):
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
         operation = Operation(name='resume check', id='resume-check-op')
         event_loop.run_until_complete(data_svc.store(operation))
         started = []
@@ -208,9 +193,9 @@ class TestOperationStartup:
             event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
         assert operation.id in started
 
-    def test_resume_operations_leaves_an_operation_created_during_the_wait(self, event_loop, data_svc):
+    def test_resume_operations_leaves_an_operation_created_during_the_wait(self, event_loop, data_svc, build_app_svc_before_loop):
         """resume_operations starts the operation restored at startup but not one created during its wait."""
-        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
         restored = Operation(name='restored', id='restored-op')
         created = Operation(name='created during the wait', id='created-during-the-wait-op')
         event_loop.run_until_complete(data_svc.store(restored))
@@ -228,9 +213,9 @@ class TestOperationStartup:
         assert restored.id in started
         assert created.id not in started
 
-    def test_resume_operations_leaves_an_operation_finished_during_the_wait(self, event_loop, data_svc):
+    def test_resume_operations_leaves_an_operation_finished_during_the_wait(self, event_loop, data_svc, build_app_svc_before_loop):
         """resume_operations does not start a restored operation that finished during its wait."""
-        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
         restored = Operation(name='restored', id='finished-during-the-wait-op')
         event_loop.run_until_complete(data_svc.store(restored))
 
@@ -245,9 +230,9 @@ class TestOperationStartup:
             event_loop.run_until_complete(data_svc.remove('operations', dict(id=restored.id)))
         assert restored.id not in started
 
-    def test_resume_operations_leaves_an_operation_deleted_during_the_wait(self, event_loop, data_svc):
+    def test_resume_operations_leaves_an_operation_deleted_during_the_wait(self, event_loop, data_svc, build_app_svc_before_loop):
         """resume_operations does not start a restored operation that was deleted during its wait."""
-        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
         restored = Operation(name='restored', id='deleted-during-the-wait-op')
         event_loop.run_until_complete(data_svc.store(restored))
 
@@ -261,8 +246,9 @@ class TestOperationStartup:
             construction_loop.close()
         assert restored.id not in started
 
-    def test_scheduled_operation_uses_stored_objects_and_running_loop(self, event_loop, data_svc):
-        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+    def test_scheduled_operation_uses_stored_objects_and_running_loop(self, event_loop, data_svc,
+                                                                      build_app_svc_before_loop, stop_scheduler):
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
         adversary = Adversary(adversary_id='sched-adv', name='scheduled adversary', atomic_ordering=['sched-ability'])
         planner = Planner(planner_id='sched-planner', name='scheduled planner', module='app.planners.atomic')
         source = Source(id='sched-source', name='scheduled source', facts=[])
@@ -285,8 +271,8 @@ class TestOperationStartup:
         try:
             with mock.patch.object(Operation, 'run', fake_run), \
                     mock.patch.object(Operation, 'update_operation_agents', no_agents):
-                with mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=_StopScheduler)):
-                    with pytest.raises(_StopScheduler):
+                with mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=stop_scheduler)):
+                    with pytest.raises(stop_scheduler):
                         event_loop.run_until_complete(svc.run_scheduler())
                 event_loop.run_until_complete(asyncio.sleep(0))
         finally:

@@ -28,9 +28,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aiohttp import web
 
-from tests.services.test_app_svc import _StopScheduler, _build_app_svc_before_loop
-from tests.services.test_rest_svc import setup_rest_svc_test  # noqa: F401  (reuse fixture)
-
 from app.api.v2.handlers.schedule_api import ScheduleApi
 from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.objects.c_ability import Ability
@@ -253,7 +250,7 @@ class TestOperationAgentScope:
 class TestScheduledRunScope:
 
     def test_v2_schedule_runs_with_its_owners_team(self, event_loop, rest_svc, data_svc, file_svc, knowledge_svc,
-                                                   agent):
+                                                   agent, build_app_svc_before_loop, stop_scheduler):
         svc = rest_svc(event_loop)
         svc.add_service('data_svc', data_svc)
         event_loop.run_until_complete(data_svc.store(
@@ -269,7 +266,7 @@ class TestScheduledRunScope:
             dict(schedule='* * * * *', task=dict(name='pe2-v2-sched', group='')), _acc(svc, 'BLUE')))
         schedule = event_loop.run_until_complete(data_svc.locate('schedules', match=dict(id=created.id)))[0]
         assert schedule.access == svc.Access.BLUE and schedule.task.access == svc.Access.APP
-        app, construction_loop = _build_app_svc_before_loop(event_loop)
+        app, construction_loop = build_app_svc_before_loop(event_loop)
         started = []
 
         async def fake_run(op, services):
@@ -277,8 +274,8 @@ class TestScheduledRunScope:
 
         try:
             with mock.patch.object(Operation, 'run', fake_run):
-                with mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=_StopScheduler)):
-                    with pytest.raises(_StopScheduler):
+                with mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=stop_scheduler)):
+                    with pytest.raises(stop_scheduler):
                         event_loop.run_until_complete(app.run_scheduler())
                 event_loop.run_until_complete(asyncio.sleep(0))
         finally:
