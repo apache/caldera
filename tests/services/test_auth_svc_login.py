@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import os
 from http import HTTPStatus
 from unittest import mock
@@ -63,6 +64,7 @@ class RefusingLoginHandler(LoginHandlerInterface):
 
 @pytest.fixture
 def base_world():
+    saved_config = copy.deepcopy(BaseWorld._app_configuration)
     BaseWorld.clear_config()
     if os.path.exists(COOKIE_PATH):
         os.remove(COOKIE_PATH)
@@ -76,7 +78,8 @@ def base_world():
         apply_hash=True
     )
     yield BaseWorld
-    BaseWorld.clear_config()
+    BaseWorld._app_configuration.clear()
+    BaseWorld._app_configuration.update(saved_config)
     if os.path.exists(COOKIE_PATH):
         os.remove(COOKIE_PATH)
 
