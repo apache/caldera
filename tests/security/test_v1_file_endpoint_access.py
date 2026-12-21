@@ -23,8 +23,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 from app.api.rest_api import RestApi
 
-pytestmark = pytest.mark.asyncio
-
 DIRECTORY_UPLOAD_HEADERS = {'Directory': 'data/payloads/'}
 PAYLOADS_DIR = 'data/payloads'
 
