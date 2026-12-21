@@ -255,12 +255,9 @@ class FactApi(BaseObjectApi):
         if 'criteria' in fact_data and 'updates' in fact_data:
             try:
                 updates = self._api_manager.filter_fact_updates(fact_data['updates'])
+                store = await knowledge_svc_handle.get_facts(criteria=fact_data['criteria'])
                 await knowledge_svc_handle.update_fact(criteria=fact_data['criteria'],
                                                        updates=updates)
-                temp = await self._api_manager.copy_object(fact_data['criteria'])
-                for k in updates:
-                    temp[k] = updates[k]
-                store = await knowledge_svc_handle.get_facts(criteria=temp)
                 resp = await self._api_manager.verify_fact_integrity(store)
                 return web.json_response(dict(updated=resp))
             except Exception as e:
@@ -287,21 +284,9 @@ class FactApi(BaseObjectApi):
         if 'criteria' in relationship_data and 'updates' in relationship_data:
             try:
                 updates = self._api_manager.filter_relationship_updates(relationship_data['updates'])
+                store = await knowledge_svc_handle.get_relationships(criteria=relationship_data['criteria'])
                 await knowledge_svc_handle.update_relationship(criteria=relationship_data['criteria'],
                                                                updates=updates)
-                temp = await self._api_manager.copy_object(relationship_data['criteria'])
-                for k in updates:
-                    if isinstance(updates[k], dict):
-                        handle = dict()
-                        if k in relationship_data['criteria'] and \
-                                isinstance(relationship_data['criteria'][k], dict):
-                            handle = relationship_data['criteria'][k]
-                        for j in updates[k]:
-                            handle[j] = updates[k][j]
-                        temp[k] = handle
-                    else:
-                        temp[k] = updates[k]
-                store = await knowledge_svc_handle.get_relationships(criteria=temp)
                 resp = await self._api_manager.verify_relationship_integrity(store)
                 return web.json_response(dict(updated=resp))
             except Exception as e:

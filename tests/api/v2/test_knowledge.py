@@ -30,7 +30,7 @@ from app.utility.base_world import BaseWorld
 from app.api.v2.handlers.fact_api import FactApi
 from app.api.v2.responses import json_request_validation_middleware
 from app.api.v2.security import authentication_required_middleware_factory
-from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
+from app.objects.secondclass.c_fact import Fact, OriginType, WILDCARD_STRING
 from app.objects.secondclass.c_relationship import Relationship
 from app.service.knowledge_svc import KnowledgeService
 
@@ -580,3 +580,76 @@ async def test_patch_relationship_request_body_check(api_v2_client, api_cookies,
     finally:
         for edge in ('unchecked_edge', 'checked_edge'):
             await knowledge_svc.delete_relationship(criteria=dict(edge=edge))
+
+
+async def test_patch_fact_with_the_whole_fact(knowledge_webapp, aiohttp_client, fire_event_mock):
+    """A client may read a fact, change a value and send the whole fact back."""
+    client = await aiohttp_client(knowledge_webapp)
+    criteria = dict(trait='host.name')
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    before = (await (await client.get('/facts', json=criteria, headers=headers)).json())['found'][0]
+    resp = await client.patch('/facts', json=dict(criteria=criteria, updates=dict(before, value='beta')),
+                              headers=headers)
+    assert resp.status == 200
+    expected = dict(before, value='beta', unique='host.namebeta')
+    assert (await resp.json())['updated'] == [expected]
+    assert (await (await client.get('/facts', json=criteria, headers=headers)).json())['found'] == [expected]
+    stored = await BaseService.get_service('knowledge_svc').get_facts(criteria=criteria)
+    assert [fact.origin_type for fact in stored] == [OriginType.USER]
+
+
+async def test_patch_fact_origin_type(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    resp = await client.patch('/facts', json=dict(criteria=dict(trait='host.name'), updates=dict(origin_type='LEARNED')),
+                              headers=headers)
+    assert resp.status == 200
+    assert [fact['origin_type'] for fact in (await resp.json())['updated']] == ['LEARNED']
+
+
+async def test_patch_fact_event_names_the_origin_type(knowledge_webapp, aiohttp_client, fire_event_mock, event_svc):
+    """Events are sent as JSON, which cannot carry an OriginType."""
+    client = await aiohttp_client(knowledge_webapp)
+    await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
+    updates = dict(value='beta', origin_type='LEARNED')
+    await client.patch('/facts', json=dict(criteria=dict(trait='host.name'), updates=updates), headers=headers)
+    event_svc.fire_event.assert_called_with(exchange='fact', queue='updated', criteria=dict(trait='host.name'),
+                                            updates=updates)
+
+
+async def test_patch_relationship_with_the_whole_relationship(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    stored = await _stored_relationship(client)
+    criteria = dict(edge='has_password')
+    before = (await (await client.get('/relationships', json=criteria, headers=headers)).json())['found'][0]
+    updates = dict(before, target=dict(before['target'], value='54321'))
+    resp = await client.patch('/relationships', json=dict(criteria=criteria, updates=updates), headers=headers)
+    assert resp.status == 200
+    expected = dict(before, target=dict(before['target'], value='54321', unique='domain.user.password54321'))
+    assert (await resp.json())['updated'] == [expected]
+    assert (await (await client.get('/relationships', json=criteria, headers=headers)).json())['found'] == [expected]
+    assert stored.source.origin_type == stored.target.origin_type == OriginType.USER
+
+
+async def test_operations_after_patching_a_whole_fact(api_v2_client, api_cookies, setup_operations_api_test,
+                                                      fire_event_mock):
+    """An operation shares the facts of its source with the knowledge service."""
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    operation = (await BaseService.get_service('data_svc').locate('operations'))[0]
+    fact = Fact(trait='shared.fact', value='alpha', source=operation.source.id, origin_type=OriginType.SEEDED)
+    operation.source.facts.append(fact)
+    await knowledge_svc.add_fact(fact)
+    criteria = dict(trait='shared.fact')
+    try:
+        resp = await api_v2_client.get('/api/v2/facts', json=criteria, cookies=api_cookies)
+        updates = dict((await resp.json())['found'][0], value='beta')
+        resp = await api_v2_client.patch('/api/v2/facts', json=dict(criteria=criteria, updates=updates),
+                                         cookies=api_cookies)
+        assert resp.status == HTTPStatus.OK
+        resp = await api_v2_client.get('/api/v2/operations', cookies=api_cookies)
+        assert resp.status == HTTPStatus.OK
+        facts = {f['trait']: f for f in (await resp.json())[0]['source']['facts']}
+        assert facts['shared.fact']['value'] == 'beta'
+        assert facts['shared.fact']['origin_type'] == 'SEEDED'
+    finally:
+        await knowledge_svc.delete_fact(criteria=criteria)

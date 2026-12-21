@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import copy
 import json
 from json import JSONDecodeError
 
@@ -65,13 +64,22 @@ class FactApiManager(BaseApiManager):
 
     def filter_fact_updates(self, updates: dict) -> dict:
         """Keep only the fields a client may set on a fact: those the fact schema loads.
-        Read-only (dump-only) fields, internal attributes and unknown names are dropped."""
-        return self._filter_loadable_fields(updates, Fact)
+        Read-only (dump-only) fields, internal attributes and unknown names are dropped. The kept values are
+        converted to the types a fact stores, e.g. the name of an origin type to its OriginType.
+
+        :raises RequestValidationError: a kept value is not valid for its field.
+        """
+        filtered = self._filter_loadable_fields(updates, Fact)
+        errors = Fact.schema.validate(filtered, partial=True)
+        if errors:
+            raise RequestValidationError(message='Invalid fact updates: %s' % errors, errors=errors)
+        return self._convert_fact_values(filtered)
 
     def filter_relationship_updates(self, updates: dict) -> dict:
         """Keep only the fields a client may set on a relationship: those the relationship schema loads and, for
         the facts nested in it (source, target), those the fact schema loads. Read-only (dump-only) fields, internal
-        attributes and unknown names are dropped at both levels.
+        attributes and unknown names are dropped at both levels. The kept values of the nested facts are converted
+        to the types a fact stores.
 
         :raises RequestValidationError: a kept value is not valid for its field, e.g. a score that is not an
             integer.
@@ -83,14 +91,17 @@ class FactApiManager(BaseApiManager):
         errors = RelationshipSchema(partial=True).validate(filtered)
         if errors:
             raise RequestValidationError(message='Invalid relationship updates: %s' % errors, errors=errors)
+        for fact_field in ('source', 'target'):
+            if isinstance(filtered.get(fact_field), dict):
+                filtered[fact_field] = self._convert_fact_values(filtered[fact_field])
         return filtered
+
+    @staticmethod
+    def _convert_fact_values(values: dict) -> dict:
+        return {name: Fact.schema.fields[name].deserialize(value) for name, value in values.items()}
 
     async def verify_operation_state(self, new_fact):
         if self._data_svc.is_uuid4(new_fact.source):
             operation = (await self._data_svc.locate('operations', match=dict(id=new_fact.source)))
             if operation and await operation[0].is_finished():
                 raise InvalidOperationStateError("Cannot add fact to finished operation.")
-
-    @staticmethod
-    async def copy_object(obj):
-        return copy.deepcopy(obj)

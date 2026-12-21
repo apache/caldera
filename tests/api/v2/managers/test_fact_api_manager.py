@@ -19,9 +19,11 @@ import pytest
 
 from app.api.v2.errors import RequestValidationError
 from app.api.v2.managers.fact_api_manager import FactApiManager
+from app.objects.secondclass.c_fact import OriginType
 
 FACT_ALLOWED = dict(trait='t', value='v', score=2, source='s', origin_type='USER', links=['l'], relationships=['r'],
                     limit_count=1, collected_by=['p'], technique_id='T1')
+FACT_CONVERTED = dict(FACT_ALLOWED, origin_type=OriginType.USER)
 
 
 @pytest.fixture
@@ -33,7 +35,7 @@ class TestFactApiManager:
     def test_filter_fact_updates(self, fact_api_manager):
         read_only = dict(unique='u', name='n', created='2000-01-01T00:00:00Z')
         unknown = dict(_knowledge_id='k', not_a_fact_field='x')
-        assert fact_api_manager.filter_fact_updates({**FACT_ALLOWED, **read_only, **unknown}) == FACT_ALLOWED
+        assert fact_api_manager.filter_fact_updates({**FACT_ALLOWED, **read_only, **unknown}) == FACT_CONVERTED
 
     def test_filter_relationship_updates(self, fact_api_manager):
         fact_ignored = dict(unique='u', name='n', created='2000-01-01T00:00:00Z', _knowledge_id='k',
@@ -42,7 +44,7 @@ class TestFactApiManager:
         ignored = dict(unique='u', _knowledge_id='k', not_a_relationship_field='x')
         updates = {**allowed, **ignored, 'source': {**FACT_ALLOWED, **fact_ignored},
                    'target': {**FACT_ALLOWED, **fact_ignored}}
-        expected = {**allowed, 'source': FACT_ALLOWED, 'target': FACT_ALLOWED}
+        expected = {**allowed, 'source': FACT_CONVERTED, 'target': FACT_CONVERTED}
         assert fact_api_manager.filter_relationship_updates(updates) == expected
 
     @pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
@@ -50,4 +52,10 @@ class TestFactApiManager:
     def test_filter_relationship_updates_rejects_non_numeric_score(self, fact_api_manager, updates):
         with pytest.raises(RequestValidationError) as error:
             fact_api_manager.filter_relationship_updates(updates)
+        assert error.value.errors
+
+    @pytest.mark.parametrize('updates', [dict(score='high'), dict(origin_type='NOT_AN_ORIGIN')])
+    def test_filter_fact_updates_rejects_invalid_values(self, fact_api_manager, updates):
+        with pytest.raises(RequestValidationError) as error:
+            fact_api_manager.filter_fact_updates(updates)
         assert error.value.errors

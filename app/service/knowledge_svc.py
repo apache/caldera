@@ -17,7 +17,7 @@
 
 from importlib import import_module
 
-from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
 from app.service.interfaces.i_knowledge_svc import KnowledgeServiceInterface
@@ -42,7 +42,9 @@ class KnowledgeService(KnowledgeServiceInterface, BaseService):
             return await self.__loaded_knowledge_module._add_fact(fact, constraints)
 
     async def update_fact(self, criteria, updates):
-        await self.get_service('event_svc').fire_event(exchange='fact', queue='updated', criteria=criteria, updates=updates)
+        # events are sent as JSON: name the origin type, as Fact.display does
+        event_updates = {k: v.name if isinstance(v, OriginType) else v for k, v in updates.items()}
+        await self.get_service('event_svc').fire_event(exchange='fact', queue='updated', criteria=criteria, updates=event_updates)
         return await self.__loaded_knowledge_module._update_fact(criteria, updates)
 
     async def get_facts(self, criteria, restrictions=None):
