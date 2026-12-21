@@ -168,9 +168,9 @@ class TestOperationAgentScope:
         for name, s in (('app_svc', app_svc), ('data_svc', data_svc), ('file_svc', file_svc)):
             svc.add_service(name, s)
         event_loop.run_until_complete(data_svc.store(
-            Planner(name='atomic', planner_id='pe-atomic', module='app.planners.atomic', params={},
+            Planner(name='atomic', planner_id='scope-atomic', module='app.planners.atomic', params={},
                     description='atomic')))
-        event_loop.run_until_complete(data_svc.store(Source(id='pe-basic', name='basic', facts=[])))
+        event_loop.run_until_complete(data_svc.store(Source(id='scope-basic', name='basic', facts=[])))
         return svc
 
     def _teams(self, event_loop, data_svc, agent):
@@ -191,15 +191,15 @@ class TestOperationAgentScope:
         svc = self._svc(event_loop, rest_svc, data_svc, app_svc, file_svc)
         red, blue = self._teams(event_loop, data_svc, agent)
         blue_op = event_loop.run_until_complete(svc._build_operation_object(_acc(svc, 'BLUE'),
-                                                                            dict(name='pe2-blue', group='')))
+                                                                            dict(name='scope2-blue', group='')))
         assert blue_op.access == svc.Access.BLUE
         self._assert_team_only(blue_op.agents, svc.Access.BLUE, blue, red)
         red_op = event_loop.run_until_complete(svc._build_operation_object(_acc(svc, 'RED'),
-                                                                           dict(name='pe2-red', group='')))
+                                                                           dict(name='scope2-red', group='')))
         self._assert_team_only(red_op.agents, svc.Access.RED, red, blue)
         # a group label holding only the other team's agents gives the caller none of them
         named = event_loop.run_until_complete(svc._build_operation_object(_acc(svc, 'BLUE'),
-                                                                          dict(name='pe2-named', group='red')))
+                                                                          dict(name='scope2-named', group='red')))
         assert named.agents == []
         assert red.access == svc.Access.RED and red in event_loop.run_until_complete(
             data_svc.locate('agents', match=dict(paw=red.paw)))   # the denied agent is untouched
@@ -208,7 +208,7 @@ class TestOperationAgentScope:
                                                               file_svc, agent):
         svc = self._svc(event_loop, rest_svc, data_svc, app_svc, file_svc)
         red, blue = self._teams(event_loop, data_svc, agent)
-        name = _uid('pe2-sched')
+        name = _uid('scope2-sched')
         event_loop.run_until_complete(svc.create_schedule(_acc(svc, 'BLUE'), dict(
             operation=dict(name=name, group=''), schedule=dict(hour=3, minute=4))))
         stored = next(s for s in event_loop.run_until_complete(data_svc.locate('schedules')) if s.task.name == name)
@@ -222,7 +222,7 @@ class TestOperationAgentScope:
         red, blue = self._teams(event_loop, data_svc, agent)
         manager = OperationApiManager(dict(data_svc=data_svc, file_svc=file_svc, knowledge_svc=knowledge_svc,
                                            rest_svc=svc))
-        op = event_loop.run_until_complete(manager.setup_operation(dict(name='pe2-v2', group=''), _acc(svc, 'BLUE')))
+        op = event_loop.run_until_complete(manager.setup_operation(dict(name='scope2-v2', group=''), _acc(svc, 'BLUE')))
         assert op.access == svc.Access.BLUE
         self._assert_team_only(op.agents, svc.Access.BLUE, blue, red)
 
@@ -232,16 +232,16 @@ class TestOperationAgentScope:
         red, blue = self._teams(event_loop, data_svc, agent)
         services = svc.get_services()
         # a new agent's beacon refreshes every unfinished operation whose group is empty or matches
-        blue_op = Operation(name='pe2-refresh', agents=[blue], access=svc.Access.BLUE, group='')
+        blue_op = Operation(name='scope2-refresh', agents=[blue], access=svc.Access.BLUE, group='')
         event_loop.run_until_complete(blue_op.update_operation_agents(services))
         self._assert_team_only(blue_op.agents, svc.Access.BLUE, blue, red)
         assert blue_op.access == svc.Access.BLUE
         # in-process operations without a team (HIDDEN, as the training plugin creates; APP, no access given)
         # keep the group-only selection
-        hidden = Operation(name='pe2-hidden', access=svc.Access.HIDDEN, group='red')
+        hidden = Operation(name='scope2-hidden', access=svc.Access.HIDDEN, group='red')
         event_loop.run_until_complete(hidden.update_operation_agents(services))
         assert red.paw in self._paws(hidden.agents) and blue.paw not in self._paws(hidden.agents)
-        unscoped = Operation(name='pe2-app', group='')
+        unscoped = Operation(name='scope2-app', group='')
         event_loop.run_until_complete(unscoped.update_operation_agents(services))
         assert {red.paw, blue.paw} <= self._paws(unscoped.agents)
 
@@ -254,16 +254,16 @@ class TestScheduledRunScope:
         svc = rest_svc(event_loop)
         svc.add_service('data_svc', data_svc)
         event_loop.run_until_complete(data_svc.store(
-            Planner(name='atomic', planner_id='pe-atomic', module='app.planners.atomic', params={},
+            Planner(name='atomic', planner_id='scope-atomic', module='app.planners.atomic', params={},
                     description='atomic')))
-        event_loop.run_until_complete(data_svc.store(Source(id='pe-basic', name='basic', facts=[])))
+        event_loop.run_until_complete(data_svc.store(Source(id='scope-basic', name='basic', facts=[])))
         red, blue = _store_agent(event_loop, data_svc, agent, 'red'), _store_agent(event_loop, data_svc, agent, 'blue')
         # create it the way POST /api/v2/schedules does: the stored schedule holds the owner's access, while its
         # task comes back from the OperationSchema round trip with no access of its own (APP)
         api = ScheduleApi(dict(data_svc=data_svc, file_svc=file_svc, knowledge_svc=knowledge_svc, rest_svc=svc,
                                auth_svc=MagicMock()))
         created = event_loop.run_until_complete(api._create_and_dump_schedule(
-            dict(schedule='* * * * *', task=dict(name='pe2-v2-sched', group='')), _acc(svc, 'BLUE')))
+            dict(schedule='* * * * *', task=dict(name='scope2-v2-sched', group='')), _acc(svc, 'BLUE')))
         schedule = event_loop.run_until_complete(data_svc.locate('schedules', match=dict(id=created.id)))[0]
         assert schedule.access == svc.Access.BLUE and schedule.task.access == svc.Access.APP
         app, construction_loop = build_app_svc_before_loop(event_loop)
@@ -299,7 +299,7 @@ class TestPotentialLinkListingScope:
             svc.add_service(name, s)
         # a BLUE operation offers BLUE abilities; this one has a windows psh executor, so each agent below gets
         # one potential link from it
-        ability = Ability(ability_id=_uid('ab'), name='pe3', access=svc.Access.BLUE,
+        ability = Ability(ability_id=_uid('ab'), name='scope3', access=svc.Access.BLUE,
                           executors=[Executor(name='psh', platform='windows', command='whoami')])
         event_loop.run_until_complete(data_svc.store(ability))
         own = agent(sleep_min=1, sleep_max=2, watchdog=0, paw=_uid('paw'), group='blue', platform='windows',
