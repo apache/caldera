@@ -145,6 +145,18 @@ class TestPlannersApi:
             assert planner.planner_id == '123'
             assert planner.description == 'a legitimate update'
 
+    async def test_update_planner_ignores_unknown_fields(self, api_v2_client, api_cookies, test_planner, mocker):
+        disk_data = test_planner.schema.dump(test_planner)
+        with mocker.patch('app.api.v2.managers.base_api_manager.BaseApiManager.strip_yml') as mock_strip_yml:
+            mock_strip_yml.return_value = [disk_data]
+            resp = await api_v2_client.patch('/api/v2/planners/123', cookies=api_cookies,
+                                             json={'not_a_planner_field': 'x', 'description': 'an update'})
+            assert resp.status == HTTPStatus.OK
+            with open('data/planners/123.yml') as fle:
+                saved_planner = yaml.safe_load(fle)
+            assert 'not_a_planner_field' not in saved_planner
+            assert saved_planner['description'] == 'an update'
+
     async def test_unauthorized_update_planner(self, api_v2_client, updated_planner):
         resp = await api_v2_client.patch('/api/v2/planners/123', json=updated_planner)
         assert resp.status == HTTPStatus.UNAUTHORIZED

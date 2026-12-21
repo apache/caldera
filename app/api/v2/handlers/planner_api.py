@@ -70,7 +70,8 @@ class PlannerApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['planners'],
                           summary='Updates an existing planner.',
-                          description='Updates a planner based on the `PlannerSchema` value provided in the message body.',
+                          description='Updates a planner based on the `PlannerSchema` value provided in the message body. '
+                                      'Fields that are read-only or unknown are ignored.',
                           parameters=[{
                               'in': 'path',
                               'name': 'planner_id',
