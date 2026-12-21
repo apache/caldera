@@ -1,7 +1,7 @@
 {
   "name": "caldera",
   "description": "Caldera core",
-  "repository": "https://github.com/mitre/caldera",
+  "repository": "https://github.com/apache/caldera",
   "license": "Apache-2.0",
   "devDependencies": {
     "eslint": "^8.50.0",
