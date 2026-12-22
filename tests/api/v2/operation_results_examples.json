@@ -1,0 +1,5872 @@
+{
+ "blocked": {
+  "operation": {
+   "adversary": {
+    "adversary_id": "profile-blocked",
+    "atomic_ordering": [
+     "read",
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/forbidden"
+         }
+        ]
+       },
+       "step_id": "own"
+      }
+     }
+    ],
+    "description": "",
+    "has_repeatable_abilities": false,
+    "name": "blocked",
+    "objective": "495a9828-cab1-44dd-a0ca-66e58177d8cc",
+    "plugin": "",
+    "tags": []
+   },
+   "auto_close": true,
+   "autonomous": 1,
+   "chain": [],
+   "group": "",
+   "host_group": [
+    {
+     "host": "lab-ws-1",
+     "paw": "blocked-1",
+     "platform": "linux"
+    }
+   ],
+   "id": "operation-blocked",
+   "jitter": "2/8",
+   "name": "blocked",
+   "obfuscator": "plain-text",
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "planner": {
+    "id": "atomic",
+    "name": "atomic"
+   },
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 1,
+    "steps_used": 0
+   },
+   "source": {
+    "adjustments": [],
+    "facts": [],
+    "id": "source-blocked",
+    "name": "source",
+    "plugin": null,
+    "relationships": [],
+    "rules": [
+     {
+      "action": "DENY",
+      "match": "/tmp/forbidden",
+      "trait": "file.name"
+     }
+    ]
+   },
+   "start": "2026-01-01T09:48:00Z",
+   "state": "out_of_time",
+   "stopped_because": "",
+   "use_learning_parsers": true,
+   "visibility": 50
+  },
+  "steps": {
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "found": 0,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "operation": {
+    "finish": "2026-01-01T09:49:00Z",
+    "id": "operation-blocked",
+    "name": "blocked",
+    "start": "2026-01-01T09:48:00Z",
+    "state": "out_of_time"
+   },
+   "other_runs": [],
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 1,
+    "steps_used": 0
+   },
+   "steps": [
+    {
+     "ability_id": "read",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: read",
+     "not_run": [
+      {
+       "code": "value_missing",
+       "first_at": "2026-01-01T09:49:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:49:00Z",
+       "paw": "blocked-1",
+       "recorded": true,
+       "text": "No value for file.name"
+      }
+     ],
+     "position": 1,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [
+      {
+       "code": "value_blocked",
+       "first_at": "2026-01-01T09:49:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:49:00Z",
+       "paw": "blocked-1",
+       "recorded": true,
+       "text": "All values for file.name are blocked by a rule"
+      }
+     ],
+     "position": 2,
+     "runs": [],
+     "step_id": "own",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/forbidden"
+       }
+      ]
+     }
+    }
+   ],
+   "stopped_because": "",
+   "summary": {
+    "commands_run": 0,
+    "detected": 0,
+    "not_detected": 0,
+    "steps": 2,
+    "steps_skipped": 2,
+    "unknown": 0
+   }
+  }
+ },
+ "ended": {
+  "operation": {
+   "adversary": {
+    "adversary_id": "profile-ended",
+    "atomic_ordering": [
+     "find",
+     "read",
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/worked"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "worked"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/failed"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "failed"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/failed-without-code"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "failed-without-code"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/parser"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "parser"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/timed-out"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "timed-out"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/no-answer"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "no-answer"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/agent-lost"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "agent-lost"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/agent-gone"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "agent-gone"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/not-taken"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "not-taken"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/not-approved"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "not-approved"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/not-read"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "not-read"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/discarded"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "discarded"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/discarded-late"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "discarded-late"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/too-visible"
+         }
+        ]
+       },
+       "group": "files",
+       "step_id": "too-visible"
+      }
+     },
+     {
+      "ability_id": "read",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/own"
+         }
+        ]
+       },
+       "step_id": "own"
+      }
+     },
+     "no-such-ability",
+     "windows",
+     "admin",
+     "empty",
+     {
+      "ability_id": "guarded",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/guarded"
+         }
+        ]
+       },
+       "step_id": "guarded"
+      }
+     },
+     "late"
+    ],
+    "description": "",
+    "has_repeatable_abilities": false,
+    "name": "ended",
+    "objective": "495a9828-cab1-44dd-a0ca-66e58177d8cc",
+    "plugin": "",
+    "tags": []
+   },
+   "auto_close": true,
+   "autonomous": 0,
+   "chain": [
+    {
+     "ability": {
+      "ability_id": "find",
+      "name": "Example: find",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:02:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:02:00Z",
+     "command": "hostname",
+     "deadman": false,
+     "decide": "2026-01-01T09:01:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:01:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": {
+      "evidence": [
+       "ALERT-1",
+       "ALERT-2"
+      ],
+      "note": "Alert after two minutes",
+      "set_at": "2026-01-01T09:37:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "detected"
+     },
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [
+      {
+       "collected_by": [
+        "ended-1"
+       ],
+       "created": "2026-01-01T09:03:00Z",
+       "limit_count": -1,
+       "links": [
+        "command-1"
+       ],
+       "name": "file.name",
+       "origin_type": "LEARNED",
+       "relationships": [
+        "file.name(/tmp/found)"
+       ],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": "T1083",
+       "trait": "file.name",
+       "unique": "file.name/tmp/found",
+       "value": "/tmp/found"
+      }
+     ],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:03:00Z",
+     "host": "lab-ws-1",
+     "id": "command-1",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "hostname",
+     "relationships": [],
+     "score": 0,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-1",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "read",
+      "name": "Example: read",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:05:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:05:00Z",
+     "command": "cat /tmp/given",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:04:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:06:00Z",
+     "host": "lab-ws-1",
+     "id": "command-2",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "cat /tmp/given",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-2",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:03:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "IMPORTED",
+       "relationships": [],
+       "score": 1,
+       "source": "source-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/given",
+       "value": "/tmp/given"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "read",
+      "name": "Example: read",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:07:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:07:00Z",
+     "command": "cat /tmp/later",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:06:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:08:00Z",
+     "host": "lab-ws-1",
+     "id": "command-3",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "cat /tmp/later",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-3",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:03:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "IMPORTED",
+       "relationships": [],
+       "score": 1,
+       "source": "source-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/later",
+       "value": "/tmp/later"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "read",
+      "name": "Example: read",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:09:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:09:00Z",
+     "command": "cat /tmp/found",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:08:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:10:00Z",
+     "host": "lab-ws-1",
+     "id": "command-4",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "cat /tmp/found",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-4",
+     "used": [
+      {
+       "collected_by": [
+        "ended-1"
+       ],
+       "created": "2026-01-01T09:03:00Z",
+       "limit_count": -1,
+       "links": [
+        "command-1"
+       ],
+       "name": "file.name",
+       "origin_type": "LEARNED",
+       "relationships": [
+        "file.name(/tmp/found)"
+       ],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": "T1083",
+       "trait": "file.name",
+       "unique": "file.name/tmp/found",
+       "value": "/tmp/found"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "read",
+      "name": "Example: read",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:11:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:11:00Z",
+     "command": "cat /tmp/typed",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:10:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:12:00Z",
+     "host": "lab-ws-1",
+     "id": "command-5",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "cat /tmp/typed",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-5",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:03:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/typed",
+       "value": "/tmp/typed"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "read",
+      "name": "Example: read",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:13:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:13:00Z",
+     "command": "cat /tmp/old",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:12:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:14:00Z",
+     "host": "lab-ws-1",
+     "id": "command-6",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "cat /tmp/old",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-6",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:03:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": null,
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/old",
+       "value": "/tmp/old"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:15:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:15:00Z",
+     "command": "touch /tmp/worked",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:14:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": {
+      "evidence": [
+       "LOG-1"
+      ],
+      "note": "",
+      "set_at": "2026-01-01T09:37:00Z",
+      "set_by": "red",
+      "set_by_type": "api_key",
+      "state": "not_detected"
+     },
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:16:00Z",
+     "host": "lab-ws-1",
+     "id": "command-7",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/worked",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": "worked",
+     "unique": "command-7",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/worked",
+       "value": "/tmp/worked"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:21:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:21:00Z",
+     "command": "touch /tmp/failed",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:16:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": {
+      "evidence": [],
+      "note": "Asked the monitoring team",
+      "set_at": "2026-01-01T09:37:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "unknown"
+     },
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "2",
+     "facts": [],
+     "fail_reason": "exit_code",
+     "finish": "2026-01-01T09:22:00Z",
+     "host": "lab-ws-1",
+     "id": "command-8",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/failed",
+     "relationships": [],
+     "score": 1,
+     "status": 1,
+     "step_id": "failed",
+     "unique": "command-8",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/failed",
+       "value": "/tmp/failed"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:23:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:23:00Z",
+     "command": "touch /tmp/failed-without-code",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:16:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:24:00Z",
+     "host": "lab-ws-1",
+     "id": "command-9",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/failed-without-code",
+     "relationships": [],
+     "score": 1,
+     "status": 1,
+     "step_id": "failed-without-code",
+     "unique": "command-9",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/failed-without-code",
+       "value": "/tmp/failed-without-code"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:17:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:17:00Z",
+     "command": "touch /tmp/parser",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:16:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": "parser",
+     "finish": "2026-01-01T09:18:00Z",
+     "host": "lab-ws-1",
+     "id": "command-10",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/parser",
+     "relationships": [],
+     "score": 1,
+     "status": 1,
+     "step_id": "parser",
+     "unique": "command-10",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/parser",
+       "value": "/tmp/parser"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:25:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:25:00Z",
+     "command": "touch /tmp/timed-out",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "-1",
+     "facts": [],
+     "fail_reason": "timeout",
+     "finish": "2026-01-01T09:26:00Z",
+     "host": "lab-ws-1",
+     "id": "command-11",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/timed-out",
+     "relationships": [],
+     "score": 1,
+     "status": 124,
+     "step_id": "timed-out",
+     "unique": "command-11",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/timed-out",
+       "value": "/tmp/timed-out"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:27:00Z",
+     "command": "touch /tmp/no-answer",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-12",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/no-answer",
+     "relationships": [],
+     "score": 1,
+     "status": -3,
+     "step_id": "no-answer",
+     "unique": "command-12",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/no-answer",
+       "value": "/tmp/no-answer"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:30:00Z",
+     "command": "touch /tmp/agent-lost",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": "agent_lost",
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-13",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/agent-lost",
+     "relationships": [],
+     "score": 1,
+     "status": -4,
+     "step_id": "agent-lost",
+     "unique": "command-13",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/agent-lost",
+       "value": "/tmp/agent-lost"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/agent-gone",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": "agent_lost",
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-14",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/agent-gone",
+     "relationships": [],
+     "score": 1,
+     "status": -4,
+     "step_id": "agent-gone",
+     "unique": "command-14",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/agent-gone",
+       "value": "/tmp/agent-gone"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/not-taken",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-15",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/not-taken",
+     "relationships": [],
+     "score": 1,
+     "status": -3,
+     "step_id": "not-taken",
+     "unique": "command-15",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/not-taken",
+       "value": "/tmp/not-taken"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/not-approved",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-16",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/not-approved",
+     "relationships": [],
+     "score": 1,
+     "status": -1,
+     "step_id": "not-approved",
+     "unique": "command-16",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/not-approved",
+       "value": "/tmp/not-approved"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:28:00Z",
+     "command": "touch /tmp/not-read",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-17",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/not-read",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": "not-read",
+     "unique": "command-17",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/not-read",
+       "value": "/tmp/not-read"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/discarded",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "red",
+      "set_by_type": "api_key",
+      "state": "discarded"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-18",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/discarded",
+     "relationships": [],
+     "score": 1,
+     "status": -2,
+     "step_id": "discarded",
+     "unique": "command-18",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/discarded",
+       "value": "/tmp/discarded"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:29:00Z",
+     "command": "touch /tmp/discarded-late",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:29:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "discarded"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-19",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/discarded-late",
+     "relationships": [],
+     "score": 1,
+     "status": -2,
+     "step_id": "discarded-late",
+     "unique": "command-19",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/discarded-late",
+       "value": "/tmp/discarded-late"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/too-visible",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-20",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/too-visible",
+     "relationships": [],
+     "score": 1,
+     "status": -5,
+     "step_id": "too-visible",
+     "unique": "command-20",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/too-visible",
+       "value": "/tmp/too-visible"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "read",
+      "name": "Example: read",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:19:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:19:00Z",
+     "command": "cat /tmp/own",
+     "deadman": false,
+     "decide": "2026-01-01T09:04:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:18:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:20:00Z",
+     "host": "lab-ws-1",
+     "id": "command-21",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "cat /tmp/own",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": "own",
+     "unique": "command-21",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:04:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-ended",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/own",
+       "value": "/tmp/own"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:31:00Z",
+     "cleans": [
+      "command-7"
+     ],
+     "cleanup": 1,
+     "collect": "2026-01-01T09:31:00Z",
+     "command": "touch /tmp/worked",
+     "deadman": false,
+     "decide": "2026-01-01T09:30:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:32:00Z",
+     "host": "lab-ws-1",
+     "id": "cleanup-of-command-7",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/worked",
+     "relationships": [],
+     "score": 0,
+     "status": 0,
+     "step_id": "worked",
+     "unique": "cleanup-of-command-7",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:33:00Z",
+     "cleans": [
+      "command-8"
+     ],
+     "cleanup": 1,
+     "collect": "2026-01-01T09:33:00Z",
+     "command": "touch /tmp/failed",
+     "deadman": false,
+     "decide": "2026-01-01T09:32:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "1",
+     "facts": [],
+     "fail_reason": "exit_code",
+     "finish": "2026-01-01T09:34:00Z",
+     "host": "lab-ws-1",
+     "id": "cleanup-of-command-8",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/failed",
+     "relationships": [],
+     "score": 0,
+     "status": 1,
+     "step_id": "failed",
+     "unique": "cleanup-of-command-8",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:35:00Z",
+     "cleans": [
+      "command-11"
+     ],
+     "cleanup": 1,
+     "collect": "2026-01-01T09:35:00Z",
+     "command": "touch /tmp/timed-out",
+     "deadman": false,
+     "decide": "2026-01-01T09:34:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "124",
+     "facts": [],
+     "fail_reason": "timeout",
+     "finish": "2026-01-01T09:36:00Z",
+     "host": "lab-ws-1",
+     "id": "cleanup-of-command-11",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/timed-out",
+     "relationships": [],
+     "score": 0,
+     "status": 124,
+     "step_id": "timed-out",
+     "unique": "cleanup-of-command-11",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [
+      "command-12"
+     ],
+     "cleanup": 1,
+     "collect": "2026-01-01T09:37:00Z",
+     "command": "touch /tmp/no-answer",
+     "deadman": false,
+     "decide": "2026-01-01T09:36:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "cleanup-of-command-12",
+     "output": "False",
+     "paw": "ended-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/no-answer",
+     "relationships": [],
+     "score": 0,
+     "status": -3,
+     "step_id": "no-answer",
+     "unique": "cleanup-of-command-12",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    }
+   ],
+   "group": "",
+   "host_group": [
+    {
+     "host": "lab-ws-1",
+     "paw": "ended-1",
+     "platform": "linux"
+    }
+   ],
+   "id": "operation-ended",
+   "jitter": "2/8",
+   "name": "ended",
+   "obfuscator": "plain-text",
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "planner": {
+    "id": "atomic",
+    "name": "atomic"
+   },
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 37,
+    "steps_used": 16
+   },
+   "source": {
+    "adjustments": [],
+    "facts": [
+     {
+      "collected_by": [],
+      "created": "2026-01-01T09:00:00Z",
+      "limit_count": -1,
+      "links": [],
+      "name": "file.name",
+      "origin_type": "SEEDED",
+      "relationships": [],
+      "score": 1,
+      "source": "source-ended",
+      "technique_id": null,
+      "trait": "file.name",
+      "unique": "file.name/tmp/given",
+      "value": "/tmp/given"
+     }
+    ],
+    "id": "source-ended",
+    "name": "source",
+    "plugin": null,
+    "relationships": [],
+    "rules": []
+   },
+   "start": "2026-01-01T09:00:00Z",
+   "state": "finished",
+   "stopped_because": "",
+   "use_learning_parsers": true,
+   "visibility": 50
+  },
+  "steps": {
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "found": 0,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "operation": {
+    "finish": "2026-01-01T09:37:00Z",
+    "id": "operation-ended",
+    "name": "ended",
+    "start": "2026-01-01T09:00:00Z",
+    "state": "finished"
+   },
+   "other_runs": [],
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 37,
+    "steps_used": 16
+   },
+   "steps": [
+    {
+     "ability_id": "find",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 1,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: find",
+     "not_run": [],
+     "position": 1,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:01:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": {
+        "evidence": [
+         "ALERT-1",
+         "ALERT-2"
+        ],
+        "note": "Alert after two minutes",
+        "set_at": "2026-01-01T09:37:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "detected"
+       },
+       "detection_history": [],
+       "found": [
+        {
+         "name": "file.name",
+         "value": "/tmp/found"
+        }
+       ],
+       "host": "lab-ws-1",
+       "link_id": "command-1",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:02:00Z",
+        "finished": "2026-01-01T09:03:00Z",
+        "planned": "2026-01-01T09:01:00Z",
+        "started_on_host": "2026-01-01T09:02:00Z"
+       },
+       "values": []
+      }
+     ],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "read",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 5
+     },
+     "group": null,
+     "name": "Example: read",
+     "not_run": [],
+     "position": 2,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:04:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-2",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:05:00Z",
+        "finished": "2026-01-01T09:06:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:05:00Z"
+       },
+       "values": [
+        {
+         "from": "start",
+         "name": "file.name",
+         "value": "/tmp/given"
+        }
+       ]
+      },
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:06:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-3",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:07:00Z",
+        "finished": "2026-01-01T09:08:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:07:00Z"
+       },
+       "values": [
+        {
+         "from": "imported",
+         "name": "file.name",
+         "value": "/tmp/later"
+        }
+       ]
+      },
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:08:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-4",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:09:00Z",
+        "finished": "2026-01-01T09:10:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:09:00Z"
+       },
+       "values": [
+        {
+         "from": "step",
+         "link_id": "command-1",
+         "name": "file.name",
+         "step_id": null,
+         "value": "/tmp/found"
+        }
+       ]
+      },
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:10:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-5",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:11:00Z",
+        "finished": "2026-01-01T09:12:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:11:00Z"
+       },
+       "values": [
+        {
+         "from": "user",
+         "name": "file.name",
+         "value": "/tmp/typed"
+        }
+       ]
+      },
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:12:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-6",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:13:00Z",
+        "finished": "2026-01-01T09:14:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:13:00Z"
+       },
+       "values": [
+        {
+         "from": null,
+         "name": "file.name",
+         "value": "/tmp/old"
+        }
+       ]
+      }
+     ],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 1,
+      "unknown": 0
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 3,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [
+         "cleanup-of-command-7"
+        ],
+        "state": "done_not_checked"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:14:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": {
+        "evidence": [
+         "LOG-1"
+        ],
+        "note": "",
+        "set_at": "2026-01-01T09:37:00Z",
+        "set_by": "red",
+        "set_by_type": "api_key",
+        "state": "not_detected"
+       },
+       "detection_history": [
+        {
+         "evidence": [
+          "LOG-1"
+         ],
+         "note": "",
+         "set_at": "2026-01-01T09:37:00Z",
+         "set_by": "red",
+         "set_by_type": "api_key",
+         "state": "not_detected"
+        },
+        {
+         "evidence": [
+          "LOG-1"
+         ],
+         "note": "",
+         "set_at": "2026-01-01T09:37:00Z",
+         "set_by": "red",
+         "set_by_type": "api_key",
+         "state": "detected"
+        },
+        {
+         "evidence": [
+          "LOG-1"
+         ],
+         "note": "",
+         "set_at": "2026-01-01T09:37:00Z",
+         "set_by": "red",
+         "set_by_type": "api_key",
+         "state": "unknown"
+        }
+       ],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-7",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:15:00Z",
+        "finished": "2026-01-01T09:16:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:15:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/worked"
+        }
+       ]
+      }
+     ],
+     "step_id": "worked",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/worked"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 4,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [
+         "cleanup-of-command-8"
+        ],
+        "state": "failed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:16:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": {
+        "evidence": [],
+        "note": "Asked the monitoring team",
+        "set_at": "2026-01-01T09:37:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "unknown"
+       },
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-8",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "2",
+        "reason": "exit_code",
+        "state": "failed",
+        "status": 1
+       },
+       "times": {
+        "collected": "2026-01-01T09:21:00Z",
+        "finished": "2026-01-01T09:22:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:21:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/failed"
+        }
+       ]
+      }
+     ],
+     "step_id": "failed",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/failed"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 5,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:16:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-9",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "failed",
+        "status": 1
+       },
+       "times": {
+        "collected": "2026-01-01T09:23:00Z",
+        "finished": "2026-01-01T09:24:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:23:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/failed-without-code"
+        }
+       ]
+      }
+     ],
+     "step_id": "failed-without-code",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/failed-without-code"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 6,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:16:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-10",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": "parser",
+        "state": "failed",
+        "status": 1
+       },
+       "times": {
+        "collected": "2026-01-01T09:17:00Z",
+        "finished": "2026-01-01T09:18:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:17:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/parser"
+        }
+       ]
+      }
+     ],
+     "step_id": "parser",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/parser"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 7,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [
+         "cleanup-of-command-11"
+        ],
+        "state": "failed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-11",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "-1",
+        "reason": "timeout",
+        "state": "timed_out",
+        "status": 124
+       },
+       "times": {
+        "collected": "2026-01-01T09:25:00Z",
+        "finished": "2026-01-01T09:26:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:25:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/timed-out"
+        }
+       ]
+      }
+     ],
+     "step_id": "timed-out",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/timed-out"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 8,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [
+         "cleanup-of-command-12"
+        ],
+        "state": "not_known"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-12",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "no_answer",
+        "status": -3
+       },
+       "times": {
+        "collected": "2026-01-01T09:27:00Z",
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/no-answer"
+        }
+       ]
+      }
+     ],
+     "step_id": "no-answer",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/no-answer"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 9,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-13",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": "agent_lost",
+        "state": "agent_lost",
+        "status": -4
+       },
+       "times": {
+        "collected": "2026-01-01T09:30:00Z",
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/agent-lost"
+        }
+       ]
+      }
+     ],
+     "step_id": "agent-lost",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/agent-lost"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 10,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-14",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": "agent_lost",
+        "state": "agent_lost",
+        "status": -4
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/agent-gone"
+        }
+       ]
+      }
+     ],
+     "step_id": "agent-gone",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/agent-gone"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 11,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-15",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": "stopped_early",
+        "state": "skipped",
+        "status": -3
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/not-taken"
+        }
+       ]
+      }
+     ],
+     "step_id": "not-taken",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/not-taken"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 12,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": null,
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-16",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": "stopped_early",
+        "state": "skipped",
+        "status": -1
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/not-approved"
+        }
+       ]
+      }
+     ],
+     "step_id": "not-approved",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/not-approved"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 13,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-17",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:28:00Z",
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/not-read"
+        }
+       ]
+      }
+     ],
+     "step_id": "not-read",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/not-read"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 14,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "red",
+        "set_by_type": "api_key",
+        "state": "discarded"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-18",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "discarded",
+        "status": -2
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/discarded"
+        }
+       ]
+      }
+     ],
+     "step_id": "discarded",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/discarded"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 15,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:29:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "discarded"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-19",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "no_answer",
+        "status": -2
+       },
+       "times": {
+        "collected": "2026-01-01T09:29:00Z",
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/discarded-late"
+        }
+       ]
+      }
+     ],
+     "step_id": "discarded-late",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/discarded-late"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": "files",
+     "name": "Example: write",
+     "not_run": [],
+     "position": 16,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-20",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "too_visible",
+        "status": -5
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/too-visible"
+        }
+       ]
+      }
+     ],
+     "step_id": "too-visible",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/too-visible"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "read",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": null,
+     "name": "Example: read",
+     "not_run": [],
+     "position": 17,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:18:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-21",
+       "paw": "ended-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:19:00Z",
+        "finished": "2026-01-01T09:20:00Z",
+        "planned": "2026-01-01T09:04:00Z",
+        "started_on_host": "2026-01-01T09:19:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/own"
+        }
+       ]
+      }
+     ],
+     "step_id": "own",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/own"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "no-such-ability",
+     "attack": {
+      "tactic": null,
+      "technique_id": null,
+      "technique_name": null
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": null,
+     "not_run": [
+      {
+       "code": "ability_not_found",
+       "first_at": "2026-01-01T09:01:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:04:00Z",
+       "paw": "ended-1",
+       "recorded": true,
+       "text": "This ability is not on the server"
+      }
+     ],
+     "position": 18,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "windows",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: windows",
+     "not_run": [
+      {
+       "code": "wrong_platform",
+       "first_at": "2026-01-01T09:01:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:04:00Z",
+       "paw": "ended-1",
+       "recorded": true,
+       "text": "Needs windows"
+      }
+     ],
+     "position": 19,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "admin",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: admin",
+     "not_run": [
+      {
+       "code": "no_rights",
+       "first_at": "2026-01-01T09:01:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:04:00Z",
+       "paw": "ended-1",
+       "recorded": true,
+       "text": "Needs Elevated rights"
+      }
+     ],
+     "position": 20,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "empty",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: empty",
+     "not_run": [
+      {
+       "code": "no_command",
+       "first_at": "2026-01-01T09:01:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:04:00Z",
+       "paw": "ended-1",
+       "recorded": true,
+       "text": "The ability has no command for linux"
+      }
+     ],
+     "position": 21,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "guarded",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: guarded",
+     "not_run": [
+      {
+       "code": "condition_not_met",
+       "first_at": "2026-01-01T09:01:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:04:00Z",
+       "paw": "ended-1",
+       "recorded": true,
+       "text": "Condition not met: never.met"
+      }
+     ],
+     "position": 22,
+     "runs": [],
+     "step_id": "guarded",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/guarded"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "late",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: late",
+     "not_run": [
+      {
+       "code": "stopped_early",
+       "first_at": "2026-01-01T09:37:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:37:00Z",
+       "paw": "ended-1",
+       "recorded": true,
+       "text": "The operation was ended"
+      }
+     ],
+     "position": 23,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    }
+   ],
+   "stopped_because": "",
+   "summary": {
+    "commands_run": 16,
+    "detected": 1,
+    "not_detected": 1,
+    "steps": 23,
+    "steps_skipped": 11,
+    "unknown": 14
+   }
+  }
+ },
+ "limited": {
+  "operation": {
+   "adversary": {
+    "adversary_id": "profile-limited",
+    "atomic_ordering": [
+     "once",
+     "find",
+     "late"
+    ],
+    "description": "",
+    "has_repeatable_abilities": false,
+    "name": "limited",
+    "objective": "495a9828-cab1-44dd-a0ca-66e58177d8cc",
+    "plugin": "",
+    "tags": []
+   },
+   "auto_close": true,
+   "autonomous": 1,
+   "chain": [
+    {
+     "ability": {
+      "ability_id": "once",
+      "name": "Example: once",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:46:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:46:00Z",
+     "command": "touch /tmp/given",
+     "deadman": false,
+     "decide": "2026-01-01T09:45:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [
+      {
+       "collected_by": [
+        "limited-1"
+       ],
+       "created": "2026-01-01T09:47:00Z",
+       "limit_count": -1,
+       "links": [
+        "command-1"
+       ],
+       "name": "file.name",
+       "origin_type": "LEARNED",
+       "relationships": [
+        "file.name(/tmp/found)"
+       ],
+       "score": 1,
+       "source": "operation-limited",
+       "technique_id": "T1083",
+       "trait": "file.name",
+       "unique": "file.name/tmp/found",
+       "value": "/tmp/found"
+      }
+     ],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:47:00Z",
+     "host": "lab-ws-1",
+     "id": "command-1",
+     "output": "False",
+     "paw": "limited-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/given",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-1",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:44:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "IMPORTED",
+       "relationships": [],
+       "score": 1,
+       "source": "source-limited",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/given",
+       "value": "/tmp/given"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "find",
+      "name": "Example: find",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "hostname",
+     "deadman": false,
+     "decide": "2026-01-01T09:48:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-2",
+     "output": "False",
+     "paw": "limited-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "hostname",
+     "refused": "The step limit of the objective is reached: 1.",
+     "relationships": [],
+     "score": 0,
+     "status": -2,
+     "step_id": null,
+     "unique": "command-2",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "find",
+      "name": "Example: find",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "hostname",
+     "deadman": false,
+     "decide": "2026-01-01T09:48:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-2",
+     "id": "command-3",
+     "output": "False",
+     "paw": "limited-2",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "hostname",
+     "refused": "The step limit of the objective is reached: 1.",
+     "relationships": [],
+     "score": 0,
+     "status": -2,
+     "step_id": null,
+     "unique": "command-3",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    }
+   ],
+   "group": "",
+   "host_group": [
+    {
+     "host": "lab-ws-1",
+     "paw": "limited-1",
+     "platform": "linux"
+    },
+    {
+     "host": "lab-ws-2",
+     "paw": "limited-2",
+     "platform": "linux"
+    }
+   ],
+   "id": "operation-limited",
+   "jitter": "2/8",
+   "name": "limited",
+   "obfuscator": "plain-text",
+   "objective": {
+    "description": "Read one file",
+    "goals": [
+     {
+      "achieved": true,
+      "count": 1,
+      "operator": "*",
+      "target": "file.name",
+      "value": ""
+     },
+     {
+      "achieved": false,
+      "count": 2,
+      "operator": "==",
+      "target": "host.user.name",
+      "value": "admin"
+     }
+    ],
+    "id": "limited",
+    "limits": {
+     "max_minutes": 60,
+     "max_steps": 1
+    },
+    "name": "limited",
+    "percentage": 50.0,
+    "run_every_step": false
+   },
+   "planner": {
+    "id": "atomic",
+    "name": "atomic"
+   },
+   "progress": {
+    "goals": [
+     {
+      "achieved": true,
+      "facts": [
+       {
+        "collected_by": [],
+        "links": [],
+        "source": "source-limited",
+        "trait": "file.name",
+        "value": "/tmp/given"
+       },
+       {
+        "collected_by": [
+         "limited-1"
+        ],
+        "links": [
+         "command-1"
+        ],
+        "source": "operation-limited",
+        "trait": "file.name",
+        "value": "/tmp/found"
+       }
+      ],
+      "target": "file.name"
+     },
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "host.user.name"
+     }
+    ],
+    "minutes_used": 4,
+    "steps_used": 1
+   },
+   "source": {
+    "adjustments": [],
+    "facts": [
+     {
+      "collected_by": [],
+      "created": "2026-01-01T09:44:00Z",
+      "limit_count": -1,
+      "links": [],
+      "name": "file.name",
+      "origin_type": "SEEDED",
+      "relationships": [],
+      "score": 1,
+      "source": "source-limited",
+      "technique_id": null,
+      "trait": "file.name",
+      "unique": "file.name/tmp/given",
+      "value": "/tmp/given"
+     }
+    ],
+    "id": "source-limited",
+    "name": "source",
+    "plugin": null,
+    "relationships": [],
+    "rules": []
+   },
+   "start": "2026-01-01T09:44:00Z",
+   "state": "finished",
+   "stopped_because": "The step limit of the objective is reached: 1.",
+   "use_learning_parsers": true,
+   "visibility": 50
+  },
+  "steps": {
+   "objective": {
+    "description": "Read one file",
+    "goals": [
+     {
+      "achieved": true,
+      "count": 1,
+      "found": 2,
+      "operator": "*",
+      "target": "file.name",
+      "value": ""
+     },
+     {
+      "achieved": false,
+      "count": 2,
+      "found": 0,
+      "operator": "==",
+      "target": "host.user.name",
+      "value": "admin"
+     }
+    ],
+    "id": "limited",
+    "limits": {
+     "max_minutes": 60,
+     "max_steps": 1
+    },
+    "name": "limited",
+    "percentage": 50.0,
+    "run_every_step": false
+   },
+   "operation": {
+    "finish": "2026-01-01T09:48:00Z",
+    "id": "operation-limited",
+    "name": "limited",
+    "start": "2026-01-01T09:44:00Z",
+    "state": "finished"
+   },
+   "other_runs": [],
+   "progress": {
+    "goals": [
+     {
+      "achieved": true,
+      "facts": [
+       {
+        "collected_by": [],
+        "links": [],
+        "source": "source-limited",
+        "trait": "file.name",
+        "value": "/tmp/given"
+       },
+       {
+        "collected_by": [
+         "limited-1"
+        ],
+        "links": [
+         "command-1"
+        ],
+        "source": "operation-limited",
+        "trait": "file.name",
+        "value": "/tmp/found"
+       }
+      ],
+      "target": "file.name"
+     },
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "host.user.name"
+     }
+    ],
+    "minutes_used": 4,
+    "steps_used": 1
+   },
+   "steps": [
+    {
+     "ability_id": "once",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": null,
+     "name": "Example: once",
+     "not_run": [
+      {
+       "code": "already_done",
+       "first_at": "2026-01-01T09:45:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:48:00Z",
+       "paw": "limited-2",
+       "recorded": true,
+       "text": "Already done on lab-ws-1"
+      }
+     ],
+     "position": 1,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_tried"
+       },
+       "decision": null,
+       "detection": null,
+       "detection_history": [],
+       "found": [
+        {
+         "name": "file.name",
+         "value": "/tmp/found"
+        }
+       ],
+       "host": "lab-ws-1",
+       "link_id": "command-1",
+       "paw": "limited-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:46:00Z",
+        "finished": "2026-01-01T09:47:00Z",
+        "planned": "2026-01-01T09:45:00Z",
+        "started_on_host": "2026-01-01T09:46:00Z"
+       },
+       "values": [
+        {
+         "from": "start",
+         "name": "file.name",
+         "value": "/tmp/given"
+        }
+       ]
+      }
+     ],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "find",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: find",
+     "not_run": [],
+     "position": 2,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": null,
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-2",
+       "paw": "limited-1",
+       "result": {
+        "exit_code": null,
+        "reason": "outside_limits",
+        "state": "skipped",
+        "status": -2
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:48:00Z",
+        "started_on_host": null
+       },
+       "values": []
+      },
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": null,
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-2",
+       "link_id": "command-3",
+       "paw": "limited-2",
+       "result": {
+        "exit_code": null,
+        "reason": "outside_limits",
+        "state": "skipped",
+        "status": -2
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:48:00Z",
+        "started_on_host": null
+       },
+       "values": []
+      }
+     ],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "late",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: late",
+     "not_run": [
+      {
+       "code": "outside_limits",
+       "first_at": "2026-01-01T09:48:00Z",
+       "host": "lab-ws-1",
+       "last_at": "2026-01-01T09:48:00Z",
+       "paw": "limited-1",
+       "recorded": true,
+       "text": "The step limit of the objective is reached: 1."
+      },
+      {
+       "code": "outside_limits",
+       "first_at": "2026-01-01T09:48:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:48:00Z",
+       "paw": "limited-2",
+       "recorded": true,
+       "text": "The step limit of the objective is reached: 1."
+      }
+     ],
+     "position": 3,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    }
+   ],
+   "stopped_because": "The step limit of the objective is reached: 1.",
+   "summary": {
+    "commands_run": 1,
+    "detected": 0,
+    "not_detected": 0,
+    "steps": 3,
+    "steps_skipped": 2,
+    "unknown": 1
+   }
+  }
+ },
+ "older": {
+  "operation": {
+   "adversary": {
+    "adversary_id": "profile-older",
+    "atomic_ordering": [
+     "find",
+     "write",
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/again"
+         }
+        ]
+       },
+       "step_id": "again"
+      }
+     },
+     "read",
+     "late",
+     "no-such-ability"
+    ],
+    "description": "",
+    "has_repeatable_abilities": false,
+    "name": "older",
+    "objective": "495a9828-cab1-44dd-a0ca-66e58177d8cc",
+    "plugin": "",
+    "tags": []
+   },
+   "auto_close": true,
+   "autonomous": 1,
+   "chain": [
+    {
+     "ability": {
+      "ability_id": "find",
+      "name": "Example: find",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:51:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:51:00Z",
+     "command": "hostname",
+     "deadman": false,
+     "decide": "2026-01-01T09:50:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:52:00Z",
+     "host": "lab-ws-1",
+     "id": "command-1",
+     "output": "False",
+     "paw": "older-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "hostname",
+     "relationships": [],
+     "score": 0,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-1",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:53:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:53:00Z",
+     "command": "touch /tmp/again",
+     "deadman": false,
+     "decide": "2026-01-01T09:50:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:54:00Z",
+     "host": "lab-ws-1",
+     "id": "command-2",
+     "output": "False",
+     "paw": "older-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/again",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-2",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:50:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-older",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/again",
+       "value": "/tmp/again"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:55:00Z",
+     "cleans": [],
+     "cleanup": 1,
+     "collect": "2026-01-01T09:55:00Z",
+     "command": "touch /tmp/again",
+     "deadman": false,
+     "decide": "2026-01-01T09:54:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:56:00Z",
+     "host": "lab-ws-1",
+     "id": "cleanup-of-command-2",
+     "output": "False",
+     "paw": "older-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/again",
+     "relationships": [],
+     "score": 0,
+     "status": 0,
+     "step_id": null,
+     "unique": "cleanup-of-command-2",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "typed",
+      "name": "Manual Command",
+      "tactic": "auto-generated",
+      "technique_id": "auto-generated",
+      "technique_name": "auto-generated"
+     },
+     "agent_reported_time": "2026-01-01T09:57:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:57:00Z",
+     "command": "",
+     "deadman": false,
+     "decide": "2026-01-01T09:56:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:58:00Z",
+     "host": "lab-ws-1",
+     "id": "typed",
+     "output": "False",
+     "paw": "older-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "",
+     "relationships": [],
+     "score": 0,
+     "status": 0,
+     "step_id": null,
+     "unique": "typed",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    }
+   ],
+   "group": "",
+   "host_group": [
+    {
+     "host": "lab-ws-1",
+     "paw": "older-1",
+     "platform": "linux"
+    }
+   ],
+   "id": "operation-older",
+   "jitter": "2/8",
+   "name": "older",
+   "obfuscator": "plain-text",
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "planner": {
+    "id": "atomic",
+    "name": "atomic"
+   },
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 9,
+    "steps_used": 3
+   },
+   "source": {
+    "adjustments": [],
+    "facts": [
+     {
+      "collected_by": [],
+      "created": "2026-01-01T09:49:00Z",
+      "limit_count": -1,
+      "links": [],
+      "name": "host.user.name",
+      "origin_type": "SEEDED",
+      "relationships": [],
+      "score": 1,
+      "source": "source-older",
+      "technique_id": null,
+      "trait": "host.user.name",
+      "unique": "host.user.nameadmin",
+      "value": "admin"
+     }
+    ],
+    "id": "source-older",
+    "name": "source",
+    "plugin": null,
+    "relationships": [],
+    "rules": []
+   },
+   "start": "2026-01-01T09:49:00Z",
+   "state": "finished",
+   "stopped_because": "",
+   "use_learning_parsers": true,
+   "visibility": 50
+  },
+  "steps": {
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "found": 0,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "operation": {
+    "finish": "2026-01-01T09:58:00Z",
+    "id": "operation-older",
+    "name": "older",
+    "start": "2026-01-01T09:49:00Z",
+    "state": "finished"
+   },
+   "other_runs": [
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleanup": {
+      "link_ids": [],
+      "state": "not_known"
+     },
+     "decision": null,
+     "detection": null,
+     "detection_history": [],
+     "found": [],
+     "host": "lab-ws-1",
+     "link_id": "command-2",
+     "name": "Example: write",
+     "note": "The profile uses this ability more than once. Which step this was is not recorded",
+     "paw": "older-1",
+     "result": {
+      "exit_code": null,
+      "reason": null,
+      "state": "worked",
+      "status": 0
+     },
+     "times": {
+      "collected": "2026-01-01T09:53:00Z",
+      "finished": "2026-01-01T09:54:00Z",
+      "planned": "2026-01-01T09:50:00Z",
+      "started_on_host": "2026-01-01T09:53:00Z"
+     },
+     "values": [
+      {
+       "from": "user",
+       "name": "file.name",
+       "value": "/tmp/again"
+      }
+     ]
+    },
+    {
+     "ability_id": "typed",
+     "attack": {
+      "tactic": "auto-generated",
+      "technique_id": "auto-generated",
+      "technique_name": "auto-generated"
+     },
+     "cleanup": {
+      "link_ids": [],
+      "state": "not_needed"
+     },
+     "decision": null,
+     "detection": null,
+     "detection_history": [],
+     "found": [],
+     "host": "lab-ws-1",
+     "link_id": "typed",
+     "name": "Manual Command",
+     "note": "Not from a step of the profile",
+     "paw": "older-1",
+     "result": {
+      "exit_code": null,
+      "reason": null,
+      "state": "worked",
+      "status": 0
+     },
+     "times": {
+      "collected": "2026-01-01T09:57:00Z",
+      "finished": "2026-01-01T09:58:00Z",
+      "planned": "2026-01-01T09:56:00Z",
+      "started_on_host": "2026-01-01T09:57:00Z"
+     },
+     "values": []
+    }
+   ],
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 9,
+    "steps_used": 3
+   },
+   "steps": [
+    {
+     "ability_id": "find",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": null,
+     "name": "Example: find",
+     "not_run": [],
+     "position": 1,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": null,
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-1",
+       "paw": "older-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:51:00Z",
+        "finished": "2026-01-01T09:52:00Z",
+        "planned": "2026-01-01T09:50:00Z",
+        "started_on_host": "2026-01-01T09:51:00Z"
+       },
+       "values": []
+      }
+     ],
+     "step_id": null,
+     "step_known": "derived",
+     "values": {}
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [],
+     "position": 2,
+     "runs": [],
+     "step_id": null,
+     "step_known": "ambiguous",
+     "values": {}
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [],
+     "position": 3,
+     "runs": [],
+     "step_id": "again",
+     "step_known": "ambiguous",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/again"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "read",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: read",
+     "not_run": [
+      {
+       "code": "value_missing",
+       "first_at": null,
+       "host": "lab-ws-1",
+       "last_at": null,
+       "paw": "older-1",
+       "recorded": false,
+       "text": "Fact dependency not fulfilled"
+      }
+     ],
+     "position": 4,
+     "runs": [],
+     "step_id": null,
+     "step_known": "derived",
+     "values": {}
+    },
+    {
+     "ability_id": "late",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: late",
+     "not_run": [
+      {
+       "code": null,
+       "first_at": null,
+       "host": "lab-ws-1",
+       "last_at": null,
+       "paw": "older-1",
+       "recorded": false,
+       "text": "The reason is not recorded"
+      }
+     ],
+     "position": 5,
+     "runs": [],
+     "step_id": null,
+     "step_known": "derived",
+     "values": {}
+    },
+    {
+     "ability_id": "no-such-ability",
+     "attack": {
+      "tactic": null,
+      "technique_id": null,
+      "technique_name": null
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": null,
+     "not_run": [
+      {
+       "code": "ability_not_found",
+       "first_at": null,
+       "host": "lab-ws-1",
+       "last_at": null,
+       "paw": "older-1",
+       "recorded": false,
+       "text": "Ability not found"
+      }
+     ],
+     "position": 6,
+     "runs": [],
+     "step_id": null,
+     "step_known": "derived",
+     "values": {}
+    }
+   ],
+   "stopped_because": "",
+   "summary": {
+    "commands_run": 3,
+    "detected": 0,
+    "not_detected": 0,
+    "steps": 6,
+    "steps_skipped": 3,
+    "unknown": 3
+   }
+  }
+ },
+ "running": {
+  "operation": {
+   "adversary": {
+    "adversary_id": "profile-running",
+    "atomic_ordering": [
+     "find",
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/works"
+         }
+        ]
+       },
+       "step_id": "works"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/runs"
+         }
+        ]
+       },
+       "step_id": "runs"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/queued"
+         }
+        ]
+       },
+       "step_id": "queued"
+      }
+     },
+     {
+      "ability_id": "write",
+      "metadata": {
+       "executor_facts": {
+        "linux": [
+         {
+          "trait": "file.name",
+          "value": "/tmp/waits"
+         }
+        ]
+       },
+       "step_id": "waits"
+      }
+     },
+     "late"
+    ],
+    "description": "",
+    "has_repeatable_abilities": false,
+    "name": "running",
+    "objective": "495a9828-cab1-44dd-a0ca-66e58177d8cc",
+    "plugin": "",
+    "tags": []
+   },
+   "auto_close": true,
+   "autonomous": 0,
+   "chain": [
+    {
+     "ability": {
+      "ability_id": "find",
+      "name": "Example: find",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:39:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:39:00Z",
+     "command": "hostname",
+     "deadman": false,
+     "decide": "2026-01-01T09:38:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:38:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:40:00Z",
+     "host": "lab-ws-1",
+     "id": "command-1",
+     "output": "False",
+     "paw": "running-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "hostname",
+     "relationships": [],
+     "score": 0,
+     "status": 0,
+     "step_id": null,
+     "unique": "command-1",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "agent_reported_time": "2026-01-01T09:41:00Z",
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:41:00Z",
+     "command": "touch /tmp/works",
+     "deadman": false,
+     "decide": "2026-01-01T09:38:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:38:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": "0",
+     "facts": [],
+     "fail_reason": null,
+     "finish": "2026-01-01T09:42:00Z",
+     "host": "lab-ws-1",
+     "id": "command-2",
+     "output": "False",
+     "paw": "running-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/works",
+     "relationships": [],
+     "score": 1,
+     "status": 0,
+     "step_id": "works",
+     "unique": "command-2",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:38:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-running",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/works",
+       "value": "/tmp/works"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": "2026-01-01T09:44:00Z",
+     "command": "touch /tmp/runs",
+     "deadman": false,
+     "decide": "2026-01-01T09:38:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:38:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-3",
+     "output": "False",
+     "paw": "running-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/runs",
+     "relationships": [],
+     "score": 1,
+     "status": -3,
+     "step_id": "runs",
+     "unique": "command-3",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:38:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-running",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/runs",
+       "value": "/tmp/runs"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/queued",
+     "deadman": false,
+     "decide": "2026-01-01T09:38:00Z",
+     "decision": {
+      "set_at": "2026-01-01T09:38:00Z",
+      "set_by": "dana",
+      "set_by_type": "account",
+      "state": "approved"
+     },
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-4",
+     "output": "False",
+     "paw": "running-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/queued",
+     "relationships": [],
+     "score": 1,
+     "status": -3,
+     "step_id": "queued",
+     "unique": "command-4",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:38:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-running",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/queued",
+       "value": "/tmp/queued"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [],
+     "cleanup": 0,
+     "collect": null,
+     "command": "touch /tmp/waits",
+     "deadman": false,
+     "decide": "2026-01-01T09:38:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "command-5",
+     "output": "False",
+     "paw": "running-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/waits",
+     "relationships": [],
+     "score": 1,
+     "status": -1,
+     "step_id": "waits",
+     "unique": "command-5",
+     "used": [
+      {
+       "collected_by": [],
+       "created": "2026-01-01T09:38:00Z",
+       "limit_count": -1,
+       "links": [],
+       "name": "file.name",
+       "origin_type": "USER",
+       "relationships": [],
+       "score": 1,
+       "source": "operation-running",
+       "technique_id": null,
+       "trait": "file.name",
+       "unique": "file.name/tmp/waits",
+       "value": "/tmp/waits"
+      }
+     ],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    },
+    {
+     "ability": {
+      "ability_id": "write",
+      "name": "Example: write",
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "cleans": [
+      "command-2"
+     ],
+     "cleanup": 1,
+     "collect": "2026-01-01T09:43:00Z",
+     "command": "touch /tmp/works",
+     "deadman": false,
+     "decide": "2026-01-01T09:42:00Z",
+     "decision": null,
+     "detection": null,
+     "executor": {
+      "cleanup": [
+       "rm #{file.name}"
+      ],
+      "name": "sh",
+      "platform": "linux"
+     },
+     "exit_code": null,
+     "facts": [],
+     "fail_reason": null,
+     "finish": null,
+     "host": "lab-ws-1",
+     "id": "cleanup-of-command-2",
+     "output": "False",
+     "paw": "running-1",
+     "pid": null,
+     "pin": 0,
+     "plaintext_command": "touch /tmp/works",
+     "relationships": [],
+     "score": 0,
+     "status": -3,
+     "step_id": "works",
+     "unique": "cleanup-of-command-2",
+     "used": [],
+     "visibility": {
+      "adjustments": [],
+      "score": 50
+     }
+    }
+   ],
+   "group": "",
+   "host_group": [
+    {
+     "host": "lab-ws-1",
+     "paw": "running-1",
+     "platform": "linux"
+    },
+    {
+     "host": "lab-ws-2",
+     "paw": "running-2",
+     "platform": "linux"
+    }
+   ],
+   "id": "operation-running",
+   "jitter": "2/8",
+   "name": "running",
+   "obfuscator": "plain-text",
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "planner": {
+    "id": "atomic",
+    "name": "atomic"
+   },
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 7,
+    "steps_used": 3
+   },
+   "source": {
+    "adjustments": [],
+    "facts": [],
+    "id": "source-running",
+    "name": "source",
+    "plugin": null,
+    "relationships": [],
+    "rules": []
+   },
+   "start": "2026-01-01T09:37:00Z",
+   "state": "running",
+   "stopped_because": "",
+   "use_learning_parsers": true,
+   "visibility": 50
+  },
+  "steps": {
+   "objective": {
+    "description": "",
+    "goals": [
+     {
+      "achieved": false,
+      "count": 1048576,
+      "found": 0,
+      "operator": "==",
+      "target": "exhaustion",
+      "value": "complete"
+     }
+    ],
+    "id": "default",
+    "limits": {},
+    "name": "default",
+    "percentage": 0.0,
+    "run_every_step": true
+   },
+   "operation": {
+    "finish": null,
+    "id": "operation-running",
+    "name": "running",
+    "start": "2026-01-01T09:37:00Z",
+    "state": "running"
+   },
+   "other_runs": [],
+   "progress": {
+    "goals": [
+     {
+      "achieved": false,
+      "facts": [],
+      "target": "exhaustion"
+     }
+    ],
+    "minutes_used": 7,
+    "steps_used": 3
+   },
+   "steps": [
+    {
+     "ability_id": "find",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": null,
+     "name": "Example: find",
+     "not_run": [
+      {
+       "code": "agent_lost",
+       "first_at": "2026-01-01T09:38:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:38:00Z",
+       "paw": "running-2",
+       "recorded": true,
+       "text": "The agent stopped answering"
+      }
+     ],
+     "position": 1,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "not_needed"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:38:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-1",
+       "paw": "running-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:39:00Z",
+        "finished": "2026-01-01T09:40:00Z",
+        "planned": "2026-01-01T09:38:00Z",
+        "started_on_host": "2026-01-01T09:39:00Z"
+       },
+       "values": []
+      }
+     ],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [
+      {
+       "code": "agent_lost",
+       "first_at": "2026-01-01T09:38:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:38:00Z",
+       "paw": "running-2",
+       "recorded": true,
+       "text": "The agent stopped answering"
+      }
+     ],
+     "position": 2,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [
+         "cleanup-of-command-2"
+        ],
+        "state": "waiting"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:38:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-2",
+       "paw": "running-1",
+       "result": {
+        "exit_code": "0",
+        "reason": null,
+        "state": "worked",
+        "status": 0
+       },
+       "times": {
+        "collected": "2026-01-01T09:41:00Z",
+        "finished": "2026-01-01T09:42:00Z",
+        "planned": "2026-01-01T09:38:00Z",
+        "started_on_host": "2026-01-01T09:41:00Z"
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/works"
+        }
+       ]
+      }
+     ],
+     "step_id": "works",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/works"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 1
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [
+      {
+       "code": "agent_lost",
+       "first_at": "2026-01-01T09:38:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:38:00Z",
+       "paw": "running-2",
+       "recorded": true,
+       "text": "The agent stopped answering"
+      }
+     ],
+     "position": 3,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "waiting"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:38:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-3",
+       "paw": "running-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "running",
+        "status": -3
+       },
+       "times": {
+        "collected": "2026-01-01T09:44:00Z",
+        "finished": null,
+        "planned": "2026-01-01T09:38:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/runs"
+        }
+       ]
+      }
+     ],
+     "step_id": "runs",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/runs"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [
+      {
+       "code": "agent_lost",
+       "first_at": "2026-01-01T09:38:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:38:00Z",
+       "paw": "running-2",
+       "recorded": true,
+       "text": "The agent stopped answering"
+      }
+     ],
+     "position": 4,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "waiting"
+       },
+       "decision": {
+        "set_at": "2026-01-01T09:38:00Z",
+        "set_by": "dana",
+        "set_by_type": "account",
+        "state": "approved"
+       },
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-4",
+       "paw": "running-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "queued",
+        "status": -3
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:38:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/queued"
+        }
+       ]
+      }
+     ],
+     "step_id": "queued",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/queued"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "write",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: write",
+     "not_run": [
+      {
+       "code": "agent_lost",
+       "first_at": "2026-01-01T09:38:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:38:00Z",
+       "paw": "running-2",
+       "recorded": true,
+       "text": "The agent stopped answering"
+      }
+     ],
+     "position": 5,
+     "runs": [
+      {
+       "cleanup": {
+        "link_ids": [],
+        "state": "waiting"
+       },
+       "decision": null,
+       "detection": null,
+       "detection_history": [],
+       "found": [],
+       "host": "lab-ws-1",
+       "link_id": "command-5",
+       "paw": "running-1",
+       "result": {
+        "exit_code": null,
+        "reason": null,
+        "state": "waiting",
+        "status": -1
+       },
+       "times": {
+        "collected": null,
+        "finished": null,
+        "planned": "2026-01-01T09:38:00Z",
+        "started_on_host": null
+       },
+       "values": [
+        {
+         "from": "profile",
+         "name": "file.name",
+         "value": "/tmp/waits"
+        }
+       ]
+      }
+     ],
+     "step_id": "waits",
+     "step_known": "recorded",
+     "values": {
+      "linux": [
+       {
+        "trait": "file.name",
+        "value": "/tmp/waits"
+       }
+      ]
+     }
+    },
+    {
+     "ability_id": "late",
+     "attack": {
+      "tactic": "discovery",
+      "technique_id": "T1083",
+      "technique_name": "File and Directory Discovery"
+     },
+     "detection_counts": {
+      "detected": 0,
+      "not_detected": 0,
+      "unknown": 0
+     },
+     "group": null,
+     "name": "Example: late",
+     "not_run": [
+      {
+       "code": "not_yet",
+       "first_at": null,
+       "host": "lab-ws-1",
+       "last_at": null,
+       "paw": "running-1",
+       "recorded": true,
+       "text": "No command yet"
+      },
+      {
+       "code": "agent_lost",
+       "first_at": "2026-01-01T09:38:00Z",
+       "host": "lab-ws-2",
+       "last_at": "2026-01-01T09:38:00Z",
+       "paw": "running-2",
+       "recorded": true,
+       "text": "The agent stopped answering"
+      }
+     ],
+     "position": 6,
+     "runs": [],
+     "step_id": null,
+     "step_known": "recorded",
+     "values": {}
+    }
+   ],
+   "stopped_because": "",
+   "summary": {
+    "commands_run": 3,
+    "detected": 0,
+    "not_detected": 0,
+    "steps": 6,
+    "steps_skipped": 3,
+    "unknown": 3
+   }
+  }
+ }
+}
