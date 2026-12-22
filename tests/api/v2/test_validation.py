@@ -69,3 +69,15 @@ def test_check_not_empty_string_passes_on_non_empty_string():
     except Exception as ex:
         thrown = ex
     assert thrown is None
+
+
+@pytest.mark.parametrize('host', ['0.0.0.0', '127.0.0.1'])
+def test_check_ip_address_and_port_passes_on_an_address(host):
+    assert validation.check_ip_address_and_port(f'{host}:7012') == f'{host}:7012'
+
+
+@pytest.mark.parametrize('host', ['server.example', 'localhost', 'server'])
+def test_check_ip_address_and_port_throws_on_a_host_name(host):
+    """A name can stand for several addresses."""
+    with pytest.raises(errors.DataValidationError):
+        validation.check_ip_address_and_port(f'{host}:7012')

@@ -16,18 +16,21 @@
 # under the License.
 
 """Tests for the config handler (ConfigApi in app/api/v2/handlers/config_api.py) through its routes. PATCH
-/api/v2/config/main changes a few settings, after a check of the new value, and answers 403 for every other one; GET
-/api/v2/config/main still shows it. PATCH /api/v2/config/agents and the legacy index 'agents' change the lists of
-abilities a new agent gets only as far as the user can see the abilities. No answer of the server holds a password, key
-or token of the configuration.
+/api/v2/config/main changes every setting that it shows after a check of the new value, but not the folders and files of
+the server: those are shown, and answered with 403. A changed setting is kept over a restart. PATCH /api/v2/config/agents
+and the legacy index 'agents' change the lists of abilities a new agent gets only as far as the user can see the abilities.
+No answer of the server holds a password, key or token of the configuration.
 
 The settings come from conf/default.yml and the lists of abilities from the schema of the request, so a new one is
 tested without a change here. The tables below hold what these files cannot tell:
 
 - FILE_ONLY: the settings that are shown, but changed in the configuration file only, and why.
 - EXAMPLES: values that can be saved for a setting, with the value that is stored, and values that cannot.
+- NOT_PLAIN: characters that no setting takes.
 """
 import copy
+import re
+import socket
 
 from http import HTTPStatus
 from pathlib import Path
@@ -52,54 +55,78 @@ from app.utility.base_world import BaseWorld
 KEYS = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
 ACCESS = dict(red=(BaseWorld.Access.RED, BaseWorld.Access.APP), blue=(BaseWorld.Access.BLUE, BaseWorld.Access.APP))
 
-READ_AT_START = 'the server reads it at the start'
-FOLDER = 'names a folder or file of the server'
+FOLDER_OR_FILE = 'names a folder or file that the server reads or writes'
 FILE_ONLY = {
-    'api_upload_max_size_mb': READ_AT_START,
-    'app.contact.dns.domain': READ_AT_START,
-    'app.contact.dns.socket': READ_AT_START,
-    'app.contact.ftp.host': READ_AT_START,
-    'app.contact.ftp.port': READ_AT_START,
-    'app.contact.ftp.server.dir': FOLDER,
-    'app.contact.ftp.user': READ_AT_START,
-    'app.contact.html': READ_AT_START,
-    'app.contact.slack.bot_id': READ_AT_START,
-    'app.contact.slack.channel_id': READ_AT_START,
-    'app.contact.tcp': READ_AT_START,
-    'app.contact.tunnel.ssh.host_key_file': FOLDER,
-    'app.contact.tunnel.ssh.socket': READ_AT_START,
-    'app.contact.tunnel.ssh.user_name': READ_AT_START,
-    'app.contact.udp': READ_AT_START,
-    'app.contact.websocket': READ_AT_START,
-    'client_max_size_mb': READ_AT_START,
-    'exfil_dir': FOLDER,
+    'app.contact.ftp.server.dir': FOLDER_OR_FILE,
+    'app.contact.tunnel.ssh.host_key_file': FOLDER_OR_FILE,
+    'exfil_dir': FOLDER_OR_FILE,
     'plugins': 'a list, the property "plugin" adds to it',
-    'reachable_host_traits': 'a list, and the API takes text',
-    'reports_dir': FOLDER,
-    'session_expiration_days': READ_AT_START,
+    'reports_dir': FOLDER_OR_FILE,
 }
+
+
+def same(*values):
+    return {value: value for value in values}
+
+
+def host_and_port(port):
+    return same('0.0.0.0:1', 'localhost:65535', 'caldera_server.example:17010', f'10.0.2.2:{port}'), NO_HOST_AND_PORT
+
+
+MEGABYTES = ({'1': 1, '25': 25, '1024': 1024}, ['', '0', '-1', '1.5', '1025', '01', 'many', '9' * 400])
+NO_HOST_AND_PORT = ['', '17010', ':17010', '0.0.0.0', '0.0.0.0:', '0.0.0.0:0', '0.0.0.0:65536', '0.0.0.0:017010', '0.0.0.0:tcp',
+                    '0.0.0.256:17010', '10.0.2:17010', '[::1]:17010', '::1:17010', 'http://0.0.0.0:17010', '-a:17010', 'a..b:17010']
+PLAIN_NAME = (same('caldera_user', 'C012AB3CD', 'a-b.c', 'a' * 128), ['', '.', '-a', 'a' * 129, 'a/b', '../a', 'ä'])
 EXAMPLES = {
-    'ability_refresh': (
-        {'1': 1, '60': 60, '999999999': 999999999},
-        ['0', '-1', '1.5', 'often', '', '9' * 400]),
+    'ability_refresh': ({'1': 1, '60': 60, ' 86400 ': 86400}, ['', '0', '-1', '1.5', '86401', 'often', '9' * 400]),
+    'api_upload_max_size_mb': MEGABYTES,
+    'app.contact.dns.domain': (
+        same('mycaldera.caldera', 'c2', 'a-b.example.org'),
+        ['', '.', 'a.', '.a', 'a..b', '-a', '10.0.0.1', 'a/b', 'a:53', 'a' * 64, 'a.' * 127 + 'a']),
+    'app.contact.dns.socket': host_and_port(17001),
+    'app.contact.ftp.host': (
+        same('0.0.0.0', '127.0.0.1', '::', 'fe80::1', 'localhost', 'caldera_server.example'),
+        ['', '0.0.0.256', '1.2.3', ':::', 'fe80::1%a', '[::1]', '0.0.0.0:21', 'ftp://a']),
+    'app.contact.ftp.port': ({'1': 1, '2121': 2121, '65535': 65535}, ['', '0', '-1', '65536', '021', 'ftp', '0.0.0.0:2121']),
+    'app.contact.ftp.user': PLAIN_NAME,
+    'app.contact.html': (
+        same('/weather', '/a/b.html', '/~a/-b', '/apis'),
+        ['', '/', 'weather', '//', '//a', '/a/', '/a//b', '/..', '/a/../b', '/{a}', '/{tail:.*}', '/a?b=c', '/a%20b', '/' + 'http://a']),
     'app.contact.http': (
         {address: address.strip() for address in (
             'http://10.10.10.10:8888', 'https://192.168.138.10:443', 'http://localhost:8888', 'HTTPS://server.example',
             'https://server.example/caldera/', 'http://caldera_server:8888', 'http://[::1]:8888', ' http://10.0.2.2:8888 ')},
         ['', '0.0.0.0:8888', 'ftp://server.example', 'http://', 'http://:8888', 'http://server:0', 'http://server:65536',
-         'http://server:port', 'http://[::1', 'http://user@server', 'http://server?a=b',
-         *('http://server/a%sb' % character for character in ' "\'$;`|\\\n')]),
-    'objects.planners.default': (
-        {'config-api-planner': 'config-api-planner'},
-        ['', 'no-such-planner']),
+         'http://server:port', 'http://[::1', 'http://user@server', 'http://server?a=b']),
+    'app.contact.slack.bot_id': PLAIN_NAME,
+    'app.contact.slack.channel_id': PLAIN_NAME,
+    'app.contact.tcp': host_and_port(17002),
+    'app.contact.tunnel.ssh.socket': host_and_port(17003),
+    'app.contact.tunnel.ssh.user_name': PLAIN_NAME,
+    'app.contact.udp': host_and_port(17004),
+    'app.contact.websocket': (  # port 7012 is the one that the running server has open
+        same('0.0.0.0:7012', '127.0.0.1:7012'),
+        [*NO_HOST_AND_PORT, '192.0.2.1:7012', '255.255.255.255:7012', 'caldera_server.example:7012', 'localhost:7012']),
+    'client_max_size_mb': MEGABYTES,
+    'objects.planners.default': (same('config-api-planner'), ['', 'no-such-planner']),
+    'reachable_host_traits': (
+        {'remote.host.fqdn': ['remote.host.fqdn'], 'host.name, remote.host.ip,': ['host.name', 'remote.host.ip'], '': [], ' , ': []},
+        ['a b', 'a, b c', '../a', '-a', "['a', 'b']"]),
+    'session_expiration_days': ({'0.5': 0.5, '1': 1, '365': 365},
+                                ['', '0', '0.0', '0.01', '-1', '.5', '365.1', '366', '1e1', 'nan', 'never']),
 }
+NOT_PLAIN = ' "\'$;&`|<>(){}\\\n\0'
 ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
                  if isinstance(field, ma.fields.List) and not field.dump_only]
 
 
-def shipped_settings():
+def shipped_config():
     with open(Path(__file__).parents[4] / 'conf' / 'default.yml') as config:
-        return set(yaml.safe_load(config))
+        return yaml.safe_load(config)
+
+
+def shipped_settings():
+    return set(shipped_config())
 
 
 @pytest.fixture
@@ -111,10 +138,10 @@ async def config_client(aiohttp_client, api_v2_client, monkeypatch):
     services = {name: BaseService.get_service(name) for name in ('auth_svc', 'data_svc', 'file_svc')}
     await services['data_svc'].store(Planner(name='config-api-planner'))
     await services['data_svc'].store(Plugin(name='config-api-plugin'))
-    app = web.Application(middlewares=[authentication_required_middleware_factory(services['auth_svc']),
-                                       json_request_validation_middleware])
+    app = web.Application()
     ConfigApi(services).add_routes(app)
     await services['auth_svc'].apply(app, BaseWorld.get_config('users'))
+    app.middlewares.extend([authentication_required_middleware_factory(services['auth_svc']), json_request_validation_middleware])
     return await aiohttp_client(app)
 
 
@@ -150,7 +177,12 @@ class TestConfigApi:
         hidden = config_api_manager.SENSITIVE_CONFIG_PROPS
         changeable = config_api_manager.CHANGEABLE_CONFIG_PROPS
         assert sorted([*hidden, *changeable, *FILE_ONLY]) == sorted(shipped_settings())
-        assert set(EXAMPLES) == changeable
+        assert set(EXAMPLES) == set(changeable)
+
+    def test_no_setting_for_a_folder_or_file_is_changeable(self):
+        named_so = {name for name in shipped_settings() if re.search('(^|[._])(dir|file|folder|path)$', name)}
+        assert named_so == {name for name, reason in FILE_ONLY.items() if reason == FOLDER_OR_FILE}
+        assert named_so.isdisjoint(config_api_manager.CHANGEABLE_CONFIG_PROPS)
 
     @pytest.mark.parametrize('team', KEYS)
     async def test_update_main_config_refuses_every_other_setting(self, config_client, team):
@@ -170,29 +202,108 @@ class TestConfigApi:
         assert await (await config_client.get('/config/main', headers=KEYS[team])).json() == shown
         assert shown.keys() == shipped_settings() - config_api_manager.SENSITIVE_CONFIG_PROPS
 
+    async def test_update_main_config_refuses_a_setting_that_the_configuration_does_not_have(self, config_client):
+        for prop, (accepted, _) in EXAMPLES.items():
+            del BaseWorld.get_config()[prop]
+            resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop=prop, value=list(accepted)[0]))
+            assert resp.status == HTTPStatus.FORBIDDEN, prop
+            assert prop not in BaseWorld.get_config()
+
     @pytest.mark.parametrize('prop', EXAMPLES)
     async def test_update_main_config_saves_a_value_the_server_can_use(self, config_client, prop):
+        """The value has the type of the shipped one, and the configuration file can hold it."""
         for value, stored in EXAMPLES[prop][0].items():
-            resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop=prop, value=value))
+            resp = await config_client.patch('/config/main', headers=KEYS['blue'], json=dict(prop=prop, value=value))
             assert resp.status == HTTPStatus.OK, value
             assert (await resp.json())[prop] == stored
             assert BaseWorld.get_config(prop) == stored
+            assert isinstance(stored, (type(shipped_config()[prop]), float))
+            assert yaml.safe_load(yaml.dump(BaseWorld.get_config())) == BaseWorld.get_config()
 
     @pytest.mark.parametrize('prop', EXAMPLES)
     async def test_update_main_config_refuses_a_value_the_server_cannot_use(self, config_client, prop):
         before = copy.deepcopy(BaseWorld.get_config())
-        accepted = []
-        for value in EXAMPLES[prop][1]:
+        accepted, refused = EXAMPLES[prop]
+        example = next(value for value in accepted if len(value.strip()) > 1 or value.isdigit()).strip()
+        not_plain = [example[:1] + character + example[1:] + '1' for character in NOT_PLAIN]
+        saved = []
+        for value in [*refused, *not_plain]:
             resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop=prop, value=value))
             if resp.status != HTTPStatus.BAD_REQUEST:
-                accepted.append(value)
-        assert accepted == []
+                saved.append(value)
+        assert saved == []
         assert BaseWorld.get_config() == before
+
+    @pytest.mark.parametrize('listening', config_api_manager.LISTENING_CONFIG_PROPS)
+    async def test_update_main_config_refuses_a_port_of_another_part_of_the_server(self, config_client, listening):
+        ports = {prop: str(BaseWorld.get_config(prop)).split(':')[-1] for prop in listening}
+        for prop in set(listening) & set(EXAMPLES):
+            for other, port in ports.items():
+                value = port if prop.endswith('port') else '0.0.0.0:' + port
+                resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop=prop, value=value))
+                assert resp.status == (HTTPStatus.OK if other == prop else HTTPStatus.BAD_REQUEST), (prop, other)
+
+    async def test_every_setting_with_a_port_is_checked_against_the_others(self, config_client):
+        with_port = {prop for prop, value in shipped_config().items() if prop.endswith('port') or str(value).split(':')[-1].isdigit()
+                     and ':' in str(value)}
+        listening = {prop for props in config_api_manager.LISTENING_CONFIG_PROPS for prop in props}
+        assert listening == with_port - {'app.contact.http'}  # an address for agents, the server does not listen there
+
+    async def test_update_main_config_refuses_the_paths_of_the_server(self, config_client, api_v2_client):
+        paths = {route.resource.canonical for route in api_v2_client.app.router.routes()} - {BaseWorld.get_config('app.contact.html')}
+        paths = {path for path in paths if '{' not in path}
+        assert {'/', '/enter', '/beacon', '/api/rest', '/file/download'} <= paths
+        paths |= {'/login', '/settings', '/docs/index.html'}  # pages of the web interface, which the server only passes on
+        saved = []
+        for path in paths:
+            resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop='app.contact.html', value=path))
+            if resp.status != HTTPStatus.BAD_REQUEST:
+                saved.append(path)
+        assert saved == []
 
     async def test_the_next_start_can_read_every_accepted_address(self, config_client):
         for address in EXAMPLES['app.contact.http'][0]:
             BaseWorld.set_config('main', 'app.contact.http', address.strip())
             assert all(0 < port < 65536 for port in Tunnel({})._read_contacts().ports), address
+
+    async def test_the_address_for_events_is_one_where_the_server_can_listen(self, config_client, unused_tcp_port):
+        with socket.create_server(('127.0.0.1', 0)) as other_program:
+            used_port = other_program.getsockname()[1]
+            for port, status in ((unused_tcp_port, HTTPStatus.OK), (used_port, HTTPStatus.BAD_REQUEST)):
+                resp = await config_client.patch('/config/main', headers=KEYS['red'],
+                                                 json=dict(prop='app.contact.websocket', value=f'127.0.0.1:{port}'))
+                assert resp.status == status
+        assert BaseWorld.get_config('app.contact.websocket') == f'127.0.0.1:{unused_tcp_port}'
+
+    @pytest.mark.parametrize('team', KEYS)
+    async def test_a_user_of_each_team_changes_every_setting_and_a_restart_keeps_it(self, config_client, monkeypatch, tmp_path, team):
+        expected = copy.deepcopy(BaseWorld.get_config())
+        for prop, (accepted, _) in EXAMPLES.items():
+            value, expected[prop] = list(accepted.items())[-1]
+            resp = await config_client.patch('/config/main', headers=KEYS[team], json=dict(prop=prop, value=value))
+            assert resp.status == HTTPStatus.OK, prop
+        monkeypatch.chdir(tmp_path)
+        Path('conf').mkdir()
+        await BaseService.get_service('app_svc')._save_configurations(main_config_file='local')
+        BaseWorld.apply_config('main', BaseWorld.strip_yml('conf/local.yml')[0], apply_hash=True)
+        assert BaseWorld.get_config() == expected
+
+    async def test_a_request_without_a_key_changes_nothing(self, config_client):
+        before = copy.deepcopy(BaseWorld.get_config())
+        for prop, (accepted, _) in EXAMPLES.items():
+            for headers in ({}, {'KEY': 'wrong'}):
+                resp = await config_client.patch('/config/main', headers=headers, json=dict(prop=prop, value=list(accepted)[0]))
+                assert resp.status == HTTPStatus.UNAUTHORIZED, prop
+        assert BaseWorld.get_config() == before
+
+    @pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+    async def test_the_legacy_api_changes_no_main_setting(self, api_v2_client, config_client, method):
+        before = copy.deepcopy(BaseWorld.get_config())
+        for index in ('configuration', 'config', 'main', 'settings'):
+            resp = await api_v2_client.request(method, '/api/rest', headers=KEYS['red'],
+                                               json=dict(index=index, prop='app.contact.http', value='http://10.0.2.2:8888'))
+            assert resp.status == HTTPStatus.BAD_REQUEST, index
+        assert BaseWorld.get_config() == before
 
     async def test_update_main_config_adds_a_plugin_of_the_server(self, config_client):
         plugins = list(BaseWorld.get_config('plugins'))

@@ -21,7 +21,9 @@ from aiohttp import web
 from app.api.v2.handlers.base_api import BaseApi
 from app.api.v2.responses import JsonHttpForbidden, JsonHttpNotFound
 from app.api.v2.schemas.config_schemas import ConfigUpdateSchema, AgentConfigUpdateSchema
-from app.api.v2.managers.config_api_manager import ConfigApiManager, ConfigNotFound, ConfigUpdateNotAllowed
+from app.api.v2.managers.config_api_manager import (
+    CHANGEABLE_CONFIG_PROPS, ConfigApiManager, ConfigNotFound, ConfigUpdateNotAllowed
+)
 
 
 class ConfigApi(BaseApi):
@@ -72,11 +74,16 @@ class ConfigApi(BaseApi):
 
     @aiohttp_apispec.docs(tags=['config'], summary='Update Main Config',
                           description='Use fields from the ConfigUpdateSchema in the request body to '
-                                      'update the main configuration file. "prop" is app.contact.http, '
-                                      'objects.planners.default, ability_refresh, or plugin with the name of a plugin '
-                                      'to enable at the next start. A value the server cannot use is answered with 400. '
-                                      'Every other setting is answered with 403: change it in the configuration file '
-                                      'while the server is stopped.')
+                                      'update the main configuration file. "prop" is plugin, with the name of a plugin '
+                                      'to enable, or one of these settings: ' + ', '.join(CHANGEABLE_CONFIG_PROPS) + '. '
+                                      'The server uses new values of ability_refresh, app.contact.http, '
+                                      'objects.planners.default and reachable_host_traits at once, and the others after '
+                                      'a restart. Commands, agents built from now on and web pages have the new app.contact '
+                                      'values at once. reachable_host_traits takes names with commas between them, and '
+                                      'app.contact.websocket an IP address of this server with a port. A value the server '
+                                      'cannot use is answered with 400. Every other setting, and one that is not in the '
+                                      'configuration, is answered with 403: change it in the configuration file while the '
+                                      'server is stopped.')
     @aiohttp_apispec.request_schema(ConfigUpdateSchema)
     async def update_main_config(self, request):
         data = await self.parse_json_body(

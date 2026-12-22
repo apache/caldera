@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import socket
+from functools import partial
 from typing import List
 
 from app.api.v2 import validation
@@ -38,14 +40,39 @@ SENSITIVE_CONFIG_PROPS = frozenset([
     *CONTACT_SECRETS
 ])
 
-# The settings the API may change, beside 'plugin', which adds a plugin to the list 'plugins'. The running server reads
-# them each time it uses them, and _check_main_config_value knows which values it can use. Every other setting is changed
-# in the configuration file while the server is stopped.
-CHANGEABLE_CONFIG_PROPS = frozenset([
-    'ability_refresh',
-    'app.contact.http',
-    'objects.planners.default'
-])
+# The settings the API may change -> the check of a new value, which returns the value to store. Every other setting is
+# changed in the configuration file while the server is stopped. These are shown, but not changed here:
+# - exfil_dir, reports_dir, app.contact.ftp.server.dir and app.contact.tunnel.ssh.host_key_file name a folder or file that
+#   the server reads or writes.
+# - plugins is a list; the property 'plugin' adds a plugin to it.
+CHANGEABLE_CONFIG_PROPS = {
+    'ability_refresh': partial(validation.check_whole_number, maximum=86400),  # seconds, up to a day
+    'api_upload_max_size_mb': partial(validation.check_whole_number, maximum=1024),
+    'app.contact.dns.domain': validation.check_host_name,
+    'app.contact.dns.socket': validation.check_host_and_port,
+    'app.contact.ftp.host': validation.check_host,
+    'app.contact.ftp.port': partial(validation.check_whole_number, maximum=65535),
+    'app.contact.ftp.user': validation.check_plain_name,
+    'app.contact.html': validation.check_web_path,
+    'app.contact.http': validation.check_http_address,
+    'app.contact.slack.bot_id': validation.check_plain_name,
+    'app.contact.slack.channel_id': validation.check_plain_name,
+    'app.contact.tcp': validation.check_host_and_port,
+    'app.contact.tunnel.ssh.socket': validation.check_host_and_port,
+    'app.contact.tunnel.ssh.user_name': validation.check_plain_name,
+    'app.contact.udp': validation.check_host_and_port,
+    'app.contact.websocket': validation.check_ip_address_and_port,  # and see _check_events_arrive
+    'client_max_size_mb': partial(validation.check_whole_number, maximum=1024),
+    'objects.planners.default': None,  # the name of a loaded planner, see _check_main_config_value
+    'reachable_host_traits': validation.check_plain_names,
+    'session_expiration_days': validation.check_days
+}
+
+# The settings with a port the server listens on, over TCP and over UDP. Each needs a port of its own.
+LISTENING_CONFIG_PROPS = (
+    ('port', 'app.contact.ftp.port', 'app.contact.tcp', 'app.contact.tunnel.ssh.socket', 'app.contact.websocket'),
+    ('app.contact.dns.socket', 'app.contact.udp')
+)
 
 
 def filter_keys(mapping, keys_to_remove):
@@ -100,7 +127,8 @@ class ConfigApiManager(BaseApiManager):
 
             if value not in enabled_plugins:
                 enabled_plugins.append(value)
-        elif prop in CHANGEABLE_CONFIG_PROPS:
+        elif prop in CHANGEABLE_CONFIG_PROPS and prop in self._config_interface.get_config(name='main'):
+            # A setting that is not in the configuration is not added: a contact without its address in the file stays off.
             self._config_interface.set_config(
                 name='main',
                 prop=prop,
@@ -112,14 +140,38 @@ class ConfigApiManager(BaseApiManager):
     def _check_main_config_value(self, prop, value):
         """Take a changeable setting and its new value as text -> the value to store."""
         value = value.strip()
-        if prop == 'ability_refresh':
-            validation.check_seconds(value, name=prop)
-            return int(value)
-        if prop == 'app.contact.http':
-            validation.check_http_address(value, name=prop)
-        else:
+        if prop == 'objects.planners.default':
             self._check_name('planners', value, prop)
-        return value
+            return value
+        checked = CHANGEABLE_CONFIG_PROPS[prop](value, name=prop)
+        self._check_port_is_free(prop, checked)
+        if prop == 'app.contact.websocket':
+            self._check_events_arrive(prop, checked)
+        return checked
+
+    def _check_port_is_free(self, prop, value):
+        def port_of(address):
+            return str(address).rpartition(':')[2]
+
+        for listening in LISTENING_CONFIG_PROPS:
+            others = [self._config_interface.get_config(name='main', prop=other) for other in listening if other != prop]
+            if prop in listening and port_of(value) in map(port_of, others):
+                raise DataValidationError(message='Value must have a port that the server does not use for something else',
+                                          name=prop, value=value)
+
+    def _check_events_arrive(self, prop, value):
+        """This machine has to be able to listen at this address. The port the running server has open for events is free at
+        the next start."""
+        host, port = value.split(':')
+        open_port = self._data_svc.get_service('event_svc').ws_uri.rpartition(':')[2]
+        try:
+            with socket.socket() as server:
+                server.bind((host, 0 if port == open_port else int(port)))
+                server.listen()
+                socket.create_connection(server.getsockname(), timeout=1).close()
+        except OSError:
+            raise DataValidationError(message='Value must be an address of this server with a port that is not in use',
+                                      name=prop, value=value)
 
     def _check_name(self, ram_key, value, prop):
         if not self.find_object(ram_key, dict(name=value)):
