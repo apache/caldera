@@ -5,6 +5,7 @@ import pytest
 from http import HTTPStatus
 from base64 import b64encode, b64decode
 
+from app.objects.c_adversary import Adversary
 from app.objects.c_source import SourceSchema
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
@@ -457,3 +458,12 @@ class TestOperationsApi:
     async def test_nonexistent_get_operation_link_result(self, api_v2_client, api_cookies):
         resp = await api_v2_client.get('/api/v2/operations/123/links/999/result', cookies=api_cookies)
         assert resp.status == HTTPStatus.NOT_FOUND
+
+    async def test_operation_with_a_missing_objective_is_not_created(self, api_v2_client, api_cookies):
+        data_svc = BaseService.get_service('data_svc')
+        await data_svc.store(Adversary(adversary_id='no-objective', name='no objective', objective='gone'))
+        payload = dict(name='post_test', planner={'id': '123'}, adversary={'adversary_id': 'no-objective'}, source={'id': '123'})
+        resp = await api_v2_client.post('/api/v2/operations', cookies=api_cookies, json=payload)
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        assert 'gone' in (await resp.json())['error']
+        assert len(await data_svc.locate('operations')) == 1

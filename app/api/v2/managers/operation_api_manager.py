@@ -38,6 +38,9 @@ class OperationApiManager(BaseApiManager):
         if data.get('state'):
             await self.validate_operation_state(data, existing_operation)
         operation = await self.setup_operation(data, access)
+        start_error = await operation.get_start_error(self._data_svc)
+        if start_error:
+            raise JsonHttpBadRequest(start_error)
         operation.set_start_details()
         operation.store(self._data_svc.ram)
         asyncio.get_event_loop().create_task(operation.run(self.services))

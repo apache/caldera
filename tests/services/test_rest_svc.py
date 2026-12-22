@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import marshmallow as ma
+import os
 import pytest
 
 from unittest.mock import AsyncMock, MagicMock
@@ -108,6 +110,7 @@ class TestRestSvc:
                                             'run_every_step': True,
                                             'id': '495a9828-cab1-44dd-a0ca-66e58177d8cc',
                                             'name': 'default'},
+                              'stopped_because': '',
                               'progress': {'steps_used': 0, 'minutes_used': 0,
                                            'goals': [{'target': 'exhaustion', 'achieved': False, 'facts': []}]}}
         internal_rest_svc = rest_svc(event_loop)
@@ -152,7 +155,7 @@ class TestRestSvc:
                      'deadman_enabled': False, 'available_contacts': ['unknown'], 'pending_contact': 'unknown',
                      'host_ip_addrs': [], 'upstream_dest': '://None:None', 'status': 'alive'}],
                 'visibility': 50, 'autonomous': 1, 'chain': [], 'auto_close': False, 'objective': '',
-                'obfuscator': 'plain-text', 'use_learning_parsers': False,
+                'obfuscator': 'plain-text', 'use_learning_parsers': False, 'stopped_because': '',
                 'progress': {'steps_used': 0, 'minutes_used': 0, 'goals': []}}
         internal_rest_svc = rest_svc(event_loop)
         operation = event_loop.run_until_complete(internal_rest_svc.create_operation(access=dict(
@@ -226,6 +229,25 @@ class TestRestSvc:
         modified_req = {'id': objs[0]['id'], 'description': 'modified objective'}
         modified_objs = event_loop.run_until_complete(internal_rest_svc.persist_objective({'access': [BaseWorld.Access.RED]}, modified_req))
         assert modified_req.items() <= modified_objs[0].items()
+
+    async def test_operation_with_a_missing_objective_is_refused(self, data_svc):
+        await data_svc.store(Adversary(adversary_id='no-objective', name='no objective', objective='gone'))
+        operations = len(await data_svc.locate('operations'))
+        with pytest.raises(ma.ValidationError, match='gone'):
+            await RestService().create_operation(access=dict(access=(BaseWorld.Access.RED,)), data=dict(
+                name='Test', planner='test', source='123', adversary_id='no-objective'))
+        assert len(await data_svc.locate('operations')) == operations
+
+    async def test_saving_an_adversary_keeps_the_objective_it_names(self, init_base_world, data_svc, file_svc):
+        try:
+            for objective, stored in (({'objective': 'gone'}, 'gone'), ({}, '495a9828-cab1-44dd-a0ca-66e58177d8cc')):
+                adversary = {'id': 'names-objective', 'name': 'test', 'description': 'test', 'atomic_ordering': [], **objective}
+                saved = await RestService().persist_adversary({'access': [BaseWorld.Access.RED]}, adversary)
+                assert saved[0]['objective'] == stored
+                os.remove('data/adversaries/names-objective.yml')
+        finally:
+            if os.path.exists('data/adversaries/names-objective.yml'):
+                os.remove('data/adversaries/names-objective.yml')
 
     def test_delete_adversary(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)

@@ -9,6 +9,7 @@ from datetime import time
 import re
 import logging
 
+import marshmallow as ma
 import yaml
 from aiohttp import web
 
@@ -165,6 +166,9 @@ class RestService(RestServiceInterface, BaseService):
 
     async def create_operation(self, access, data):
         operation = await self._build_operation_object(access, data)
+        start_error = await operation.get_start_error(self.get_service('data_svc'))
+        if start_error:
+            raise ma.ValidationError(start_error)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
         asyncio.create_task(operation.run(self.get_services()))
@@ -480,10 +484,8 @@ class RestService(RestServiceInterface, BaseService):
             # new
             file_path = 'data/adversaries/%s.yml' % adv['id']
             allowed = self._get_allowed_from_access(access)
-            adv['objective'] = adv.get('objective', obj_default)
             final = adv
-        # verfiy objective is valid
-        if len(await self.get_service('data_svc').locate('objectives', match=dict(id=final['objective']))) == 0:
+        if not final.get('objective'):
             final['objective'] = obj_default.id
         await self._save_and_refresh_item(file_path, Adversary, final, allowed)
         stored_adv = await self._services.get('data_svc').locate('adversaries', dict(adversary_id=final["id"]))

@@ -12,7 +12,7 @@ from importlib import import_module
 
 import marshmallow as ma
 
-from app.objects.c_adversary import AdversarySchema
+from app.objects.c_adversary import AdversarySchema, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import AgentSchema
 from app.objects.c_source import SourceSchema
 from app.objects.c_planner import PlannerSchema
@@ -54,6 +54,7 @@ class OperationSchema(ma.Schema):
     visibility = ma.fields.Integer()
     objective = ma.fields.Nested(ObjectiveSchema())
     progress = ma.fields.Function(lambda obj: obj.progress)
+    stopped_because = ma.fields.String(dump_only=True)
     use_learning_parsers = ma.fields.Boolean()
     group = ma.fields.String(load_default='')
     source = ma.fields.Nested(SourceSchema())
@@ -94,6 +95,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
     EVENT_QUEUE_COMPLETED = 'completed'
 
     schema = OperationSchema()
+
+    stopped_because = ''  # The error that ended the operation. Class default, for restored operations.
 
     @property
     def unique(self):
@@ -247,6 +250,16 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.add_link(link)
         return link.id
 
+    async def get_start_error(self, data_svc) -> str:
+        """Tell why the operation cannot start with the objective of its adversary; empty if it can."""
+        if self.objective:
+            return ''
+        objective = await self._find_objective(data_svc)
+        if not objective:
+            return 'The operation did not start: the objective %s of the adversary "%s" does not exist.' % (
+                self.adversary.objective, self.adversary.name)
+        return ''
+
     async def close(self, services):
         await self._cleanup_operation(services)
         await self._is_objective_completed()  # Facts of the last steps may have come in since.
@@ -338,8 +351,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             report = dict(name=self.name, host_group=[a.display for a in self.agents],
                           start=self.start.strftime(self.TIME_FORMAT),
                           steps=[], finish=self.finish, planner=self.planner.name, adversary=self.adversary.display,
-                          jitter=self.jitter, objectives=self.objective.display,
-                          progress=self.progress,
+                          jitter=self.jitter, objectives=self.objective.display if self.objective else {},
+                          progress=self.progress, stopped_because=self.stopped_because,
                           facts=[f.display for f in await self.all_facts()])
             agents_steps = {a.paw: {'steps': []} for a in self.agents}
             for step in self.chain:
@@ -384,8 +397,15 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await self.close(services)
 
     async def run(self, services):
-        await self._init_source()
         data_svc = services.get('data_svc')
+        start_error = await self.get_start_error(data_svc)
+        if start_error:
+            logging.error('Operation %s: %s', self.name, start_error)
+            self.stopped_because = start_error
+            self.state = self.states['FINISHED']
+            self.finish = self.get_current_timestamp()
+            return
+        await self._init_source()
         await self._load_objective(data_svc)
         try:
             await self.cede_control_to_planner(services)
@@ -405,10 +425,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await file_svc.save_file(file_name, logs_dumps.encode(), dest_dir, encrypt=False)
 
     async def _load_objective(self, data_svc):
-        obj = await data_svc.locate('objectives', match=dict(id=self.adversary.objective))
-        if not obj:
-            obj = await data_svc.locate('objectives', match=dict(name='default'))
-        self.objective = deepcopy(obj[0])
+        if not self.objective:  # A resumed operation keeps its own copy, with its progress.
+            self.objective = deepcopy(await self._find_objective(data_svc))
+
+    async def _find_objective(self, data_svc):
+        found = await data_svc.locate('objectives', match=dict(id=self.adversary.objective))
+        if not found and self.adversary.objective == DEFAULT_OBJECTIVE_ID:
+            found = await data_svc.locate('objectives', match=dict(name='default'))
+        return found[0] if found else None
 
     async def _convert_link_to_event_log(self, link, file_svc, data_svc, output=False):
         event_dict = dict(command=self.decode_bytes(link.command),
