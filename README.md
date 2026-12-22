@@ -145,12 +145,16 @@ Exit codes are 0 for valid checked fields, 1 for validation/read/dependency erro
 and 2 for invalid command arguments.
 
 The validator checks YAML syntax, duplicate explicit keys (including nested
-mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh` and
-`requirements` fields, common string settings, positive interval/upload
+mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh`,
+`requirements`, `crypt_salt` and `encryption_key` fields, common string settings, positive interval/upload
 settings, a positive (possibly fractional) `session_expiration_days`, the
 `requirements` mapping (each entry a mapping with a `version`), user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
 UTF-8 files up to 1 MiB and uses PyYAML from `requirements.txt`; missing PyYAML
 produces a diagnostic. Credential values and source excerpts are not printed.
+
+The validator is stricter than the server about numbers: the server converts
+quoted values such as `port: "8888"` or `ability_refresh: "60"`, but the
+validator rejects them. Write numbers without quotes.
 
 Validation does not start the server or change the file. It checks the main
 configuration structure, not plugin-specific schemas, network connectivity or

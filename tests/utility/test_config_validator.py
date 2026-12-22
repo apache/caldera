@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Main configuration schema and confidential source-location diagnostics."""
 import contextlib
 import io
@@ -13,7 +29,7 @@ from app.utility import config_validator as validator
 
 REQUIREMENTS = '{python: {attr: version, version: 3.11.0}}'
 VALID = ('host: 0.0.0.0\nport: 8888\nplugins: [stockpile]\nusers: {red: {red: password}}\n'
-         f'ability_refresh: 60\nrequirements: {REQUIREMENTS}\n')
+         f'ability_refresh: 60\nrequirements: {REQUIREMENTS}\ncrypt_salt: salt\nencryption_key: key\n')
 
 
 class TestConfigValidator(unittest.TestCase):
@@ -63,7 +79,8 @@ class TestConfigValidator(unittest.TestCase):
                 self.assertEqual(self.check(VALID + f'session_expiration_days: {value}\n')[0].field, 'session_expiration_days')
 
     def test_required_runtime_fields(self):
-        for field, line in (('ability_refresh', 'ability_refresh: 60\n'), ('requirements', f'requirements: {REQUIREMENTS}\n')):
+        for field, line in (('ability_refresh', 'ability_refresh: 60\n'), ('requirements', f'requirements: {REQUIREMENTS}\n'),
+                            ('crypt_salt', 'crypt_salt: salt\n'), ('encryption_key', 'encryption_key: key\n')):
             with self.subTest(field=field):
                 problems = self.check(VALID.replace(line, ''))
                 self.assertEqual([(p.field, p.line) for p in problems], [(field, 1)])
@@ -96,14 +113,14 @@ class TestConfigValidator(unittest.TestCase):
         self.assertEqual(self.check(VALID + 'api_key_red: false\n')[0].field, 'api_key_red')
 
     def test_missing_fields_and_non_mappings(self):
-        self.assertEqual(len(self.check('{}')), 6)
+        self.assertEqual(len(self.check('{}')), 8)
         for value in ('', 'null', '[one, two]', 'plain text'):
             with self.subTest(value=value):
                 self.assertTrue(self.check(value))
 
     def test_duplicate_keys_nested_and_locations(self):
         problems = self.check(VALID + 'port: 9999\n')
-        self.assertEqual(problems[0].line, 7)
+        self.assertEqual(problems[0].line, 9)
         self.assertIn('Duplicate', problems[0].message)
         self.assertTrue(self.check(VALID + 'custom: {a: 1, a: 2}\n'))
         self.assertTrue(self.check(VALID + 'custom: {true: 1, True: 2}\n'))
