@@ -278,12 +278,15 @@ class Handler(asyncio.DatagramProtocol):
         def __init__(self, message_id, message_type, num_chunks):
             self.message_id = message_id
             self.message_type = message_type
-            self.chunks = [None] * num_chunks
+            self.chunks = {}  # the pieces that arrived, by their index
             self.required_chunks = num_chunks
             self.completed_chunks = 0
 
         def add_chunk(self, chunk_index, contents):
-            if contents and self.chunks[chunk_index] is None:
+            if chunk_index not in range(self.required_chunks):
+                raise ValueError('Data chunk index %d is outside a message of %d chunks'
+                                 % (chunk_index, self.required_chunks))
+            if contents and chunk_index not in self.chunks:
                 self.chunks[chunk_index] = contents
                 self.completed_chunks += 1
 
@@ -291,7 +294,7 @@ class Handler(asyncio.DatagramProtocol):
             return self.completed_chunks == self.required_chunks
 
         def export_contents(self):
-            return b''.join(self.chunks)
+            return b''.join(self.chunks[index] for index in range(self.required_chunks))
 
     class StoredResponse:
         def __init__(self, data):

@@ -21,6 +21,7 @@ import os
 import pytest
 import random
 import shutil
+import tracemalloc
 
 from base64 import b64decode
 from dns import message, rdatatype
@@ -28,6 +29,7 @@ from unittest import mock
 
 from app.contacts.contact_dns import Contact as DnsContact
 from app.contacts.contact_dns import DnsPacket, DnsResponse, DnsAnswerObj, DnsRecordType, DnsResponseCodes
+from app.contacts.contact_dns import Handler as DnsHandler
 from app.objects.c_agent import Agent
 from app.service.contact_svc import ContactService
 from app.service.file_svc import FileSvc
@@ -333,6 +335,44 @@ class TestContactDns:
                 self._assert_odd_ipv4(response_msg)
             else:
                 self._assert_even_ipv4(response_msg)
+
+    @pytest.mark.parametrize('arrange', [
+        lambda qnames: qnames[::-1],
+        lambda qnames: qnames[1::2] + qnames[::2],
+        lambda qnames: [qname for qname in qnames[:-1] for _ in range(2)] + qnames[-1:],
+    ], ids=['reversed', 'odd-pieces-first', 'pieces-repeated'])
+    async def test_beacon_pieces_may_arrive_in_any_order(self, get_dns_response, get_beacon_profile_qnames,
+                                                         beacon_profile_hex_chunks, message_id, dns_dummy_agent, arrange):
+        qnames = arrange(get_beacon_profile_qnames(message_id))
+        with mock.patch.object(ContactService, 'handle_heartbeat', return_value=(dns_dummy_agent, [])) as heartbeat:
+            for qname in qnames[:-1]:
+                self._assert_even_ipv4(await get_dns_response(qname, 'a'))
+                heartbeat.assert_not_called()
+            self._assert_odd_ipv4(await get_dns_response(qnames[-1], 'a'))
+
+        profile = json.loads(bytes.fromhex(''.join(beacon_profile_hex_chunks)))
+        heartbeat.assert_called_once_with(**{'paw': None, **profile})
+
+    @pytest.mark.parametrize('index', [-1, 1, 10 ** 20])
+    async def test_piece_outside_its_message_is_refused(self, get_dns_response, message_id, random_data, index):
+        qname = '%s.be.%d.1.%s.mycaldera.caldera' % (message_id, index, random_data)
+        self._assert_nxdomain_response(await get_dns_response(qname, 'a'))
+
+    @pytest.mark.parametrize('num_chunks', [10 ** 7, 10 ** 60 - 1], ids=['ten-million', 'sixty-digits'])
+    @pytest.mark.parametrize('message_type', [t.value for t in DnsHandler.MessageType])
+    async def test_announced_pieces_take_no_memory(self, dns_c2, get_dns_response, message_id, random_data,
+                                                   message_type, num_chunks):
+        qname = '%s.%s.0.%d.%s.mycaldera.caldera' % (message_id, message_type, num_chunks, random_data)
+        tracemalloc.start()
+        try:
+            response_msg = await get_dns_response(qname, 'a')
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        self._assert_even_ipv4(response_msg)
+        assert not dns_c2.handler.pending_messages[message_id].is_complete()
+        assert peak < 2 ** 20
 
     async def test_instruction_download(self, get_dns_response, get_beacon_profile_qnames, message_id,
                                         get_instruction_response, dns_dummy_agent):
