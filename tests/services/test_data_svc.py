@@ -480,6 +480,15 @@ class TestDataService:
             await data_svc.remove('operations', dict(id='removed'))
         assert fact.access == BaseWorld.Access.APP
 
+    @pytest.mark.parametrize('value, expected', [('false', False), ('true', True), (False, False), (True, True), (None, None)])
+    async def test_load_ability_file_converts_flags(self, data_svc, value, expected):
+        flags = dict(repeatable=value, singleton=value, delete_payload=value)
+        ability = dict(id='123', tactic='discovery', technique_id='T1082', technique_name='name', executors=[], **flags)
+        with patch.object(BaseWorld, 'strip_yml', return_value=[[ability]]), \
+                patch.object(DataService, '_create_ability', return_value=None) as mock_create_ability:
+            await data_svc.load_ability_file('plugins/testing/data/discovery/123.yml', BaseWorld.Access.RED)
+        assert [mock_create_ability.call_args.kwargs[name] for name in flags] == [expected] * 3
+
     def test_get_plugin_name(self, data_svc):
         assert 'test' == data_svc._get_plugin_name('plugins/test')
         assert 'test' == data_svc._get_plugin_name('plugins/test/')

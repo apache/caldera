@@ -30,6 +30,8 @@ import pathlib
 from importlib import import_module
 from typing import Iterable
 
+import marshmallow as ma
+
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
@@ -425,6 +427,7 @@ class DataService(DataServiceInterface, BaseService):
                     if type(ab) is not dict:
                         self.log.error(f'Malformed ability file {filename}. Expected ability entry to be a dictionary, received {type(ab)} instead.')
                         continue
+                    self._convert_ability_flags(ab)
                     ability_id = ab.pop('id', None)
                     if ability_id is not None and type(ability_id) is not str:
                         ability_id = str(ability_id)
@@ -455,6 +458,13 @@ class DataService(DataServiceInterface, BaseService):
                     self._keep_owner(filename, stored)
         except Exception as e:
             self.log.exception(f'Failed to load ability file {filename}: {e}')
+
+    @staticmethod
+    def _convert_ability_flags(ability_data: dict):
+        """Converts flags given as text in place, as the schema does: "false" would count as true."""
+        for name, field in Ability.schema.fields.items():
+            if isinstance(field, ma.fields.Boolean) and ability_data.get(name) is not None:
+                ability_data[name] = field.deserialize(ability_data[name])
 
     async def convert_v0_ability_executor(self, ability_data: dict):
         """Checks if ability file follows v0 executor format, otherwise assumes v1 ability formatting."""

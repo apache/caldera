@@ -125,8 +125,6 @@ KNOWN_ISSUES = {
         ServerError, 'a planner with stopping conditions cannot be loaded'),
     r'PATCH /planners/{planner_id}:ignore_enforcement_modules .*': (
         NotStored, 'Planner.store does not take it over'),
-    r'(PATCH|PUT) /abilities/{ability_id}:(repeatable|singleton|delete_payload) as text': (
-        OtherType, 'an ability file is loaded without converting its flags'),
     r'PUT /(sources/{id}:(facts|rules|relationships)|adversaries/{adversary_id}:atomic_ordering) left out': (
         OtherType, 'the class has an empty tuple as default for these lists'),
     r'PUT /agents/{paw}:(architecture|platform|server|upstream_dest|username|location|pid|ppid|executors|privilege=Elevated|'
