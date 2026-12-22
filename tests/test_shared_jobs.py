@@ -195,8 +195,14 @@ class Messages(Feed):
         async def beacons():
             return copy.deepcopy([*ODD, *_with_odd_values(_beacon('example')), _beacon('good')])
 
+        agent = await self.beacon(**_beacon('example'))
+        link = Link(command='bHM=', paw=agent.paw, ability=Ability(ability_id='example'), executor=Executor('sh', 'linux'))
+        agent.links.append(link)  # only the results of a known link are kept
+        contact_svc = self.services['contact_svc']
+        contact_svc._save = self.saved = mock.AsyncMock(side_effect=contact_svc._save)
+
         async def results():
-            result = dict(id='example', output='', stderr='', exit_code='0', status='0', pid='1', agent_reported_time='2026-01-01T00:00:00Z')
+            result = dict(id=link.id, output='', stderr='', exit_code='0', status='0', pid='1', agent_reported_time='2026-01-01T00:00:00Z')
             return [dict(paw='example', results=[values]) for values in _with_odd_values(result)] + [dict(paw='example', results=odd) for odd in ODD]
 
         async def uploads():
@@ -214,7 +220,7 @@ class Messages(Feed):
 
     def served(self):
         saved = [name for _, _, names in os.walk(self.job.get_config('exfil_dir')) for name in names if name.startswith('good')]
-        return len(self.turns) if saved else 0
+        return len(self.turns) if saved and self.saved.await_count >= len(ODD) else 0  # odd results got as far as the files
 
 
 class Files(Feed):
