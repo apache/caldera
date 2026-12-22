@@ -386,6 +386,9 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         """
         links = []
         for step in steps_with_abilities:
+            if not isinstance(step, dict):
+                # Potential links are generated from plain abilities that belong to no profile step.
+                step = dict(step_idx=None, ability=step)
             idx = step['step_idx']
             ability = step['ability']
             step_meta = step.get('metadata', {})
@@ -399,6 +402,8 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                 continue
 
             await self._call_ability_plugin_hooks(ability, executor)
+            if not executor.command:
+                continue
 
             # Collect per-step executor_facts if present
             fact_dicts = []
