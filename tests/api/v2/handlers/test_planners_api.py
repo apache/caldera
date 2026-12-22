@@ -99,6 +99,23 @@ class TestPlannersApi:
             planner = (await BaseService.get_service('data_svc').locate('planners'))[0]
             assert planner.description == updated_planner["description"]
 
+    @pytest.mark.parametrize('name, status, error', [
+        ('renamed', HTTPStatus.OK, None),
+        ('123test planner', HTTPStatus.OK, None),
+        ('atomic', HTTPStatus.BAD_REQUEST, 'another planner is named atomic'),
+        ('', HTTPStatus.BAD_REQUEST, 'due to missing name'),
+    ])
+    async def test_rename_planner(self, api_v2_client, api_cookies, test_planner, test_planner_2, mocker, name, status, error):
+        """A planner can have any name that no other planner has."""
+        with mocker.patch('app.api.v2.managers.base_api_manager.BaseApiManager.strip_yml',
+                          return_value=[test_planner.schema.dump(test_planner)]):
+            resp = await api_v2_client.patch('/api/v2/planners/123', cookies=api_cookies, json={'name': name})
+            answer = await resp.json()
+        assert resp.status == status
+        assert error in answer['error'] if error else answer['name'] == name
+        names = {p.planner_id: p.name for p in await BaseService.get_service('data_svc').locate('planners')}
+        assert names == {'123': '123test planner' if error else name, '456': 'atomic'}
+
     async def test_update_planner_cannot_set_module(self, api_v2_client, api_cookies, test_planner, mocker):
         # A PATCH keeps the planner's stored `module`, while a legitimate field
         # in the same request still updates.

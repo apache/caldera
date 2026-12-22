@@ -119,8 +119,6 @@ ALSO_CHANGED = {
 }
 
 KNOWN_ISSUES = {
-    r'PATCH /planners/{planner_id}:name .*': (
-        AssertionError, 'a planner is found by its name: a new name makes a second planner with the same id'),
     r'PATCH /planners/{planner_id}:stopping_conditions .*': (
         ServerError, 'a planner with stopping conditions cannot be loaded'),
     r'PATCH /planners/{planner_id}:ignore_enforcement_modules .*': (
