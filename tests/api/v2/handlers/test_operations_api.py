@@ -492,6 +492,17 @@ class TestOperationsApi:
         assert shown['objective']['limits'] == dict(max_steps=4, max_minutes=60)
         assert shown['progress'] == dict(steps_used=0, minutes_used=0, goals=[])
 
+    async def test_limits_of_an_objective_that_cannot_be_read(self, api_v2_client, api_cookies):
+        operation = await self._get_operation()
+        operation.objective = Objective(id='123', name='test')
+        operation.objective.limits = None
+        shown = await (await api_v2_client.get('/api/v2/operations/123', cookies=api_cookies)).json()
+        for objective, status in ((shown['objective'], HTTPStatus.OK), (dict(limits=dict(max_steps=1)), HTTPStatus.BAD_REQUEST)):
+            resp = await api_v2_client.patch('/api/v2/operations/123', cookies=api_cookies, json=dict(objective=objective))
+            assert resp.status == status
+            assert operation.objective.limits is None
+        assert 'cannot be read' in (await resp.json())['error']
+
     async def test_step_outside_the_limits_is_refused_and_not_added(self, api_v2_client, api_cookies, mocker):
         operation = await self._get_operation()
         operation.objective = Objective(id='123', name='test', limits=dict(max_steps=1))
