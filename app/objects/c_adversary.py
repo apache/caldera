@@ -12,7 +12,7 @@ from app.utility.base_object import BaseObject
 DEFAULT_OBJECTIVE_ID = '495a9828-cab1-44dd-a0ca-66e58177d8cc'
 STEP_PLATFORMS = ('darwin', 'linux', 'windows')
 
-Step = namedtuple('Step', 'step_id ability_id values')
+Step = namedtuple('Step', 'step_id ability_id values position group', defaults=(None, None))
 
 
 class StepValueSchema(ma.Schema):
@@ -158,7 +158,7 @@ class Adversary(FirstClassObjectInterface, BaseObject):
 
     @property
     def steps(self):
-        """The steps to run, in profile order, as (step_id, ability_id, values per platform).
+        """The steps to run, in profile order, as (step_id, ability_id, values per platform, position, group).
 
         An ability id that is listed as plain text has no step id and counts once, however often it is listed. A step
         object without a step id gets its position in the profile as step id.
@@ -171,10 +171,10 @@ class Adversary(FirstClassObjectInterface, BaseObject):
                 step_id = metadata.get('step_id') or '#%d' % position
                 while 'step_id' not in metadata and step_id in given:
                     step_id = '#' + step_id
-                steps.append(Step(step_id, step['ability_id'], metadata.get('executor_facts', {})))
+                steps.append(Step(step_id, step['ability_id'], metadata.get('executor_facts', {}), position, metadata.get('group')))
             elif step not in plain:
                 plain.add(step)
-                steps.append(Step(None, step, {}))
+                steps.append(Step(None, step, {}, position))
         return steps
 
     def start_error(self, planner):

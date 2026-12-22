@@ -95,6 +95,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     schema = OperationSchema()
 
+    # Defaults on the class, because operations restored from an older saved state do not run the constructor.
+    # Values are plain data, so that an older version can still load a state saved by this one.
+    steps_at_start = None  # the steps of the profile as they were when the operation started
+    step_notes = None  # why a step gave an agent no command: {step key: {paw: {code, text, first_at, last_at}}}
+
     @property
     def unique(self):
         return self.hash('%s' % self.id)
@@ -284,6 +289,20 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def add_ignored_link(self, link_id):
         self.ignored_links.add(link_id)
 
+    def note_step(self, step_id, ability_id, paw, code, text):
+        """Record why a step of the profile gave an agent no command. The latest reason counts."""
+        if self.step_notes is None:
+            self.step_notes = {}
+        notes = self.step_notes.setdefault(self._step_key(step_id, ability_id), {})
+        now = self.get_current_timestamp()
+        first_at = notes[paw]['first_at'] if paw in notes and notes[paw]['code'] == code else now
+        notes[paw] = dict(code=code, text=text, first_at=first_at, last_at=now)
+
+    def clear_step_note(self, step_id, ability_id, paw):
+        """Forget the reason, because the step now has a command for the agent."""
+        if self.step_notes:
+            self.step_notes.get(self._step_key(step_id, ability_id), {}).pop(paw, None)
+
     async def active_agents(self):
         active = []
         for agent in self.agents:
@@ -380,6 +399,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def cede_control_to_planner(self, services):
         planner = await self._get_planning_module(services)
         await planner.execute()
+        await self._note_steps_left_out(planner)
         while not await self.is_closeable():
             await asyncio.sleep(10)
         await self.close(services)
@@ -389,10 +409,48 @@ class Operation(FirstClassObjectInterface, BaseObject):
         data_svc = services.get('data_svc')
         await self._load_objective(data_svc)
         try:
+            if self.steps_at_start is None and not self.chain:
+                self.steps_at_start = await self._describe_steps(data_svc)
             await self.cede_control_to_planner(services)
             await self.write_event_logs_to_disk(services.get('file_svc'), data_svc, output=True)
         except Exception as e:
             logging.error(e, exc_info=True)
+
+    async def _describe_steps(self, data_svc):
+        """The steps of the profile with the names of their abilities, which can be changed or deleted later."""
+        abilities = {ability.ability_id: ability for ability in
+                     await data_svc.locate('abilities', match=dict(ability_id=tuple(self.adversary.ability_ids)))}
+        steps = []
+        for step in self.adversary.steps:
+            ability = abilities.get(step.ability_id)
+            steps.append(dict(step_id=step.step_id, position=step.position, group=step.group, ability_id=step.ability_id,
+                              name=ability.name if ability else None,
+                              attack=self._get_attack_metadata_for_event_log(ability) if ability else
+                              dict(tactic=None, technique_name=None, technique_id=None),
+                              values=deepcopy(step.values)))
+        return steps
+
+    async def _note_steps_left_out(self, planner):
+        """Record why the planner ended, for each step and agent that has neither a command nor another reason."""
+        if getattr(planner, 'stopping_conditions', None) and getattr(planner, 'stopping_condition_met', False):
+            text = 'A stop condition of the planner was met'
+        elif self.state in self.get_finished_states():
+            text = 'The operation was ended'
+        elif self.objective and self.objective.completed(await self.all_facts()):
+            text = 'The goals of the objective were reached'
+        else:
+            text = 'The planner ended before this step'
+        tried = set((self._step_key(link.step_id, link.ability.ability_id), link.paw) for link in self.chain if not link.cleanup)
+        for step in self.adversary.steps:
+            key = self._step_key(step.step_id, step.ability_id)
+            for agent in self.agents:
+                if (key, agent.paw) not in tried and agent.paw not in (self.step_notes or {}).get(key, {}):
+                    self.note_step(step.step_id, step.ability_id, agent.paw, 'stopped_early', text)
+
+    @staticmethod
+    def _step_key(step_id, ability_id):
+        """One text for each step. The words keep a step id apart from an ability id with the same text."""
+        return 'step:%s' % step_id if step_id else 'ability:%s' % ability_id
 
     async def write_event_logs_to_disk(self, file_svc, data_svc, output=False):
         event_logs = await self.event_logs(file_svc, data_svc, output=output)

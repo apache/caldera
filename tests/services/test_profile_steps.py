@@ -1,8 +1,10 @@
 import base64
 import datetime
 import inspect
+import json
 import pickle
 import uuid
+from unittest.mock import AsyncMock
 
 import marshmallow as ma
 import pytest
@@ -426,3 +428,131 @@ class TestProfileSteps:
         assert [RestService._entry_to_step(entry) for entry in shown] == steps
         for written, read in ((dict(id='who'), 'who'), (dict(ability_id='who'), 'who'), (steps[1], steps[1]), (steps[2], steps[2])):
             assert RestService._entry_to_step(written) == read
+
+
+async def run_operation(operation, planning_svc, data_svc, monkeypatch, module='app.planners.atomic', result=0, stop_at=None):
+    """Run an operation from start to end with a real planner. Agents answer at once."""
+    class Stub:
+        def __getattr__(self, _):
+            return AsyncMock()
+
+    def add_link(self, link):
+        link.collect = datetime.datetime.now(datetime.timezone.utc)
+        link.set_result(result, str(result))
+        link.finish = self.get_current_timestamp()
+        self.chain.append(link)
+    monkeypatch.setattr(type(operation), 'add_link', add_link)
+    operation.planner = Planner(name='test', planner_id='t', module=module, supports_steps=True, stopping_conditions=stop_at)
+    await operation.run(dict(data_svc=data_svc, planning_svc=planning_svc, event_svc=Stub(), rest_svc=Stub(), file_svc=Stub()))
+    assert operation.state == 'finished'
+
+
+class TestStepNotes:
+
+    @pytest.mark.parametrize('steps, options, code, text', [
+        (['no-such-ability'], {}, 'ability_not_found', 'This ability is not on the server'),
+        (['once'], dict(platforms=('darwin',)), 'wrong_platform', 'Needs linux'),
+        (['admin'], {}, 'no_rights', 'Needs Elevated rights'),
+        (['empty'], {}, 'no_command', 'The ability has no command for linux'),
+        (['touch'], {}, 'value_missing', 'No value for file.name'),
+        ([step('touch', 'a', file_name='one')], dict(platforms=('darwin',)), 'value_missing', 'The step has no value for file.name on darwin'),
+        (['touch'], dict(facts=[Fact('file.name', 'secret')], rules=[Rule(action=RuleAction.DENY, trait='file.name', match='secret')]),
+         'value_blocked', 'All values for file.name are blocked by a rule'),
+        ([step('guarded', 'a', file_name='one')], {}, 'condition_not_met', 'Condition not met: never.met'),
+    ])
+    async def test_a_dropped_step_leaves_its_reason(self, world, planning_svc, data_svc, ability, executor, steps, options, code, text):
+        operation = await world(steps, **options)
+        await data_svc.store(ability(ability_id='admin', name='admin', privilege='Elevated',
+                                     executors=[executor(name='sh', platform='linux', command='id')]))
+        operation.agents[0].privilege = 'User'
+        for agent in (operation.agents[0], None):
+            operation.step_notes = None
+            assert await planning_svc.get_links(operation, agent=agent) == []
+            (paw, note), = [entry for notes in operation.step_notes.values() for entry in notes.items()]
+            assert (paw, note['code'], note['text']) == (operation.agents[0].paw, code, text)
+
+    async def test_a_lost_agent_is_the_reason_for_all_its_steps(self, world, planning_svc):
+        operation = await world(['who', step('who', 'a')], platforms=('linux', 'darwin'))
+        operation.agents[0].trusted = False
+        assert [link.paw for link in await planning_svc.get_links(operation)] == ['darwin', 'darwin']
+        assert [{paw: note['code'] for paw, note in notes.items()} for notes in operation.step_notes.values()] == [{'linux': 'agent_lost'}] * 2
+
+    async def test_a_command_that_runs_once_leaves_a_reason_elsewhere(self, world, planning_svc):
+        operation = await world(['once'], facts=[Fact('file.name', 'one')], platforms=('linux', 'darwin'))
+        operation.agents[1].platform = 'linux'
+        link, = await planning_svc.get_links(operation)
+        assert operation.step_notes['ability:once']['darwin']['text'] == 'The same command runs elsewhere in this operation'
+        link.host = 'lab-ws-01'
+        await finish(operation, link)
+        assert await planning_svc.get_links(operation) == []
+        assert operation.step_notes['ability:once']['darwin']['text'] == 'Already done on lab-ws-01'
+
+    async def test_the_latest_reason_counts_until_the_step_gives_a_command(self, world, planning_svc, knowledge_svc, monkeypatch):
+        operation = await world(['touch'])
+        for number, blocked in enumerate((False, False, True), start=1):
+            monkeypatch.setattr(operation, 'get_current_timestamp', lambda now='time %d' % number: now)
+            if blocked:
+                operation.rules = [Rule(action=RuleAction.DENY, trait='file.name', match='one')]
+                await knowledge_svc.add_fact(Fact('file.name', 'one', source=operation.id))
+            await planning_svc.get_links(operation)
+            note = operation.step_notes['ability:touch']['linux']
+            assert (note['code'], note['first_at'], note['last_at']) == [
+                ('value_missing', 'time 1', 'time 1'), ('value_missing', 'time 1', 'time 2'), ('value_blocked', 'time 3', 'time 3')][number - 1]
+        operation.rules = []
+        assert commands(await planning_svc.get_links(operation)) == ['touch one']
+        assert operation.step_notes == {'ability:touch': {}}
+
+    async def test_a_look_at_potential_links_leaves_no_reason(self, world, planning_svc, data_svc):
+        operation = await world(['touch', 'guarded', 'empty', 'no-such-ability'])
+        operation.agents[0].trusted = False
+        assert await RestService().build_potential_links(operation, operation.agents, data_svc.ram['abilities']) == []
+        operation.agents[0].trusted = True
+        await RestService().build_potential_links(operation, operation.agents, data_svc.ram['abilities'])
+        await planning_svc.get_links(operation, trim=False)
+        assert operation.step_notes is None
+
+    @pytest.mark.parametrize('prepare, text', [
+        (lambda operation: setattr(operation.objective, 'goals', [Goal('file.name', 'x', 1)]), 'The goals of the objective were reached'),
+        (lambda operation: setattr(operation, 'state', 'cleanup'), 'The operation was ended'),
+        (lambda operation: operation.planner.stopping_conditions.append(Fact('file.name', 'x')), 'A stop condition of the planner was met'),
+    ])
+    async def test_steps_after_an_early_end_say_why(self, world, planning_svc, data_svc, monkeypatch, prepare, text):
+        operation = await world(['who', 'no-such-ability'], facts=[Fact('file.name', 'x')])
+        prepare(operation)
+        planner = LogicalPlanner(operation, planning_svc, stopping_conditions=operation.planner.stopping_conditions)
+        operation.note_step(None, 'no-such-ability', 'linux', 'ability_not_found', 'kept')
+        await planning_svc.update_stopping_condition_met(planner, operation)
+        await operation._note_steps_left_out(planner)
+        assert {key: (notes['linux']['code'], notes['linux']['text']) for key, notes in operation.step_notes.items()} == \
+            {'ability:no-such-ability': ('ability_not_found', 'kept'), 'ability:who': ('stopped_early', text)}
+
+    async def test_a_run_that_stops_early_says_so_for_the_steps_left_out(self, world, planning_svc, data_svc, monkeypatch):
+        operation = await world(['who', 'touch', 'empty'], facts=[Fact('file.name', 'x')])
+        await run_operation(operation, planning_svc, data_svc, monkeypatch, stop_at=[{'file.name': 'x'}])
+        assert commands(link for link in operation.chain if not link.cleanup) == ['whoami']
+        assert {key: notes['linux']['code'] for key, notes in operation.step_notes.items() if notes} == \
+            {'ability:touch': 'stopped_early', 'ability:empty': 'no_command'}
+
+    async def test_the_steps_at_the_start_are_kept(self, world, planning_svc, data_svc, monkeypatch):
+        steps = [step('touch', 'a', file_name='one'), 'who', 'no-such-ability', 'who']
+        steps[0]['metadata']['group'] = 'files'
+        operation = await world(steps)
+        await run_operation(operation, planning_svc, data_svc, monkeypatch)
+        kept = json.loads(json.dumps(operation.steps_at_start))
+        assert [(entry['step_id'], entry['position'], entry['group'], entry['name']) for entry in kept] == \
+            [('a', 1, 'files', 'touch'), (None, 2, None, 'who'), (None, 3, None, None)]
+        assert kept[0]['values'] == dict(linux=[dict(trait='file.name', value='one')])
+        operation.adversary.atomic_ordering[0]['metadata']['executor_facts']['linux'][0]['value'] = 'changed'
+        operation.adversary.atomic_ordering.append('touch')
+        operation = pickle.loads(pickle.dumps(operation))
+        await run_operation(operation, planning_svc, data_svc, monkeypatch)
+        assert operation.steps_at_start == kept
+        assert json.loads(json.dumps(operation.step_notes)) == operation.step_notes
+        assert not {'steps_at_start', 'step_notes'} & set(operation.display)
+
+    async def test_an_operation_that_already_ran_commands_gets_no_steps_at_start(self, world, planning_svc, data_svc, monkeypatch):
+        """An older version saved it. What the profile looked like when it started is not known."""
+        operation = await world(['who', 'empty'])
+        await finish(operation, (await planning_svc.get_links(operation))[0])
+        await run_operation(operation, planning_svc, data_svc, monkeypatch)
+        assert operation.steps_at_start is None
