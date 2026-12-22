@@ -27,6 +27,8 @@ jobs:
             toxenv: py312,style,coverage-ci
           - python-version: 3.13
             toxenv: py313,style,coverage-ci
+          - python-version: 3.14
+            toxenv: py314,style,coverage-ci
 
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
