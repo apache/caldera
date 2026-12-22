@@ -53,34 +53,41 @@ class Tunnel(BaseWorld):
 
 
 class SSHServerTunnel(asyncssh.SSHServer):
+    """The server side of one SSH client. The configured account signs in with its password and can then open
+    connections through the tunnel to any address this server reaches; it gets no shell.
+
+    asyncssh calls these methods and sets their names, parameters and the meaning of what they return.
+    """
+
     def __init__(self, services, user_name, user_password):
         super().__init__()
         self.services = services
         self.log = BaseWorld.create_logger('ssh_server')
-        self.valid_user_credentials = {
-            user_name: user_password
-        }
-
-    def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
-        self.log.debug('Connection request from %s:%sd to %s:%s' % (orig_host, orig_port, dest_host, dest_port))
-        return True
-
-    def connection_made(self, conn):
-        self.log.debug('SSH connection received from %s.' % conn.get_extra_info('peername')[0])
-
-    def connection_lost(self, exc):
-        if exc:
-            self.log.error('SSH connection error: ' + str(exc))
-        else:
-            self.log.debug('SSH connection closed.')
-
-    def begin_auth(self, username):
-        # If the user's password is the empty string, no auth is required
-        return self.valid_user_credentials.get(username) != ''
+        self._account = (user_name, user_password)
+        self._client = None
 
     def password_auth_supported(self):
         return True
 
+    def begin_auth(self, username):
+        """Ask for a password, except from the configured account when its password is set to an empty text."""
+        return (username, '') != self._account
+
     def validate_password(self, username, password):
-        valid_password = self.valid_user_credentials.get(username)
-        return valid_password and password == valid_password
+        return password != '' and (username, password) == self._account
+
+    def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
+        """Let asyncssh forward the connection to the address the client names."""
+        self.log.debug('SSH tunnel client %s opens %s:%s for %s:%s', self._client, dest_host, dest_port,
+                       orig_host, orig_port)
+        return True
+
+    def connection_made(self, conn):
+        self._client = conn.get_extra_info('peername')
+        self.log.debug('SSH tunnel client %s connected', self._client)
+
+    def connection_lost(self, exc):
+        if exc is None:
+            self.log.debug('SSH tunnel client %s left', self._client)
+        else:
+            self.log.error('SSH tunnel client %s was cut off: %s', self._client, exc)
