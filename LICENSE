@@ -306,9 +306,7 @@ MIT License and WTFPL, Version 2
 --------------------------------------------------------------------------------
 
 MultiSelect (lou/multi-select) 0.9.12
-  Files:   static/jquery/jquery.multi-select.js (the upstream file at commit
-           57fb8d3f5d27, which is newer than the 0.9.12 package)
-           static/css/multi-select.css (modified locally from the upstream
+  Files:   static/css/multi-select.css (modified locally from the upstream
            css/multi-select.css)
            static/img/switch.png (the upstream img/switch.png, same
            pixels, re-encoded; used by multi-select.css)
@@ -316,6 +314,6 @@ MultiSelect (lou/multi-select) 0.9.12
            Copyright (c) 2012 Louis Cuny (WTFPL)
   License: licenses/LICENSE-multi-select-mit.txt,
            licenses/LICENSE-multi-select.txt
-  Note:    The header of jquery.multi-select.js names the WTFPL. The LICENSE.txt
-           of the upstream repository has been the MIT License since December
-           2015. Both texts are included.
+  Note:    Version 0.9.12 is under the WTFPL. The LICENSE.txt of the upstream
+           repository has been the MIT License since December 2015. Both texts
+           are included.
