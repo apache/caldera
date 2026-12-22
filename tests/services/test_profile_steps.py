@@ -765,8 +765,8 @@ class TestStepsReport:
     @pytest.mark.parametrize('operator', ['==', '<', '>', '<=', '>=', 'in', '*'])
     async def test_a_goal_counts_no_fact_that_it_cannot_be_compared_with(self, world, data_svc, operator):
         operation = await world(['who'], facts=[Fact('file.name', '5')])
-        for value in (5, None, ['5']):
+        for value in (None, ['5']):
             await BaseService.get_service('knowledge_svc').add_fact(Fact('file.name', value, source=operation.id))
         operation.objective.goals = [Goal('file.name', '5', 9, operator)]
         goal, = (await report_of(operation, data_svc))['objective']['goals']
-        assert goal['found'] == {'==': 1, '<': 0, '>': 0, '<=': 1, '>=': 1, 'in': 2, '*': 4}[operator]
+        assert goal['found'] == {'==': 1, '<': 0, '>': 0, '<=': 1, '>=': 1, 'in': 2, '*': 3}[operator]

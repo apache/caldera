@@ -3,7 +3,8 @@ from unittest.mock import AsyncMock
 
 import marshmallow as ma
 
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import Planner
 from app.objects.c_source import Adjustment, Source
@@ -83,13 +84,14 @@ class TestPartsOfAnOperation:
         for part, values in make_parts().values():
             assert set(part.schema.fields) - set(values) <= {'id', 'adversary_id', 'planner_id', 'name'}, 'Add the new field'
         data_svc = BaseService.get_service('data_svc')
+        objectives = [Objective(id=objective_id, name=objective_id) for objective_id in (DEFAULT_OBJECTIVE_ID, 'given')]
         lost = {way: set() for way in {**V2_WAYS, **OLD_WAYS}}
         for way, (body, collection) in {**V2_WAYS, **OLD_WAYS}.items():
             for name, field in [(name, field) for name, (_, values) in make_parts().items() for field in values]:
                 for key in ('adversaries', 'planners', 'sources', 'operations', 'schedules'):
                     data_svc.ram[key].clear()
                 parts = make_parts()
-                for part, _ in parts.values():
+                for part in [*objectives, *(part for part, _ in parts.values())]:
                     await data_svc.store(part)
                 part, values = parts[name]
                 empty = shown(part, field)
