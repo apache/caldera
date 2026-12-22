@@ -120,7 +120,7 @@
 
                 <div class="tactic-breakdown pt-4 pb-4" @click="isTacticBreakdownActive = !isTacticBreakdownActive" title="Click to expand/collapse">
                     <template x-for="tactic in getTacticBreakdown" :key="tactic[0]">
-                        <span class="tactic-item has-tooltip-bottom" :class="{ 'active': isTacticBreakdownActive }" x-bind:style="`width: ${tactic[1]}%; background-color: ${hashStringToColor(tactic[0])};`" x-text="`${tactic[0]}  ${tactic[1]}%`"></span>
+                        <span class="tactic-item has-tooltip-bottom" :class="{ 'active': isTacticBreakdownActive }" x-bind:style="`width: ${tactic[1]}%; background-color: ${tacticColor(tactic[0])};`" x-text="`${tactic[0]}  ${tactic[1]}%`"></span>
                     </template>
                 </div>
 
@@ -174,7 +174,7 @@
                                     <td colspan="7" x-text="'ID - ' + abilityIDs[index]"></td>
                                 </template>
                                 <td x-show="undefinedAbilities.indexOf(ability.ability_id)">
-                                    <span x-text="ability.tactic" x-bind:style="`border-bottom: 1px ridge ${hashStringToColor(ability.tactic)}`"></span>
+                                    <span x-text="ability.tactic" x-bind:style="`border-bottom: 1px ridge ${tacticColor(ability.tactic)}`"></span>
                                 </td>
                                 <td x-text="ability.technique_name" x-show="undefinedAbilities.indexOf(ability.ability_id)"></td>
                                 <td x-show="undefinedAbilities.indexOf(ability.ability_id)">
@@ -1471,18 +1471,13 @@
                 })
             },
 
-            hashStringToColor(str) {
-                let hash = 5381;
-                if(str) {
-                    for (let i = 0; i < str.length; i++) {
-                        hash = ((hash << 5) + hash) + str.charCodeAt(i);
-                    }
+            // A colour for the tactic, the same one every time. Only the hue differs between tactics.
+            tacticColor(tactic) {
+                let hue = 0;
+                for (const letter of tactic || '') {
+                    hue = (hue * 11 + letter.codePointAt(0)) % 360;
                 }
-
-                let r = (hash & 0xFF0000) >> 16;
-                let g = (hash & 0x00FF00) >> 8;
-                let b = hash & 0x0000FF;
-                return "#" + ("0" + r.toString(16)).substr(-2) + ("0" + g.toString(16)).substr(-2) + ("0" + b.toString(16)).substr(-2);
+                return `hsl(${hue}, 60%, 35%)`;
             }
 
         };
