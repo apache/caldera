@@ -299,6 +299,8 @@ class AuthService(AuthServiceInterface, BaseService):
         self._default_login_handler = DefaultLoginHandler(services)
 
 
+# This class and the User tuple of AuthService are adapted from demo/dictionary_auth/ in aiohttp-security 0.4.0
+# (Apache License 2.0), see LICENSE.
 class DictionaryAuthorizationPolicy(AbstractAuthorizationPolicy):
 
     def __init__(self, user_map):

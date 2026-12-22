@@ -70,6 +70,7 @@ class Contact(BaseWorld):
         self.server = FtpHandler(user, self.contact_svc, self.file_svc, self.logger, self.host, self.port, self.user,
                                  self.pword, self.directory)
 
+    # Adapted from docs/server_tutorial.rst in aioftp 0.18.1 (Apache License 2.0), see LICENSE.
     def setup_ftp_users(self):
         # Define a new user with full r/w permissions
         return (
@@ -130,6 +131,8 @@ class FtpHandler(aioftp.Server):
         self.ftp_server_dir = os.path.join(os.getcwd(), user_dir)
         self._check_ftp_server_dir()
 
+    # Adapted from aioftp/server.py in aioftp 0.18.1 (Apache License 2.0), see LICENSE. The received data goes to
+    # handle_agent_file instead of a file on disk.
     @aioftp.ConnectionConditions(
         aioftp.ConnectionConditions.login_required,
         aioftp.ConnectionConditions.passive_server_started)

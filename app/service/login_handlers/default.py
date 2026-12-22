@@ -67,6 +67,7 @@ class DefaultLoginHandler(LoginHandlerInterface):
         else:
             raise web.HTTPFound('/login')
 
+    # Adapted from demo/dictionary_auth/authz.py in aiohttp-security 0.4.0 (Apache License 2.0), see LICENSE.
     @staticmethod
     async def _check_credentials(user_map, username, password):
         user = user_map.get(username)
