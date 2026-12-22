@@ -471,7 +471,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             facts=[fact_to_dict(f) for link in self.chain for f in link.facts],
             relationships=[dict(source=fact_to_dict(r.source), edge=r.edge,
                                 target=fact_to_dict(r.target), score=r.score)
-                           for link in self.chain for r in link.relationships]
+                           for link in self.chain for r in link.relationships
+                           if not any(fact and link.is_step_value(fact) for fact in (r.source, r.target))]
         )
         await services.get('rest_svc').persist_source(dict(access=[self.access]), data)
 

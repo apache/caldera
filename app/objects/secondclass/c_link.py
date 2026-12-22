@@ -266,6 +266,11 @@ class Link(BaseObject):
         module = import_module(module_info['module'])
         return getattr(module, module_type)(module_info)
 
+    def is_step_value(self, fact):
+        """True if the profile gave this value to the link, so that it was not found on a target."""
+        given = self.step_facts.get(fact.trait)
+        return given is not None and str(given.value).strip() == str(fact.value).strip()
+
     async def create_relationships(self, relationships, operation):
         for relationship in relationships:
             relationship.origin = operation.id if operation else self.id
@@ -277,6 +282,8 @@ class Link(BaseObject):
                 self.relationships.append(relationship)
 
     async def save_fact(self, operation, fact, score, relationship):
+        if self.is_step_value(fact):
+            return
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         all_facts = await operation.all_facts() if operation else self.facts
         source = operation.id if operation else self.id

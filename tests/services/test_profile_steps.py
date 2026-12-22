@@ -238,7 +238,6 @@ class TestProfileSteps:
         with pytest.raises(ma.ValidationError):
             AdversarySchema().load(dict(name='a', atomic_ordering=[step('touch', 'a'), step('touch', 'a')]))
 
-    @pytest.mark.xfail(strict=True, reason='A parser that names a variable of the command stores its step value as a found fact.')
     async def test_step_value_is_not_stored_as_a_found_fact(self, world, planning_svc):
         operation = await world([step('touch', 'a', file_name='own')])
         link = (await run_atomic(operation, planning_svc))[0]
@@ -326,3 +325,19 @@ class TestProfileSteps:
         for run in (run_atomic, run_batch):
             operation.chain = []
             assert sorted(commands(await run(operation, planning_svc))) == ['cp one x', 'cp one y']
+
+    async def test_step_value_is_not_saved_into_a_source(self, world, planning_svc, data_svc):
+        class RestStub:
+            async def persist_source(self, access, data):
+                self.saved = data
+        operation = await world([step('touch', 'a', file_name='own')])
+        link = pickle.loads(pickle.dumps((await run_atomic(operation, planning_svc))[0]))
+        operation.chain = [link]
+        await link.create_relationships([Relationship(source=Fact('file.name', 'own'), edge='has_owner', target=Fact('file.owner', 'bob')),
+                                         Relationship(source=Fact('file.name', 'found'), edge='has_owner', target=Fact('file.owner', 'eve'))],
+                                        operation)
+        rest_svc = RestStub()
+        await operation._save_new_source(dict(data_svc=data_svc, rest_svc=rest_svc))
+        assert [(fact['trait'], fact['value']) for fact in rest_svc.saved['facts']] == \
+            [('file.owner', 'bob'), ('file.name', 'found'), ('file.owner', 'eve')]
+        assert [relationship['source']['value'] for relationship in rest_svc.saved['relationships']] == ['found']
