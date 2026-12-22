@@ -1,0 +1,325 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Whenever the server ends, its next start finds all that was saved.
+
+run_tasks of server.py starts and stops here with the real services that load and save. Stand-ins take the place of
+what opens a port. The moments to end it at are the calls that the app makes meanwhile. They are found by watching it,
+so a new step of the start or the stop is tested without a change here.
+
+The settings in conf/ are not covered: each is written in place, because it may be mounted into a container as a file.
+"""
+
+import asyncio
+import shutil
+import signal
+import sys
+from collections import Counter
+from itertools import cycle
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from aiohttp import web
+
+import server
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
+from app.objects.c_objective import Objective
+from app.objects.c_operation import Operation
+from app.objects.c_planner import Planner
+from app.objects.c_schedule import Schedule
+from app.objects.c_source import Source
+from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_relationship import Relationship
+from app.objects.secondclass.c_rule import Rule
+from app.service.app_svc import AppService
+from app.service.contact_svc import ContactService
+from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
+from app.utility.base_knowledge_svc import BaseKnowledgeService
+from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
+from app.utility.rule_set import RuleAction
+
+ROOT = Path(server.__file__).resolve().parent
+SIGNALS = (signal.SIGINT, signal.SIGTERM)
+SETTINGS = dict(main='default', agents='agents', payloads='payloads')
+NAMES = ('one', 'two', 'three')
+MADE_AT_EACH_START = {'plugins', 'obfuscators', 'data_encoders'}  # kinds of objects that need not be saved
+
+
+def _objects(name):
+    """One object of each kind that a server saves."""
+    fact = Fact(trait=name, value=name)
+    operation = Operation(id=name, name=name, adversary=Adversary(name=name), planner=Planner(name=name))
+    operation.objective = Objective(name=name)
+    operation.set_start_details()
+    operation.state = operation.States.PAUSED.value
+    return [Agent(paw=name), operation, Ability(ability_id=name, name=name), Adversary(name=name, adversary_id=name),
+            Objective(id=name, name=name), Planner(name=name, planner_id=name), Source(name=name, id=name),
+            Schedule('0 0 1 1 *', operation, id=name),
+            fact, Relationship(source=fact, edge=name), Rule(action=RuleAction.DENY, trait=name)]
+
+
+class SavedServer:
+    """A server with a saved state in this folder, which is the current one."""
+
+    def __init__(self, folder, monkeypatch):
+        self.folder, self.monkeypatch = folder, monkeypatch
+        monkeypatch.setattr(FileSvc, '_get_encryptor', mock.Mock(return_value=FileSvc().encryptor))  # each takes a second
+        self._do(self._save_objects)
+        self.files = self.read_files()
+        self.expected = self.found()
+
+    @staticmethod
+    def _do(work, *args):
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(work(*args))
+        finally:
+            loop.close()
+
+    def _services(self):
+        """New services, as in a new process."""
+        BaseService._services.clear()
+        BaseService._services['event_svc'] = mock.Mock(fire_event=mock.AsyncMock())
+        services = DataService(), KnowledgeService()
+        FileSvc()
+        return services
+
+    async def _save_objects(self):
+        data_svc, knowledge_svc = self._services()
+        add = {Fact: knowledge_svc.add_fact, Relationship: knowledge_svc.add_relationship, Rule: knowledge_svc.add_rule}
+        for name in NAMES:
+            for obj in _objects(name):
+                await add.get(type(obj), data_svc.store)(obj)
+        await data_svc.save_state()
+        await knowledge_svc.save_state()
+
+    async def _load(self):
+        data_svc, knowledge_svc = self._services()
+        await data_svc.restore_state()
+        await knowledge_svc.restore_state()
+        found = Counter((kind, obj.unique) for kind, objects in data_svc.ram.items() for obj in objects)
+        found.update(('facts', fact.unique) for fact in await knowledge_svc.get_facts({}))
+        found.update(('relationships', relationship.edge) for relationship in await knowledge_svc.get_relationships({}))
+        found.update(('rules', rule.trait) for rule in await knowledge_svc.get_rules({}))
+        return found
+
+    def read_files(self):
+        return {path: path.read_bytes() for path in self.folder.rglob('*') if path.is_file()}
+
+    def write_files(self, files):
+        for path in self.folder.iterdir():
+            shutil.rmtree(path)
+        for path, content in files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+    def found(self):
+        """What a start of the server finds."""
+        return self._do(self._load)
+
+    def lost(self):
+        """What a start of the server no longer finds."""
+        try:
+            return sorted(self.expected - self.found())
+        except (Exception, SystemExit) as error:
+            return ['it does not start: %r' % error]
+
+    def run(self, watch=None, files=None):
+        """Starts the server with the saved state and stops it when it is ready. watch is told each call of the app."""
+        def stop_when_ready():
+            asyncio.get_event_loop().call_soon(signal.raise_signal, signal.SIGTERM)
+
+        def tell(frame, event, called):
+            if event != 'return' and frame.f_code.co_filename.startswith(str(ROOT)) and frame.f_code.co_filename != __file__:
+                watch('%s %s' % (frame.f_code.co_qualname, getattr(called, '__qualname__', '')))
+
+        self.write_files(self.files if files is None else files)
+        data_svc, knowledge_svc = self._services()
+        app_svc = AppService(web.Application())
+        ContactService()
+        self.monkeypatch.setattr(AppService, 'register_contacts', mock.AsyncMock())
+        for name, value in dict(data_svc=data_svc, knowledge_svc=knowledge_svc, app_svc=app_svc, print_rich_banner=stop_when_ready,
+                                auth_svc=mock.Mock(set_login_handlers=mock.AsyncMock()), start_server=mock.AsyncMock(),
+                                event_svc=BaseService.get_service('event_svc'), learning_svc=mock.Mock(build_model=mock.AsyncMock()),
+                                RestApi=mock.Mock(return_value=mock.Mock(enable=mock.AsyncMock())),
+                                args=SimpleNamespace(environment='default', plugins=[])).items():
+            self.monkeypatch.setattr(server, name, value, raising=False)
+        try:
+            sys.setprofile(watch and tell)
+            server.run_tasks(app_svc.get_services())
+        except KeyboardInterrupt:  # before the server is prepared for it, or once more after it has stopped
+            pass
+        finally:
+            sys.setprofile(None)
+
+
+@pytest.fixture(scope='module')
+def saved_server(tmp_path_factory):
+    """A SavedServer in a new folder. Everything it changes in this process is put back."""
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    config = {name: BaseWorld.strip_yml(ROOT / 'conf' / (file + '.yml'))[0] for name, file in SETTINGS.items()}
+    config['main'].update(exfil_dir='exfil', reports_dir='reports', requirements={})
+    policy, handlers = asyncio.get_event_loop_policy(), {signum: signal.getsignal(signum) for signum in SIGNALS}
+    folder = tmp_path_factory.mktemp('server')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.chdir(folder)
+        monkeypatch.setattr(BaseService, '_services', {})
+        monkeypatch.setattr(BaseWorld, '_app_configuration', config)
+        for name in ('conf', 'data'):
+            (folder / name).mkdir()
+        for file in SETTINGS.values():
+            (folder / 'conf' / (file + '.yml')).write_text('saved settings')
+        asyncio.set_event_loop_policy(type(policy)())
+        for signum in SIGNALS:
+            signal.signal(signum, interrupt)
+        try:
+            yield SavedServer(folder, monkeypatch)
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+            asyncio.set_event_loop_policy(policy)
+
+
+@pytest.fixture(scope='module')
+def moments(saved_server):
+    """The different calls that the app makes in a start and a stop, and how often it makes each."""
+    calls = []
+    saved_server.run(calls.append)
+    return Counter(calls)
+
+
+def _signal_at(moment, number, signum, sent):
+    """Sends the signal when the app makes this call for that time, and adds the call to sent."""
+    def watch(call):
+        nonlocal number
+        if call == moment:
+            number -= 1
+            if number == 0:
+                sent.append(call)
+                signal.raise_signal(signum)
+    return watch
+
+
+class TestStopWhileLoading:
+    @pytest.mark.parametrize('signum', SIGNALS, ids=lambda signum: signum.name)
+    @pytest.mark.parametrize('service, name', [(DataService, 'store'), (BaseKnowledgeService, '_add_fact')], ids=['objects', 'facts'])
+    def test_the_files_stay_as_they_are(self, monkeypatch, saved_server, service, name, signum):
+        """The server is stopped when it has loaded one of the objects or facts."""
+        loaded, method = [], getattr(service, name)
+
+        async def load(self, *args, **kwargs):
+            if loaded:
+                signal.raise_signal(signum)
+            loaded.append(await method(self, *args, **kwargs))
+
+        with monkeypatch.context() as patch:
+            patch.setattr(service, name, load)
+            saved_server.run()
+        assert len(loaded) == 1
+        assert saved_server.read_files() == saved_server.files
+
+    @pytest.mark.parametrize('signum', SIGNALS, ids=lambda signum: signum.name)
+    def test_a_first_start_leaves_no_state(self, saved_server, signum):
+        """There is nothing to load yet. The next start is a first start again."""
+        settings = {path: content for path, content in saved_server.files.items() if path.parent.name == 'conf'}
+        files, sent = {**settings, saved_server.folder / 'data' / '.gitkeep': b''}, []
+        saved_server.run(_signal_at('DataService.restore_state ', 1, signum, sent), files)
+        assert sent
+        assert saved_server.read_files() == files
+
+    def test_a_state_that_cannot_be_loaded_stays(self, saved_server):
+        """The server ends with the error."""
+        broken = {path: b'broken' if path.name == 'fact_store' else content for path, content in saved_server.files.items()}
+        with pytest.raises(Exception, match='pickle|load key|unpickling'):
+            saved_server.run(files=broken)
+        assert saved_server.read_files() == broken
+
+
+class TestStopWhileSaving:
+    def test_a_file_that_is_not_finished_replaces_nothing(self, monkeypatch, saved_server):
+        """Every write ends halfway, as on a full disk."""
+        def write_half(self, filename, content, encrypt=True):
+            Path(filename).write_bytes(content[:len(content) // 2])
+            raise OSError('mock error')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(FileSvc, '_save', write_half)
+            saved_server.run()
+        assert saved_server.lost() == []
+
+    def test_a_saved_file_keeps_its_permissions(self, saved_server):
+        saved_server.write_files(saved_server.files)
+        stores = [path for path in saved_server.files if path.parent.name == 'data']
+        with mock.patch.object(saved_server, 'write_files', lambda files: [path.chmod(0o600) for path in stores]):
+            saved_server.run()
+        assert stores and [path.stat().st_mode & 0o777 for path in stores] == [0o600] * len(stores)
+
+
+class TestEndAtAnyMoment:
+    """Nothing that was saved is lost, at whichever call of the app the server ends."""
+
+    def test_the_moments_are_found(self, saved_server, moments):
+        """Each kind of object is saved, the watching sees about as many calls as today, and a normal start and stop loses
+        nothing."""
+        kinds = {kind for kind, _ in saved_server.expected}
+        assert {*DataService().schema, *BaseKnowledgeService().schema} - kinds == {*MADE_AT_EACH_START, 'constraints'}
+        assert len(saved_server.expected) == len(kinds) * len(NAMES)
+        assert len(moments) >= 150, sorted(moments)
+        for step in ('restore_state', 'save_state'):
+            assert {'DataService.%s ' % step, 'KnowledgeService.%s ' % step} <= set(moments)
+        saved_server.run()
+        assert saved_server.lost() == []
+
+    @pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')  # Python drops one in a generator that ends
+    def test_a_stop_at_any_moment_loses_nothing(self, saved_server, moments):
+        """The signal comes when the app makes the call for the first or for the last time. During the normal stop at
+        the end it is a second signal."""
+        problems, sent, signals = {}, [], cycle(SIGNALS)
+        for moment, times in moments.items():
+            for number in {1, times}:
+                saved_server.run(_signal_at(moment, number, next(signals), sent))
+                lost = saved_server.lost()
+                if lost:
+                    problems[moment, number] = lost
+        assert problems == {}
+        assert set(sent) == set(moments)
+
+    def test_a_kill_at_any_moment_loses_nothing(self, saved_server):
+        """The files that are there at each call are those that a kill at this moment would leave."""
+        def watch(call):
+            files = {path: content for path, content in saved_server.read_files().items() if path.parent.name == 'data'}
+            if not states or files != states[-1][1]:
+                states.append((call, files))
+
+        states, problems = [], {}
+        saved_server.run(watch)
+        assert len(states) >= 5
+        for moment, files in states:
+            saved_server.write_files(files)
+            lost = saved_server.lost()
+            if lost:
+                problems[moment] = lost
+        assert problems == {}

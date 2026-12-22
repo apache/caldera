@@ -310,8 +310,13 @@ class BaseKnowledgeService(BaseService):
 
         :return: None
         """
-        await self.get_service('file_svc').save_file(FACT_STORE_PATH.split(os.path.sep)[1], pickle.dumps(self.fact_ram),
-                                                     FACT_STORE_PATH.split(os.path.sep)[0])
+        # Written beside the last saved state, which stays complete until the new one is
+        folder, name = os.path.split(FACT_STORE_PATH)
+        new_path = os.path.join(folder, 'new_' + name)
+        await self.get_service('file_svc').save_file('new_' + name, pickle.dumps(self.fact_ram), folder)
+        if os.path.exists(FACT_STORE_PATH):
+            shutil.copymode(FACT_STORE_PATH, new_path)
+        os.replace(new_path, FACT_STORE_PATH)
 
     async def _restore_state(self):
         """

@@ -113,10 +113,12 @@ def run_tasks(services, run_vue_server=False):
     # never start.  Schedule background work on the running loop instead,
     # e.g. asyncio.get_running_loop().create_task() inside a coroutine.
     asyncio.set_event_loop(loop)
+    restored = False
     try:
         loop.create_task(app_svc.validate_requirements())
         loop.run_until_complete(data_svc.restore_state())
         loop.run_until_complete(knowledge_svc.restore_state())
+        restored = True
         loop.run_until_complete(app_svc.register_contacts())
         loop.run_until_complete(app_svc.load_plugins(args.plugins))
         loop.run_until_complete(
@@ -158,9 +160,13 @@ def run_tasks(services, run_vue_server=False):
         print_rich_banner()
         loop.run_forever()
     except KeyboardInterrupt:
-        loop.run_until_complete(
-            services.get("app_svc").teardown(main_config_file=args.environment)
-        )
+        if restored:
+            loop.run_until_complete(
+                services.get("app_svc").teardown(main_config_file=args.environment)
+            )
+        else:
+            # The memory does not hold all of the saved state yet, so saving it would lose the rest.
+            logging.info("Stopped before the saved state was loaded. The saved files stay as they are.")
     finally:
         # Cancel all pending tasks before shutdown to avoid resource leaks
         # and "Task was destroyed but it is pending!" warnings.

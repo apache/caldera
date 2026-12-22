@@ -18,8 +18,7 @@ calderaenv/
 .env
 conf/*.yml
 !conf/default.yml
-data/object_store
-data/fact_store
+data/*_store
 data/cookie_storage
 data/results/*
 !data/results/.gitkeep

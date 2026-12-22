@@ -115,7 +115,11 @@ class DataService(DataServiceInterface, BaseService):
 
     async def save_state(self):
         await self._prune_non_critical_data()
-        await self.get_service('file_svc').save_file('object_store', pickle.dumps(self.ram), 'data')
+        # Written beside the last saved state, which stays complete until the new one is
+        await self.get_service('file_svc').save_file('new_object_store', pickle.dumps(self.ram), 'data')
+        if os.path.exists('data/object_store'):
+            shutil.copymode('data/object_store', 'data/new_object_store')
+        os.replace('data/new_object_store', 'data/object_store')
 
     async def restore_state(self):
         """
