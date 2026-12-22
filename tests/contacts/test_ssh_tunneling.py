@@ -183,7 +183,7 @@ class TestSshServerTunnel:
     @pytest.mark.parametrize('host', ['[/x]', '[red]', 'a\nb', '\x1b[2J', '\u202e', 'x' * 5000],
                              ids=['closing-tag', 'tag', 'new-line', 'escape-code', 'text-direction', 'long'])
     async def test_refusal_is_logged_without_the_name_asked_for(self, ssh_server, caplog, host):
-        """The server's log reads square brackets as markup and fails on a closing tag that nothing opened."""
+        """The line in the log has only what the server knows itself."""
         async with _connect(await ssh_server()) as conn:
             with caplog.at_level(logging.DEBUG, logger='ssh_server'), \
                     pytest.raises(asyncssh.ChannelOpenError, match='Connection refused'):

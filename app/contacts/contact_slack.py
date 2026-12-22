@@ -99,11 +99,14 @@ class Contact(BaseWorld):
         Handles various beacons types (beacon and results)
         """
         for beacon in beacons:
-            beacon['contact'] = beacon.get('contact', self.name)
-            agent, instructions = await self.contact_svc.handle_heartbeat(**beacon)
-            if 'results' not in beacon:
-                await self._send_payloads(agent, instructions)
-                await self._send_instructions(agent, instructions)
+            try:
+                beacon['contact'] = beacon.get('contact', self.name)
+                agent, instructions = await self.contact_svc.handle_heartbeat(**beacon)
+                if 'results' not in beacon:
+                    await self._send_payloads(agent, instructions)
+                    await self._send_instructions(agent, instructions)
+            except Exception as e:
+                self.log.error('Handling a beacon over c2 (%s) failed: %r' % (self.__class__.__name__, e))
 
     async def get_results(self):
         """
@@ -135,25 +138,28 @@ class Contact(BaseWorld):
 
     async def handle_uploads(self, upload_slack_info):
         for upload in upload_slack_info:
-            self.log.debug("Handling upload...")
-            file_contents = upload[0]
-            metadata = upload[1].split(':')
-            paw_info = upload[2].split('-')
-            if len(paw_info) < 2 or len(metadata) < 5:
-                self.log.error('Parsing SLACK upload data failed. Paw information not provided.')
-                return
-            paw = paw_info[1]
-            upload_id = metadata[1]
-            filename = self.file_svc.decode_bytes(metadata[2])
-            curr_chunk = int(metadata[3])
-            num_chunks = int(metadata[4])
-            self.log.debug('Received uploaded file chunk %d out of %d for paw %s, upload ID %s, filename %s ' % (
-                curr_chunk, num_chunks, paw, upload_id, filename
-            ))
-            await self._store_file_chunk(paw, upload_id, filename, file_contents, curr_chunk, num_chunks)
-            if await self._ready_to_export(paw, upload_id):
-                self.log.debug('Upload %s complete for paw %s, filename %s' % (upload_id, paw, filename))
-                await self._submit_uploaded_file(paw, upload_id)
+            try:
+                self.log.debug("Handling upload...")
+                file_contents = upload[0]
+                metadata = upload[1].split(':')
+                paw_info = upload[2].split('-')
+                if len(paw_info) < 2 or len(metadata) < 5:
+                    self.log.error('Parsing SLACK upload data failed. Paw information not provided.')
+                    continue
+                paw = paw_info[1]
+                upload_id = metadata[1]
+                filename = self.file_svc.decode_bytes(metadata[2])
+                curr_chunk = int(metadata[3])
+                num_chunks = int(metadata[4])
+                self.log.debug('Received uploaded file chunk %d out of %d for paw %s, upload ID %s, filename %s ' % (
+                    curr_chunk, num_chunks, paw, upload_id, filename
+                ))
+                await self._store_file_chunk(paw, upload_id, filename, file_contents, curr_chunk, num_chunks)
+                if await self._ready_to_export(paw, upload_id):
+                    self.log.debug('Upload %s complete for paw %s, filename %s' % (upload_id, paw, filename))
+                    await self._submit_uploaded_file(paw, upload_id)
+            except Exception as e:
+                self.log.error('Handling a file upload over c2 (%s) failed: %r' % (self.__class__.__name__, e))
 
     async def get_uploads(self):
         """

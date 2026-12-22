@@ -120,7 +120,7 @@ class TestConfigUtil:
         token_urlsafe = secrets.token_urlsafe
         monkeypatch.setattr(secrets, 'token_urlsafe', lambda: generated.append(token_urlsafe()) or generated[-1])
         # The log handler of server.py, in a window of 80 columns
-        handler = RichHandler(markup=True, console=Console(file=sys.stdout, width=80))
+        handler = RichHandler(markup=False, console=Console(file=sys.stdout, width=80))
         monkeypatch.setattr(logging.root, 'handlers', [handler])
         monkeypatch.setattr(logging.root, 'level', logging.INFO)
 

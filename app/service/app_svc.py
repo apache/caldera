@@ -268,7 +268,7 @@ class AppService(AppServiceInterface, BaseService):
         while True:
             for p in plugins:
                 files = (os.path.join(rt, fle) for rt, _, f in os.walk(p.data_dir+'/abilities') for fle in f if
-                         time.time() - os.stat(os.path.join(rt, fle)).st_mtime < int(self.get_config('ability_refresh')))
+                         self._is_modified_within(os.path.join(rt, fle), int(self.get_config('ability_refresh'))))
                 for f in files:
                     if not f.endswith(('.yml', '.yaml')):
                         self.log.debug('[%s] Skipping non YML file %s' % (p.name, f))
@@ -276,6 +276,13 @@ class AppService(AppServiceInterface, BaseService):
                     self.log.debug('[%s] Reloading %s' % (p.name, f))
                     await self.get_service('data_svc').load_ability_file(filename=f, access=p.access)
             await asyncio.sleep(int(self.get_config('ability_refresh')))
+
+    @staticmethod
+    def _is_modified_within(path, seconds):
+        try:
+            return time.time() - os.stat(path).st_mtime < seconds
+        except FileNotFoundError:  # removed since the folder was read, or a link to nothing
+            return False
 
     def register_subapp(self, path: str,  app: web.Application):
         """Registers a web application under the root application.

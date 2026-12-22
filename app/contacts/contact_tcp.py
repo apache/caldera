@@ -100,23 +100,26 @@ class Contact(BaseWorld):
 
     async def handle_sessions(self):
         for session in self.tcp_handler.sessions:
-            _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
-            for instruction in instructions:
-                try:
-                    self.log.debug('TCP instruction: %s' % instruction.id)
-                    status, _, response, agent_reported_time = await self.tcp_handler.send(
-                        session.id,
-                        self.decode_bytes(instruction.command),
-                        timeout=instruction.timeout
-                    )
-                    beacon = dict(paw=session.paw,
-                                  results=[dict(id=instruction.id, output=self.encode_string(response), status=status, agent_reported_time=agent_reported_time)])
-                    await self.contact_svc.handle_heartbeat(**beacon)
-                    await asyncio.sleep(instruction.sleep)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    self.log.debug('[-] operation exception: %s' % e)
+            try:
+                _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
+                for instruction in instructions:
+                    try:
+                        self.log.debug('TCP instruction: %s' % instruction.id)
+                        status, _, response, agent_reported_time = await self.tcp_handler.send(
+                            session.id,
+                            self.decode_bytes(instruction.command),
+                            timeout=instruction.timeout
+                        )
+                        beacon = dict(paw=session.paw,
+                                      results=[dict(id=instruction.id, output=self.encode_string(response), status=status, agent_reported_time=agent_reported_time)])
+                        await self.contact_svc.handle_heartbeat(**beacon)
+                        await asyncio.sleep(instruction.sleep)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        self.log.debug('[-] operation exception: %s' % e)
+            except Exception as e:
+                self.log.error('Serving the agent of session %s failed: %r', session.id, e)
 
 
 class TcpSessionHandler(BaseWorld):

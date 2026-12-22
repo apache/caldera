@@ -57,6 +57,7 @@ from app.utility.config_util import ensure_local_config
 
 
 MAGMA_PATH = "./plugins/magma"
+COLORED = dict(markup=True)  # for a log line whose text holds its own colors
 
 
 def setup_logger(level=logging.DEBUG):
@@ -66,11 +67,12 @@ def setup_logger(level=logging.DEBUG):
         logging.basicConfig(level=level, format=format, datefmt=datefmt)
     else:
         console = Console(theme=Theme({"logging.level.warning": "yellow"}))
+        # Most lines hold text that comes from somewhere else, so a square bracket in a line is no markup.
         logging.basicConfig(
             level=level,
             format=format,
             datefmt=datefmt,
-            handlers=[RichHandler(rich_tracebacks=True, markup=True, console=console)]
+            handlers=[RichHandler(rich_tracebacks=True, markup=False, console=console)]
         )
 
     for logger_name in logging.root.manager.loggerDict.keys():
@@ -287,7 +289,8 @@ if __name__ == "__main__":
 
     if args.insecure:
         logging.warning(
-            "[orange_red1]--insecure flag set. Caldera will use the default user accounts in default.yml config file.[/orange_red1]"
+            "[orange_red1]--insecure flag set. Caldera will use the default user accounts in default.yml config file.[/orange_red1]",
+            extra=COLORED,
         )
         args.environment = "default"
     elif args.environment == "local":
@@ -344,7 +347,8 @@ if __name__ == "__main__":
             logging.warning(
                 f"[bright_yellow]The `--uidev` flag was supplied, but the Caldera v5 Vue UI is not present."
                 f" The Vue UI should be located in {MAGMA_PATH}. Use `--recursive` when cloning Caldera."
-                f" Flag ignored; continuing with default server startup.[/bright_yellow]"
+                f" Flag ignored; continuing with default server startup.[/bright_yellow]",
+                extra=COLORED,
             )
             args.uiDevHost = False
         app_svc.application.on_response_prepare.append(enable_cors)
@@ -358,26 +362,30 @@ if __name__ == "__main__":
         else:
             logging.warning(
                 f"[bright_yellow]The `--build` flag was supplied, but the Caldera v5 Vue UI is not present."
-                f" The Vue UI should be located in {MAGMA_PATH}. Use `--recursive` when cloning Caldera.[/bright_yellow]"
+                f" The Vue UI should be located in {MAGMA_PATH}. Use `--recursive` when cloning Caldera.[/bright_yellow]",
+                extra=COLORED,
             )
     else:
         if os.path.exists(f"{MAGMA_PATH}") and len(os.listdir(MAGMA_PATH)) > 0 and not os.path.exists(f"{MAGMA_PATH}/dist"):
             logging.warning(
                 "[bright_yellow]Caldera v5 Vue UI source detected, but not built components, and `--build` flag not supplied."
                 " If attempting to start Caldera v5 with the UI for the first time, the `--build` flag must be"
-                " supplied to trigger the building of the Vue source components.[/bright_yellow]"
+                " supplied to trigger the building of the Vue source components.[/bright_yellow]",
+                extra=COLORED,
             )
         elif not os.path.exists(f"{MAGMA_PATH}/dist"):
             logging.warning(
                 f"[bright_yellow]Built Caldera v5 Vue components not detected, and `--build` flag not supplied."
                 f" If attempting to start Caldera v5 with the UI for the first time, the `--build` flag and"
-                f" Magma plugin (located in {MAGMA_PATH}) must be supplied to trigger the building of the Vue source components.[/bright_yellow]"
+                f" Magma plugin (located in {MAGMA_PATH}) must be supplied to trigger the building of the Vue source components.[/bright_yellow]",
+                extra=COLORED,
             )
 
     if args.fresh:
         logging.info(
             "[green]Fresh startup: resetting server data. See %s directory for data backups.[/green]",
             DATA_BACKUP_DIR,
+            extra=COLORED,
         )
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
