@@ -170,7 +170,7 @@ The `--build` flag automatically installs any VueJS UI dependencies, bundles the
 
 With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again.
 
-To update an installation, stop the server, keep `conf/local.yml`, `conf/agents.yml` and the `data/` folder, and start the new version with `--build`.
+To update an installation, stop the server and keep `conf/local.yml`, `conf/agents.yml` and the `data/` folder. In the new version, repeat the installation steps above: fetch the plugins, install the requirements, `lxml` and the web fonts, then start the server with `--build`.
 
 If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondingly, do not use the `--build` flag for earlier versions as not required.
 
