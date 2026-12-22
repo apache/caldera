@@ -155,7 +155,7 @@
                                                 'red-row-unclickable': undefinedAbilities.indexOf(ability.ability_id) > -1 }"
                                 x-on:mouseenter="setAbilityHover(ability.ability_id)" x-on:mouseleave="clearAbilityHover()"> 
                                 <td class="has-text-centered drag" 
-                                  @click.stop draggable="true" x-on:dragstart="startAbilitySwap" x-on:dragenter="abilityTableDragHoverId = ability.ability_id"  x-on:dragover.prevent="swapAbilitiesHover" x-on:dragend="dragAbility">
+                                  @click.stop draggable="true" x-on:dragstart="abilityTableDragTargetIndex = index; abilityTableDragEndIndex = index" x-on:dragenter="abilityTableDragHoverId = ability.ability_id"  x-on:dragover.prevent="abilityTableDragEndIndex = index" x-on:dragend="dragAbility">
                                   &#9776;
                                 </td>
                                 <td>
@@ -875,7 +875,6 @@
             createProfileDescription: '',
 
             // Table on drag and drop
-            abilityTableDragTarget: undefined,
             abilityTableDragTargetIndex: undefined,
             abilityTableDragEndIndex: undefined,
             abilityTableDragHoverId: undefined,
@@ -1432,24 +1431,9 @@
                 this.unsavedChanges = true;
             },
 
-            startAbilitySwap(event) {
-                this.abilityTableDragTarget = event.target.parentNode;
-                this.abilityTableDragTargetIndex = parseInt(this.abilityTableDragTarget.children[1].children[0].children[0].innerHTML, 10);
-            },
-
-            swapAbilitiesHover(event) {
-                const children = Array.from(event.target.parentNode.parentNode.children);
-
-                if (children.indexOf(event.target.parentNode) > children.indexOf(this.abilityTableDragTarget)) {
-                    this.abilityTableDragEndIndex = parseInt(event.target.parentNode.children[1].children[0].children[0].innerHTML, 10);
-                } else {
-                    this.abilityTableDragEndIndex = parseInt(event.target.parentNode.children[1].children[0].children[0].innerHTML, 10);
-                }
-            },
-            
             dragAbility(event){
-                const fromIndex = this.abilityTableDragTargetIndex - 1;
-                const toIndex = this.abilityTableDragEndIndex - 1;
+                const fromIndex = this.abilityTableDragTargetIndex;
+                const toIndex = this.abilityTableDragEndIndex;
                 const temp = this.selectedProfileAbilities[fromIndex];
                 this.selectedProfileAbilities.splice(fromIndex, 1);
                 this.selectedProfileAbilities.splice(toIndex, 0, temp);
