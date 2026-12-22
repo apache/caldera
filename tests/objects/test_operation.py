@@ -830,6 +830,7 @@ class TestOperation:
         """
         # wait_for_completion keeps waiting for a deleted agent, but its caller stops it after a time limit
         expected_errors = {'wait_for_completion'} if deleted_while_waiting else set()
+        await data_svc.remove('agents', match=dict(paw=operation_agent.paw))
         await data_svc.store(Objective(id='default', name='default', goals=[Goal()]))
         services = dict(data_svc=data_svc, event_svc=fake_event_svc, planning_svc=planning_svc,
                         file_svc=mock.MagicMock(spec=FileSvc), rest_svc=mock.MagicMock(spec=RestService))
