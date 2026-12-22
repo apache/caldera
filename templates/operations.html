@@ -1651,32 +1651,26 @@
             setPotentialLinksToAdd() {
                 this.potentialLinksToAdd = [];
 
-                function cartesian(args) {
-                    if (!args.length) return [];
-                    let r = [], max = args.length - 1;
-                    function helper(arr, i) {
-                        for (let j = 0; j < args[i].length; j++) {
-                            let a = arr.slice(0);
-                            a.push(args[i][j]);
-                            (i === max) ? r.push(a) : helper(a, i + 1);
+                // Every way to take one selected value for each fact. Each fact extends all the groups found so far,
+                // so a fact without a selected value leaves no group.
+                const factChoices = Object.entries(this.selectedPotentialLinkFacts);
+                let factGroups = factChoices.length ? [[]] : [];
+                for (const [factName, facts] of factChoices) {
+                    const longerGroups = [];
+                    for (const group of factGroups) {
+                        for (const fact of facts) {
+                            if (fact.selected) longerGroups.push([...group, `${factName}|${fact.value}`]);
                         }
                     }
-                    helper([], 0);
-                    return r;
+                    factGroups = longerGroups;
                 }
-
-                let combinations = [];
-                Object.keys(this.selectedPotentialLinkFacts).forEach((factName) => {
-                    combinations.push(this.selectedPotentialLinkFacts[factName].filter((fact) => fact.selected).map((fact) => `${factName}|${fact.value}`));
-                });
-                combinations = cartesian(combinations);
 
                 let executor;
                 if (this.selectedPotentialLink.executors) {
                     executor = this.selectedPotentialLink.executors.find((ex) => ex.platform === this.potentialLink.agent.platform && this.potentialLink.executor === ex.name);
                 }
 
-                if (!combinations.length) {
+                if (!factGroups.length) {
                     this.potentialLinksToAdd.push({
                         ability: this.selectedPotentialLink,
                         paw: this.potentialLink.agent.paw,
@@ -1689,7 +1683,7 @@
                     return;
                 }
 
-                combinations.forEach((factGroup) => {
+                factGroups.forEach((factGroup) => {
                     let command = this.potentialLinkCommand;
                     factGroup.forEach((fact) => {
                         let split = fact.split('|');
