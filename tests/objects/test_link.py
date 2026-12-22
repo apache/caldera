@@ -207,7 +207,7 @@ class TestLink:
         assert not set(defaults) & set(vars(link)), 'the constructor sets it, so a restored link may lack it'
         restored = pickle.loads(pickle.dumps(link))
         json.dumps(restored.display)
-        assert restored.outcome == dict(exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
+        assert restored.outcome == dict(step_id=None, exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
 
     def test_new_fields_are_saved_as_plain_data(self, ability, executor):
         """An older version can only load a saved state that names no class it does not have."""

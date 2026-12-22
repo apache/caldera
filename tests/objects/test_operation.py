@@ -267,7 +267,7 @@ class TestOperation:
             technique_name='test technique',
             technique_id='T0000',
         )
-        want_outcome = dict(exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
+        want_outcome = dict(step_id=None, exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
         want = [
             dict(
                 **want_outcome,
@@ -346,7 +346,7 @@ class TestOperation:
             technique_name='test technique',
             technique_id='T0000',
         )
-        want_outcome = dict(exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
+        want_outcome = dict(step_id=None, exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
         want = [
             dict(
                 **want_outcome,
@@ -548,6 +548,7 @@ class TestOperation:
         op.planner = Planner(planner_id='12345', name='test_planner', module='not.an.actual.planner', params=None)
         op.objective = Objective(id='6428', name='not_an_objective')
         first, _, discarded = op.chain
+        first.step_id = 'step-1'
         first.set_result(1, '2')
         first.add_detection(dict(state='detected', note='an alert', evidence=['ALERT-1']), ('dana', 'account'))
         discarded.status = -1
@@ -557,7 +558,7 @@ class TestOperation:
         logs = await op.event_logs(file_svc, data_svc)
         json.dumps([steps, logs])
         for entry in (steps[0], logs[0]):
-            assert entry['link_id'] == first.id
+            assert (entry['link_id'], entry['step_id']) == (first.id, 'step-1')
             assert (entry['exit_code'], entry['fail_reason']) == ('2', 'exit_code')
             assert entry['detection']['state'] == 'detected'
             assert entry['detection']['set_by'] == 'dana'

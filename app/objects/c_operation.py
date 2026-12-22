@@ -361,8 +361,6 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 if output and step.output:
                     results = self.decode_bytes(file_svc.read_result_file(step.unique))
                     step_report['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
-                if step.step_id:
-                    step_report['step_id'] = step.step_id
                 if step.agent_reported_time:
                     step_report['agent_reported_time'] = step.agent_reported_time.strftime(self.TIME_FORMAT)
                 agents_steps.setdefault(step.paw, {'steps': []})['steps'].append(step_report)

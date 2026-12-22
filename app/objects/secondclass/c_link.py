@@ -180,7 +180,7 @@ class Link(BaseObject):
 
     @property
     def outcome(self):
-        return LinkSchema(only=['exit_code', 'fail_reason', 'cleans', 'decision', 'detection']).dump(self)
+        return LinkSchema(only=['step_id', 'exit_code', 'fail_reason', 'cleans', 'decision', 'detection']).dump(self)
 
     @property
     def display(self):
