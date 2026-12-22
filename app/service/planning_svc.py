@@ -372,7 +372,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :rtype: list(Link)
         """
         links = []
-        cleanup_commands = set()
+        cleanup_commands = dict()
         for link in operation.chain:
             if link.paw != agent.paw:
                 continue
@@ -381,12 +381,17 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                 decoded_cmd = agent.replace(self.encode_string(cleanup), file_svc=self.get_service('file_svc'))
                 variant, _, _ = await self._build_single_test_variant(decoded_cmd, link.used, link.executor.name)
                 cleanup_command = self.encode_string(variant)
-                if cleanup_command and cleanup_command not in cleanup_commands:
-                    cleanup_commands.add(cleanup_command)
+                if cleanup_command in cleanup_commands:
+                    cleaner = cleanup_commands[cleanup_command]
+                    if link.id not in cleaner.cleans:
+                        cleaner.cleans.append(link.id)
+                elif cleanup_command:
                     lnk = Link.load(dict(command=cleanup_command, paw=agent.paw, cleanup=1,
                                          ability=link.ability, executor=link.executor, score=0, jitter=2,
                                          status=link_status))
                     lnk.apply_id(agent.host)
+                    lnk.cleans = [link.id]
+                    cleanup_commands[cleanup_command] = lnk
                     links.append(lnk)
         return links
 

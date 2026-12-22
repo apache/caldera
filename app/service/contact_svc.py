@@ -139,7 +139,7 @@ class ContactService(ContactServiceInterface, BaseService):
 
     async def _save_link_result(self, link, result):
         """Store what the agent reported. Returns the coroutine that parses the output, if there is anything to parse."""
-        link.status = int(result.status)
+        link.set_result(int(result.status), result.exit_code)
         if result.agent_reported_time:
             link.agent_reported_time = self.get_timestamp_from_string(result.agent_reported_time)
         if result.output or result.stderr:

@@ -96,3 +96,25 @@ class TestResultsArriveBeforeLinkFinishes:
             await contact_svc._save(_result(running_link, exit_code='0'))
             assert await _until(lambda: running_link.finish)
         assert running_link.status == running_link.states['ERROR']
+        assert running_link.fail_reason == 'parser'
+        assert running_link.exit_code == '0'
+
+
+class TestResultReason:
+    @pytest.mark.parametrize('status, exit_code, want_code, want_reason', [
+        (0, '0', '0', None),
+        (0, '', None, None),
+        (1, '2', '2', 'exit_code'),
+        (1, '', None, None),
+        (124, '-1', '-1', 'timeout'),
+        ('1', 2, '2', 'exit_code'),
+    ])
+    async def test_exit_code_and_reason(self, running_link, contact_svc, status, exit_code, want_code, want_reason):
+        await contact_svc._save(_result(running_link, output='', status=status, exit_code=exit_code))
+        assert (running_link.exit_code, running_link.fail_reason) == (want_code, want_reason)
+
+    async def test_late_result_replaces_a_lost_agent(self, running_link, contact_svc):
+        assert running_link.set_agent_lost()
+        assert running_link.fail_reason == 'agent_lost'
+        await contact_svc._save(_result(running_link, output=''))
+        assert running_link.fail_reason is None

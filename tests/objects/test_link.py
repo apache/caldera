@@ -1,5 +1,8 @@
+import json
+import pickle
 from unittest import mock
 
+import marshmallow as ma
 import pytest
 
 from app.objects.c_adversary import Adversary
@@ -191,3 +194,64 @@ class TestLink:
 
         assert fact2.origin_type == OriginType.SEEDED
         assert '123456' in fact2.collected_by
+
+    def test_restored_link_without_newer_fields(self, ability, executor):
+        """A link saved by an older version lacks the fields added since; the constructor does not run for it."""
+        test_executor = executor(name='psh', platform='windows')
+        link = Link(command='', paw='1', ability=ability(ability_id='123', executors=[test_executor]), executor=test_executor)
+        defaults = {name: value for name, value in vars(Link).items()
+                    if not name.startswith('_') and name.islower() and not callable(value)
+                    and not isinstance(value, (property, classmethod, staticmethod, ma.Schema))}
+        assert {'exit_code', 'fail_reason', 'cleans', 'decision', 'detections'} <= set(defaults)
+        assert not any(isinstance(value, (list, dict, set)) for value in defaults.values()), 'shared by all links'
+        assert not set(defaults) & set(vars(link)), 'the constructor sets it, so a restored link may lack it'
+        restored = pickle.loads(pickle.dumps(link))
+        json.dumps(restored.display)
+        assert restored.outcome == dict(exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
+
+    def test_new_fields_are_saved_as_plain_data(self, ability, executor):
+        """An older version can only load a saved state that names no class it does not have."""
+        test_executor = executor(name='psh', platform='windows')
+        link = Link(command='', paw='1', ability=ability(ability_id='123', executors=[test_executor]), executor=test_executor,
+                    status=-1)
+        before = set(vars(link))
+        link.cleans = ['456']
+        link.change_status(-3, ('dana', 'account'))
+        link.set_result(1, '2')
+        link.add_detection(dict(state='detected', note='', evidence=[]), ('dana', 'account'))
+        added = {name: value for name, value in vars(link).items() if name not in before}
+        assert set(added) == {'cleans', 'decision', 'exit_code', 'fail_reason', 'detections'}
+        assert json.loads(json.dumps(added)) == added
+
+    def test_last_detection_counts_and_old_ones_are_dropped(self):
+        link = Link()
+        for number in range(Link.MAX_DETECTIONS + 5):
+            link.add_detection(dict(state='unknown', note=str(number), evidence=[]), ('dana', 'account'))
+        assert len(link.detections) == Link.MAX_DETECTIONS
+        assert link.detection['note'] == str(Link.MAX_DETECTIONS + 4)
+        assert Link.detections == ()
+
+    @pytest.mark.parametrize('before, after, state', [
+        (-1, -3, 'approved'),
+        (-1, -2, 'discarded'),
+        (-3, -2, 'discarded'),
+        (-3, -3, None),
+        (-3, -1, None),
+        (-2, -2, None),
+    ])
+    def test_decision_is_recorded(self, fire_event_mock, before, after, state):
+        link = Link(status=before)
+        link.change_status(after, ('red', 'api_key'))
+        assert link.status == after
+        if state:
+            assert link.decision.pop('set_at')
+            assert link.decision == dict(state=state, set_by='red', set_by_type='api_key')
+        else:
+            assert link.decision is None
+
+    def test_outcome_in_a_link_body_is_ignored(self, ability, executor):
+        test_executor = executor(name='psh', platform='windows')
+        link = Link(command='', paw='1', ability=ability(ability_id='123', executors=[test_executor]), executor=test_executor)
+        body = dict(link.display, detection=dict(state='detected', set_by='somebody'), exit_code='7', cleans=['1'],
+                    decision=dict(state='approved'), fail_reason='parser')
+        assert Link.load(body).outcome == link.outcome

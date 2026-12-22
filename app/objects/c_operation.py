@@ -241,12 +241,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
         for member in self.agents:
             if not member.trusted:
                 for link in await self._unfinished_links_for_agent(member.paw):
-                    if not link.is_finished():  # its result is here, only the parser is still at work
+                    if link.set_agent_lost():
                         link.status = link.states['UNTRUSTED']
                 continue
             while len(await self._unfinished_links_for_agent(member.paw)) > 0:
                 await asyncio.sleep(3)
                 if not member.trusted:
+                    for link in await self._unfinished_links_for_agent(member.paw):
+                        link.set_agent_lost()
                     break
 
     async def wait_for_links_completion(self, link_ids):
@@ -263,6 +265,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             while not (link.finish or link.can_ignore()):
                 await asyncio.sleep(5)
                 if not member.trusted:
+                    link.set_agent_lost()
                     break
 
     async def is_closeable(self):
@@ -334,6 +337,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                                    attack=dict(tactic=step.ability.tactic,
                                                technique_name=step.ability.technique_name,
                                                technique_id=step.ability.technique_id))
+                step_report.update(step.outcome)
                 if output and step.output:
                     results = self.decode_bytes(file_svc.read_result_file(step.unique))
                     step_report['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
@@ -387,7 +391,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.objective = deepcopy(obj[0])
 
     async def _convert_link_to_event_log(self, link, file_svc, data_svc, output=False):
-        event_dict = dict(command=self.decode_bytes(link.command),
+        event_dict = dict(link_id=link.id,
+                          command=self.decode_bytes(link.command),
                           plaintext_command=self.decode_bytes(link.plaintext_command),
                           delegated_timestamp=link.decide.strftime(self.TIME_FORMAT),
                           collected_timestamp=link.collect.strftime(self.TIME_FORMAT) if link.collect else None,
@@ -399,7 +404,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                           agent_metadata=await self._get_agent_info_for_event_log(link.paw, data_svc),
                           ability_metadata=self._get_ability_metadata_for_event_log(link.ability),
                           operation_metadata=self._get_operation_metadata_for_event_log(),
-                          attack_metadata=self._get_attack_metadata_for_event_log(link.ability))
+                          attack_metadata=self._get_attack_metadata_for_event_log(link.ability),
+                          **link.outcome)
         if output and link.output:
             results = self.decode_bytes(file_svc.read_result_file(link.unique))
             event_dict['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
