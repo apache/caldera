@@ -1085,15 +1085,7 @@
                 yaml += `atomic_ordering:\n`;
                 this.selectedProfileAbilities.forEach((ability, index) => 
                     ability.ability_id ? yaml += `- ${ability.ability_id}\n` : yaml += `- ${this.abilityIDs[index]}\n`);
-                const blob = new Blob([yaml], { type: 'application/x-yaml' })
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.style.display = 'none';
-                a.href = url;
-                a.download = `${this.selectedProfileName}.yaml`;
-                document.body.appendChild(a);
-                a.click();
-                window.URL.revokeObjectURL(url);
+                startDownload(new Blob([yaml], { type: 'application/x-yaml' }), `${this.selectedProfileName}.yaml`);
             },
 
 
