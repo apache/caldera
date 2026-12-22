@@ -52,6 +52,16 @@ class OriginType(Enum):
 WILDCARD_STRING = '[USER INPUT THIS UNBOUNDED FACT/RELATIONSHIP]'
 
 
+class OriginTypeField(ma_enum.EnumField):
+    """The name of an origin type. An empty text is what a fact without an origin type shows."""
+
+    def __init__(self, **kwargs):
+        super().__init__(OriginType, allow_none=True, **kwargs)
+
+    def _deserialize(self, value, attr, data, **kwargs):
+        return None if value == '' else super()._deserialize(value, attr, data, **kwargs)
+
+
 class FactSchema(ma.Schema):
 
     class Meta:
@@ -64,7 +74,7 @@ class FactSchema(ma.Schema):
     created = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, dump_only=True)
     score = ma.fields.Integer()
     source = ma.fields.String(allow_none=True)
-    origin_type = ma_enum.EnumField(OriginType, allow_none=True)
+    origin_type = OriginTypeField()
     links = ma.fields.List(ma.fields.String())
     relationships = ma.fields.List(ma.fields.String())
     limit_count = ma.fields.Integer()

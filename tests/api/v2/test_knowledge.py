@@ -381,6 +381,22 @@ async def test_patch_fact_allowed_fields(knowledge_webapp, aiohttp_client, fire_
     assert patched[0]['source'] == 'updated-source'
 
 
+@pytest.mark.parametrize('target', [None, Fact('c.d', '2')])
+async def test_patch_learned_relationship_as_it_is_shown(knowledge_webapp, aiohttp_client, fire_event_mock, target):
+    """A parser learns relationships whose facts have no origin type, and some without a target."""
+    client = await aiohttp_client(knowledge_webapp)
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    await knowledge_svc.add_relationship(Relationship(source=Fact('a.b', '1'), edge='learned', target=target))
+    shown, = (await (await client.get('/relationships', json=dict(edge='learned'), headers=headers)).json())['found']
+    resp = await client.patch('/relationships', headers=headers,
+                              json=dict(criteria=dict(edge='learned'), updates=dict(shown, score=5)))
+    assert resp.status == 200
+    assert (await resp.json())['updated'] == [dict(shown, score=5)]
+    # learned again, it is the same relationship
+    await knowledge_svc.add_relationship(Relationship(source=Fact('a.b', '1'), edge='learned', target=target, origin=''))
+    assert len(await knowledge_svc.get_relationships(criteria=dict(edge='learned'))) == 1
+
+
 async def test_patch_fact_ignores_read_only_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
     client = await aiohttp_client(knowledge_webapp)
     await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)

@@ -53,6 +53,11 @@ class TestFactApiManager:
         assert fact_api_manager.filter_relationship_updates(dict(score='3', source=dict(score='4'))) == \
             dict(score=3, source=dict(score=4))
 
+    def test_filter_updates_accepts_an_empty_origin_type(self, fact_api_manager):
+        """This is what a fact without an origin type shows."""
+        assert fact_api_manager.filter_fact_updates(dict(origin_type='')) == dict(origin_type=None)
+        assert fact_api_manager.filter_relationship_updates(dict(source=dict(origin_type=''))) == dict(source=dict(origin_type=None))
+
     @pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
                                          dict(source=dict(value='x', score='high'))])
     def test_filter_relationship_updates_rejects_non_numeric_score(self, fact_api_manager, updates):

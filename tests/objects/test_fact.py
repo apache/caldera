@@ -71,3 +71,8 @@ class TestFact:
         fact_display = test_fact.display
         assert test_fact.origin_type == OriginType.DOMAIN
         assert fact_display['origin_type'] == 'DOMAIN'
+
+    def test_load_a_fact_as_it_is_shown(self):
+        test_fact = Fact.load(Fact('test', 'test value').display)
+        assert test_fact.origin_type is None
+        assert test_fact.display['origin_type'] == ''

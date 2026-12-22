@@ -61,7 +61,13 @@ class BaseKnowledgeService(BaseService):
         for match in matches:
             for k, v in updates.items():
                 if hasattr(match, k):
-                    setattr(match, k, v)
+                    self._set_field(match, k, v)
+
+    @staticmethod
+    def _set_field(obj, name, value):
+        """Objects show an empty text for a field without a value. When that is sent back, the field stays without one."""
+        if value != '' or getattr(obj, name) is not None:
+            setattr(obj, name, value)
 
     async def _get_facts(self, criteria, restrictions=None):
         """
@@ -156,9 +162,9 @@ class BaseKnowledgeService(BaseService):
                     if isinstance(getattr(match, k), Fact) and not isinstance(v, Fact):
                         handle = getattr(match, k)
                         for x in v.keys():
-                            setattr(handle, x, v[x])
+                            self._set_field(handle, x, v[x])
                     else:
-                        setattr(match, k, v)
+                        self._set_field(match, k, v)
 
     async def _delete_relationship(self, criteria):
         """
