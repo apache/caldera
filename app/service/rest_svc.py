@@ -285,9 +285,9 @@ class RestService(RestServiceInterface, BaseService):
         return await generator_func(file_svc=self.get_service('file_svc'), data_svc=self.get_service('data_svc'),
                                     output=data.get('agent_output'))
 
-    async def download_contact_report(self, contact):
-        # Contact reports are one store shared by every team.
-        return dict(contacts=self.get_service('contact_svc').report.get(contact.get('contact'), dict()))
+    async def download_contact_report(self, contact, access=None):
+        contact_svc, name = self.get_service('contact_svc'), contact.get('contact')
+        return dict(contacts=contact_svc.get_report(name, access) if name in contact_svc.report else dict())
 
     async def update_agent_data(self, data, access=None):
         if self._names_no_group(access):

@@ -38,6 +38,7 @@ def report(func):
         log = dict(paw=agent.paw, instructions=[BaseWorld.decode_bytes(i.command) for i in instructions],
                    date=BaseWorld.get_current_timestamp())
         args[0].report[agent.contact.upper()].append(log)
+        args[0].report_access[agent.paw].add(agent.access)
         return agent, instructions
 
     return wrapper
@@ -50,6 +51,7 @@ class ContactService(ContactServiceInterface, BaseService):
         self.contacts = []
         self.tunnels = []
         self.report = defaultdict(list)
+        self.report_access = defaultdict(set)  # by paw, kept when the agent is deleted
 
     async def register_contact(self, contact):
         try:
@@ -118,6 +120,16 @@ class ContactService(ContactServiceInterface, BaseService):
             await agent.deadman(data_svc)
         await self.get_service('event_svc').fire_event(exchange='agent', queue='added', agent=agent.display)
         return agent, await self._get_instructions(agent)
+
+    def get_report(self, contact: str, access: dict = None) -> list:
+        """Takes a contact's name in the report and the caller's access -> the entries of the agents that the caller may
+        access. If a paw had agents of both teams, or no agent with it is known, only a caller with access to both teams
+        gets its entries. access=None, the trusted in-process path, gets every entry."""
+        entries = self.report.get(contact, [])
+        if access is None:
+            return entries
+        allowed, both_teams = set(access.get('access') or ()), {self.Access.RED, self.Access.BLUE}
+        return [entry for entry in entries if self.report_access.get(entry.get('paw'), both_teams) <= allowed]
 
     async def build_filename(self):
         return self.get_config(name='agents', prop='implant_name')

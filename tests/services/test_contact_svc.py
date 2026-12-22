@@ -120,6 +120,34 @@ class TestContactSvc:
             print('Unable to cleanup test_save_ability_hooks_with_no_link result files')
 
 
+@pytest.mark.usefixtures('app_svc', 'event_svc', 'obfuscator')
+class TestReportAccess:
+    RED, BLUE, APP = ContactService.Access.RED, ContactService.Access.BLUE, ContactService.Access.APP
+
+    async def _beacon(self, contact_svc, group):
+        with mock.patch.object(contact_svc.get_service('event_svc'), 'fire_event', mock.AsyncMock()):
+            await contact_svc.handle_heartbeat(paw='agent', group=group, contact='HTTP', platform='linux', executors=['sh'])
+
+    def _count(self, contact_svc, *access):
+        return len(contact_svc.get_report('HTTP', dict(access=access)))
+
+    async def test_entries_stay_with_the_team_of_a_moved_and_deleted_agent(self, contact_svc, data_svc):
+        await self._beacon(contact_svc, 'red')
+        agent = (await data_svc.locate('agents', dict(paw='agent')))[0]
+        agent.group = 'blue'  # a new group does not change who may access the agent
+        await self._beacon(contact_svc, 'blue')
+        await data_svc.remove('agents', dict(paw='agent'))
+        assert (self._count(contact_svc, self.RED, self.APP), self._count(contact_svc, self.BLUE, self.APP)) == (2, 0)
+
+    async def test_paw_used_by_both_teams_needs_access_to_both(self, contact_svc, data_svc):
+        for group in ('red', 'blue'):
+            await self._beacon(contact_svc, group)
+            await data_svc.remove('agents', dict(paw='agent'))
+        assert [self._count(contact_svc, team, self.APP) for team in (self.RED, self.BLUE)] == [0, 0]
+        assert self._count(contact_svc, self.RED, self.BLUE, self.APP) == 2
+        assert contact_svc.get_report('HTTP') == contact_svc.report['HTTP']
+
+
 class _Contact:
     """A contact that behaves as told when it is stopped: it stops, fails, is cancelled or never gets done."""
 

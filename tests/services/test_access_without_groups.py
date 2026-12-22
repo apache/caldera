@@ -47,7 +47,8 @@ NO_GROUP = {
 }
 SCOPED = ['delete_agent', 'delete_ability', 'delete_adversary', 'delete_operation', 'update_agent_data',
           'get_agent_configuration', 'task_agent_with_ability', 'update_operation', 'display_operation_report',
-          'get_potential_links', 'display_result', 'update_chain_data', 'apply_potential_link']
+          'download_contact_report', 'get_potential_links', 'display_result', 'update_chain_data',
+          'apply_potential_link']
 
 
 def _uid(prefix):
@@ -124,6 +125,9 @@ class _Env:
                 return o['op'].state == state
             if name == 'display_operation_report':
                 return bool(await rest.display_operation_report(dict(op_id=o['op'].id), access=access))
+            if name == 'download_contact_report':
+                report = await rest.download_contact_report(dict(contact='HTTP'), access=access)
+                return o['agent'].paw in [entry['paw'] for entry in report['contacts']]
             if name == 'get_potential_links':
                 return isinstance(await rest.get_potential_links(o['op'].id, access=access), dict)
             if name == 'display_result':

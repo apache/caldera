@@ -77,7 +77,7 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def download_contact_report(self, contact):
+    def download_contact_report(self, contact, access=None):
         raise NotImplementedError
 
     @abc.abstractmethod

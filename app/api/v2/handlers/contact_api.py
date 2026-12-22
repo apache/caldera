@@ -40,7 +40,8 @@ class ContactApi(BaseApi):
                                       ' is formatted as a list of dictionaries. The dictionaries have the keys `paw`,'
                                       ' `instructions`, and `date`. `paw` being the paw of the agent that made the'
                                       ' beacon. `instructions` being a list of strings (commands) executed by the'
-                                      ' agent since its last beacon. `date` being a UTC date/time string.',
+                                      ' agent since its last beacon. `date` being a UTC date/time string.'
+                                      ' Only beacons of agents the user has access to are returned.',
                           parameters=[{
                               'in': 'path',
                               'name': 'name',
@@ -50,7 +51,8 @@ class ContactApi(BaseApi):
                           }])
     async def get_contact_report(self, request: web.Request):
         contact_name = request.match_info['name']
-        report = self._api_manager.get_contact_report(contact_name)
+        access = await self.get_request_permissions(request)
+        report = self._api_manager.get_contact_report(contact_name, access)
         return web.json_response(report)
 
     @aiohttp_apispec.docs(tags=['contacts'],

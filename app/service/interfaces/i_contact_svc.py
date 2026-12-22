@@ -37,5 +37,13 @@ class ContactServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def get_report(self, contact, access=None):
+        """
+        Get the beacons that agents made to a contact, limited to the agents that the given access allows.
+        :return: a list of dictionaries with the paw, the instructions and the date
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def build_filename(self):
         raise NotImplementedError

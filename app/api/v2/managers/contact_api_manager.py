@@ -24,10 +24,10 @@ class ContactApiManager(BaseApiManager):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self.contact_svc = contact_svc
 
-    def get_contact_report(self, contact: str = None):
+    def get_contact_report(self, contact: str, access: dict):
         contact = contact.upper()
         if contact in self.contact_svc.report:
-            return self.contact_svc.report.get(contact)
+            return self.contact_svc.get_report(contact, access)
         raise JsonHttpNotFound(f'Contact not found: {contact}')
 
     def get_available_contact_reports(self):

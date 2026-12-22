@@ -106,7 +106,7 @@ class RestApi(BaseWorld):
                 POST=dict(
                     operation_report=lambda d: self.rest_svc.display_operation_report(d, access=access),
                     result=lambda d: self.rest_svc.display_result(d, access=access),
-                    contact=lambda d: self.rest_svc.download_contact_report(d),
+                    contact=lambda d: self.rest_svc.download_contact_report(d, access=access),
                     link=lambda d: self.rest_svc.get_potential_links(**d, access=access),
                     operation=lambda d: self.rest_svc.update_operation(**d, access=access),
                     task=lambda d: self.rest_svc.task_agent_with_ability(**d, access=access),
