@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import pytest
 
@@ -14,6 +15,7 @@ from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_goal import Goal
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
+from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
 
 
@@ -157,6 +159,22 @@ class TestRestSvc:
         operation[0].pop('start')
         operation[0]['host_group'][0].pop('created')
         assert want == operation[0]
+
+    def test_create_operation_runs_on_the_loop_that_serves_it(self, event_loop, data_svc):
+        built_before_serving = RestService()
+        serving_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(serving_loop)
+        try:
+            operation = serving_loop.run_until_complete(built_before_serving.create_operation(access=dict(
+                access=(built_before_serving.Access.RED, built_before_serving.Access.APP)),
+                data=dict(name='Served', group='no-agents', planner='test', source='123')))
+            serving_loop.run_until_complete(asyncio.sleep(0.1))
+            stored = serving_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation[0]['id'])))
+            objective = stored[0].display['objective']
+            assert objective and objective['name'] == 'default'
+        finally:
+            asyncio.set_event_loop(event_loop)
+            serving_loop.close()
 
     def test_delete_ability(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)
