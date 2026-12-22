@@ -400,12 +400,21 @@ class TestProfileSteps:
         await finish(operation, (await planning_svc.get_links(operation, agent=operation.agents[0]))[0])
         for stored, names in ((operation.chain[0], ('step_id', 'step_facts')), (operation.planner, ('supports_steps',))):
             for name in names:
-                del stored.__dict__[name]
+                stored.__dict__.pop(name, None)  # a newer link may already rely on the class default
         operation = pickle.loads(pickle.dumps(operation))
         assert operation.planner.supports_steps is False
         assert operation.chain[0].display['step_id'] is None
         assert commands(await run_atomic(operation, planning_svc)) == ['touch known', 'whoami']
         assert commands(await planning_svc.get_cleanup_links(operation)) == ['rm known']
+
+    async def test_clean_up_of_a_command_without_a_step_can_be_saved(self, world, planning_svc, data_svc, executor):
+        operation = await world([])
+        link = Link(command='', paw='linux', ability=data_svc.ram['abilities'][0],
+                    executor=executor(name='sh', platform='linux', command='touch x', cleanup='rm x'))
+        await finish(operation, link)
+        for cleanup in await planning_svc.get_cleanup_links(operation):
+            operation.add_link(cleanup)
+        assert commands(pickle.loads(pickle.dumps(operation)).chain) == ['', 'rm x']
 
     async def test_step_value_is_not_saved_into_a_source(self, world, planning_svc, data_svc):
         class RestStub:

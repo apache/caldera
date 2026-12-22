@@ -421,7 +421,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                     lnk = Link.load(dict(command=cleanup_command, paw=agent.paw, cleanup=1,
                                          ability=link.ability, executor=link.executor, score=0, jitter=2,
                                          status=link_status, step_id=link.step_id))
-                    lnk.step_facts = link.step_facts
+                    lnk.step_facts = dict(link.step_facts)
                     lnk.apply_id(agent.host)
                     links.append(lnk)
         return links

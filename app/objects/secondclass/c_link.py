@@ -4,6 +4,7 @@ import uuid
 from base64 import b64decode
 from datetime import datetime, timezone
 from importlib import import_module
+from types import MappingProxyType
 
 import marshmallow as ma
 
@@ -100,7 +101,9 @@ class Link(BaseObject):
 
     # Class defaults, because links restored from a state that an older version saved have none of these.
     step_id = None  # The profile step this link belongs to; None if the step is a plain ability id.
-    step_facts = {}  # Trait to the value that the step gives it, or to None if it only has values for other platforms.
+    # Trait to the value that the step gives it, or to None if it only has values for other platforms.
+    # Read-only here; the planner gives each link of a step its own dict.
+    step_facts = MappingProxyType({})
 
     EVENT_EXCHANGE = 'link'
     EVENT_QUEUE_STATUS_CHANGED = 'status_changed'
@@ -191,8 +194,8 @@ class Link(BaseObject):
         self.output = False
         self.deadman = deadman
         self.agent_reported_time = agent_reported_time
-        self.step_id = step_id
-        self.step_facts = {}
+        if step_id is not None:  # otherwise the class default, as for a restored link
+            self.step_id = step_id
 
     def __eq__(self, other):
         if isinstance(other, Link):
