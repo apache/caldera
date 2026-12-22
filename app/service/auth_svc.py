@@ -17,6 +17,7 @@
 
 from collections import namedtuple
 from importlib import import_module
+import inspect
 import os
 
 from aiohttp import web, web_request
@@ -42,16 +43,24 @@ CONFIG_API_KEY_BLUE = 'api_key_blue'
 CONFIG_AUTH_LOGIN_HANDLER = 'auth.login.handler.module'
 
 
-def for_all_public_methods(decorator):
-    """class decorator -- adds decorator to all public methods"""
+def _own_public_callables(cls):
+    """The callables that ``cls`` itself defines, not a parent class, under a name without a leading underscore."""
+    return {name: member for name, member in inspect.getmembers(cls, callable)
+            if name in vars(cls) and not name.startswith('_')}
 
-    def decorate(cls):
-        for attr in cls.__dict__:
-            if callable(getattr(cls, attr)) and attr[0] != '_':
-                setattr(cls, attr, decorator(getattr(cls, attr)))
+
+def for_all_public_methods(decorator):
+    """Class decorator that puts ``decorator`` on every public method of the class.
+
+    Private methods, properties and inherited methods are left alone, so a method a class inherits is only guarded
+    if the parent class is decorated as well.
+    """
+    def decorate_class(cls):
+        for name, member in _own_public_callables(cls).items():
+            setattr(cls, name, decorator(member))
         return cls
 
-    return decorate
+    return decorate_class
 
 
 def check_authorization(func):
