@@ -89,13 +89,11 @@ function alpineCore() {
             }
         },
 
+        // Shows the query string in the address bar, in place of the current one, without loading the page again.
         checkQueryString(queryString) {
-            if (history.pushState) {
-                const newurl = `${window.location.protocol}//${window.location.host}${window.location.pathname}?${queryString}${window.location.hash}`;
-                window.history.replaceState({ path: newurl }, "", newurl);
-            } else {
-                window.location.search = queryString;
-            }
+            const address = new URL(window.location);
+            address.search = queryString;
+            window.history.replaceState(null, '', address);
         },
 
         deleteTab(index, contentID) {
