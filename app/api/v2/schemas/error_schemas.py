@@ -25,10 +25,11 @@ class JsonHttpErrorSchema(schema.Schema):
 
     @classmethod
     def make_dict(cls, error, details=None):
+        """The body of an error response. Details that are not a dictionary, e.g. an exception, are shown as a message."""
         obj = {'error': error}
 
         if details:
-            obj['details'] = details
+            obj['details'] = details if isinstance(details, dict) else {'message': str(details)}
 
         return obj
 

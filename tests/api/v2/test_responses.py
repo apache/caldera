@@ -109,3 +109,37 @@ def test_error_responses_are_json():
         error = response('no', dict(reasons=['a']))
         assert error.content_type == 'application/json', response
         assert json.loads(error.text) == dict(error='no', details=dict(reasons=['a'])), response
+
+
+@pytest.mark.parametrize('error, message', [
+    (TypeError("missing 1 required argument: 'trait'"), "missing 1 required argument: 'trait'"),
+    (AttributeError("'str' object has no attribute 'items'"), "'str' object has no attribute 'items'"),
+    (json.JSONDecodeError('Expecting value', 'x', 0), 'Expecting value: line 1 column 1 (char 0)'),
+])
+async def test_middleware_answers_an_error_in_the_request_with_400(aiohttp_client, error, message):
+    async def raise_error(request):
+        raise error
+
+    app = web.Application(middlewares=[responses.apispec_request_validation_middleware])
+    app.router.add_post('/error', raise_error)
+    client = await aiohttp_client(app)
+    resp = await client.post('/error')
+    assert resp.status == 400
+    json_body = await resp.json()
+    assert json_body['error']
+    assert json_body['details'] == {'message': message}
+
+
+@pytest.mark.parametrize('details, expected', [
+    (None, {'error': 'Failed'}),
+    ({'name': 'value'}, {'error': 'Failed', 'details': {'name': 'value'}}),
+    ('reason', {'error': 'Failed', 'details': {'message': 'reason'}}),
+    (ValueError('reason'), {'error': 'Failed', 'details': {'message': 'reason'}}),
+    (['reason'], {'error': 'Failed', 'details': {'message': "['reason']"}}),
+])
+def test_error_response_shows_details(details, expected):
+    found = [c for _, c in inspect.getmembers(responses, inspect.isclass)
+             if issubclass(c, responses.JsonHttpErrorResponse) and issubclass(c, web.HTTPException)]
+    assert len(found) >= 5
+    for response in found:
+        assert json.loads(response('Failed', details=details).text) == expected, response

@@ -75,9 +75,7 @@ FILES = {'objectives', 'adversaries', 'abilities', 'planners', 'sources'}
 # Values in the form of a file, for fields that are shown in another form and are not read from that.
 ONLY_IN_FILES = dict(sources=dict(adjustments={STORED: dict(trait=[dict(value='value', offset=1)])}))
 SAVES = ('POST', 'PUT', 'PATCH')
-# A known fault, older than these tests: a planner cannot be loaded with stopping conditions. The entry has to go when it can.
-KNOWN_FAULTS = {('PATCH', '/api/v2/planners/{planner_id}', 'stopping_conditions', '[{"trait": "text"}]')}
-# The same for these: they refuse an unknown field without its name.
+# Known faults, older than these tests: they refuse an unknown field without its name. An entry has to go when they give it.
 UNNAMED = {('DELETE', '/api/v2/facts', 'unknown'), ('DELETE', '/api/v2/relationships', 'unknown')}
 
 
@@ -118,9 +116,12 @@ class Api:
 
     async def send(self, method, path, body):
         """Send a body, also `null`, to the stored object."""
+        return await self.send_text(method, path, json.dumps(body))
+
+    async def send_text(self, method, path, text):
         for name in ('id', 'paw', 'ability_id', 'adversary_id', 'planner_id', 'link_id', 'name'):
             path = path.replace('{%s}' % name, STORED)
-        resp = await self.client.request(method, path, cookies=self.cookies, data=json.dumps(body),
+        resp = await self.client.request(method, path, cookies=self.cookies, data=text,
                                          headers={'Content-Type': 'application/json'})
         return resp.status, await resp.text()
 
@@ -181,24 +182,35 @@ class TestWrongKindsInRequests:
     async def test_a_value_of_the_wrong_kind_gets_the_refusal_of_any_wrong_value(self, api, refusal):
         """Send a value of the wrong kind in every place of every request, and objects without the parts they need. The answer names
         the field and nothing is changed."""
-        routes, places, faults, known = list(api.get_routes()), 0, [], set()
+        routes, places, faults = list(api.get_routes()), 0, []
         before = api.get_state()
         for method, path, schema in routes:
             for place in get_places(schema):
                 places += 1
                 status, answer = await api.send(method, path, place.body)
                 after = api.get_state()
-                case = (method, path, place.name, json.dumps(place.body[place.name] if place.name else place.body))
-                if status >= 500 and case in KNOWN_FAULTS and after == before:
-                    known.add(case)
-                elif status >= 500 or place.refused and (status != refusal or '"%s"' % (place.name or '_schema') not in answer):
+                if status >= 500 or place.refused and (status != refusal or '"%s"' % (place.name or '_schema') not in answer):
                     faults.append('%s %s %s: %s %s' % (method, path, json.dumps(place.body), status, ' '.join(answer.split())[:80]))
                 elif status >= 400 and after != before:
                     faults.append('%s %s %s: %s, but it changed something' % (method, path, json.dumps(place.body), status))
                 before = after
         assert len(routes) >= 34 and places >= 3052, 'Fewer than on the day this test was written: %d, %d' % (len(routes), places)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
-        assert known == KNOWN_FAULTS
+
+    async def test_a_request_without_a_body_is_no_error_of_the_server(self, api):
+        """Every route that takes an object. If it needs one, the refusal has a reason and nothing is changed."""
+        routes, faults, before = list(api.get_routes()), [], api.get_state()
+        for method, path, _ in routes:
+            for body in (None, '', 'null'):
+                status, answer = await api.send_text(method, path, body)
+                after = api.get_state()
+                if status >= 500 or status >= 400 and (after != before or not json.loads(answer)):
+                    faults.append('%s %s %r: %s %s%s' % (method, path, body, status, answer[:80], '' if after == before else ', and it changed something'))
+                if after != before:
+                    await api.reset()
+                    before = api.get_state()
+        assert len(routes) >= 34, 'Fewer than on the day this test was written: %d' % len(routes)
+        assert not faults, '\n'.join(faults)
 
     async def test_one_wrong_value_in_a_valid_object_is_refused(self, api, refusal):
         """Send an object that is valid except for one field, at any depth: without a value, with a value of the wrong kind, or with

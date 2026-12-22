@@ -16,6 +16,7 @@
 # under the License.
 
 import json
+import logging
 
 from aiohttp import web
 from json import JSONDecodeError
@@ -25,6 +26,8 @@ from marshmallow.exceptions import ValidationError
 
 from app.api.v2 import errors
 from app.api.v2.schemas.error_schemas import JsonHttpErrorSchema
+
+DEFAULT_LOGGER_NAME = 'rest_api'
 
 
 class JsonHttpErrorResponse:
@@ -57,6 +60,11 @@ class JsonHttpInternalServerError(JsonHttpErrorResponse, web.HTTPInternalServerE
     """An HTTP 500 response with a json formatted body."""
 
 
+def _log_error(request):
+    """The cause can also be an error in a handler, which the response does not show."""
+    logging.getLogger(DEFAULT_LOGGER_NAME).warning('Error handling %s %s', request.method, request.raw_path, exc_info=True)
+
+
 @web.middleware
 async def apispec_request_validation_middleware(request, handler):
     """Middleware to handle errors thrown by schema validation
@@ -67,6 +75,7 @@ async def apispec_request_validation_middleware(request, handler):
     except TypeError as ex:
         # ex: Schema `post_load()` instantiates an object, but required
         #   argument is missing
+        _log_error(request)
         raise JsonHttpBadRequest(
             error='Error parsing JSON',
             details=str(ex)
@@ -74,6 +83,7 @@ async def apispec_request_validation_middleware(request, handler):
     except AttributeError as ex:
         # ex: JSON contains attribute that does not exist in Schema
         # Or any other AttributeError...
+        _log_error(request)
         raise JsonHttpBadRequest(
             error='AttributeError',
             details=str(ex)
