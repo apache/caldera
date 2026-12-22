@@ -225,6 +225,26 @@ class TestAbilitiesApi:
         ability = (await BaseService.get_service('data_svc').locate('abilities', {'ability_id': '123'}))[0]
         assert ability.schema.dump(ability) == updated_ability_payload
 
+    async def test_update_ability_keeps_custom_fields(self, api_v2_client, api_cookies, test_ability):
+        """A field an ability does not know goes into its additional_info, as when it is created."""
+        for update, expected in (({'first': 'a'}, {'first': 'a'}),
+                                 ({'second': 'b', 'description': 'changed'}, {'first': 'a', 'second': 'b'}),
+                                 ({'first': 'c'}, {'first': 'c', 'second': 'b'}),
+                                 ({'additional_info': {'third': 'd'}}, {'third': 'd'})):
+            resp = await api_v2_client.patch('/api/v2/abilities/123', cookies=api_cookies, json=update)
+            assert resp.status == HTTPStatus.OK
+            assert (await resp.json())['additional_info'] == expected
+
+    @pytest.mark.parametrize('update', [
+        {'platforms': {'linux': {'sh': {'command': 'id'}}}},
+        {'technique': {'attack_id': 'T2', 'name': 'other'}},
+    ])
+    async def test_update_ability_leaves_out_fields_of_the_older_format(self, api_v2_client, api_cookies, test_ability, update):
+        before = test_ability.schema.dump(test_ability)
+        resp = await api_v2_client.patch('/api/v2/abilities/123', cookies=api_cookies, json=dict(update, description='changed'))
+        assert resp.status == HTTPStatus.OK
+        assert await resp.json() == dict(before, description='changed', plugin='')
+
     async def test_update_ability_file_folder(self, api_v2_client, api_cookies, test_ability):
         """The folder is named after the stored tactic, which is lower case, not after the tactic of the request."""
         with patch.object(AbilityApiManager, '_create_ability_filepath', autospec=True,
@@ -256,6 +276,7 @@ class TestAbilitiesApi:
         {'requirements': 'text'},
         {'requirements': ['text']},
         {'additional_info': 'text'},
+        {'tags': 5},
         {'executors': [{'name': 'sh', 'platform': 'linux', 'timeout': 'text'}]},
     ])
     async def test_ability_stays_when_its_update_cannot_be_loaded(self, api_v2_client, api_cookies, test_ability, method, update):

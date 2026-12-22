@@ -59,10 +59,18 @@ class AbilityApiManager(BaseApiManager):
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
         existing_obj_data = AbilitySchema().dump(obj)
-        existing_obj_data.update(self._filter_loadable_fields(data, obj_class))
+        existing_obj_data.update(self._filter_ability_updates(data, obj_class))
         self._validate_ability_data(create=False, data=existing_obj_data)
         await self._save_in_tactic_folder(file_path, existing_obj_data, obj_class, obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
+
+    @staticmethod
+    def _filter_ability_updates(data: dict, obj_class: type) -> dict:
+        """Drop read-only fields and those of the older file format: the ability has the fields that replaced them, and a
+        file with both cannot be loaded. Other names are kept, an ability has them in its additional_info."""
+        left_out = {field.data_key or name for name, field in obj_class.schema.fields.items() if field.dump_only}
+        left_out.update(('platforms', 'technique'))
+        return {k: v for k, v in data.items() if k not in left_out}
 
     def _validate_ability_data(self, create: bool, data: dict):
         # Correct ability_id key for ability file saving.
