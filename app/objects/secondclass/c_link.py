@@ -279,12 +279,21 @@ class Link(BaseObject):
     async def create_relationships(self, relationships, operation):
         for relationship in relationships:
             relationship.origin = operation.id if operation else self.id
+            relationship.access = await self._access_of_findings(operation)
             await self.save_fact(operation, relationship.source, relationship.score, relationship.shorthand)
             await self.save_fact(operation, relationship.target, relationship.score, relationship.shorthand)
             if all((relationship.source.trait, relationship.edge)):
                 knowledge_svc_handle = BaseService.get_service('knowledge_svc')
                 await knowledge_svc_handle.add_relationship(relationship)
                 self.relationships.append(relationship)
+
+    async def _access_of_findings(self, operation):
+        """The access of the operation, or of the agent if it got the link directly. The facts and relationships of
+        the link keep it, also when the operation or agent is deleted."""
+        if operation:
+            return operation.access
+        agents = await BaseService.get_service('data_svc').locate('agents', match=dict(paw=self.paw))
+        return agents[0].access if agents else self.access
 
     async def save_fact(self, operation, fact, score, relationship):
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
@@ -301,6 +310,7 @@ class Link(BaseObject):
                 f_gen = Fact(trait=fact.trait, value=fact.value, source=source, score=score, collected_by=[self.paw],
                              technique_id=self.ability.technique_id, links=[self.id], relationships=rl,
                              origin_type=OriginType.LEARNED)
+                f_gen.access = await self._access_of_findings(operation)
                 self.facts.append(f_gen)
                 await knowledge_svc_handle.add_fact(f_gen)
             else:

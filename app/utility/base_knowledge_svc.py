@@ -49,7 +49,7 @@ class BaseKnowledgeService(BaseService):
         """
         # facts can now be highly controlled, with visibility at the operation level, agent(s) level, or
         # custom groupings
-        if not any(x == fact for x in self.fact_ram['facts']):
+        if not any(x == fact and self._share_a_team(x, fact) for x in self.fact_ram['facts']):
             fact._knowledge_id = uuid.uuid4()
             self.fact_ram['facts'].append(fact)
             if constraints:
@@ -127,7 +127,7 @@ class BaseKnowledgeService(BaseService):
         """
         if not any((x.source == relationship.source) and (x.edge == relationship.edge) and
                    (x.target == relationship.target) and (x.origin == relationship.origin or not relationship.origin)
-                   for x in self.fact_ram['relationships']):
+                   and self._share_a_team(x, relationship) for x in self.fact_ram['relationships']):
             relationship._knowledge_id = uuid.uuid4()
             self.fact_ram['relationships'].append(relationship)
             if constraints:
@@ -156,6 +156,15 @@ class BaseKnowledgeService(BaseService):
         :param criteria: dictionary containing fields to match on
         """
         return await self._remove('relationships', criteria)
+
+    def _share_a_team(self, first, second):
+        """
+        The same fact or relationship is stored once, except when it is recorded for two different teams
+        :param first: Fact or Relationship object
+        :param second: the object to compare it with
+        :return: False if the two are recorded for different teams
+        """
+        return first.access == second.access or self.Access.APP in (first.access, second.access)
 
     # --- Rule API ---
 
@@ -239,7 +248,9 @@ class BaseKnowledgeService(BaseService):
         try:
             sublist = [obj for obj in self.fact_ram[object_name] if self._wildcard_match(obj, query)]
             await self._clear_matching_constraints(sublist)
-            self.fact_ram[object_name][:] = [obj for obj in self.fact_ram[object_name] if obj not in sublist]
+            # compared by identity: an equal fact may be the one of another team
+            removed = {id(obj) for obj in sublist}
+            self.fact_ram[object_name][:] = [obj for obj in self.fact_ram[object_name] if id(obj) not in removed]
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
 

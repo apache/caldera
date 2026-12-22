@@ -28,6 +28,7 @@ from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
 from app.objects.c_adversary import Adversary
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
 from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
 
@@ -355,7 +356,7 @@ class TestRestSvc:
         assert len(inproc_cfg['abilities']) == 1
 
     def test_task_agent_with_ability_denies_other_access(self, event_loop, rest_svc, data_svc, planning_svc,
-                                                         knowledge_svc, obfuscator):
+                                                         knowledge_svc, obfuscator, fire_event_mock):
         internal_rest_svc = rest_svc(event_loop)
         blue_access = dict(access=(internal_rest_svc.Access.BLUE, internal_rest_svc.Access.APP))
 
@@ -373,6 +374,12 @@ class TestRestSvc:
             inproc_links = event_loop.run_until_complete(
                 internal_rest_svc.task_agent_with_ability('task-agent', '123', 'plain-text'))
             assert len(inproc_links) >= 1
+
+            # the facts it is given belong to the agent's team, also when the agent is deleted
+            fact = Fact(trait='task.agent.fact', value='1')
+            event_loop.run_until_complete(
+                internal_rest_svc.task_agent_with_ability('task-agent', '123', 'plain-text', facts=[fact]))
+            assert (fact.source, fact.access) == ('task-agent', internal_rest_svc.Access.RED)
         finally:
             event_loop.run_until_complete(data_svc.remove('agents', dict(paw='task-agent')))
 

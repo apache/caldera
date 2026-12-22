@@ -424,6 +424,8 @@ class RestService(RestServiceInterface, BaseService):
         ability_search = {'ability_id': ability_id, **(access or {})}
         for agent in await self.get_service('data_svc').locate('agents', agent_search):
             self.log.debug('Tasking %s with %s' % (paw, ability_id))
+            for fact in facts:
+                fact.access = agent.access  # kept when the agent is deleted
             links = await agent.task(
                 abilities=await self.get_service('data_svc').locate('abilities', match=ability_search),
                 obfuscator=obfuscator,

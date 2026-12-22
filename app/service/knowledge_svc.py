@@ -42,9 +42,10 @@ class KnowledgeService(KnowledgeServiceInterface, BaseService):
             return await self.__loaded_knowledge_module._add_fact(fact, constraints)
 
     async def update_fact(self, criteria, updates):
-        # events are sent as JSON: name the origin type, as Fact.display does
+        # events are sent as JSON: name the origin type, as Fact.display does, and leave out the internal ids
         event_updates = {k: v.name if isinstance(v, OriginType) else v for k, v in updates.items()}
-        await self.get_service('event_svc').fire_event(exchange='fact', queue='updated', criteria=criteria, updates=event_updates)
+        event_criteria = criteria and {k: v for k, v in criteria.items() if k != '_knowledge_id'}
+        await self.get_service('event_svc').fire_event(exchange='fact', queue='updated', criteria=event_criteria, updates=event_updates)
         return await self.__loaded_knowledge_module._update_fact(criteria, updates)
 
     async def get_facts(self, criteria, restrictions=None):

@@ -213,8 +213,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
             seeded_facts = await data_svc_handle.get_facts_from_source(self.source.id)
             seeded_facts = [f for f in seeded_facts if f.score > 0]
         learned_facts = await knowledge_svc_handle.get_facts(criteria=dict(source=self.id))
-        learned_facts = [f for f in learned_facts if f.score > 0]
+        learned_facts = [f for f in self._without_copies(learned_facts) if f.score > 0]
         return seeded_facts + learned_facts
+
+    def _without_copies(self, facts):
+        """Both teams may have added the same fact without an operation: use the one of the operation's team, else the
+        first one."""
+        used = {}
+        for fact in facts:
+            key = (fact.unique, fact.source)
+            if key not in used or fact.access == self.access:
+                used[key] = fact.access
+        return [fact for fact in facts if fact.access == used[(fact.unique, fact.source)]]
 
     async def has_fact(self, trait, value):
         for f in await self.all_facts():
