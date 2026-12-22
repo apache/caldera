@@ -756,6 +756,7 @@ class TestOperation:
 
         report = await op.report(file_svc, data_svc, output=False)
         assert report is not None
+        assert report['host_group'] == [{'paw': 'deleted-paw-1'}]
         assert 'deleted-paw-1' in report['steps']
         assert len(report['steps']['deleted-paw-1']['steps']) == 1
 
@@ -796,14 +797,23 @@ class TestOperation:
         assert deleted_paw in report['steps']
         assert len(report['steps'][operation_agent.paw]['steps']) == 1
         assert len(report['steps'][deleted_paw]['steps']) == 1
-        # host_group should contain entries for both present and deleted agents
-        paws_in_host_group = []
-        for entry in report['host_group']:
-            if isinstance(entry, dict) and 'paw' in entry:
-                paws_in_host_group.append(entry['paw'])
-            elif hasattr(entry, 'get') and entry.get('paw'):
-                paws_in_host_group.append(entry['paw'])
-        assert deleted_paw in paws_in_host_group
+        assert report['host_group'] == [operation_agent.display, {'paw': deleted_paw}]
+
+    async def test_report_order_is_stable(self, make_test_link, operation_agent, test_agent, operation_adversary,
+                                          file_svc, data_svc, knowledge_svc, fire_event_mock):
+        """The report lists current agents in operation order, then deleted ones in chain order."""
+        op = Operation(name='report-order-test', agents=[operation_agent, test_agent], adversary=operation_adversary,
+                       planner=Planner(planner_id='tp', name='test_planner', module='test', params=None))
+        op.set_start_details()
+        op.objective = Objective(id='obj3', name='test objective')
+        deleted_paws = ['gone-c', 'gone-a', 'gone-d', 'gone-b', 'gone-e']
+        chain_paws = [deleted_paws[0], test_agent.paw, *deleted_paws[1:], operation_agent.paw, deleted_paws[0]]
+        op.chain = [make_test_link(i, paw) for i, paw in enumerate(chain_paws)]
+
+        report = await op.report(file_svc, data_svc)
+        expected = [operation_agent.paw, test_agent.paw, *deleted_paws]
+        assert [host['paw'] for host in report['host_group']] == expected
+        assert list(report['steps']) == expected
 
     async def test_init_source_seeds_relationship_with_resolved_facts(self, knowledge_svc, fire_event_mock, adversary):
         """Relationships in a fact source that use trait-only fact references should be seeded

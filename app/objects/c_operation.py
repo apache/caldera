@@ -316,8 +316,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def report(self, file_svc, data_svc, output=False):
         try:
             agent_paw_map = {a.paw: a for a in self.agents}
-            chain_paws = {link.paw for link in self.chain}
-            all_paws = set(agent_paw_map.keys()) | chain_paws
+            # current agents first, then deleted ones in the order they appear in the chain
+            all_paws = dict.fromkeys([*agent_paw_map, *(link.paw for link in self.chain)])
             host_group = [agent_paw_map[p].display if p in agent_paw_map else dict(paw=p)
                           for p in all_paws]
             report = dict(name=self.name, host_group=host_group,
