@@ -25,6 +25,8 @@ from typing import Tuple
 from app.utility.base_world import BaseWorld
 from app.contacts.utility.c_tcp_session import TCPSession
 
+REPLY_READ_SIZE = 4096
+
 
 class Contact(BaseWorld):
 
@@ -164,16 +166,18 @@ class TcpSessionHandler(BaseWorld):
         return json.loads(profile_bites)
 
     async def _attempt_connection(self, session, timeout):
-        buffer = 4096
-        data = b''
+        """Receive the agent's reply to a command.
+
+        A reply has no end mark, so the first read that returns fewer bytes than it asked for is taken as the end of
+        the reply; a closed socket gives such a read too. If the session breaks before that, what was received is
+        dropped and the JSON text of an error reply is returned.
+        """
         time.sleep(0.1)  # initial wait for fast operations.
-        while True:
-            try:
-                part = await session.read_bytes(buffer)
-                data += part
-                if len(part) < buffer:
-                    break
-            except Exception as err:
-                self.log.error("Timeout reached for session %s", session.id)
-                return json.dumps(dict(status=1, pwd='~$ ', response=str(err)))
-        return str(data, 'utf-8')
+        pieces = []
+        try:
+            while not pieces or len(pieces[-1]) >= REPLY_READ_SIZE:
+                pieces.append(await session.read_bytes(REPLY_READ_SIZE))
+        except Exception as err:
+            self.log.error('Reading the reply of session %s failed: %s', session.id, err)
+            return json.dumps(dict(status=1, pwd='~$ ', response=str(err)))
+        return b''.join(pieces).decode('utf-8')

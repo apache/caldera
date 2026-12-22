@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
+import json
 import logging
 import socket
 from unittest import mock
@@ -29,6 +31,10 @@ from app.contacts.utility.c_tcp_session import TCPSession
 from app.objects.secondclass.c_instruction import Instruction
 
 logger = logging.getLogger(__name__)
+
+READ_SIZE = 4096  # the most bytes one read of an agent's reply asks for
+REPLY_SIZES = [0, 1, READ_SIZE - 1, READ_SIZE, READ_SIZE + 1, 2 * READ_SIZE - 1, 2 * READ_SIZE, 2 * READ_SIZE + 1,
+               50 * READ_SIZE + 7]
 
 
 @pytest.fixture
@@ -46,6 +52,35 @@ class _MockReader:
 class _MockWriter:
     def write(self, data):
         pass
+
+
+class _PieceReader:
+    """Gives out the pieces in order, one for each read; an exception among them is raised. Counts the reads."""
+
+    def __init__(self, *pieces):
+        self.pieces = list(pieces)
+        self.reads = 0
+
+    async def read(self, n=-1):
+        self.reads += 1
+        piece = self.pieces.pop(0)
+        if isinstance(piece, Exception):
+            raise piece
+        assert len(piece) <= n
+        return piece
+
+
+def _session(reader):
+    return TCPSession(id=123456, paw='testpaw', reader=reader, writer=_MockWriter())
+
+
+def _stream(data, closed=False):
+    """A socket stream that holds data the agent has sent; closed when the agent has hung up after it."""
+    reader = asyncio.StreamReader()
+    reader.feed_data(data)
+    if closed:
+        reader.feed_eof()
+    return reader
 
 
 class TestTcpSessionHandler:
@@ -129,6 +164,64 @@ class TestTcpSessionHandler:
         assert 'Failed to read data from session 123456' == response
         assert pwd == '~$ '
         assert agent_time == ''
+
+    @pytest.mark.parametrize('size', REPLY_SIZES)
+    async def test_whole_reply_is_received(self, tcp_c2, size):
+        text = ''.join(chr(ord('a') + i % 26) for i in range(size))
+        # without an end mark in the protocol, only the hang-up ends a reply that fills its last read
+        reader = _stream(text.encode(), closed=size % READ_SIZE == 0)
+
+        assert await tcp_c2.tcp_handler._attempt_connection(_session(reader), timeout=1) == text
+
+    @pytest.mark.parametrize('character', ['\u00e9', '\u20ac', '\U0001f30b'], ids=['2-byte', '3-byte', '4-byte'])
+    async def test_character_split_between_two_reads_is_kept(self, tcp_c2, character):
+        for offset in range(1, len(character.encode())):
+            text = 'x' * (READ_SIZE - offset) + character + 'end'
+            assert await tcp_c2.tcp_handler._attempt_connection(_session(_stream(text.encode())), timeout=1) == text
+
+    async def test_short_piece_ends_the_reply(self, tcp_c2):
+        reader = _PieceReader(b'a' * READ_SIZE, b'b' * READ_SIZE, b'short', b'next reply')
+
+        reply = await tcp_c2.tcp_handler._attempt_connection(_session(reader), timeout=1)
+
+        assert reply == 'a' * READ_SIZE + 'b' * READ_SIZE + 'short'
+        assert reader.reads == 3
+
+    @pytest.mark.parametrize('received', [0, 1, 3], ids=lambda n: f'after-{n}-pieces')
+    @pytest.mark.parametrize('error', [ConnectionResetError('reset by peer'), BrokenPipeError('broken pipe'),
+                                       asyncio.TimeoutError('too slow'), RuntimeError('unexpected')],
+                             ids=lambda e: type(e).__name__)
+    async def test_broken_connection_gives_an_error_reply(self, tcp_c2, error, received):
+        reader = _PieceReader(*[b'a' * READ_SIZE] * received, error)
+
+        reply = await tcp_c2.tcp_handler._attempt_connection(_session(reader), timeout=1)
+
+        assert json.loads(reply) == dict(status=1, pwd='~$ ', response=str(error))
+
+    async def test_cancelled_read_stays_cancelled(self, tcp_c2):
+        waiting = asyncio.ensure_future(tcp_c2.tcp_handler._attempt_connection(_session(_stream(b'')), timeout=1))
+        await asyncio.sleep(0)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+
+    @pytest.mark.parametrize('size', REPLY_SIZES)
+    async def test_send_returns_the_fields_of_the_agents_reply(self, tcp_c2, size):
+        answer = dict(status=0, pwd='/tmp', response='r' * size, agent_reported_time='2026-01-01T00:00:00Z')
+        tcp_c2.tcp_handler.sessions.append(_session(_stream(json.dumps(answer).encode(), closed=True)))
+
+        assert await tcp_c2.tcp_handler.send(session_id=123456, cmd='whoami') == tuple(
+            answer[field] for field in ('status', 'pwd', 'response', 'agent_reported_time'))
+
+    @pytest.mark.parametrize('data', [b'', b'not json', b'{"status": 0', b'\xff\xfe'],
+                             ids=['closed-socket', 'no-json', 'cut-off', 'no-utf-8'])
+    async def test_send_reports_a_reply_it_cannot_read(self, tcp_c2, data):
+        tcp_c2.tcp_handler.sessions.append(_session(_stream(data, closed=True)))
+
+        status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(session_id=123456, cmd='whoami')
+
+        assert (status, pwd, agent_time) == (1, '~$ ', '')
+        assert response
 
 
 class TestContact:
