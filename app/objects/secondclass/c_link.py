@@ -279,7 +279,7 @@ class Link(BaseObject):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],
                                self.states['ERROR'], self.states['TIMEOUT']]
 
-    def result_state(self, operation_ended):
+    def result_state(self, operation_ended: bool) -> str:
         """Tell in one word how far this link got. `finish`, not `status`, says that its result is there."""
         results = {self.states['SUCCESS']: 'worked', self.states['ERROR']: 'failed', self.states['TIMEOUT']: 'timed_out'}
         if self.finish or (operation_ended and self.status in results):

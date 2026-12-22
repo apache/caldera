@@ -2,6 +2,9 @@ from http import HTTPStatus
 
 import pytest
 
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_goal import Goal
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -44,6 +47,21 @@ class TestAccessBelowObjects:
                             different.append((method, path, access.name, key, status, expected))
         assert different == []
         assert answers == {HTTPStatus.OK, HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}
+
+    async def test_a_route_below_an_object_answers_whatever_a_fact_holds(self, api_v2_client, api_cookies):
+        """A parser or a plugin decides what a fact holds. The object still answers, so what is below it has to answer too."""
+        services = BaseService.get_service
+        operation, = services('data_svc').ram['operations']
+        await services('data_svc').store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
+        values = ['5', 'text', '', 5, 1.5, True, None, ['5'], {'a': 1}]
+        for value in values:
+            await services('knowledge_svc').add_fact(Fact('odd', value, source=operation.id))
+        for operator in ('==', '<', '>', '<=', '>=', 'in', '*'):
+            operation.objective.goals = [Goal('odd', '5', len(values) + 1, operator)]
+            for parent, below in reading_routes_below_objects(api_v2_client.app).items():
+                for path, method in [(parent, 'GET'), *below] if below else []:
+                    url = path.format(**OBJECTS[parent][1])
+                    assert (await api_v2_client.request(method, url, cookies=api_cookies)).status == HTTPStatus.OK, (url, operator)
 
     async def test_an_unknown_object_has_nothing_below_it(self, api_v2_client, api_cookies):
         for parent, below in reading_routes_below_objects(api_v2_client.app).items():

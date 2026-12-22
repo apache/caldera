@@ -46,7 +46,8 @@ class FoundValueSchema(ma.Schema):
 
 UsedValueSchema = FoundValueSchema.from_dict({
     'from': ma.fields.String(allow_none=True, validate=ma.validate.OneOf(['profile', 'step', 'start', 'imported', 'user']), metadata=dict(
-        description='`profile`: set in this step. `step`: found by the command `link_id`. Null if it is not recorded.')),
+        description='`profile`: set in this step. `step`: found by the command `link_id`. `start`: given with the fact source. '
+                    '`imported`: came into the fact source later. Null if it is not recorded.')),
     'step_id': ma.fields.String(allow_none=True),
     'link_id': ma.fields.String(allow_none=True),
 }, name='UsedValueSchema')

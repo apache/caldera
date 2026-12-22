@@ -33,7 +33,7 @@ class OperationApiManager(BaseApiManager):
         event_logs = await operation.event_logs(file_svc=self._file_svc, data_svc=self._data_svc, output=output)
         return event_logs
 
-    async def get_operation_steps(self, operation_id: str, access: dict):
+    async def get_operation_steps(self, operation_id: str, access: dict) -> dict:
         operation = await self.get_operation_object(operation_id, access)
         return await operation.steps_report(self._data_svc)
 

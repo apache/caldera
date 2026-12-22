@@ -4,9 +4,13 @@ import pytest
 
 from http import HTTPStatus
 from base64 import b64encode, b64decode
+from unittest.mock import AsyncMock
 
 from app.api.v2.schemas.operation_steps_schemas import OperationStepsSchema
-from app.objects.c_source import SourceSchema
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.c_operation import Operation
+from app.objects.c_source import Source, SourceSchema
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 
@@ -295,6 +299,29 @@ class TestOperationsApi:
                 for step in answer['steps']] == [('a', ['queued'], []), (None, [], ['ability_not_found'])]
         assert [(run['link_id'], run['result']['state'], run['name']) for run in answer['other_runs']] == \
             [('789', 'worked', 'Manual Command')]
+
+    @pytest.mark.parametrize('method, path, body', [
+        ('POST', '/api/v2/operations', dict(planner=dict(id='123'), adversary=dict(adversary_id='ad-hoc'), source=dict(id='given'))),
+        ('PUT', '/api/rest', dict(index='operations', planner='test planner', adversary_id='ad-hoc', source='given'))])
+    @pytest.mark.parametrize('load', [Source.load, lambda data: Source(**dict(data, facts=[Fact(**fact) for fact in data['facts']]))])
+    async def test_steps_know_the_values_given_at_the_start(self, api_v2_client, api_cookies, monkeypatch, test_adversary,
+                                                            test_ability, test_agent, method, path, body, load):
+        """Whichever API made the operation, and whether the source is from a file or from a plugin."""
+        monkeypatch.setattr(Operation, 'run', AsyncMock())
+        data_svc = BaseService.get_service('data_svc')
+        await data_svc.store(load(dict(id='given', name='given', facts=[dict(trait='file.name', value='known')])))
+        await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
+        test_adversary.atomic_ordering = ['123']
+        next(iter(test_ability.executors)).command = 'cat #{file.name}'
+        resp = await api_v2_client.request(method, path, json=dict(body, name='origins'), cookies=api_cookies)
+        assert resp.status == HTTPStatus.OK
+        operation, = await data_svc.locate('operations', dict(name='origins'))
+        operation.agents = [test_agent]
+        await operation._init_source()
+        link, = await BaseService.get_service('planning_svc').get_links(operation)
+        operation.add_link(link)
+        answer = await (await api_v2_client.get('/api/v2/operations/%s/steps' % operation.id, cookies=api_cookies)).json()
+        assert answer['steps'][0]['runs'][0]['values'] == [{'name': 'file.name', 'value': 'known', 'from': 'start'}]
 
     async def test_get_links(self, api_v2_client, api_cookies, active_link):
         resp = await api_v2_client.get('/api/v2/operations/123/links', cookies=api_cookies)

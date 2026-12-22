@@ -290,7 +290,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def add_ignored_link(self, link_id):
         self.ignored_links.add(link_id)
 
-    def note_step(self, step_id, ability_id, paw, code, text):
+    def note_step(self, step_id: str | None, ability_id: str, paw: str, code: str, text: str) -> None:
         """Record why a step of the profile gave an agent no command. The latest reason counts."""
         if self.step_notes is None:
             self.step_notes = {}
@@ -299,7 +299,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         first_at = notes[paw]['first_at'] if paw in notes and notes[paw]['code'] == code else now
         notes[paw] = dict(code=code, text=text, first_at=first_at, last_at=now)
 
-    def clear_step_note(self, step_id, ability_id, paw):
+    def clear_step_note(self, step_id: str | None, ability_id: str, paw: str) -> None:
         """Forget the reason, because the step now has a command for the agent."""
         if self.step_notes:
             self.step_notes.get(self._step_key(step_id, ability_id), {}).pop(paw, None)
@@ -392,7 +392,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             logging.error('Error generating operation report (%s)' % self.name, exc_info=True)
             raise
 
-    async def steps_report(self, data_svc):
+    async def steps_report(self, data_svc: BaseService) -> dict:
         """The steps of the profile, each with the commands it led to and why the other agents got none."""
         recorded = self.steps_at_start is not None
         steps = [dict(step, step_known='recorded' if recorded else 'derived', runs=[], not_run=[])
@@ -405,9 +405,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         # An older version did not record what a clean-up link cleans
         unclear = set(cleanup.paw for cleanup in cleanup_links if not cleanup.cleans)
         places = self._place_links(links, steps, recorded)
+        given = set(fact.unique for fact in self.source.facts) if self.source else set()
         other_runs = []
         for link in links:
-            run = dict(self._describe_run(link, places),
+            run = dict(self._describe_run(link, places, given),
                        cleanup=self._describe_cleanup(link, cleaners.get(link.id, []), link.paw in unclear))
             if len(places[link.id]) == 1:
                 places[link.id][0]['runs'].append(run)
@@ -482,7 +483,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return {link.id: by_key.get(self._step_key(link.step_id, link.ability.ability_id), []) if recorded or link.step_id
                 else by_ability.get(link.ability.ability_id, []) for link in links}
 
-    def _describe_run(self, link, places):
+    def _describe_run(self, link, places, given):
         """One command on one agent, as the steps report shows it."""
         state = link.result_state(self._has_ended())
         return dict(link_id=link.id, paw=link.paw, host=link.host,
@@ -491,16 +492,24 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     times=dict(planned=self._to_text(link.decide), collected=self._to_text(link.collect),
                                started_on_host=self._to_text(link.agent_reported_time), finished=link.finish),
                     decision=link.decision,
-                    values=[self._describe_value(fact, link, places) for fact in link.used],
+                    values=[self._describe_value(fact, link, places, given) for fact in link.used],
                     found=[dict(name=fact.trait, value=fact.value) for fact in link.facts],
                     detection=link.detection,
                     detection_history=list(reversed(link.detections[:-1])))
 
-    @staticmethod
-    def _describe_value(fact, link, places):
-        """A value that a command used, and where it came from (None if that is not recorded)."""
+    def _describe_value(self, fact, link, places, given):
+        """A value that a command used, and where it came from (None if that is not recorded).
+
+        A command gets the facts of the stored source. An operation of the v2 API has its own copy of that source and marks
+        only the facts of the copy as seeded, so the origin alone does not tell that a value was given at the start.
+        """
         origins = {OriginType.SEEDED: 'start', OriginType.IMPORTED: 'imported', OriginType.USER: 'user', OriginType.LEARNED: 'step'}
-        origin = 'profile' if link.is_step_value(fact) else origins.get(fact.origin_type)
+        if link.is_step_value(fact):
+            origin = 'profile'
+        elif fact.source != self.id and fact.unique in given:
+            origin = 'start'
+        else:
+            origin = origins.get(fact.origin_type)
         value = {'name': fact.trait, 'value': fact.value, 'from': origin}
         if origin == 'step':
             found_by = fact.links[0] if fact.links else None
@@ -559,9 +568,16 @@ class Operation(FirstClassObjectInterface, BaseObject):
             return None
         objective, facts = self.objective.display, await self.all_facts()
         for goal, entry in zip(self.objective.goals, objective['goals']):
-            entry['found'] = len([fact for fact in facts if fact.trait == goal.target and
-                                  Goal(goal.target, goal.value, 1, goal.operator).satisfied([fact])])
+            entry['found'] = len([fact for fact in facts if self._meets(goal, fact)])
         return objective
+
+    @staticmethod
+    def _meets(goal, fact):
+        """Tell if one fact meets a goal. A text and a number cannot be compared, so such a fact does not."""
+        try:
+            return Goal(goal.target, goal.value, 1, goal.operator).satisfied([fact])
+        except TypeError:
+            return False
 
     def _has_ended(self):
         return self.state in [self.states['FINISHED'], self.states['OUT_OF_TIME']]

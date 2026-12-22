@@ -24,6 +24,7 @@ from app.objects.secondclass.c_requirement import Requirement
 from app.objects.secondclass.c_rule import Rule
 from app.planners.atomic import LogicalPlanner
 from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
 from app.utility.rule_set import RuleAction
 
 VALUES = ['plain', 'two words', '"quoted"', "it's", 'a$b', ' padded ', 'back\\slash', 10, 1.5, True]
@@ -85,6 +86,7 @@ async def world(ability, agent, executor, operation, data_svc, knowledge_svc, pl
         for item in agents:
             await data_svc.store(item)
         source = await data_svc.store(Source(id=str(uuid.uuid4()), name='source', facts=list(facts), rules=list(rules)))
+        source = Source.load(Source.schema.dump(source))  # The v2 API gives the operation its own copy.
         adversary = await data_svc.store(Adversary(adversary_id='profile', name='profile', atomic_ordering=steps))
         op = operation(name='op', agents=agents, adversary=adversary, source=source, planner=Planner(name='test', planner_id='t'))
         op.objective = data_svc.ram['objectives'][0]
@@ -585,9 +587,15 @@ def runs_of(report):
     return [[run['link_id'] for run in step['runs']] for step in report['steps']]
 
 
+def planner_modules():
+    names = ['app.planners.' + path.stem for path in sorted((Path(__file__).parents[2] / 'app' / 'planners').glob('[!_]*.py'))]
+    assert names, 'No planner found'
+    return names
+
+
 class TestStepsReport:
 
-    @pytest.mark.parametrize('module', sorted('app.planners.' + path.stem for path in Path('app/planners').glob('[!_]*.py')))
+    @pytest.mark.parametrize('module', planner_modules())
     async def test_every_step_shows_a_command_or_a_reason_for_every_agent(
             self, world, planning_svc, data_svc, monkeypatch, ability, executor, module):
         """Whatever keeps a step from running, the report says so. The steps use every ability of this test world."""
@@ -652,6 +660,18 @@ class TestStepsReport:
                          ('b', 'typed'): {'from': 'user'}, ('b', 'old'): {'from': None}}
         assert {value['from'] for entry in report['steps'] for run in entry['runs'] for value in run['values']
                 if value['name'] == 'file.target'} == {'start'}
+
+    async def test_a_value_that_came_into_the_source_later_was_not_known_at_the_start(self, world, planning_svc, data_svc):
+        operation = await world(['copy'], facts=[Fact('file.name', 'known'), Fact('file.target', 'known')])
+        operation.steps_at_start = await operation._describe_steps(data_svc)
+        facts = [dict(trait='file.name', value='late'), dict(trait='file.target', value='known')]
+        await data_svc.store(Source.load(dict(id=operation.source.id, name='source', facts=facts)))
+        await run_atomic(operation, planning_svc)
+        values = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
+        assert {(value['value'], value['from']) for value in values} == {('late', 'imported'), ('known', 'start')}
+        operation.chain[0].used = [Fact('file.target', 'known', source=operation.id, origin_type=OriginType.USER)]
+        value, = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
+        assert value['from'] == 'user', 'typed into the operation, although the source has the same value'
 
     async def test_every_state_of_a_link_has_a_word(self, world, planning_svc, data_svc):
         operation = await world(['who'])
@@ -741,3 +761,12 @@ class TestStepsReport:
         assert [(goal['found'], goal['count'], goal['achieved']) for goal in report['objective']['goals']] == [(2, 3, False), (1, 1, False)]
         operation.objective = None
         assert (await report_of(operation, data_svc))['objective'] is None
+
+    @pytest.mark.parametrize('operator', ['==', '<', '>', '<=', '>=', 'in', '*'])
+    async def test_a_goal_counts_no_fact_that_it_cannot_be_compared_with(self, world, data_svc, operator):
+        operation = await world(['who'], facts=[Fact('file.name', '5')])
+        for value in (5, None, ['5']):
+            await BaseService.get_service('knowledge_svc').add_fact(Fact('file.name', value, source=operation.id))
+        operation.objective.goals = [Goal('file.name', '5', 9, operator)]
+        goal, = (await report_of(operation, data_svc))['objective']['goals']
+        assert goal['found'] == {'==': 1, '<': 0, '>': 0, '<=': 1, '>=': 1, 'in': 2, '*': 4}[operator]
