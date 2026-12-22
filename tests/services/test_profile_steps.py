@@ -212,14 +212,12 @@ class TestProfileSteps:
             operation.add_link(link)
         assert [link.display.get('step_id') for link in operation.chain] == ['a', None, 'b', 'b', 'a']
 
-    @pytest.mark.xfail(strict=True, reason='Skipped abilities are looked up by id, so a step with values is never listed.')
     async def test_report_lists_every_step_that_did_not_run(self, world, planning_svc, data_svc):
         operation = await world([step('copy', file_name='one')])
         await run_atomic(operation, planning_svc)
         skipped = await operation.get_skipped_abilities_by_agent(data_svc)
         assert [entry['ability_id'] for entry in skipped[0]['linux']] == ['copy']
 
-    @pytest.mark.xfail(strict=True, reason='An ability that ran in one step hides its other steps that did not run.')
     async def test_report_lists_a_second_use_that_did_not_run(self, world, planning_svc, data_svc, file_svc):
         operation = await world([step('touch', file_name='one'), step('touch')])
         for link in await run_atomic(operation, planning_svc):
@@ -294,6 +292,54 @@ class TestProfileSteps:
                                 facts=[Fact('file.name', 'known')])
         assert commands(await run_atomic(operation, planning_svc)) == ['touch own', 'touch known', 'touch known']
         assert [fact.value for fact in await operation.all_facts()] == ['known']
+
+    @pytest.mark.parametrize('trait', ['file.name', 'file.target'])
+    async def test_a_value_missing_for_the_platform_skips_the_step(self, world, planning_svc, data_svc, trait):
+        mixed = step('copy', 'a', file_name='one', file_target='two')
+        mixed['metadata']['executor_facts']['darwin'] = [
+            value for value in mixed['metadata']['executor_facts']['linux'] if value['trait'] != trait]
+        operation = await world([mixed, 'who'], facts=[Fact(trait, 'known')], platforms=('linux', 'darwin'))
+        links = await run_atomic(operation, planning_svc)
+        assert sorted(zip([link.paw for link in links], commands(links))) == \
+            [('darwin', 'whoami'), ('linux', 'cp one two'), ('linux', 'whoami')]
+        linux, darwin = await operation.get_skipped_steps_by_agent(data_svc)
+        assert linux == {'linux': []}
+        assert [(entry['step_id'], entry['reason']) for entry in darwin['darwin']] == \
+            [('a', 'The step has no value for %s on darwin' % trait)]
+
+    async def test_a_singleton_runs_a_command_once_and_the_report_says_so(self, world, planning_svc, data_svc):
+        steps = [step('once', 'a', file_name='one'), step('once', 'b', file_name='one'), step('once', 'c', file_name='two')]
+        for run in (run_atomic, run_batch):
+            operation = await world(steps)
+            assert commands(await run(operation, planning_svc)) == ['mkdir one', 'mkdir two']
+            skipped = (await operation.get_skipped_steps_by_agent(data_svc))[0]['linux']
+            assert [(entry['step_id'], entry['reason']) for entry in skipped] == \
+                [('b', 'Singleton ability - the command already ran once in this operation')]
+
+    async def test_report_shows_the_step_of_every_command_and_why_others_did_not_run(
+            self, world, planning_svc, data_svc, file_svc, ability, executor):
+        operation = await world([step('touch', 'a', file_name='one'), step('copy', 'b', file_name='one'),
+                                 step('no-such-ability', 'c'), step('server', 'd'), 'copy', 'who'])
+        await data_svc.store(ability(ability_id='server', name='server', buckets=['test'],
+                                     executors=[executor(name='sh', platform='linux', command='ping #{server} #{paw}')]))
+        for link in (await planning_svc.get_links(operation))[:1]:
+            await finish(operation, link)
+        report = await operation.report(file_svc, data_svc)
+        assert [entry['step_id'] for entry in report['steps']['linux']['steps']] == ['a']
+        assert [(entry['step_id'], entry['ability_id'], entry['reason']) for entry in report['skipped_steps'][0]['linux']] == \
+            [('b', 'copy', 'Fact dependency not fulfilled'), ('c', 'no-such-ability', 'Ability not found'),
+             ('d', 'server', 'Operation not completed'), (None, 'copy', 'Fact dependency not fulfilled'),
+             (None, 'who', 'Operation not completed')]
+
+    async def test_a_discarded_command_is_the_reason_for_its_own_step_only(self, world, planning_svc, data_svc):
+        operation = await world([step('touch', 'a', file_name='one'), step('touch', 'b', file_name='two')])
+        link = (await planning_svc.get_links(operation))[0]
+        link.status = link.states['DISCARD']
+        operation.add_link(link)
+        operation.add_ignored_link(link.id)
+        skipped = (await operation.get_skipped_steps_by_agent(data_svc))[0]['linux']
+        assert [entry['reason_id'] for entry in skipped] == [operation.Reason.LINK_IGNORED.value, operation.Reason.OP_RUNNING.value]
+        assert commands(await planning_svc.get_links(operation)) == ['touch two']
 
     async def test_an_edited_command_does_not_run_its_step_again(self, world, planning_svc, ability):
         operation = await world([step('touch', 'a', file_name='one')])

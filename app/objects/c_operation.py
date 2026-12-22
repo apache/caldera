@@ -13,11 +13,12 @@ from importlib import import_module
 import marshmallow as ma
 
 from app.objects.c_adversary import AdversarySchema
-from app.objects.c_agent import AgentSchema
+from app.objects.c_agent import Agent, AgentSchema
 from app.objects.c_source import SourceSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_objective import ObjectiveSchema
 from app.objects.secondclass.c_fact import OriginType
+from app.objects.secondclass.c_link import Link
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 from app.utility.base_planning_svc import BasePlanningService
@@ -309,6 +310,25 @@ class Operation(FirstClassObjectInterface, BaseObject):
             skipped_abilities.append({agent.paw: list(agent_skipped.values())})
         return skipped_abilities
 
+    async def get_skipped_steps_by_agent(self, data_svc):
+        """List, for every agent, the profile steps that did not run, with the reason."""
+        op_traits = set(f.trait for f in await self.all_facts())
+        skipped_steps = []
+        for agent in self.agents:
+            skipped = []
+            for step in self.adversary.steps:
+                links = [link for link in self.chain if link.paw == agent.paw and not link.cleanup and
+                         link.step_id == step.step_id and (step.step_id or link.ability.ability_id == step.ability_id)]
+                if any(link.finish for link in links):
+                    continue
+                abilities = await data_svc.locate('abilities', match=dict(ability_id=step.ability_id))
+                reason = self._check_reason_step_skipped(agent, step, abilities[0], links, op_traits) if abilities else \
+                    dict(reason='Ability not found', reason_id=self.Reason.ABILITY.value, ability_id=step.ability_id,
+                         ability_name='')
+                skipped.append(dict(step_id=step.step_id, **reason))
+            skipped_steps.append({agent.paw: skipped})
+        return skipped_steps
+
     async def report(self, file_svc, data_svc, output=False):
         try:
             report = dict(name=self.name, host_group=[a.display for a in self.agents],
@@ -336,11 +356,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 if output and step.output:
                     results = self.decode_bytes(file_svc.read_result_file(step.unique))
                     step_report['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
+                if step.step_id:
+                    step_report['step_id'] = step.step_id
                 if step.agent_reported_time:
                     step_report['agent_reported_time'] = step.agent_reported_time.strftime(self.TIME_FORMAT)
                 agents_steps.setdefault(step.paw, {'steps': []})['steps'].append(step_report)
             report['steps'] = agents_steps
             report['skipped_abilities'] = await self.get_skipped_abilities_by_agent(data_svc)
+            report['skipped_steps'] = await self.get_skipped_steps_by_agent(data_svc)
             return report
         except Exception:
             logging.error('Error generating operation report (%s)' % self.name, exc_info=True)
@@ -483,18 +506,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
 
     async def _get_all_possible_abilities_by_agent(self, data_svc):
-        abilities = {'all_abilities': [ab for ab_id in self.adversary.atomic_ordering
+        abilities = {'all_abilities': [ab for ab_id in self.adversary.ability_ids
                                        for ab in await data_svc.locate('abilities', match=dict(ability_id=ab_id))]}
         abilities_by_agent = {a.paw: abilities for a in self.agents}
         for link in self.chain:
-            if link.ability.ability_id not in self.adversary.atomic_ordering:
+            if link.ability.ability_id not in self.adversary.ability_ids:
                 matching_abilities = await data_svc.locate('abilities', match=dict(ability_id=link.ability.ability_id))
                 entry = abilities_by_agent.get(link.paw)
                 if entry:
                     entry['all_abilities'].extend(matching_abilities)
         return abilities_by_agent
 
-    def _check_reason_skipped(self, agent, ability, op_facts, state, agent_executors, agent_ran):
+    def _check_reason_skipped(self, agent, ability, op_facts, state, agent_executors, agent_ran, links=None):
         if ability.ability_id in agent_ran:
             return
 
@@ -505,7 +528,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             facts = re.findall(BasePlanningService.re_variable, executor.test) if executor.command else []
             if not facts or all(fact in op_facts for fact in facts):
                 fact_dependency_fulfilled = True
-        associated_links = set([link.id for link in self.chain if link.paw == agent.paw
+        associated_links = set([link.id for link in (self.chain if links is None else links) if link.paw == agent.paw
                                 and link.ability.ability_id == ability.ability_id])
 
         if agent.platform == 'unknown':
@@ -533,6 +556,36 @@ class Operation(FirstClassObjectInterface, BaseObject):
         else:
             return dict(reason='Other', reason_id=self.Reason.OTHER.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
+
+    def _check_reason_step_skipped(self, agent, step, ability, links, op_traits):
+        given = set(value['trait'] for value in step.values.get(agent.platform, []))
+        other = set(value['trait'] for values in step.values.values() for value in values) - given
+        variables = [variable for executor in ability.find_executors(agent.executors, agent.platform) if executor.command
+                     for variable in re.findall(BasePlanningService.re_variable, executor.test)]
+        # Variables with a limit, #{trait[filters(...)]}, and the ones that Caldera fills in are not missing.
+        reserved = [*Agent.RESERVED.values(), *Link.RESERVED.values()]
+        known = [variable for variable in variables
+                 if variable.split('[')[0] in (op_traits - other) | given or variable.startswith(('app.', 'payload:')) or
+                 '#{%s}' % variable in reserved]
+        reason = self._check_reason_skipped(agent=agent, ability=ability, op_facts=known, state=self.state,
+                                            agent_executors=agent.executors, agent_ran=(), links=links)
+        missing = sorted(other.intersection(variable.split('[')[0] for variable in variables))
+        if reason['reason_id'] == self.Reason.FACT_DEPENDENCY.value and missing:
+            reason.update(reason='The step has no value for %s on %s' % (', '.join(missing), agent.platform),
+                          reason_id=self.Reason.STEP_VALUE.value)
+        elif reason['reason_id'] in (self.Reason.OP_RUNNING.value, self.Reason.OTHER.value) and \
+                self._singleton_ran(ability, step.values.get(agent.platform, [])):
+            reason.update(reason='Singleton ability - the command already ran once in this operation',
+                          reason_id=self.Reason.SINGLETON.value)
+        return reason
+
+    def _singleton_ran(self, ability, values):
+        """True if a link ran this singleton ability with nothing that differs from the given step values."""
+        given = {value['trait']: str(value['value']) for value in values}
+        return ability.singleton and any(
+            link.ability.ability_id == ability.ability_id and link.status == link.states['SUCCESS'] and link.finish and
+            not link.cleanup and all(str(fact.value) == given.get(fact.trait, str(fact.value)) for fact in link.used)
+            for link in self.chain)
 
     def _get_operation_metadata_for_event_log(self):
         return dict(operation_name=self.name,
@@ -595,6 +648,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         UNTRUSTED = 5
         OP_RUNNING = 6
         OTHER = 7
+        ABILITY = 8
+        STEP_VALUE = 9
+        SINGLETON = 10
 
     class States(Enum):
         RUNNING = 'running'
