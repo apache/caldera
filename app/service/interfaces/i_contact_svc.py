@@ -32,6 +32,7 @@ class ContactServiceInterface(abc.ABC):
     def handle_heartbeat(self):
         """
         Accept all components of an agent profile and save a new agent or register an updated heartbeat.
+        A result is kept if an operation or agent has its link; any other result is dropped.
         :return: the agent object, instructions to execute
         """
         raise NotImplementedError

@@ -92,15 +92,21 @@ class ContactService(ContactServiceInterface, BaseService):
         for agent in await self.get_service('data_svc').locate('agents', dict(paw=kwargs.get('paw', None))):
             await agent.heartbeat_modification(**kwargs)
             self.log.debug('Incoming %s beacon from %s' % (agent.contact, agent.paw))
+            unknown = 0
             for result in results:
+                operation = await self.get_service('app_svc').find_op_with_link(result['id'])
+                if not operation and not await self.get_service('app_svc').find_link(result['id']):
+                    unknown += 1
+                    continue
                 self.log.debug('Received result for link %s from agent %s via contact %s' % (result['id'], agent.paw,
                                                                                              agent.contact))
                 await self._save(Result(**result))
-                operation = await self.get_service('app_svc').find_op_with_link(result['id'])
                 access = operation.access if operation else self.Access.RED
                 await self.get_service('event_svc').fire_event(exchange='link', queue='completed', agent=agent.display,
                                                                pid=result['pid'], link_id=result['id'],
                                                                access=access.value)
+            if unknown:
+                self.log.warning('Dropped %d result(s) for unknown links from agent %.100s', unknown, agent.paw)
             if results:
                 return agent, []
             return agent, await self._get_instructions(agent)
