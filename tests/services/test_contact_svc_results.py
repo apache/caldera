@@ -10,6 +10,7 @@ from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_result import Result
 from app.utility.base_parser import PARSER_SIGNALS_FAILURE
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 
 def _result(link, **kwargs):
@@ -90,6 +91,34 @@ class TestResultsArriveBeforeLinkFinishes:
     async def test_link_without_output_finishes_at_once(self, running_link, contact_svc):
         await contact_svc._save(_result(running_link, output=''))
         assert running_link.finish
+
+    @pytest.mark.parametrize('output, parsing, limit', [
+        ('MTA=', 'ends', 60), ('MTA=', 'raises', 60), ('MTA=', 'never ends', 0.05), ('MTA=', 'does not start', 60), ('', 'has no output', 60)])
+    async def test_finish_is_the_time_the_result_arrived(self, running_link, contact_svc, output, parsing, limit):
+        """However the parsing goes, and however long it takes, `finish` does not move."""
+        clock, stop = ['2026-01-01T00:00:00Z'], asyncio.Event()
+
+        async def parse(self, operation, result):
+            clock[0] = '2026-01-01T00:07:00Z'
+            if parsing == 'raises':
+                raise RuntimeError('broken parser')
+            if parsing == 'never ends':
+                await stop.wait()
+
+        def write_result_file(*_):
+            clock[0] = '2026-01-01T00:07:00Z'
+            if parsing == 'does not start':
+                raise OSError('disk full')
+
+        BaseService.get_service('file_svc').write_result_file.side_effect = write_result_file
+        with mock.patch.object(Link, 'parse', parse), mock.patch.object(contact_svc, 'PARSE_LIMIT', limit), \
+                mock.patch.object(BaseWorld, 'get_current_timestamp', lambda *_, **__: clock[0]):
+            await contact_svc._save(_result(running_link, output=output))
+            assert await _until(lambda: running_link.finish)
+            stop.set()
+            await asyncio.sleep(0.05)
+        assert running_link.finish == '2026-01-01T00:00:00Z'
+        assert (clock[0] == running_link.finish) is (parsing == 'has no output'), 'the time went on while the output was read'
 
     async def test_status_set_by_a_parser_is_there_when_the_link_finishes(self, running_link, contact_svc):
         with mock.patch.object(Link, '_parse_link_result', mock.AsyncMock(return_value=[PARSER_SIGNALS_FAILURE])):
