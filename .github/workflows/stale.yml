@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
+      actions: write  # lets the action replace its saved state between runs
       issues: write
       pull-requests: write
 
