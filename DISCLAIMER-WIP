@@ -25,10 +25,9 @@ of (this list is likely to be incomplete):
    (static/jquery/jquery.multi-select.js, static/css/multi-select.css,
    static/css/lib/bulma-tooltip.min.css). LICENSE identifies them.
 
- - The origin and license of seven images under static/img/ have not been
-   reviewed: caldera-logo.png, duk.png, favicon.png, hacker.png, payload.png,
-   weather.jpg and x.png. (switch.png comes from MultiSelect and is listed in
-   LICENSE.)
+ - The origin and license of the project logo, static/img/caldera-logo.png,
+   have not been reviewed. A contributor at MITRE added it in August 2021
+   (commit 28566b14); the repository does not record who drew it.
 
  - Plugins, including the web interface (magma), are git submodules hosted
    outside the ASF. They are not part of this source release and have not
