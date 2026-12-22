@@ -16,8 +16,8 @@
 # under the License.
 
 """Tests for restoring saved state (DataService.restore_state): an unfinished operation owned by a team (RED or BLUE)
-holds that team's agents in its group afterwards, as it would after a new agent arrives, whatever agents the saved
-state lists for it. Finished, HIDDEN and APP operations keep the agents they were saved with."""
+keeps the agents of that team, also those deleted or moved to another group since they joined. Finished, HIDDEN and APP
+operations keep all the agents they were saved with."""
 import os
 import shutil
 
@@ -85,3 +85,22 @@ async def test_restored_team_operations_hold_their_own_agents(services):
     assert held('blue-op') == ['restore-blue']
     for kept in ('hidden-op', 'app-op', 'red-finished'):
         assert held(kept) == ['restore-blue', 'restore-red'], kept
+
+
+async def test_restored_operation_keeps_deleted_and_moved_agents(services):
+    data_svc = services()
+    agents = [Agent(paw='restore-%s' % name, group='red', sleep_min=1, sleep_max=2, watchdog=0)
+              for name in ('stays', 'deleted', 'moved')]
+    for agent in agents:
+        await data_svc.store(agent)
+    await data_svc.store(Operation(name='red-op', id='red-op', agents=list(agents), adversary=None, access=A.RED,
+                                   state='running'))
+    await data_svc.remove('agents', dict(paw='restore-deleted'))
+    agents[2].group = 'lateral'
+    await data_svc.save_state()
+
+    data_svc = services()
+    await data_svc.restore_state()
+
+    operation = (await data_svc.locate('operations', dict(id='red-op')))[0]
+    assert sorted(a.paw for a in operation.agents) == ['restore-deleted', 'restore-moved', 'restore-stays']

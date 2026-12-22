@@ -131,19 +131,17 @@ class DataService(DataServiceInterface, BaseService):
                 self.ram[key] = []
                 for c_object in ram[key]:
                     await self.store(c_object)
-            await self._reselect_restored_operation_agents()
+            await self._keep_own_team_agents_of_restored_operations()
             self.log.debug('Restored data from persistent storage')
         self.log.debug('There are %s jobs in the scheduler' % len(self.ram['schedules']))
 
-    async def _reselect_restored_operation_agents(self):
-        """Re-selects the agents of each unfinished restored operation owned by a team (RED or BLUE), as the arrival of
-        a new agent does (rest_svc.construct_agents_for_group: that team's agents in the operation's group). Other
-        operations keep their agents."""
-        if not self.get_service('rest_svc'):
-            return
+    async def _keep_own_team_agents_of_restored_operations(self):
+        """An unfinished restored operation owned by a team (RED or BLUE) keeps only the agents of that team. Agents
+        that were deleted or moved to another group since they joined stay, as they do without a restart. Other
+        operations keep all their agents."""
         for op in await self.locate('operations', match=dict(finish=None)):
             if op.access in (self.Access.RED, self.Access.BLUE):
-                await op.update_operation_agents(self.get_services())
+                op.agents = [agent for agent in op.agents if agent.access == op.access]
 
     async def apply(self, collection):
         if collection not in self.ram:
