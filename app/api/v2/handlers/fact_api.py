@@ -20,7 +20,7 @@ from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.managers.fact_api_manager import FactApiManager
-from app.api.v2.responses import JsonHttpBadRequest
+from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema
 from app.objects.secondclass.c_fact import Fact, FactSchema, OriginType, WILDCARD_STRING, FactUpdateRequestSchema
 from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema, RelationshipUpdateSchema
@@ -49,16 +49,18 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['facts'],
                           summary='Retrieve Facts',
                           description='Retrieve facts by criteria. Use fields from the `FactSchema` in the request '
-                                      'body to filter retrieved facts.')
+                                      'body to filter retrieved facts. Only facts the user has access to are '
+                                      'returned.')
     @aiohttp_apispec.querystring_schema(BaseGetAllQuerySchema)
     @aiohttp_apispec.response_schema(FactSchema(many=True, partial=True),
                                      description='Returns a list of matching facts, dumped in `FactSchema` format.')
     async def get_facts(self, request: web.Request):
+        access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         resp = []
         if fact_data:
             try:
-                resp = await self._find_and_verify_facts(fact_data)
+                resp = await self._find_and_verify_facts(fact_data, access)
             except Exception as e:
                 error_msg = f'Encountered issue retrieving fact {fact_data} - {e}'
                 self.log.warning(error_msg)
@@ -74,12 +76,14 @@ class FactApi(BaseObjectApi):
                                      description='Returns a list of facts associated with operation_id, dumped in '
                                                  '`FactSchema` format.')
     async def get_facts_by_operation_id(self, request: web.Request):
+        access = await self.get_request_permissions(request)
         operation_id = request.match_info.get('operation_id')
+        self._api_manager.verify_source_access(operation_id, access)
         fact_data = {'source': operation_id}
         resp = []
         if fact_data:
             try:
-                resp = await self._find_and_verify_facts(fact_data)
+                resp = await self._find_and_verify_facts(fact_data, access)
             except Exception as e:
                 error_msg = f'Encountered issue retrieving facts associated with operation {operation_id} - {e}'
                 self.log.warning(error_msg)
@@ -89,18 +93,20 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['relationships'],
                           summary="Retrieve Relationships",
                           description='Retrieve relationships by criteria. Use fields from the `RelationshipSchema` in '
-                                      'the request body to filter retrieved relationships.')
+                                      'the request body to filter retrieved relationships. Only relationships the '
+                                      'user has access to are returned.')
     @aiohttp_apispec.response_schema(RelationshipSchema,
                                      description='Returns a list of matching relationships, dumped in '
                                      '`RelationshipSchema` format.')
     @aiohttp_apispec.querystring_schema(BaseGetAllQuerySchema)
     @aiohttp_apispec.response_schema(RelationshipSchema(many=True, partial=True))
     async def get_relationships(self, request: web.Request):
+        access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         resp = []
         if relationship_data:
             try:
-                resp = await self._find_and_verify_relationships(relationship_data)
+                resp = await self._find_and_verify_relationships(relationship_data, access)
             except Exception as e:
                 error_msg = f'Encountered issue retrieving relationship {relationship_data} - {e}'
                 self.log.warning(error_msg)
@@ -117,12 +123,14 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.querystring_schema(BaseGetAllQuerySchema)
     @aiohttp_apispec.response_schema(RelationshipSchema(many=True, partial=True))
     async def get_relationships_by_operation_id(self, request: web.Request):
+        access = await self.get_request_permissions(request)
         operation_id = request.match_info.get('operation_id')
+        self._api_manager.verify_source_access(operation_id, access)
         relationship_data = {'origin': operation_id}
         resp = []
         if relationship_data:
             try:
-                resp = await self._find_and_verify_relationships(relationship_data)
+                resp = await self._find_and_verify_relationships(relationship_data, access)
             except Exception as e:
                 error_msg = f'Encountered issue retrieving relationships associated with operation' \
                             f' {operation_id} - {e}'
@@ -136,21 +144,25 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.request_schema(FactSchema)
     @aiohttp_apispec.response_schema(FactSchema, description='Returns the created fact, dumped in `FactSchema` format.')
     async def add_facts(self, request: web.Request):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+        access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         try:
             new_fact = Fact.load(fact_data)
             if 'source' not in fact_data:
                 new_fact.source = WILDCARD_STRING
             new_fact.origin_type = OriginType.USER
+            self._api_manager.verify_source_access(new_fact.source, access)
             await self._api_manager.verify_operation_state(new_fact)
-            await knowledge_svc_handle.add_fact(new_fact)
-            store = await knowledge_svc_handle.get_facts(criteria=dict(trait=new_fact.trait,
-                                                                       value=new_fact.value,
-                                                                       source=new_fact.source,
-                                                                       origin_type=OriginType.USER))
+            await self._api_manager.add_fact(new_fact, access)
+            store = await self._api_manager.find_facts(criteria=dict(trait=new_fact.trait,
+                                                                     value=new_fact.value,
+                                                                     source=new_fact.source,
+                                                                     origin_type=OriginType.USER),
+                                                       access=access)
             resp = await self._api_manager.verify_fact_integrity(store)
             return web.json_response(dict(added=resp))
+        except JsonHttpForbidden:
+            raise
         except Exception as e:
             error_msg = f'Encountered issue saving fact {fact_data} - {e}'
             self.log.warning(error_msg)
@@ -165,7 +177,7 @@ class FactApi(BaseObjectApi):
                                      description='Returns the created relationship, dumped in `RelationshipSchema` '
                                                  'format.')
     async def add_relationships(self, request: web.Request):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+        access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         try:
             origin_target = WILDCARD_STRING
@@ -182,17 +194,20 @@ class FactApi(BaseObjectApi):
                 new_relationship.target.source = origin_target
                 new_relationship.target.origin_type = OriginType.USER
                 new_relationship.target.relationships = [shorthand]
-                await knowledge_svc_handle.add_fact(new_relationship.target)
-            await knowledge_svc_handle.add_fact(new_relationship.source)
-            await knowledge_svc_handle.add_relationship(new_relationship)
+                await self._api_manager.add_fact(new_relationship.target, access)
+            await self._api_manager.add_fact(new_relationship.source, access)
+            await self._api_manager.add_relationship(new_relationship, access)
 
-            store = await knowledge_svc_handle.get_relationships(
+            store = await self._api_manager.find_relationships(
                 criteria=dict(source=new_relationship.source,
                               edge=new_relationship.edge if 'edge' in relationship_data else None,
                               target=new_relationship.target if 'target' in relationship_data else None,
-                              origin=origin_target))
+                              origin=origin_target),
+                access=access)
             resp = await self._api_manager.verify_relationship_integrity(store)
             return web.json_response(dict(added=resp))
+        except JsonHttpForbidden:
+            raise
         except Exception as e:
             error_msg = f'Encountered issue saving relationship {relationship_data} - {e}'
             self.log.warning(error_msg)
@@ -201,17 +216,17 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['facts'],
                           summary='Delete One or More Facts',
                           description='Delete facts using the format provided in the `FactSchema`. '
-                                      'This will delete all facts that match the criteria specified in the payload.')
+                                      'This will delete all facts the user has access to that match the criteria '
+                                      'specified in the payload.')
     @aiohttp_apispec.request_schema(FactSchema(partial=True))
     @aiohttp_apispec.response_schema(FactSchema,
                                      description='Returns the deleted fact(s), dumped in `FactSchema` format.')
     async def delete_facts(self, request: web.Request):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+        access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         if fact_data:
             try:
-                store = await knowledge_svc_handle.get_facts(criteria=fact_data)
-                await knowledge_svc_handle.delete_fact(criteria=fact_data)
+                store = await self._api_manager.delete_facts(fact_data, access)
                 resp = await self._api_manager.verify_fact_integrity(store)
                 return web.json_response(dict(removed=resp))
             except Exception as e:
@@ -221,19 +236,18 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['relationships'],
                           summary='Delete One or More Relationships',
                           description=('Delete relationships using the format provided in the RelationshipSchema. '
-                                       'This will delete all relationships that match the criteria specified in the '
-                                       'payload.'))
+                                       'This will delete all relationships the user has access to that match the '
+                                       'criteria specified in the payload.'))
     @aiohttp_apispec.response_schema(RelationshipSchema,
                                      description='Returns the deleted relationship(s), dumped in RelationshipSchema '
                                                  'format.')
     @aiohttp_apispec.request_schema(RelationshipSchema(partial=True))
     async def delete_relationships(self, request: web.Request):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+        access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         if relationship_data:
             try:
-                store = await knowledge_svc_handle.get_relationships(criteria=relationship_data)
-                await knowledge_svc_handle.delete_relationship(criteria=relationship_data)
+                store = await self._api_manager.delete_relationships(relationship_data, access)
                 resp = await self._api_manager.verify_relationship_integrity(store)
                 return web.json_response(dict(removed=resp))
             except Exception as e:
@@ -243,23 +257,24 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['facts'],
                           summary='Update One or More Facts',
                           description=('Update existing facts using the format provided in the `FactSchema`. '
-                                       'This will update all facts that match the criteria specified in the payload. '
+                                       'This will update all facts the user has access to that match the criteria '
+                                       'specified in the payload. '
                                        'Only fields a client may set when creating a fact can be updated; read-only '
                                        'and unknown fields in `updates` are ignored.'))
     @aiohttp_apispec.request_schema(FactUpdateRequestSchema(partial=True))
     @aiohttp_apispec.response_schema(FactSchema,
                                      description='Returns the updated fact(s), dumped in `FactSchema` format.')
     async def update_facts(self, request: web.Request):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+        access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         if 'criteria' in fact_data and 'updates' in fact_data:
             try:
                 updates = self._api_manager.filter_fact_updates(fact_data['updates'])
-                store = await knowledge_svc_handle.get_facts(criteria=fact_data['criteria'])
-                await knowledge_svc_handle.update_fact(criteria=fact_data['criteria'],
-                                                       updates=updates)
+                store = await self._api_manager.update_facts(fact_data['criteria'], updates, access)
                 resp = await self._api_manager.verify_fact_integrity(store)
                 return web.json_response(dict(updated=resp))
+            except JsonHttpForbidden:
+                raise
             except Exception as e:
                 error_msg = f'Encountered issue updating fact {fact_data} - {e}'
                 self.log.warning(error_msg)
@@ -269,8 +284,9 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['relationships'],
                           summary='Update One or More Relationships',
                           description=('Update existing relationships using the format provided in the '
-                                       '`RelationshipSchema`. This will update all relationships that match the '
-                                       'criteria specified in the payload. Only fields a client may set when '
+                                       '`RelationshipSchema`. This will update all relationships the user has access '
+                                       'to that match the criteria specified in the payload. Only fields a client may '
+                                       'set when '
                                        'creating a relationship, or a fact for `source` and `target`, can be updated. '
                                        'Read-only fields in `updates` are ignored, as are unknown fields of the '
                                        '`source` and `target` facts; unknown relationship fields are rejected.'))
@@ -279,30 +295,28 @@ class FactApi(BaseObjectApi):
                                      description='Returns the updated relationship(s), dumped in `RelationshipSchema` '
                                                  'format.')
     async def update_relationships(self, request: web.Request):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+        access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         if 'criteria' in relationship_data and 'updates' in relationship_data:
             try:
                 updates = self._api_manager.filter_relationship_updates(relationship_data['updates'])
-                store = await knowledge_svc_handle.get_relationships(criteria=relationship_data['criteria'])
-                await knowledge_svc_handle.update_relationship(criteria=relationship_data['criteria'],
-                                                               updates=updates)
+                store = await self._api_manager.update_relationships(relationship_data['criteria'], updates, access)
                 resp = await self._api_manager.verify_relationship_integrity(store)
                 return web.json_response(dict(updated=resp))
+            except JsonHttpForbidden:
+                raise
             except Exception as e:
                 error_msg = f'Encountered issue updating relationship {relationship_data} - {e}'
                 self.log.warning(error_msg)
                 raise JsonHttpBadRequest(error_msg)
         raise JsonHttpBadRequest("Need a 'criteria' to match on and 'updates' to apply.")
 
-    async def _find_and_verify_facts(self, fact_data: dict):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+    async def _find_and_verify_facts(self, fact_data: dict, access: dict):
         FactSchema(partial=True).load(fact_data)
-        store = await knowledge_svc_handle.get_facts(criteria=fact_data)
+        store = await self._api_manager.find_facts(fact_data, access)
         return await self._api_manager.verify_fact_integrity(store)
 
-    async def _find_and_verify_relationships(self, relationship_data):
-        knowledge_svc_handle = self._api_manager.knowledge_svc
+    async def _find_and_verify_relationships(self, relationship_data: dict, access: dict):
         RelationshipSchema(partial=True).load(relationship_data)
-        store = await knowledge_svc_handle.get_relationships(criteria=relationship_data)
+        store = await self._api_manager.find_relationships(relationship_data, access)
         return await self._api_manager.verify_relationship_integrity(store)

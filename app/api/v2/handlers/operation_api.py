@@ -21,6 +21,7 @@ import aiohttp_apispec
 from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
+from app.api.v2.managers.fact_api_manager import FactApiManager
 from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.api.v2.responses import JsonHttpNotFound
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
@@ -34,6 +35,8 @@ class OperationApi(BaseObjectApi):
         super().__init__(description='operation', obj_class=Operation, schema=OperationSchema, ram_key='operations',
                          id_property='id', auth_svc=services['auth_svc'])
         self._api_manager = OperationApiManager(services)
+        self._fact_api_manager = FactApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'],
+                                                knowledge_svc=services['knowledge_svc'])
 
     def add_routes(self, app: web.Application):
         router = app.router
@@ -149,9 +152,9 @@ class OperationApi(BaseObjectApi):
                                      description='There is an empty response from a successful delete request.')
     async def delete_operation(self, request: web.Request):
         await self.delete_object(request)
-        knowledge_svc_handle = self._api_manager.knowledge_svc
-        await knowledge_svc_handle.delete_fact(criteria=dict(source=request.match_info.get('id')))
-        await knowledge_svc_handle.delete_relationship(criteria=dict(origin=request.match_info.get('id')))
+        access = await self.get_request_permissions(request)
+        await self._fact_api_manager.delete_facts(dict(source=request.match_info.get('id')), access)
+        await self._fact_api_manager.delete_relationships(dict(origin=request.match_info.get('id')), access)
         return web.HTTPNoContent()
 
     @aiohttp_apispec.docs(tags=['operations'],

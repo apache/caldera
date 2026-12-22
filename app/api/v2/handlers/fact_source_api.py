@@ -19,6 +19,7 @@ import aiohttp_apispec
 from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
+from app.api.v2.managers.fact_api_manager import FactApiManager
 from app.api.v2.managers.fact_source_manager import FactSourceApiManager
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.objects.c_source import Source, SourceSchema
@@ -29,6 +30,8 @@ class FactSourceApi(BaseObjectApi):
         super().__init__(description='Fact Source', obj_class=Source, schema=SourceSchema, ram_key='sources',
                          id_property='id', auth_svc=services['auth_svc'])
         self._api_manager = FactSourceApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'], knowledge_svc=services['knowledge_svc'])
+        self._fact_api_manager = FactApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'],
+                                                knowledge_svc=services['knowledge_svc'])
 
     def add_routes(self, app: web.Application):
         router = app.router
@@ -119,7 +122,7 @@ class FactSourceApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(SourceSchema, description='Returns DELETE status.')
     async def delete_source(self, request: web.Request):
         await self.delete_on_disk_object(request)
-        knowledge_svc_handle = self._api_manager.knowledge_svc
-        await knowledge_svc_handle.delete_fact(criteria=dict(source=request.match_info.get('id')))
-        await knowledge_svc_handle.delete_relationship(criteria=dict(origin=request.match_info.get('id')))
+        access = await self.get_request_permissions(request)
+        await self._fact_api_manager.delete_facts(dict(source=request.match_info.get('id')), access)
+        await self._fact_api_manager.delete_relationships(dict(origin=request.match_info.get('id')), access)
         return web.HTTPNoContent()

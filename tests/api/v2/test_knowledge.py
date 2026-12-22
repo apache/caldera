@@ -17,10 +17,12 @@
 
 import pytest
 from aiohttp import web
+from aiohttp_security import SessionIdentityPolicy, setup as setup_security
+from aiohttp_session import SimpleCookieStorage, setup as setup_session
 from http import HTTPStatus
 
 from app.service.app_svc import AppService
-from app.service.auth_svc import AuthService, CONFIG_API_KEY_RED
+from app.service.auth_svc import AuthService, CONFIG_API_KEY_RED, DictionaryAuthorizationPolicy
 from app.service.file_svc import FileSvc
 from app.service.data_svc import DataService
 from app.service.event_svc import EventService
@@ -77,6 +79,8 @@ async def knowledge_webapp(base_world, data_svc):
             json_request_validation_middleware
         ]
     )
+    setup_session(app, SimpleCookieStorage())
+    setup_security(app, SessionIdentityPolicy(), DictionaryAuthorizationPolicy(services['auth_svc'].user_map))
     FactApi(services).add_routes(app)
     await app_svc.register_contacts()
     return app

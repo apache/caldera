@@ -16,16 +16,72 @@
 # under the License.
 
 import json
+from collections import defaultdict
 from json import JSONDecodeError
 
 from aiohttp import web
 
 from app.api.v2.errors import RequestValidationError
 from app.api.v2.managers.base_api_manager import BaseApiManager
-from app.api.v2.responses import JsonHttpBadRequest
+from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden
 from app.objects.c_operation import InvalidOperationStateError
-from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema
+from app.utility.base_world import BaseWorld
+
+
+class KnowledgeScope:
+    """The facts and relationships that a caller may access.
+
+    A fact names where it belongs in `source`, a relationship in `origin`: the id of an operation, a fact source, an
+    agent or a link that an agent got directly. The access recorded on the fact or relationship decides: its team, or
+    APP if none is recorded. Without a recorded team the caller has to have access to every object with that id. If
+    there is no such object either, e.g. for facts saved by an earlier version without an operation, it belongs to no
+    team and everyone may access it.
+    """
+
+    def __init__(self, manager: BaseApiManager, access: dict):
+        self._allowed = set(access['access'])
+        team = manager._get_allowed_from_access(access)
+        self.team = team if team in self._allowed else BaseWorld.Access.APP
+        self._owners = defaultdict(set)
+        for source in manager.find_objects('sources'):
+            self._owners[source.id].add(source.access)
+        sources = set(self._owners)
+        for operation in manager.find_objects('operations'):
+            self._owners[operation.id].add(operation.access)
+            if operation.source and operation.source.id not in sources:  # deleted, the operation has a copy
+                self._owners[operation.source.id].add(operation.access)
+        for agent in manager.find_objects('agents'):
+            for agent_or_link_id in (agent.paw, *(link.id for link in agent.links)):
+                self._owners[agent_or_link_id].add(agent.access)
+        self._owners.pop(WILDCARD_STRING, None)
+
+    def includes_source(self, source: str) -> bool:
+        return self._owners.get(source, set()) <= self._allowed
+
+    def includes(self, item) -> bool:
+        if isinstance(item, Relationship):
+            ends = [end for end in (item.source, item.target) if isinstance(end, Fact)]
+            return self._includes(item, item.origin) and all(self._includes(end, end.source) for end in ends)
+        return self._includes(item, item.source)
+
+    def _includes(self, item, source) -> bool:
+        return item.access in self._allowed and (item.access != BaseWorld.Access.APP or self.includes_source(source))
+
+    def access_to_record(self, source: str, item=None) -> BaseWorld.Access:
+        """The access to record on an item that is added to a source, or moved to it: that of the source. In a source
+        that is no known object, a moved item keeps its team and a new one gets the caller's.
+        """
+        owners = self._owners.get(source)
+        if not owners and item:
+            owners = {item.access}
+            if item.access == BaseWorld.Access.APP:
+                owners = self._owners.get(item.origin if isinstance(item, Relationship) else item.source, owners)
+        teams = (owners or {self.team}) - {BaseWorld.Access.APP}
+        if len(teams) > 1:
+            return self.team
+        return teams.pop() if teams else BaseWorld.Access.APP
 
 
 class FactApiManager(BaseApiManager):
@@ -101,6 +157,88 @@ class FactApiManager(BaseApiManager):
     @staticmethod
     def _convert_fact_values(values: dict) -> dict:
         return {name: Fact.schema.fields[name].deserialize(value) for name, value in values.items()}
+
+    def verify_source_access(self, source: str, access: dict):
+        """:raises JsonHttpForbidden: the operation, fact source or agent with this id is not the caller's."""
+        if not KnowledgeScope(self, access).includes_source(source):
+            raise JsonHttpForbidden(f'Cannot access facts and relationships due to insufficient permissions: {source}')
+
+    async def find_facts(self, criteria: dict, access: dict) -> list:
+        scope = KnowledgeScope(self, access)
+        return [fact for fact in await self.knowledge_svc.get_facts(criteria=criteria) if scope.includes(fact)]
+
+    async def find_relationships(self, criteria: dict, access: dict) -> list:
+        scope = KnowledgeScope(self, access)
+        return [relationship for relationship in await self.knowledge_svc.get_relationships(criteria=criteria)
+                if scope.includes(relationship)]
+
+    async def add_fact(self, fact: Fact, access: dict):
+        self.verify_source_access(fact.source, access)
+        scope = KnowledgeScope(self, access)
+        fact.access = scope.access_to_record(fact.source)
+        same_source = await self.knowledge_svc.get_facts(criteria=dict(source=fact.source))
+        if any(stored == fact and not scope.includes(stored) for stored in same_source):
+            fact.access = scope.team  # another team has the same fact
+        await self.knowledge_svc.add_fact(fact)
+
+    async def add_relationship(self, relationship: Relationship, access: dict):
+        self.verify_source_access(relationship.origin, access)
+        relationship.access = KnowledgeScope(self, access).access_to_record(relationship.origin)
+        await self.knowledge_svc.add_relationship(relationship)
+
+    async def update_facts(self, criteria: dict, updates: dict, access: dict) -> list:
+        """Update the facts that match the criteria and that the caller may access.
+
+        :raises JsonHttpForbidden: the updates name the source of another team.
+        """
+        facts = await self.find_facts(criteria, access)
+        moves = [(fact, fact.source, updates['source']) for fact in facts if 'source' in updates]
+        moved = self._verify_moves(moves, access)
+        await self.knowledge_svc.update_fact(criteria=self._criteria_for(facts, criteria), updates=updates)
+        for fact, recorded in moved:
+            fact.access = recorded
+        return facts
+
+    async def update_relationships(self, criteria: dict, updates: dict, access: dict) -> list:
+        """Update the relationships that match the criteria and that the caller may access.
+
+        :raises JsonHttpForbidden: the updates name the origin, or for a fact the source, of another team.
+        """
+        relationships = await self.find_relationships(criteria, access)
+        moves = [(item, item.origin, updates['origin']) for item in relationships if 'origin' in updates]
+        for end in ('source', 'target'):
+            if isinstance(updates.get(end), dict) and 'source' in updates[end]:
+                facts = [getattr(item, end) for item in relationships]
+                moves += [(fact, fact.source, updates[end]['source']) for fact in facts]
+        moved = self._verify_moves(moves, access)
+        await self.knowledge_svc.update_relationship(criteria=self._criteria_for(relationships, criteria),
+                                                     updates=updates)
+        for item, recorded in moved:
+            item.access = recorded
+        return relationships
+
+    async def delete_facts(self, criteria: dict, access: dict) -> list:
+        facts = await self.find_facts(criteria, access)
+        await self.knowledge_svc.delete_fact(criteria=self._criteria_for(facts, criteria))
+        return facts
+
+    async def delete_relationships(self, criteria: dict, access: dict) -> list:
+        relationships = await self.find_relationships(criteria, access)
+        await self.knowledge_svc.delete_relationship(criteria=self._criteria_for(relationships, criteria))
+        return relationships
+
+    @staticmethod
+    def _criteria_for(items: list, criteria: dict) -> dict:
+        """The criteria, narrowed to these items of those that match."""
+        return dict(criteria or {}, _knowledge_id=tuple(item._knowledge_id for item in items))
+
+    def _verify_moves(self, moves: list, access: dict) -> list:
+        """Takes [(fact or relationship, its source, its new source)] -> [(fact or relationship, access to record)]."""
+        scope = KnowledgeScope(self, access)
+        moves = [(item, new) for item, old, new in moves if new != old]
+        for _, new in moves:
+            self.verify_source_access(new, access)
+        return [(item, scope.access_to_record(new, item)) for item, new in moves]
 
     async def verify_operation_state(self, new_fact):
         if self._data_svc.is_uuid4(new_fact.source):
