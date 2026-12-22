@@ -8,6 +8,7 @@ class PlanningServiceInterface(abc.ABC):
         """
         For an operation and agent combination, create links (that can be executed).
         When no agent is supplied, links for all agents are returned
+
         :param operation:
         :param buckets:
         :param agent:
