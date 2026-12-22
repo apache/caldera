@@ -301,7 +301,7 @@ canvas-confetti 1.5.1
            or license notice.
 
 --------------------------------------------------------------------------------
-WTFPL, Version 2
+MIT License and WTFPL, Version 2
 --------------------------------------------------------------------------------
 
 MultiSelect (lou/multi-select) 0.9.12
@@ -311,5 +311,10 @@ MultiSelect (lou/multi-select) 0.9.12
            css/multi-select.css)
            static/img/switch.png (the upstream img/switch.png, same
            pixels, re-encoded; used by multi-select.css)
-  Notice:  Copyright (c) 2012 Louis Cuny
-  License: licenses/LICENSE-multi-select.txt
+  Notice:  Copyright (c) 2015 Louis CUNY (MIT License);
+           Copyright (c) 2012 Louis Cuny (WTFPL)
+  License: licenses/LICENSE-multi-select-mit.txt,
+           licenses/LICENSE-multi-select.txt
+  Note:    The header of jquery.multi-select.js names the WTFPL. The LICENSE.txt
+           of the upstream repository has been the MIT License since December
+           2015. Both texts are included.
