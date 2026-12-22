@@ -101,7 +101,6 @@ async def ssh_server(ssh_key):
     yield start
     for server in servers:
         server.close()
-        await server.wait_closed()
 
 
 @pytest.fixture
@@ -120,6 +119,11 @@ async def echo_port():
 def _connect(port, username=USER, password=PASSWORD, **options):
     return asyncssh.connect('127.0.0.1', port=port, username=username, password=password, known_hosts=None,
                             config=None, agent_path=None, **{'client_keys': None, **options})
+
+
+async def _sign_in(port, **login):
+    async with _connect(port, **login):
+        pass
 
 
 async def _echo_through_tunnel(conn, echo_port):
@@ -163,18 +167,18 @@ class TestSshServerTunnel:
     @pytest.mark.parametrize('configured', [PASSWORD, None], ids=['password', 'no-password-configured'])
     async def test_wrong_login_is_refused(self, ssh_server, configured, login):
         with pytest.raises(asyncssh.PermissionDenied):
-            await _connect(await ssh_server(configured), **login)
+            await _sign_in(await ssh_server(configured), **login)
 
     async def test_key_login_is_refused(self, ssh_server, ssh_key):
         with pytest.raises(asyncssh.PermissionDenied):
-            await _connect(await ssh_server(), password=None, client_keys=[ssh_key])
+            await _sign_in(await ssh_server(), password=None, client_keys=[ssh_key])
 
     async def test_empty_configured_password_opens_only_the_configured_account(self, ssh_server, echo_port):
         port = await ssh_server('')
         async with _connect(port, password=None) as conn:
             assert await _echo_through_tunnel(conn, echo_port) == b'hello'
         with pytest.raises(asyncssh.PermissionDenied):
-            await _connect(port, username='root', password='')
+            await _sign_in(port, username='root', password='')
 
     @pytest.mark.parametrize('data', [b'', b'GET / HTTP/1.1\r\n\r\n', b'SSH-2.0-cut', b'\x00' * 5000],
                              ids=['nothing', 'http', 'cut-off', 'zeros'])
