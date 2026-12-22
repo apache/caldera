@@ -55,18 +55,18 @@ def for_all_public_methods(decorator):
 
 
 def check_authorization(func):
-    """Authorization Decorator
-    This requires that the calling class have `self.auth_svc` set to the authentication service.
-    """
-    async def process(func, *args, **params):
-        return await func(*args, **params)
+    """Decorator that lets a web request reach the coroutine method ``func`` only if its caller may use Caldera.
 
-    async def helper(*args, **params):
+    The class needs the authentication service in ``self.auth_svc``. That service checks the request, which is the
+    first argument after ``self``, and raises the response for a refused one, so ``func`` does not run. A call that
+    does not pass an aiohttp request there comes from other code in the server and is not checked.
+    """
+    async def guarded(*args, **kwargs):
         if len(args) > 1 and type(args[1]) is web_request.Request:
             await args[0].auth_svc.check_permissions('app', args[1])
-        result = await process(func, *args, **params)
-        return result
-    return helper
+        return await func(*args, **kwargs)
+
+    return guarded
 
 
 class AuthService(AuthServiceInterface, BaseService):
