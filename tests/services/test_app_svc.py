@@ -15,20 +15,32 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import ast
 import asyncio
+import inspect
+import logging
+import textwrap
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from rich.logging import RichHandler
 
 from app.objects.c_adversary import Adversary
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
+from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
@@ -340,6 +352,40 @@ async def _hang():
     await asyncio.Event().wait()
 
 
+@pytest.fixture
+def stopped_server(tmp_path, monkeypatch, caplog, init_base_world):
+    """Starts and stops the services that save something, in a new folder each time. Returns the files that are there
+    after it and the errors that were logged."""
+    async def _stopped_server(blocked=None, settings=None):
+        folder = tmp_path / str(len(list(tmp_path.iterdir())))
+        for name in ('conf', 'data'):
+            (folder / name).mkdir(parents=True)
+        for name in ('agents', 'payloads'):
+            (folder / 'conf' / name).with_suffix('.yml').write_text('old content')
+        if blocked:
+            (folder / blocked).unlink(missing_ok=True)
+            (folder / blocked).mkdir(parents=True)  # a folder in its place, so that nobody can write the file
+        config = {name: dict(content) for name, content in BaseWorld._app_configuration.items()}
+        config['main'].update(exfil_dir='exfil', reports_dir='reports')
+        config.update(settings or {})
+        monkeypatch.chdir(folder)
+        monkeypatch.setattr(BaseWorld, '_app_configuration', config)
+        monkeypatch.setattr(BaseService, '_services', {})
+        app_svc, data_svc = AppService(None), DataService()
+        ContactService(), KnowledgeService(), FileSvc()
+        for name in ('one', 'two'):
+            operation = Operation(id=name, name=name, adversary=Adversary(name=name), planner=Planner(name=name))
+            operation.objective = Objective(name=name)
+            operation.set_start_details()
+            await data_svc.store(operation)
+        caplog.clear()
+        await app_svc.teardown()
+        files = {path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()}
+        return SimpleNamespace(files=files, read=lambda name: (folder / name).read_text(),
+                               errors=[record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR])
+    return _stopped_server
+
+
 class TestTeardown:
     @pytest.mark.parametrize('bad_stop', [_fail, _hang])
     async def test_state_is_saved_whatever_a_contact_does(self, monkeypatch, app_svc, bad_stop):
@@ -356,3 +402,106 @@ class TestTeardown:
 
         for save in (save_configurations, data_svc.save_state, knowledge_svc.save_state):
             save.assert_awaited_once()
+
+    @pytest.mark.parametrize('error', [OSError('mock error'), asyncio.CancelledError(), None], ids=['fails', 'is-cancelled', 'never-ends'])
+    async def test_state_is_saved_whatever_a_plugin_does(self, monkeypatch, caplog, app_svc, error):
+        """teardown stops the other plugins and saves the objects and the facts when a plugin fails to stop, waits for
+        a task that it cancelled, or never ends."""
+        async def destroy(_services):
+            if error:
+                raise error
+            await _hang()
+
+        monkeypatch.setattr('app.service.app_svc.PLUGIN_STOP_TIMEOUT', 0.2, raising=False)
+        hooks = dict(broken=destroy, working=mock.AsyncMock())
+        monkeypatch.setattr(Plugin, '_load_module', lambda plugin: SimpleNamespace(destroy=hooks[plugin.name]))
+        plugins = [Plugin(name=name, enabled=True) for name in hooks]
+        data_svc = mock.Mock(locate=mock.AsyncMock(return_value=plugins), save_state=mock.AsyncMock())
+        knowledge_svc = mock.Mock(save_state=mock.AsyncMock())
+        contact_svc = mock.Mock(deregister_contacts=mock.AsyncMock())
+        with mock.patch.dict(app_svc._services, contact_svc=contact_svc, data_svc=data_svc, knowledge_svc=knowledge_svc), \
+                mock.patch.object(app_svc, '_save_configurations', mock.AsyncMock()) as save_configurations, \
+                mock.patch.object(app_svc, '_write_reports', mock.AsyncMock()):
+            await asyncio.wait({asyncio.ensure_future(app_svc.teardown())}, timeout=5)
+
+        for step in (hooks['working'], contact_svc.deregister_contacts, save_configurations, data_svc.save_state,
+                     knowledge_svc.save_state):
+            step.assert_awaited_once()
+        assert any('broken' in record.getMessage() for record in caplog.records if record.levelno == logging.ERROR)
+
+    async def test_a_settings_file_that_cannot_be_written_changes_nothing_else(self, stopped_server):
+        """The other settings and the state are saved, and a file whose new content cannot be made keeps the old one."""
+        before = await stopped_server()
+        after = await stopped_server(blocked='conf/agents.yml', settings=dict(payloads=dict(broken=(n for n in ()))))
+        assert before.files - after.files == {'conf/agents.yml'}
+        assert after.read('conf/payloads.yml') == 'old content'
+        assert {'data/object_store', 'data/fact_store'} <= after.files
+        for name in ('conf/agents.yml', 'conf/payloads.yml'):
+            assert any(name in text for text in after.errors)
+
+
+def _steps_of_a_stop():
+    """What AppService.teardown calls, read from its code: {call: (the code of the object it belongs to, its name)}."""
+    code = ast.walk(ast.parse(textwrap.dedent(inspect.getsource(AppService.teardown))))
+    calls = [node.value.func for node in code if isinstance(node, (ast.Await, ast.Expr)) and isinstance(node.value, ast.Call)]
+    return {ast.unparse(call): (ast.unparse(call.value), call.attr) for call in calls
+            if not ast.unparse(call).startswith('self.log.')}
+
+
+STEPS_OF_A_STOP = _steps_of_a_stop()
+
+
+class _AnyService(dict):
+    """Has a stand-in for each service that is asked for."""
+
+    def get(self, name, default=None):
+        return self.setdefault(name, mock.Mock())
+
+
+class TestAStopLosesNothingElse:
+    """One part of a stop that fails takes no other part with it. The parts are the steps of AppService.teardown, read
+    from its code, and the files that a stop writes, found in the folder of a stopped server."""
+
+    def test_steps_are_found(self):
+        assert len(STEPS_OF_A_STOP) >= 6, STEPS_OF_A_STOP
+
+    @pytest.mark.parametrize('error', [OSError('no space in [/data]'), asyncio.CancelledError(), KeyboardInterrupt(), SystemExit(1)],
+                             ids=lambda error: type(error).__name__)
+    @pytest.mark.parametrize('name', STEPS_OF_A_STOP)
+    async def test_the_other_steps_run(self, monkeypatch, caplog, app_svc, name, error):
+        """Each step in turn ends with an error, as if it was cancelled, on Ctrl+C or with exit()."""
+        def run_step(step):
+            steps.append(step)
+            if step == name:
+                raise error
+            return asyncio.sleep(0)
+
+        steps, came_out = [], None
+        monkeypatch.setattr(BaseService, '_services', _AnyService())
+        for step, (owner, method) in STEPS_OF_A_STOP.items():
+            setattr(eval(owner, dict(self=app_svc)), method, lambda *args, _step=step, **kwargs: run_step(_step))
+        console = RichHandler(markup=True, console=mock.Mock())  # as server.py logs
+        app_svc.log.addHandler(console)
+        try:
+            await app_svc.teardown()
+        except (KeyboardInterrupt, SystemExit, asyncio.CancelledError) as e:  # would end the run of the tests
+            came_out = e
+        finally:
+            app_svc.log.removeHandler(console)
+        assert sorted(steps) == sorted(STEPS_OF_A_STOP)
+        assert came_out is None
+        errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+        assert len(errors) == 1 and '%s: %s' % (type(error).__name__, error) in errors[0]
+
+    async def test_the_other_files_are_written(self, stopped_server):
+        """Each file that a stop writes in turn cannot be written. The log names it."""
+        stop = await stopped_server()
+        assert len(stop.files) >= 8, stop.files
+        assert stop.errors == []
+        problems = {}
+        for name in stop.files:
+            after = await stopped_server(blocked=name)
+            missing = stop.files - after.files - {name}
+            if missing or not any(name.split('/')[-1] in text for text in after.errors):
+                problems[name] = dict(missing=missing, errors=after.errors)
+        assert problems == {}

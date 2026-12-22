@@ -25,6 +25,7 @@ import re
 import time
 import uuid
 from collections import namedtuple
+from contextlib import contextmanager
 from datetime import datetime, time as dt_time, timezone
 from importlib import import_module
 
@@ -39,6 +40,8 @@ from app.service.interfaces.i_app_svc import AppServiceInterface
 from app.utility.base_service import BaseService
 
 Error = namedtuple('Error', ['name', 'msg', 'optional'])
+
+PLUGIN_STOP_TIMEOUT = 5  # seconds that each plugin gets to stop
 
 
 class AppService(AppServiceInterface, BaseService):
@@ -201,12 +204,19 @@ class AppService(AppServiceInterface, BaseService):
         return '%s-%s' % (name, platform), display_name
 
     async def teardown(self, main_config_file='default'):
-        await self._destroy_plugins()
-        await self._deregister_contacts()
-        await self._save_configurations(main_config_file=main_config_file)
-        await self._services.get('data_svc').save_state()
-        await self._services.get('knowledge_svc').save_state()
-        await self._write_reports()
+        """Stop the server and save its state. Every step runs, whatever happens in the steps before it."""
+        with self._log_failure('stop the plugins'):
+            await self._destroy_plugins()
+        with self._log_failure('stop the contacts'):
+            await self._deregister_contacts()
+        with self._log_failure('save the settings'):
+            await self._save_configurations(main_config_file=main_config_file)
+        with self._log_failure('save the objects'):
+            await self._services.get('data_svc').save_state()
+        with self._log_failure('save the facts'):
+            await self._services.get('knowledge_svc').save_state()
+        with self._log_failure('write the reports'):
+            await self._write_reports()
         self.log.debug('[!] shutting down server...good-bye')
 
     async def register_contacts(self):
@@ -277,24 +287,43 @@ class AppService(AppServiceInterface, BaseService):
     def get_loaded_plugins(self):
         return tuple(self._loaded_plugins)
 
+    @contextmanager
+    def _log_failure(self, action):
+        """Log what fails in this block and go on after it, so that a server that stops saves all it can."""
+        try:
+            yield
+        except (Exception, asyncio.CancelledError, KeyboardInterrupt, SystemExit) as e:
+            # Not only errors: a plugin may call exit() or wait for a task it cancelled, and a second Ctrl+C ends only
+            # the step it comes in. Read as markup, a text such as [/data] would make the log call itself fail.
+            self.log.error('Failed to %s: %s: %s' % (action, type(e).__name__, e), extra=dict(markup=False))
+
     async def _save_configurations(self, main_config_file='default'):
         for cfg_name, cfg_file in [('main', main_config_file), ('agents', 'agents'), ('payloads', 'payloads')]:
-            with open('conf/%s.yml' % cfg_file, 'w') as config:
-                config.write(yaml.dump(self.get_config(name=cfg_name)))
+            with self._log_failure('save conf/%s.yml' % cfg_file):
+                content = yaml.dump(self.get_config(name=cfg_name))  # first, because opening the file empties it
+                with open('conf/%s.yml' % cfg_file, 'w') as config:
+                    config.write(content)
 
     async def _destroy_plugins(self):
         for plugin in await self._services.get('data_svc').locate('plugins', dict(enabled=True)):
-            await plugin.destroy(self.get_services())
+            with self._log_failure('stop the %s plugin' % plugin.name):
+                stop = asyncio.ensure_future(plugin.destroy(self.get_services()))
+                await asyncio.wait({stop}, timeout=PLUGIN_STOP_TIMEOUT)
+                if not stop.done():
+                    raise TimeoutError('not done after %s seconds' % PLUGIN_STOP_TIMEOUT)
+                stop.result()
 
     async def _write_reports(self):
         file_svc = self.get_service('file_svc')
         r_dir = await file_svc.create_exfil_sub_directory('%s/reports' % self.get_config('reports_dir'))
-        report = json.dumps(dict(self.get_service('contact_svc').report)).encode()
-        await file_svc.save_file('contact_reports', report, r_dir)
+        with self._log_failure('write the contact reports'):
+            report = json.dumps(dict(self.get_service('contact_svc').report)).encode()
+            await file_svc.save_file('contact_reports', report, r_dir)
         for op in await self.get_service('data_svc').locate('operations'):
-            report = json.dumps(await op.report(self.get_service('file_svc'), self.get_service('data_svc')))
-            if report:
-                await file_svc.save_file('operation_%s' % op.id, report.encode(), r_dir)
+            with self._log_failure('write the report of operation %s' % op.id):
+                report = json.dumps(await op.report(self.get_service('file_svc'), self.get_service('data_svc')))
+                if report:
+                    await file_svc.save_file('operation_%s' % op.id, report.encode(), r_dir)
 
     @staticmethod
     def _check_links_for_match(unique, links):
