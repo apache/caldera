@@ -352,10 +352,16 @@ async def _hang():
     await asyncio.Event().wait()
 
 
+def _log_a_leftover():
+    """Log an error as asyncio does for a task that another test left behind. Python cleans up such a task at any time, so
+    also in the middle of a test that has nothing to do with it."""
+    logging.getLogger('asyncio').error('Task was destroyed but it is pending!')
+
+
 @pytest.fixture
 def stopped_server(tmp_path, monkeypatch, caplog, init_base_world):
     """Starts and stops the services that save something, in a new folder each time. Returns the files that are there
-    after it and the errors that were logged."""
+    after it and the errors that these services logged."""
     async def _stopped_server(blocked=None, settings=None):
         folder = tmp_path / str(len(list(tmp_path.iterdir())))
         for name in ('conf', 'data'):
@@ -372,17 +378,20 @@ def stopped_server(tmp_path, monkeypatch, caplog, init_base_world):
         monkeypatch.setattr(BaseWorld, '_app_configuration', config)
         monkeypatch.setattr(BaseService, '_services', {})
         app_svc, data_svc = AppService(None), DataService()
-        ContactService(), KnowledgeService(), FileSvc()
+        for service in (ContactService, KnowledgeService, FileSvc):
+            service()
         for name in ('one', 'two'):
             operation = Operation(id=name, name=name, adversary=Adversary(name=name), planner=Planner(name=name))
             operation.objective = Objective(name=name)
             operation.set_start_details()
             await data_svc.store(operation)
         caplog.clear()
+        _log_a_leftover()
         await app_svc.teardown()
         files = {path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()}
         return SimpleNamespace(files=files, read=lambda name: (folder / name).read_text(),
-                               errors=[record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR])
+                               errors=[record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR and
+                                       record.name in BaseService._services])
     return _stopped_server
 
 
@@ -482,6 +491,7 @@ class TestAStopLosesNothingElse:
             setattr(eval(owner, dict(self=app_svc)), method, lambda *args, _step=step, **kwargs: run_step(_step))
         console = RichHandler(markup=True, console=mock.Mock())  # as server.py logs
         app_svc.log.addHandler(console)
+        _log_a_leftover()
         try:
             await app_svc.teardown()
         except (KeyboardInterrupt, SystemExit, asyncio.CancelledError) as e:  # would end the run of the tests
@@ -490,7 +500,8 @@ class TestAStopLosesNothingElse:
             app_svc.log.removeHandler(console)
         assert sorted(steps) == sorted(STEPS_OF_A_STOP)
         assert came_out is None
-        errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+        errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR and
+                  record.name == app_svc.log.name]  # asyncio also logs what other tests leave behind
         assert len(errors) == 1 and '%s: %s' % (type(error).__name__, error) in errors[0]
 
     async def test_the_other_files_are_written(self, stopped_server):
