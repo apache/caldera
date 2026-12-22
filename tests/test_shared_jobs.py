@@ -280,7 +280,12 @@ def job_services(tmp_path, monkeypatch):
         json.dumps(values)
 
     def _job_services():
-        AppService(None), DataService(), ContactService(), FileSvc(), LearningService(), RestService()
+        AppService(None)
+        DataService()
+        ContactService()
+        FileSvc()
+        LearningService()
+        RestService()
         BaseService.get_service('data_svc').ram['obfuscators'].append(
             Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
         return {**BaseService.get_services(), 'event_svc': SimpleNamespace(fire_event=fire_event)}
