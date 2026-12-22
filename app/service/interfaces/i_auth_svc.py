@@ -44,3 +44,12 @@ class AuthServiceInterface(abc.ABC):
     @abc.abstractmethod
     def get_permissions(self, request):
         raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_requester(self, request):
+        """
+        Tell who sends a request
+        :param request:
+        :return: (name, type); type is 'account' or 'api_key', the name of a key is its group
+        """
+        raise NotImplementedError

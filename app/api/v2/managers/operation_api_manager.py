@@ -71,7 +71,22 @@ class OperationApiManager(BaseApiManager):
         except FileNotFoundError:
             return dict(link=link.display, result='')
 
-    async def update_operation_link(self, operation_id: str, link_id: str, link_data: dict, access: BaseWorld.Access):
+    async def set_operation_link_detection(self, operation_id: str, link_id: str, mark: dict, access: dict,
+                                           requester: tuple):
+        operation = await self.get_operation_object(operation_id, access)
+        link = self.search_operation_for_link(operation, link_id)
+        if not (link.collect or link.finish):
+            raise JsonHttpBadRequest(f'Cannot mark link {link_id}: no agent has collected this command yet.')
+        link.add_detection(mark, requester)
+        # Not awaited: the mark is set, also if the event cannot be delivered.
+        asyncio.get_event_loop().create_task(
+            self.services['event_svc'].fire_event(exchange=Link.EVENT_EXCHANGE,
+                                                  queue=Link.EVENT_QUEUE_DETECTION_CHANGED,
+                                                  link=link.id, state=mark['state'], set_by=requester[0]))
+        return link.display
+
+    async def update_operation_link(self, operation_id: str, link_id: str, link_data: dict, access: BaseWorld.Access,
+                                    requester: tuple = (None, None)):
         operation = await self.get_operation_object(operation_id, access)
         link = self.search_operation_for_link(operation, link_id)
         if link.access not in access['access']:
@@ -87,7 +102,7 @@ class OperationApiManager(BaseApiManager):
             link_status = link_data['status']
             if not link.is_valid_status(link_status):
                 raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
-            link.status = link_status
+            link.change_status(link_status, requester)
             if link.can_ignore():
                 operation.add_ignored_link(link.id)
         return link.display
