@@ -478,6 +478,31 @@ class TestOperation:
         report = event_loop.run_until_complete(op_with_learning_and_seeded.report(file_svc, data_svc))
         assert len(report['facts']) == 2
 
+    async def test_wait_for_links_completion_agent_already_deleted(self, make_test_link, operation_agent, mocker):
+        """An unfinished link whose agent is not in the operation must not raise or be waited for."""
+        test_link = make_test_link(9876, 'deleted-paw')
+        op = Operation(name='test', agents=[operation_agent], state='running')
+        op.add_link(test_link)
+        with mocker.patch('asyncio.sleep', side_effect=AssertionError('waited for a deleted agent')):
+            await op.wait_for_links_completion([test_link.id])
+        assert op.chain == [test_link]
+        assert not op.ignored_links
+
+    async def test_wait_for_links_completion_agent_deleted_while_waiting(self, make_test_link, operation_agent, mocker):
+        """The wait must end when the agent leaves the operation while its link is still running."""
+        test_link = make_test_link(9876, operation_agent.paw)
+        op = Operation(name='test', agents=[operation_agent], state='running')
+        op.add_link(test_link)
+
+        async def delete_agent(_):
+            assert op.agents, 'still waiting for a deleted agent'
+            op.agents = []
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent) as mock_sleep:
+            await op.wait_for_links_completion([test_link.id])
+            assert mock_sleep.await_count == 1
+        assert not test_link.finish
+
     async def test_wait_for_links_completion_ignorable_link(self, make_test_link, operation_agent):
         test_agent = operation_agent
         test_link = make_test_link(9876, test_agent.paw, Link().states['DISCARD'])

@@ -250,7 +250,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def wait_for_links_completion(self, link_ids):
         """
-        Wait for started links to be completed
+        Wait for started links to be completed. Waiting for a link also ends when its agent
+        is no longer trusted or is no longer part of the operation.
         :param link_ids:
         :return: None
         """
@@ -258,14 +259,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
             link = [link for link in self.chain if link.id == link_id][0]
             if link.can_ignore():
                 self.add_ignored_link(link.id)
-            members = [member for member in self.agents if member.paw == link.paw]
-            if not members:
-                continue
-            member = members[0]
             while not (link.finish or link.can_ignore()):
-                await asyncio.sleep(5)
-                if not member.trusted:
+                # self.agents can change while the link runs, so look the agent up on each round
+                member = next((member for member in self.agents if member.paw == link.paw), None)
+                if not member or not member.trusted:
                     break
+                await asyncio.sleep(5)
 
     async def is_closeable(self):
         return await self.is_finished() or self.auto_close
