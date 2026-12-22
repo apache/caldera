@@ -105,8 +105,9 @@ def make_secure_config():
     config['users'] = dict(red=dict(red=secrets.token_urlsafe()),
                            blue=dict(blue=secrets.token_urlsafe()))
 
-    # Display API keys and user credentials, then hash them
-    logging.info(CONFIG_MSG_TEMPLATE.render(config_path=LOCAL_CONF_PATH, **config))
+    # Display API keys and user credentials, then hash them. This is the only time they can be read. The console log
+    # handler would break each value over two lines in a window of 80 columns, so they are printed directly.
+    print(CONFIG_MSG_TEMPLATE.render(config_path=LOCAL_CONF_PATH, **config), flush=True)
     hash_config_creds(config)
 
     return config

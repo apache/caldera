@@ -17,13 +17,18 @@
 
 import builtins
 import copy
+import logging
 import pathlib
 import secrets
+import sys
 import yaml
 
 from unittest import mock
 from argon2 import PasswordHasher
+from rich.console import Console
+from rich.logging import RichHandler
 
+from app.utility.config_util import HASHED_OPTIONS, SECRET_OPTIONS
 from app.utility.config_util import hash_config_creds, verify_hash, ensure_local_config, make_secure_config
 
 
@@ -109,21 +114,24 @@ class TestConfigUtil:
                 ensure_local_config()
                 mock_safe_dump.assert_called_once_with(want_config, mock.ANY, default_flow_style=False)
 
-    @mock.patch('logging.info')
     @mock.patch.object(yaml, 'safe_load', return_value={'app.contact.http': '0.0.0.0', 'plugins': ['sandcat']})
-    @mock.patch.object(secrets, 'token_urlsafe', return_value='plaintextsecret')
-    def test_make_secure_config_logs_plaintext_then_hashes(self, mock_token_urlsafe, mock_safe_load, mock_logging_info):
+    def test_make_secure_config_shows_plaintext_then_hashes(self, mock_safe_load, capsys, monkeypatch):
+        generated = []
+        token_urlsafe = secrets.token_urlsafe
+        monkeypatch.setattr(secrets, 'token_urlsafe', lambda: generated.append(token_urlsafe()) or generated[-1])
+        # The log handler of server.py, in a window of 80 columns
+        handler = RichHandler(markup=True, console=Console(file=sys.stdout, width=80))
+        monkeypatch.setattr(logging.root, 'handlers', [handler])
+        monkeypatch.setattr(logging.root, 'level', logging.INFO)
+
         with mock.patch.object(builtins, 'open', mock.mock_open()):
             config = make_secure_config()
 
-        # logging.info must have been called exactly once (to display startup credentials)
-        mock_logging_info.assert_called_once()
-        logged_message = mock_logging_info.call_args[0][0]
-
-        # The logged message must contain the plaintext secret so the admin can read their credentials
-        assert 'plaintextsecret' in logged_message, (
-            "Expected plaintext secret in logged startup message, got: %r" % logged_message
-        )
+        # The admin can read and copy every credential: each value is on one line
+        shown = capsys.readouterr().out
+        internal = [config[name] for name in SECRET_OPTIONS if name not in HASHED_OPTIONS]
+        assert len(generated) > len(internal)
+        assert [value for value in generated if value not in internal and value not in shown] == []
 
         # The returned config must store argon2 hashes, not the plaintext secret
         assert config['api_key_blue'].startswith('$argon2id$'), (
