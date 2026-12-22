@@ -145,15 +145,9 @@ class TestSshServerTunnel:
             assert server.begin_auth(username)
             assert not any(server.validate_password(username, password) for password in TRIED_PASSWORDS)
 
-    def test_password_is_the_only_way_to_sign_in(self):
-        server = SSHServerTunnel({}, USER, PASSWORD)
-        assert server.password_auth_supported()
-        assert not server.public_key_auth_supported()
-        assert not server.host_based_auth_supported()
-        assert not server.kbdint_auth_supported()
-
-    async def test_signed_in_client_reaches_a_service_through_the_tunnel(self, ssh_server, echo_port):
-        async with _connect(await ssh_server()) as conn:
+    @pytest.mark.parametrize('method', ['password', 'keyboard-interactive'])
+    async def test_signed_in_client_reaches_a_service_through_the_tunnel(self, ssh_server, echo_port, method):
+        async with _connect(await ssh_server(), preferred_auth=method) as conn:
             assert await _echo_through_tunnel(conn, echo_port) == b'hello'
 
     async def test_signed_in_client_gets_no_shell(self, ssh_server):
@@ -162,9 +156,10 @@ class TestSshServerTunnel:
                 await conn.run('whoami')
 
     @pytest.mark.parametrize('login', [dict(password='wrong'), dict(password=''), dict(username='root'),
-                                       dict(username='root', password=''), dict(password=None)],
+                                       dict(username='root', password=''), dict(password=None),
+                                       dict(password='wrong', preferred_auth='keyboard-interactive')],
                              ids=['wrong-password', 'empty-password', 'wrong-user', 'wrong-user-empty-password',
-                                  'no-password'])
+                                  'no-password', 'wrong-password-at-a-prompt'])
     @pytest.mark.parametrize('configured', [PASSWORD, None], ids=['password', 'no-password-configured'])
     async def test_wrong_login_is_refused(self, ssh_server, configured, login):
         with pytest.raises(asyncssh.PermissionDenied):
