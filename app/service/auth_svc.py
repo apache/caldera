@@ -101,8 +101,8 @@ class AuthService(AuthServiceInterface, BaseService):
         max_age = self._session_seconds(self.get_config('session_expiration_days'))
         secret_key = self._login_key_for(users)
 
-        # Pass max_age to the storage initializer
-        storage = EncryptedCookieStorage(secret_key, cookie_name=COOKIE_SESSION, max_age=max_age)
+        # Pass max_age to the storage initializer. Lax, not Strict: a link on another page opens Caldera signed in.
+        storage = EncryptedCookieStorage(secret_key, cookie_name=COOKIE_SESSION, max_age=max_age, samesite='Lax')
         setup_session(app, storage)
         policy = SessionIdentityPolicy()
         setup_security(app, policy, DictionaryAuthorizationPolicy(self.user_map))
