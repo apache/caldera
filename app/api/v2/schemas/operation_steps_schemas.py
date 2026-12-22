@@ -1,5 +1,6 @@
 import marshmallow as ma
 
+from app.objects.secondclass.c_fact import FactSchema
 from app.objects.secondclass.c_link import DecisionSchema, DetectionSchema
 from app.utility.base_object import BaseObject
 
@@ -29,7 +30,7 @@ class RunResultSchema(ma.Schema):
     status = ma.fields.Integer()
     exit_code = ma.fields.String(allow_none=True)
     reason = ma.fields.String(allow_none=True, validate=ma.validate.OneOf([
-        'exit_code', 'timeout', 'parser', 'agent_lost', 'stopped_early']))
+        'exit_code', 'timeout', 'parser', 'agent_lost', 'stopped_early', 'outside_limits']))
 
 
 class RunTimesSchema(ma.Schema):
@@ -85,7 +86,7 @@ class StepWithoutRunSchema(ma.Schema):
     host = ma.fields.String(allow_none=True)
     code = ma.fields.String(allow_none=True, validate=ma.validate.OneOf([
         'ability_not_found', 'agent_lost', 'wrong_platform', 'no_rights', 'no_command', 'value_missing', 'value_blocked',
-        'condition_not_met', 'already_done', 'stopped_early', 'not_yet']))
+        'condition_not_met', 'already_done', 'stopped_early', 'outside_limits', 'not_yet']))
     text = ma.fields.String()
     recorded = ma.fields.Boolean(metadata=dict(description='False if the server did not record the reason and works it out now.'))
     first_at = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
@@ -117,10 +118,27 @@ class SteppedOperationSchema(ma.Schema):
     finish = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
 
 
+class GoalProgressSchema(ma.Schema):
+    target = ma.fields.String()
+    achieved = ma.fields.Boolean()
+    facts = ma.fields.List(ma.fields.Nested(FactSchema(only=['trait', 'value', 'source', 'links', 'collected_by'])))
+
+
+class ProgressSchema(ma.Schema):
+    steps_used = ma.fields.Integer()
+    minutes_used = ma.fields.Integer()
+    goals = ma.fields.List(ma.fields.Nested(GoalProgressSchema), metadata=dict(description='In the order of the objective.'))
+
+
 class OperationStepsSchema(ma.Schema):
     operation = ma.fields.Nested(SteppedOperationSchema)
     objective = ma.fields.Dict(allow_none=True, metadata=dict(
-        description='The objective as in the operation. Each goal also has `found`, the number of facts that meet it.'))
+        description='The objective as in the operation, with its `limits`. Each goal also has `found`, the number of facts that '
+                    'meet it.'))
+    progress = ma.fields.Nested(ProgressSchema, metadata=dict(
+        description='As in the operation: how much of the limits is used, and the facts that met each goal.'))
+    stopped_because = ma.fields.String(metadata=dict(
+        description='As in the operation: the limit or the error that ended it. Empty if there was none.'))
     summary = ma.fields.Nested(StepsSummarySchema)
     steps = ma.fields.List(ma.fields.Nested(OperationStepSchema))
     other_runs = ma.fields.List(ma.fields.Nested(OtherRunSchema))

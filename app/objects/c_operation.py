@@ -512,7 +512,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         skipped = [step for step in steps if step['step_known'] != 'ambiguous' and not any(map(self._has_started, step['runs']))]
         return dict(operation=dict(id=self.id, name=self.name, state=self.state, start=self._to_text(self.start),
                                    finish=self.finish),
-                    objective=await self._describe_objective(),
+                    objective=await self._describe_objective(), progress=self.progress, stopped_because=self.stopped_because,
                     summary=dict(steps=len(steps), commands_run=len(list(filter(self._has_started, runs))),
                                  steps_skipped=len(skipped), **self._count_detections(runs)),
                     steps=steps, other_runs=other_runs)
@@ -587,9 +587,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def _describe_run(self, link, places, given):
         """One command on one agent, as the steps report shows it."""
         state = link.result_state(self._has_ended())
+        why_skipped = 'outside_limits' if link.refused else 'stopped_early'
         return dict(link_id=link.id, paw=link.paw, host=link.host,
                     result=dict(state=state, status=link.status, exit_code=link.exit_code,
-                                reason=link.fail_reason or ('stopped_early' if state == 'skipped' else None)),
+                                reason=link.fail_reason or (why_skipped if state == 'skipped' else None)),
                     times=dict(planned=self._to_text(link.decide), collected=self._to_text(link.collect),
                                started_on_host=self._to_text(link.agent_reported_time), finished=link.finish),
                     decision=link.decision,
@@ -621,7 +622,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def _describe_cleanup(self, link, cleaners, is_unclear):
         """How far the clean-up of a command got. The server does not check that it worked."""
         states = set(cleanup.result_state(self._has_ended()) for cleanup in cleaners)
-        if not cleaners and not any(link.executor.cleanup):
+        if link.refused or (not cleaners and not any(link.executor.cleanup)):
             state = 'not_needed'
         elif not cleaners and is_unclear:
             state = 'not_known'
@@ -656,7 +657,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         codes = {self.Reason.PLATFORM: 'wrong_platform', self.Reason.EXECUTOR: 'wrong_platform',
                  self.Reason.PRIVILEGE: 'no_rights', self.Reason.FACT_DEPENDENCY: 'value_missing',
                  self.Reason.STEP_VALUE: 'value_missing', self.Reason.UNTRUSTED: 'agent_lost',
-                 self.Reason.ABILITY: 'ability_not_found', self.Reason.SINGLETON: 'already_done'}
+                 self.Reason.ABILITY: 'ability_not_found', self.Reason.SINGLETON: 'already_done',
+                 self.Reason.OUTSIDE_LIMITS: 'outside_limits'}
         unknown = {self.Reason.OTHER.value: 'The reason is not recorded'}
         return {(paw, self._step_key(entry['step_id'], entry['ability_id'])):
                 (codes.get(self.Reason(entry['reason_id'])), unknown.get(entry['reason_id'], entry['reason']))
@@ -697,12 +699,15 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def _note_steps_left_out(self, planner):
         """Record why the planner ended, for each step and agent that has neither a command nor another reason."""
+        code = 'stopped_early'
         if getattr(planner, 'stopping_conditions', None) and getattr(planner, 'stopping_condition_met', False):
             text = 'A stop condition of the planner was met'
         elif self.state in self.get_finished_states():
             text = 'The operation was ended'
         elif self.objective and self.objective.completed(await self.all_facts()):
             text = 'The goals of the objective were reached'
+        elif self.limit_reached():
+            code, text = 'outside_limits', self.limit_reached()
         else:
             text = 'The planner ended before this step'
         tried = set((self._step_key(link.step_id, link.ability.ability_id), link.paw) for link in self.chain if not link.cleanup)
@@ -710,7 +715,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             key = self._step_key(step.step_id, step.ability_id)
             for agent in self.agents:
                 if (key, agent.paw) not in tried and agent.paw not in (self.step_notes or {}).get(key, {}):
-                    self.note_step(step.step_id, step.ability_id, agent.paw, 'stopped_early', text)
+                    self.note_step(step.step_id, step.ability_id, agent.paw, code, text)
 
     @staticmethod
     def _step_key(step_id, ability_id):

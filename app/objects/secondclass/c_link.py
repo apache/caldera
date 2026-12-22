@@ -23,7 +23,7 @@ NO_STATUS_SET = object()
 
 class DecisionSchema(ma.Schema):
 
-    state = ma.fields.String()
+    state = ma.fields.String(validate=ma.validate.OneOf(['approved', 'discarded']))
     set_by = ma.fields.String()
     set_by_type = ma.fields.String()
     set_at = ma.fields.String()
@@ -291,7 +291,7 @@ class Link(BaseObject):
         if self.status == self.states['HIGH_VIZ']:
             return 'too_visible'
         if self.status == self.states['DISCARD'] and not self.collect:
-            return 'discarded'
+            return 'skipped' if self.refused else 'discarded'
         if self.fail_reason == 'agent_lost' or self.status == self.states['UNTRUSTED']:
             return 'agent_lost'
         if self.collect or self.status in results:

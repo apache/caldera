@@ -762,6 +762,34 @@ class TestStepsReport:
         operation.objective = None
         assert (await report_of(operation, data_svc))['objective'] is None
 
+    async def test_a_limit_is_the_reason_for_what_it_kept_from_running(self, world, planning_svc, data_svc, monkeypatch):
+        operation = await world(['who', 'touch', 'empty'], facts=[Fact('file.name', 'x')], platforms=('linux', 'darwin'))
+        operation.objective.limits = dict(max_steps=1, max_minutes=60)
+        await run_operation(operation, planning_svc, data_svc, monkeypatch)
+        report = await report_of(operation, data_svc)
+        text = 'The step limit of the objective is reached: 1.'
+        reasons = [(entry['ability_id'], reason['code'], reason['text']) for entry in report['steps'] for reason in entry['not_run']]
+        assert ('touch', 'outside_limits', text) in reasons
+        assert {code for ability_id, code, _ in reasons if ability_id != 'empty'} == {'outside_limits'}
+        link = operation.chain[0]
+        link.finish = link.collect = None
+        link.status, link.refused = link.states['DISCARD'], text
+        run = (await report_of(operation, data_svc))['steps'][0]['runs'][0]
+        assert (run['result']['state'], run['result']['reason']) == ('skipped', 'outside_limits')
+        assert run['cleanup'] == dict(state='not_needed', link_ids=[])
+        assert run['decision'] is None, 'nobody decided it'
+
+    async def test_limits_look_the_same_in_every_answer(self, world, planning_svc, data_svc, monkeypatch):
+        """The operation, its report and its steps tell the objective, what is used of its limits and why it stopped."""
+        operation = await world(['who', 'touch'], facts=[Fact('file.name', 'x')])
+        operation.objective.limits = dict(max_steps=1, max_minutes=60)
+        await run_operation(operation, planning_svc, data_svc, monkeypatch)
+        steps, shown, report = await report_of(operation, data_svc), operation.display, await operation.report(None, data_svc)
+        assert steps['objective']['limits'] == shown['objective']['limits'] == report['objectives']['limits'] == dict(max_steps=1, max_minutes=60)
+        assert steps['progress'] == shown['progress'] == report['progress']
+        assert steps['progress']['steps_used'] == steps['summary']['commands_run'] == 1
+        assert steps['stopped_because'] == shown['stopped_because'] == report['stopped_because'] == 'The step limit of the objective is reached: 1.'
+
     @pytest.mark.parametrize('operator', ['==', '<', '>', '<=', '>=', 'in', '*'])
     async def test_a_goal_counts_no_fact_that_it_cannot_be_compared_with(self, world, data_svc, operator):
         operation = await world(['who'], facts=[Fact('file.name', '5')])
