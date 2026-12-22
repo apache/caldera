@@ -332,7 +332,10 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_adversaries(self, plugin):
         for filename in glob.iglob('%s/adversaries/**/*.yml' % plugin.data_dir, recursive=True):
-            await self.load_yaml_file(Adversary, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Adversary, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Failed to load adversary file %s: %s', filename, e)
 
     async def _load_abilities(self, plugin, tasks=None):
         tasks = [] if tasks is None else tasks

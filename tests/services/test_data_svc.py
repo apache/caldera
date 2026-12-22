@@ -378,6 +378,19 @@ class TestDataService:
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities/collection/123.yml')
         assert '' == data_svc._get_plugin_name('/full/path/to/plugin/test/data/abilities/collection/123.yml')
 
+    async def test_a_refused_adversary_file_does_not_stop_the_others(self, data_svc, tmp_path):
+        (tmp_path / 'adversaries').mkdir()
+        contents = dict(a_good='atomic_ordering: ["1"]', b_shape='atomic_ordering: [{metadata: {}}]',
+                        c_yaml='atomic_ordering: [', d_good='atomic_ordering: [{ability_id: "1", metadata: {step_id: x}}]')
+        for name, content in contents.items():
+            (tmp_path / 'adversaries' / f'{name}.yml').write_text(f'id: {name}\nname: {name}\n{content}\n')
+        with patch.object(data_svc, 'log') as log:
+            await data_svc._load_adversaries(Plugin(data_dir=str(tmp_path), access=BaseWorld.Access.RED))
+        loaded = [adversary.adversary_id for adversary in await data_svc.locate('adversaries')]
+        assert {name: name in loaded for name in contents} == dict(a_good=True, b_shape=False, c_yaml=False, d_good=True)
+        logged = ' '.join(str(argument) for entry in log.error.call_args_list for argument in entry.args)
+        assert log.error.call_count == 2 and 'b_shape.yml' in logged and 'c_yaml.yml' in logged
+
     async def test_only_the_atomic_planner_of_core_is_marked_for_steps(self, data_svc):
         await data_svc._load_planners(Plugin(data_dir='data', access=BaseWorld.Access.RED))
         planner = (await data_svc.locate('planners', dict(name='atomic')))[0]
