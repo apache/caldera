@@ -1533,26 +1533,34 @@
       border-bottom: 2px solid green;
     }
 
+    /* One coloured segment for each tactic, as wide as its share. A click on the bar shows or hides the names. */
     .tactic-breakdown {
-        display: table;
-        width: 100%;
-        overflow: hidden;
-        white-space: nowrap;
+        display: flex;
         cursor: pointer;
-        user-select: none;
-        transform-style: preserve-3d;
     }
 
     .tactic-item {
-        display: table-cell;
-        line-height: 8px;
-        text-indent: -9999px;
-        border-bottom: none !important;
+        height: 8px;
+        overflow: hidden;
+        font-size: 0;
     }
+
+    .tactic-item:first-of-type {
+        border-top-left-radius: 4px;
+        border-bottom-left-radius: 4px;
+    }
+
+    .tactic-item:last-of-type {
+        border-top-right-radius: 4px;
+        border-bottom-right-radius: 4px;
+    }
+
     .tactic-item.active {
+        height: 30px;
+        min-width: max-content;
+        padding: 0 6px;
+        font-size: 0.7rem;
         line-height: 30px;
-        text-indent: 6px;
-        font-size: .7em;
     }
 
     .unlock {
