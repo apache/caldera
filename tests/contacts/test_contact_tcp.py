@@ -18,6 +18,7 @@
 import asyncio
 import json
 import logging
+import secrets
 import socket
 from unittest import mock
 import pytest
@@ -132,6 +133,32 @@ class TestTcpSessionHandler:
         with mock.patch.object(TcpSessionHandler, '_handshake', return_value=(dummy_profile)):
             await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=_MockWriter())
         assert len(tcp_c2.tcp_handler.sessions) == 1
+
+    async def test_session_numbers_come_from_the_secrets_module(self, tcp_c2):
+        profile = dict(executors='sh', platform='linux', host='Caldera')
+        with mock.patch.object(TcpSessionHandler, '_handshake', side_effect=lambda reader: dict(profile)), \
+                mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(paw='testpaw'), [])), \
+                mock.patch.object(TcpSessionHandler, 'send'), \
+                mock.patch.object(secrets, 'randbelow', wraps=secrets.randbelow) as randbelow:
+            for _ in range(50):
+                await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=_MockWriter())
+
+        numbers = [session.id for session in tcp_c2.tcp_handler.sessions]
+        assert randbelow.mock_calls == [mock.call(2 ** 53)] * 50
+        assert len(set(numbers)) == 50
+        # a web page keeps numbers as 64-bit floats, so a number must survive that and come back as the same text
+        assert [str(int(float(number))) for number in numbers] == [str(number) for number in numbers]
+
+    @pytest.mark.parametrize('number', [0, 123456, 2 ** 53 - 1])
+    async def test_send_finds_a_session_by_its_number_as_text(self, tcp_c2, number):
+        answer = dict(status=0, pwd='/tmp', response='done', agent_reported_time='')
+        tcp_c2.tcp_handler.sessions += [
+            TCPSession(id=other, paw='other', reader=_PieceReader(), writer=_MockWriter())
+            for other in (number + 1, number + 2)]
+        tcp_c2.tcp_handler.sessions.append(TCPSession(id=number, paw='testpaw', writer=_MockWriter(),
+                                                      reader=_stream(json.dumps(answer).encode())))
+
+        assert await tcp_c2.tcp_handler.send(str(number), 'whoami') == (0, '/tmp', 'done', '')
 
     async def test_accept_err(self, tcp_c2):
         with mock.patch.object(TcpSessionHandler, '_handshake', side_effect=Exception('mock exception')):

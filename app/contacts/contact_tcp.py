@@ -17,6 +17,7 @@
 
 import asyncio
 import json
+import secrets
 import socket
 import time
 
@@ -26,6 +27,7 @@ from app.utility.base_world import BaseWorld
 from app.contacts.utility.c_tcp_session import TCPSession
 
 REPLY_READ_SIZE = 4096
+SESSION_ID_LIMIT = 2 ** 53  # a web page holds each whole number below this exactly
 
 
 class Contact(BaseWorld):
@@ -132,7 +134,7 @@ class TcpSessionHandler(BaseWorld):
         profile['executors'] = [e for e in profile['executors'].split(',') if e]
         profile['contact'] = 'tcp'
         agent, _ = await self.services.get('contact_svc').handle_heartbeat(**profile)
-        new_session = TCPSession(id=self.generate_number(size=6), paw=agent.paw, reader=reader, writer=writer)
+        new_session = TCPSession(id=secrets.randbelow(SESSION_ID_LIMIT), paw=agent.paw, reader=reader, writer=writer)
         self.sessions.append(new_session)
         await self.send(new_session.id, agent.paw, timeout=5)
 
