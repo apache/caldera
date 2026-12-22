@@ -81,7 +81,7 @@ These requirements are for the computer running the core framework:
   * Python 3.11+ (with Pip3)
 * Recommended hardware to run on is 8GB+ RAM and 2+ CPUs
 * Recommended: [GoLang 1.24+](https://go.dev/doc/install) to dynamically compile GoLang-based agents.
-* NodeJS (v16+ recommended for v5 VueJS UI)
+* Node.js 20.19+, 22.12+ or newer (26 LTS recommended) to build the v5 VueJS UI
 
 ## Installation
 
@@ -96,10 +96,11 @@ Concise installation steps:
 git clone https://github.com/apache/caldera.git --recursive
 cd caldera
 pip3 install -r requirements.txt
-pip3 install lxml==6.2.1  # needed by the debrief plugin, which is enabled by default
-python3 tools/fetch_webfonts.py  # icon fonts for the web interface
+pip3 install lxml==6.2.1
+python3 tools/fetch_webfonts.py
 python3 server.py --insecure --build
 ```
+The debrief plugin, which is enabled by default, needs `lxml`. The `fetch_webfonts.py` step installs icon fonts. Both are explained below.
 
 Full steps:
 Start by cloning this repository recursively, passing the desired version/release in x.x.x format. This will pull in all available plugins.
@@ -109,14 +110,15 @@ git clone https://github.com/apache/caldera.git --recursive --branch x.x.x
 
 If you start from the source release archive (`apache-caldera-x.x.x-incubating-src.tar.gz`) instead of a clone, note that it holds the core framework only. The plugin directories in it are empty, and the server needs the plugins to start. The file `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
 ```Bash
-grep -v '^#' plugin-revisions.txt | while read -r path commit url; do
-    if [ ! -d "$path/.git" ]; then
-        git clone "$url" "$path" || exit 1
+grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do
+    if [ ! -d "$dir/.git" ]; then
+        git clone "$url" "$dir" || break
     fi
-    git -C "$path" checkout --detach "$commit" || exit 1
+    git -C "$dir" fetch origin "$commit" || break
+    git -C "$dir" checkout --detach "$commit" || break
 done
 ```
-If a plugin cannot be fetched, the loop stops with an error. Run it again to continue: plugins that were already cloned are reused. The recursive clone of the same version gives the same plugin commits.
+If a plugin cannot be fetched, the loop stops after the error message from Git. Run it again to continue: plugins that were already cloned are reused. The recursive clone of the same version gives the same plugin commits.
 
 Next, install the PIP requirements:
 ```Bash
@@ -139,11 +141,11 @@ pip3 install -r plugins/debrief/requirements.txt
 
 These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
 
-The web interface draws its icons with the Font Awesome Free 5.15.3 web fonts. They are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
+The classic plugin pages draw their icons with the Font Awesome Free 5.15.3 web fonts; the VueJS interface does not need them. The fonts are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
 ```Bash
 python3 tools/fetch_webfonts.py
 ```
-The script downloads the `@fortawesome/fontawesome-free` 5.15.3 package from the npm registry and checks its SHA-512 digest before it copies the fonts. Without network access, download `fontawesome-free-5.15.3.tgz` elsewhere and run `python3 tools/fetch_webfonts.py --from-file fontawesome-free-5.15.3.tgz`. Without the fonts, Caldera works, but its icons show as empty boxes. The Docker image installs them while it is built.
+The script downloads the `@fortawesome/fontawesome-free` 5.15.3 package from the npm registry and checks its SHA-512 digest before it copies the fonts. Without network access, download `fontawesome-free-5.15.3.tgz` elsewhere and run `python3 tools/fetch_webfonts.py --from-file fontawesome-free-5.15.3.tgz`. Without the fonts, Caldera works, but icons on those pages show as empty boxes. The Docker image installs them while it is built.
 
 Finally, start the server.
 ```Bash
@@ -213,12 +215,12 @@ The `FROM` line names the image built above (`caldera`); use your own image name
 If you'll be developing the UI, there are a few more additional installation steps.
 
 **Requirements**  
-* NodeJS (v16+ recommended)
+* Node.js 20.19+, 22.12+ or newer (26 LTS recommended)
 
 **Setup**
 
-1. Add the Magma submodule if you haven't already: `git submodule add https://github.com/mitre/magma`
-1. Install NodeJS dependencies: `cd plugins/magma && npm install && cd ..`
+1. Fetch the Magma submodule if you haven't already: `git submodule update --init plugins/magma`
+1. Install NodeJS dependencies: `cd plugins/magma && npm install && cd ../..`
 1. Start the Caldera server with an additional flag: `python3 server.py --uidev localhost`
 
 Your Caldera server is available at http://localhost:8888 as usual, but there will now be a hot-reloading development server for the VueJS front-end available at http://localhost:3000. Both logs from the server and the front-end will display in the terminal you launched the server from.
