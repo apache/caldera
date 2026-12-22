@@ -403,6 +403,14 @@ class TestOperationsApi:
         assert op.chain[0].id == active_link['id']
         assert op.chain[0].paw == active_link['paw']
 
+    @pytest.mark.parametrize('status, code', [(0, HTTPStatus.OK), (1, HTTPStatus.OK), (7, HTTPStatus.BAD_REQUEST)])
+    async def test_update_operation_link_status(self, api_v2_client, api_cookies, active_link, status, code):
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        before = link.status
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=dict(status=status))
+        assert resp.status == code
+        assert link.status == (status if code == HTTPStatus.OK else before)
+
     async def test_unauthorized_update_operation_link(self, api_v2_client):
         payload = dict(command='ls')
         resp = await api_v2_client.patch('/api/v2/operations/123/links/456', json=payload)

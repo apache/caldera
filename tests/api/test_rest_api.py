@@ -220,7 +220,7 @@ class TestRestApiTeams:
                 link.collect = datetime.now(timezone.utc) if collected else None
                 method, url, data = self.DECIDES[way](operation, link, link.states[status])
                 resp = await api_v2_client.request(method, url, headers=KEYS['red'], json=data)
-                assert resp.status == HTTPStatus.OK
+                assert (resp.status, link.status) == (HTTPStatus.OK, link.states[status])
                 sent[link.id] = link
             await sleep(0.01)
         ended = run.done()

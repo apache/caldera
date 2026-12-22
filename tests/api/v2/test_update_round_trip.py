@@ -129,8 +129,6 @@ KNOWN_ISSUES = {
     r'PUT /schedules/{id}:task\.(id|name|adversary|jitter=3/9|planner|auto_close|visibility|objective|use_learning_parsers|'
     r'group|source) .*': (
         NotStored, 'Schedule.store takes over the state, autonomous and obfuscator of the task'),
-    r'PATCH /operations/{id}/links/{link_id}:status=0 (changed|alone)': (
-        NotStored, 'the status 0 (success) counts as no status'),
 }
 
 SEEDED = 2
