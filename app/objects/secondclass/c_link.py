@@ -295,6 +295,17 @@ class Link(BaseObject):
         agents = await BaseService.get_service('data_svc').locate('agents', match=dict(paw=self.paw))
         return agents[0].access if agents else self.access
 
+    async def _may_describe(self, fact, operation, access):
+        """True if a stored fact may tell what the link has learned about it: everyone who sees the fact also sees the
+        operation, or agent, of the link. This is not so for a fact of a shared fact source."""
+        if access in (self.Access.APP, fact.access):
+            return True
+        sources = await BaseService.get_service('data_svc').locate('sources', match=dict(id=fact.source))
+        owners = {source.access for source in sources}
+        if fact.source == (operation.id if operation else self.id):
+            owners.add(access)
+        return owners == {access}
+
     async def save_fact(self, operation, fact, score, relationship):
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         access = await self._access_of_findings(operation)
@@ -317,28 +328,31 @@ class Link(BaseObject):
             else:
                 criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
                 existing_facts = await _get_facts_for_team(criteria, access)
-                existing_fact = existing_facts[0]
-                if self.id not in existing_fact.links:
-                    existing_fact.links.append(self.id)
-                if relationship not in existing_fact.relationships:
-                    existing_fact.relationships.append(relationship)
-                if self.paw not in existing_fact.collected_by and existing_fact not in self.used:
-                    existing_fact.collected_by.append(self.paw)
-                await knowledge_svc_handle.update_fact(criteria=_criteria_for(existing_facts, criteria),
-                                                       updates=dict(links=existing_fact.links,
-                                                                    relationships=existing_fact.relationships,
-                                                                    collected_by=existing_fact.collected_by))
+                own_facts = [x for x in existing_facts if await self._may_describe(x, operation, access)]
+                existing_fact = (own_facts or existing_facts)[0]
+                if own_facts:
+                    collected_by = existing_fact.collected_by
+                    if existing_fact not in self.used:
+                        collected_by = _with(collected_by, self.paw)
+                    updates = dict(links=_with(existing_fact.links, self.id), collected_by=collected_by,
+                                   relationships=_with(existing_fact.relationships, relationship))
+                    await knowledge_svc_handle.update_fact(criteria=_criteria_for(own_facts, criteria), updates=updates)
                 existing_local_record = [x for x in self.facts if x.trait == fact.trait and x.value == fact.value]
-                if existing_local_record:
-                    existing_local_record[0].links = existing_fact.links
-                else:
+                if not existing_local_record:
                     self.facts.append(existing_fact)
+                elif own_facts and existing_local_record[0].access == access:
+                    existing_local_record[0].links = existing_fact.links
 
 
 async def _get_facts_for_team(criteria, access):
     """The facts that match, without those that the other team has added."""
     facts = await BaseService.get_service('knowledge_svc').get_facts(criteria=criteria)
     return [fact for fact in facts if not fact.belongs_to_other_team(access)]
+
+
+def _with(items, item):
+    """The items and this one. A new list, because facts restored from a saved state can hold the same list."""
+    return items if item in items else [*items, item]
 
 
 def _criteria_for(facts, criteria):

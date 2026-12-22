@@ -102,7 +102,7 @@ class BaseObject(BaseWorld):
     def created(self, value):
         self._created = value
 
-    def belongs_to_other_team(self, access):
+    def belongs_to_other_team(self, access: BaseWorld.Access) -> bool:
         """True if this object belongs to one team and `access` is the other one. An object or access without a team
         (APP, HIDDEN) is of no other team."""
         return {self.access, access} == {self.Access.RED, self.Access.BLUE}

@@ -35,9 +35,9 @@ class KnowledgeScope:
 
     A fact names where it belongs in `source`, a relationship in `origin`: the id of an operation, a fact source, an
     agent or a link that an agent got directly. The access recorded on the fact or relationship decides: its team, or
-    APP if none is recorded. Without a recorded team the caller has to have access to every object with that id. If
-    there is no such object either, e.g. for facts saved by an earlier version without an operation, it belongs to no
-    team and everyone may access it.
+    APP if none is recorded. Without a recorded team the caller has to have access to every object with that id, or to
+    one that both teams share. If there is no such object either, e.g. for facts saved by an earlier version without an
+    operation, it belongs to no team and everyone may access it.
     """
 
     def __init__(self, manager: BaseApiManager, access: dict):
@@ -52,10 +52,14 @@ class KnowledgeScope:
             self._owners[operation.id].add(operation.access)
             if operation.source and operation.source.id not in sources:  # deleted, the operation has a copy
                 self._owners[operation.source.id].add(operation.access)
-        for agent in manager.find_objects('agents'):
-            for agent_or_link_id in (agent.paw, *(link.id for link in agent.links)):
+        known = set(self._owners)
+        for agent in manager.find_objects('agents'):  # an agent chooses its paw, which may be the id of another object
+            for agent_or_link_id in {agent.paw, *(link.id for link in agent.links)} - known:
                 self._owners[agent_or_link_id].add(agent.access)
         self._owners.pop(WILDCARD_STRING, None)
+        for owners in self._owners.values():
+            if BaseWorld.Access.APP in owners:
+                owners.intersection_update({BaseWorld.Access.APP})
 
     def includes_source(self, source: str) -> bool:
         return self._owners.get(source, set()) <= self._allowed

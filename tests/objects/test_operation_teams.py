@@ -240,3 +240,64 @@ class TestLearnWhatTheOtherTeamHasAdded:
         assert red.display == before
         if operation:
             assert [f.score for f in await operation.all_facts() if f is blue] == [5]
+
+
+class TestLearnAboutAnExistingFact:
+    """A link learns something about a fact that is stored already. The fact tells it, unless others see the fact too."""
+
+    @staticmethod
+    async def _learn(operation, value, by_operation=True):
+        executor = Executor('sh', 'linux')
+        link = Link(command='', paw='paw', ability=Ability(ability_id='1', executors=[executor]), id='link', executor=executor)
+        operation.chain.append(link)
+        for _ in range(2):  # the second time the link knows the fact itself
+            ends = Fact('test.trait', value), Fact('learned.trait', '<secret>')
+            await link.create_relationships([Relationship(source=ends[0], edge='learned', target=ends[1])],
+                                            operation if by_operation else None)
+        return link
+
+    @staticmethod
+    def _told(fact):
+        return fact.links, fact.collected_by, fact.relationships
+
+    @pytest.mark.parametrize('by', ['operation', 'operation without a source', 'agent'])
+    @pytest.mark.parametrize('name', ['of its fact source', 'of no team'])
+    @pytest.mark.parametrize('access', [Access.RED, Access.BLUE, Access.HIDDEN])
+    async def test_shared_fact(self, access, name, by, start, add, knowledge):
+        await add('of no team')
+        operation = await start(access)
+        if by == 'operation without a source':
+            operation.source = None
+        shared = await knowledge.get_facts(None)
+        before = [fact.display for fact in shared]
+        link = await self._learn(operation, '<%s>' % name, by != 'agent')
+        assert [fact.display for fact in shared] == before
+        assert {fact.value for fact in link.facts} == {'<%s>' % name, '<secret>'}
+        assert len({id(fact) for fact in link.facts}) == len(link.facts)
+        assert [r.edge for r in link.relationships] == ['learned'] * 2
+        owner = operation.id if by != 'agent' else link.id
+        assert ['<%s>' % name] == [r.source.value for r in await knowledge.get_relationships(dict(origin=owner, edge='learned'))]
+        for fact in await knowledge.get_facts(None):
+            assert 'secret' not in json.dumps(fact.display) or fact.access != Access.APP, fact.display
+
+    async def test_lists_of_a_restored_state(self, start, add, knowledge):
+        """Two facts of a saved state can hold the same lists: only the one of the operation changes."""
+        shared = await add('known')
+        operation = await start(Access.RED)
+        operation.source = None
+        own = await add('known', source=operation.id)
+        own.links = shared.links
+        own.collected_by = shared.collected_by
+        own.relationships = shared.relationships
+        await self._learn(operation, '<known>')
+        assert self._told(shared) == ([], [], [])
+        assert self._told(own) == (['link'], ['paw'], ['test.trait(<known>) : learned : learned.trait(<secret>)'])
+
+    @pytest.mark.parametrize('access, source_access', [(Access.RED, Access.RED), (Access.APP, Access.APP)])
+    async def test_fact_of_the_own_source(self, access, source_access, start, knowledge, data_svc):
+        """Those who see the source also see the operation."""
+        operation = await start(access)
+        data_svc.ram['sources'][0].access = source_access
+        await self._learn(operation, '<of its fact source>')
+        [fact] = await knowledge.get_facts(dict(source='source', trait='test.trait'))
+        assert self._told(fact) == (['link'], ['paw'], ['test.trait(<of its fact source>) : learned : learned.trait(<secret>)'])

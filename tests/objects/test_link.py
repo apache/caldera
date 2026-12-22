@@ -146,7 +146,7 @@ class TestLink:
         assert serialized_link['agent_reported_time'] == agent_reported_time
         assert loaded_link.agent_reported_time == BaseService.get_timestamp_from_string(agent_reported_time)
 
-    def test_link_knowledge_svc_synchronization(self, event_loop, executor, ability, knowledge_svc, fire_event_mock):
+    def test_link_knowledge_svc_synchronization(self, event_loop, executor, ability, data_svc, knowledge_svc, fire_event_mock):
         test_executor = executor(name='psh', platform='windows')
         test_ability = ability(ability_id='123', executors=[test_executor])
         fact = Fact(trait='remote.host.fqdn', value='dc')

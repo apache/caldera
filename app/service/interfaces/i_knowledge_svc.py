@@ -24,7 +24,8 @@ class KnowledgeServiceInterface(ObjectServiceInterface):
     @abc.abstractmethod
     async def add_fact(self, fact, constraints=None):
         """
-        Add a fact to the internal store
+        Add a fact to the internal store, unless it is there. The same fact is kept once for each team that is
+        recorded as its access.
 
         :param fact: Fact to add
         :param constraints: any potential constraints

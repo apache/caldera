@@ -143,7 +143,7 @@ class Server:
         self.auth_svc, self.data_svc, self.knowledge_svc = AuthService(), DataService(), KnowledgeService()
         for service in (ContactService, FileSvc, LearningService, PlanningService, RestService):
             service()
-        EventService().fire_event = mock.AsyncMock()
+        EventService().fire_event = self._fire_event
         self.app = app_svc.application
         await self.auth_svc.apply(self.app, {'red': {'red user': HASHES['user']}, 'blue': {'blue user': HASHES['user']}})
         both = self.auth_svc.User('user of both teams', HASHES['user'], (*TEAMS, 'app'))
@@ -160,6 +160,10 @@ class Server:
             if not caller.key:
                 login = dict(username=name, password=PASSWORDS['user'])
                 await self.clients[name].post('/enter', data=login, allow_redirects=False)
+
+    async def _fire_event(self, **kwargs):
+        """Events are sent as JSON."""
+        self.last_event = json.loads(json.dumps(kwargs))
 
     async def stop(self):
         for client in self.clients.values():
@@ -428,6 +432,13 @@ class TestSameKnowledgeOfTwoTeams:
         assert server.run(server.request('blue user', 'DELETE ' + path, criteria))[0] == HTTPStatus.OK
         assert [[item['score'] for item in self._found(server, team, path, criteria)] for team in TEAMS] == [[5], []]
 
+    @pytest.mark.parametrize('team', TEAMS)
+    def test_event_of_an_update(self, server, added, team):
+        """It tells the criteria and updates of the user."""
+        body = dict(criteria=dict(trait='same'), updates=dict(score=5))
+        assert server.run(server.request('%s user' % team, 'PATCH /facts', body))[0] == HTTPStatus.OK
+        assert server.last_event == dict(exchange='fact', queue='updated', **body)
+
     def test_added_again(self, server, added):
         for path, criteria in added.items():
             [item] = self._found(server, 'red', path, criteria)
@@ -453,3 +464,68 @@ class TestSameKnowledgeOfTwoTeams:
             server.run(delete(criteria=None))
         server.run(server.knowledge_svc.restore_state())
         assert {(team, path): self._found(server, team, path, added[path]) for team in TEAMS for path in added} == before
+
+
+class TestWhatAnIdStandsFor:
+    """An id can stand for several objects, and a relationship for facts of several places."""
+
+    @staticmethod
+    def _shown(server, caller, listed, source=None):
+        criteria = dict(edge='seeded') if ROUTES[listed] == 'relationship' else dict(limit_count=-1)
+        if source:
+            criteria['origin' if ROUTES[listed] == 'relationship' else 'source'] = source
+        status, answer = server.run(server.request(caller, listed, criteria))
+        assert status == HTTPStatus.OK, answer
+        return _shown(answer)
+
+    @staticmethod
+    def _add(server, kind, id, team):
+        """Another object of the team with that id."""
+        if kind == 'agent':
+            obj = Agent(paw=id, group=team)
+        else:
+            obj = dict(operation=Operation, source=Source)[kind](id=id, name='another')
+            obj.access = TEAMS[team]
+        server.data_svc.ram[kind + 's'].append(obj)
+
+    def test_ends_of_a_relationship(self, server):
+        """A relationship that was moved to a shared operation is shown to those who see the facts it connects."""
+        body = dict(criteria=dict(origin='operation-of-red'), updates=dict(origin='operation-of-every'))
+        assert server.run(server.request('red user', 'PATCH /relationships', body))[0] == HTTPStatus.OK
+        shown = {team: ('red', 'operation') in self._shown(server, '%s user' % team, 'GET /relationships') for team in TEAMS}
+        assert shown == dict(red=True, blue=False)
+
+    @pytest.mark.parametrize('kind', ['agent', 'operation', 'source'])
+    @pytest.mark.parametrize('name', ['operation', 'fact source'])
+    @pytest.mark.parametrize('listed', LISTS)
+    def test_same_id_as_an_object_of_the_other_team(self, server, listed, name, kind):
+        place = PLACES['red'][name].id
+        self._add(server, kind, place, 'blue')
+        assert ('red', name) not in self._shown(server, 'blue user', listed, place)
+        if kind == 'agent':
+            assert ('red', name) in self._shown(server, 'red user', listed, place)
+
+    @pytest.mark.parametrize('kind', ['agent', 'operation', 'source'])
+    @pytest.mark.parametrize('name', PLACES['every'])
+    def test_same_id_as_a_shared_object(self, server, name, kind):
+        """What everyone shares stays shared, also what was added without an operation."""
+        place = PLACES['every'][name].id
+        self._add(server, kind, place, 'blue')
+        for team, listed in itertools.product(TEAMS, LISTS):
+            assert ('every', name) in self._shown(server, '%s user' % team, listed, place)
+            path = '/%ss' % ROUTES[listed]
+            if place != WILDCARD_STRING:
+                assert server.run(server.request('%s user' % team, 'GET %s/{id}' % path, id=place))[0] == HTTPStatus.OK
+        fact = dict(server.end('new', 'one', 'source'), source=place)
+        status, answer = server.run(server.request('red user', 'POST /facts', fact))
+        assert (status, _shown(answer)) == (HTTPStatus.OK, {('new', 'one')})
+
+    @pytest.mark.parametrize('listed', LISTS)
+    def test_learned_about_a_shared_fact(self, server, listed):
+        """The other team sees the shared fact, not what was learned about it."""
+        link = next(agent for agent in server.data_svc.ram['agents'] if agent.paw == 'agent-of-red').links[0]
+        operation = Operation(id='another', name='another', source=Source(id='source-of-every'), access=Access.RED)
+        ends = [Fact(**server.end(owner, 'fact source', trait)) for owner, trait in (('every', 'source'), ('red', 'learned'))]
+        server.run(link.create_relationships([Relationship(source=ends[0], edge='seeded', target=ends[1])], operation))
+        assert {owner for owner, _ in self._shown(server, 'blue user', listed)} == {'blue', 'every'}
+        assert ('red', 'fact source') in self._shown(server, 'red user', listed, 'another')
