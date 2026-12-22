@@ -221,14 +221,18 @@ aioftp 0.18.1
   Notice:  The project names no copyright holder. Its author is pohmelie.
   License: The Apache License, Version 2.0, at the top of this file
   Note:    The method stor() of the class FtpHandler is adapted from
-           aioftp/server.py. Source: https://github.com/aio-libs/aioftp
+           aioftp/server.py, and setup_ftp_users() from an example in
+           docs/server_tutorial.rst.
+           Source: https://github.com/aio-libs/aioftp
 
 aiohttp-security 0.4.0
   Files:   app/service/auth_svc.py (part of the file)
+           app/service/login_handlers/default.py (part of the file)
   Notice:  Copyright 2015-2018 Andrew Svetlov and aio-libs team
   License: The Apache License, Version 2.0, at the top of this file
-  Note:    The class DictionaryAuthorizationPolicy and the User tuple come from
-           the demo in demo/dictionary_auth/.
+  Note:    The class DictionaryAuthorizationPolicy, the User tuple and the
+           method _check_credentials() come from the demo in
+           demo/dictionary_auth/.
            Source: https://github.com/aio-libs/aiohttp-security
 
 --------------------------------------------------------------------------------
@@ -301,7 +305,8 @@ WTFPL, Version 2
 --------------------------------------------------------------------------------
 
 MultiSelect (lou/multi-select) 0.9.12
-  Files:   static/jquery/jquery.multi-select.js (modified locally)
+  Files:   static/jquery/jquery.multi-select.js (the upstream file at commit
+           57fb8d3f5d27, which is newer than the 0.9.12 package)
            static/css/multi-select.css (modified locally from the upstream
            css/multi-select.css)
            static/img/switch.png (the upstream img/switch.png, same
