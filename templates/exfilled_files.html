@@ -176,56 +176,34 @@
         margin: 0 auto;
     }
     
-    ul.tree {
-	 margin: 0px 0px 0px 20px;
-	 list-style: none !important;
-	 line-height: 2em;
-	 font-family: Arial;
-    }
-    ul.tree li {
-        font-size: 16px;
-        position: relative;
-    }
-    ul.tree li:before {
-        position: absolute;
-        left: -15px;
-        top: -10px;
-        content: '';
-        display: block;
-        border-left: 1px solid #ddd;
-        height: 1.7em;
-        border-bottom: 1px solid #ddd;
-        width: 10px;
-    }
-    ul.tree li:after {
-        position: absolute;
-        left: -15px;
-        bottom: -7px;
-        content: '';
-        display: block;
-        border-left: 1px solid #ddd;
-        height: 100%;
-    }
-    ul.tree li.root {
-        margin: 0px 0px 0px -20px;
-    }
-    ul.tree li.root:before {
-        display: none;
-    }
-    ul.tree li.root:after {
-        display: none;
-    }
-    ul.tree li.root-child:last-child:after {
-        display: none;
-    }
-    ul.tree li.agentName-child:after{
-        display: none;
-    }
-    ul.tree li.agent-child:nth-last-child(2):after {
-        display: none;
-    }
-    ul.tree li:last-child:after {
-        display: none;
+    /* Each entry draws its own guide lines as background: one down the left side, one short line to its text */
+    ul.tree,
+    .tree ul.tree {
+        list-style: none;
+        margin: 0 0 0 0.5rem;
+        line-height: 2em;
     }
 
+    .tree li,
+    .tree li + li {
+        --guide-height: 100%;
+        margin: 0;
+        padding-left: 1rem;
+        background-image: linear-gradient(#ddd, #ddd), linear-gradient(#ddd, #ddd);
+        background-position: 0 0, 0 1em;
+        background-repeat: no-repeat;
+        background-size: 1px var(--guide-height), 0.75rem 1px;
+    }
+
+    /* The line stops at the last entry; in a file list, a hidden "(none)" entry follows the last file */
+    .tree ul.tree:last-child > li:last-child,
+    .tree > .root-child:last-child,
+    .tree > .agent-child:nth-last-child(2) {
+        --guide-height: 1em;
+    }
+
+    .tree > .root {
+        padding-left: 0;
+        background-image: none;
+    }
 </style>

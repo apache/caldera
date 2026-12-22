@@ -127,77 +127,6 @@
   cursor: pointer;
 }
 
-.ability-table td {
-  width: 30%;
-  vertical-align: middle;
-}
-
-.ability-table tr {
-  border-bottom: 1px solid white;
-}
-
-.ability-table td + td {
-  width: 100%;
-}
-
-.ability-table p {
-  text-transform: uppercase;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.ability-table input {
-  min-height: 35px;
-  font-size: 16px;
-  background-color: inherit;
-  border: none;
-  color: var(--font-color);
-  text-align: left;
-}
-
-.ability-table ol {
-  list-style: none;
-  counter-reset: item;
-}
-
-.ability-table li {
-  list-style-type: circle;
-  margin-bottom: 5px;
-  font-size: 15px;
-  color: var(--font-color);
-  line-height: 25px;
-}
-
-.ability-table li::before {
-  margin-right: 10px;
-  color: var(--font-color);
-  width: 1.2em;
-  display: inline-block;
-}
-
-.ability-table select {
-  background-color: inherit;
-  width: 90%;
-  height: 22px;
-  color: var(--font-color);
-  margin-top: -5px;
-  border: none;
-  font-size: 12px;
-}
-
-.ability-table textarea {
-  height: 150px;
-  width: 100%;
-  font-size: 14px;
-  border: none;
-  overflow: auto;
-  padding: 1em 1.5em;
-  display: block;
-  word-wrap: break-word;
-  color: var(--font-color);
-  background-color: inherit;
-}
-
 .adversary-header input {
   background-color: inherit;
   border: none;
@@ -636,43 +565,6 @@
   cursor: pointer;
 }
 
-table.dataTable td.select-checkbox {
-  position: relative;
-}
-
-table.dataTable td.select-checkbox::before,
-table.dataTable td.select-checkbox::after {
-  display: block;
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 20px;
-  height: 20px;
-  transform: translateY(-50%);
-  box-sizing: border-box;
-}
-
-table.dataTable td.select-checkbox::before {
-  content: ' ';
-  margin-left: -6px;
-  border: 1px solid white;
-  border-radius: 3px;
-}
-
-table.dataTable tr.selected td.select-checkbox::after {
-  content: '\2713';
-  margin-top: -6px;
-  margin-left: -4px;
-  font-size: 1.7em;
-  color: green;
-  text-align: center;
-}
-
-table.dataTable input[type=text] {
-  padding: 0;
-  margin-top: 5px;
-}
-
 .decision-card td {
   color: var(--font-color);
 }
@@ -879,36 +771,6 @@ table.dataTable input[type=text] {
   height: 10px;
   margin: 0;
   line-height: 1px;
-}
-
-.grid {
-  position: relative;
-
-  /* Control the height manually */
-
-  /* In this case we limit it to two rows */
-  height: 420px;
-  z-index: 0;
-}
-
-.ability-box.muuri-item-hidden {
-  z-index: 0;
-}
-
-#ability-box.muuri-item-releasing {
-  z-index: 2;
-}
-
-#ability-box.muuri-item-dragging {
-  z-index: 3;
-}
-
-#ability-box.muuri-item-dragging .item-content {
-  background: blue;
-}
-
-#ability-box.muuri-item-releasing .item-content {
-  background: blueviolet;
 }
 
 .ability-order {

@@ -87,9 +87,9 @@
   border-radius: 0;
 }
 
-/* TOGGLE STYLE */
+/* ON/OFF CONTROL */
 
-/* toggle buttons */
+/* The control is a flex row and its round knob is the first item in it. */
 .toggleContainer {
   display: flex;
 }
@@ -99,10 +99,9 @@
 }
 
 .toggleSwitch {
-  position: relative;
-  display: inline-block;
+  display: inline-flex;
   width: 50px;
-  height: 12px;
+  vertical-align: middle;
 }
 
 .toggleSwitch input {
@@ -110,61 +109,36 @@
 }
 
 .toggleSlider {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 12px;
   border: 2px solid #7e7e7e;
-  position: absolute;
+  border-radius: 6px;
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  border-radius: 34px;
 }
 
 .toggleSlider::before {
-  position: absolute;
   content: "";
-  height: 17px;
+  flex: none;
   width: 17px;
-  bottom: 4px;
-  transition: all 0.3s ease;
-  left: 3px;
-  top: 6px;
-}
-
-.toggle-off {
-  background-color: initial;
-}
-
-.toggle-on {
-  background-color: #87FA5F;
-}
-
-.toggle-slider-on,
-.toggle-slider-off {
-  color: white;
-  position: absolute;
-  transform: translate(-50%, -50%);
-  top: 50%;
-  left: 50%;
-  font-size: 10px;
-  font-family: Verdana, sans-serif;
-}
-
-.toggle-on.toggleSlider.toggleSlider::before {
+  height: 17px;
+  margin-left: -2px;
   background-color: white;
-  transform: translate(30px, -11px);
+  transition: margin-left 0.3s;
 }
 
-.toggle-off.toggleSlider.toggleSlider::before {
-  background-color: white;
-  transform: translate(-5px, -11px);
-}
-
-.toggleSlider.toggleSliderRound::before {
+.toggleSliderRound::before {
   border-radius: 50%;
 }
 
-/* END TOGGLE */
+.toggle-on {
+  background-color: #87fa5f;
+}
+
+.toggle-on::before {
+  margin-left: 31px;
+}
 
 /* MODAL FORM STYLE */
 .startup-errors-warning span {
@@ -263,15 +237,6 @@ button[disabled]:hover {
 
 .input button:hover {
   opacity: 0.6;
-}
-
-pre {
-  overflow-x: auto;
-  white-space: pre-wrap;
-  white-space: -moz-pre-wrap;
-  white-space: -o-pre-wrap;
-  word-wrap: break-word;
-  color: white;
 }
 
 select {
@@ -382,100 +347,6 @@ p[onclick] {
   cursor: pointer;
 }
 
-/* toggle buttons */
-
-.switch {
-  position: relative;
-  display: inline-block;
-  width: 110px;
-  height: 34px;
-}
-
-.switch input { display: none; }
-
-.slider {
-  border: 1px solid white;
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: black;
-  -webkit-transition: 0.4s;
-  transition: 0.4s;
-}
-
-.slider::before {
-  position: absolute;
-  content: "";
-  height: 26px;
-  width: 26px;
-  left: 4px;
-  bottom: 4px;
-  background-color: white;
-  -webkit-transition: 0.4s;
-  transition: 0.4s;
-}
-
-.toggle input:checked + .slider {
-  background-color: green;
-}
-
-.toggle input:checked + .slider::before {
-  -webkit-transform: translateX(75px);
-  -ms-transform: translateX(75px);
-  transform: translateX(75px);
-}
-
-.on {
-  display: none;
-}
-
-.on,
-.off {
-  color: white;
-  position: absolute;
-  transform: translate(-50%, -50%);
-  top: 50%;
-  left: 50%;
-  font-size: 10px;
-  font-family: Verdana, sans-serif;
-}
-
-.toggle input:checked + .slider .on { display: block; }
-
-.toggle input:checked + .slider .off { display: none; }
-
-.slider.round {
-  border-radius: 34px;
-}
-
-.slider.round::before {
-  border-radius: 50%;
-}
-
-.select-info {
-  padding-left: 10px;
-}
-
-.section-profile pre {
-  width: 90%;
-  background: white;
-  border: 1px solid #ddd;
-  color: #666;
-  page-break-inside: avoid;
-  font-family: monospace;
-  font-size: 15px;
-  line-height: 1.6;
-  margin-bottom: 1.6em;
-  max-width: 100%;
-  overflow: auto;
-  padding: 1em 1.5em;
-  display: block;
-  word-wrap: break-word;
-}
-
 .section-profile img {
   border-radius: 50%;
   height: 65px;
@@ -507,11 +378,8 @@ p[onclick] {
   text-align: left;
 }
 
-.section-profile input[type=checkbox] {
-  width: auto;
+.section-profile input[type="checkbox"] {
   vertical-align: middle;
-  position: relative;
-  bottom: 1px;
 }
 
 .section-profile button {
@@ -538,23 +406,6 @@ p[onclick] {
   bottom: auto;
   z-index: 20;
   width: 100%;
-}
-
-/* The close button */
-
-.closebtn {
-  margin-left: 15px;
-  color: var(--font-color);
-  font-weight: bold;
-  float: right;
-  font-size: 14px;
-  line-height: 20px;
-  cursor: pointer;
-  transition: 0.3s;
-}
-
-.closebtn:hover {
-  color: black;
 }
 
 .duk-icon img {
@@ -619,25 +470,6 @@ p[onclick] {
 .sidebar-cutout input[type=text] {
   width: 90%;
   border-radius: 5px;
-}
-
-.checkdiv label {
-  display: block;
-  padding-left: 15px;
-  text-indent: -15px;
-  font-size: 18px;
-  text-align: left;
-}
-
-.checkdiv input {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  margin: 0;
-  vertical-align: bottom;
-  position: relative;
-  top: -1px;
-  *overflow: hidden;
 }
 
 .obfuscation-table {
