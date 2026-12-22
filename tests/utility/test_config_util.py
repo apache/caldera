@@ -46,6 +46,9 @@ SENSITIVE_CONF = {
     }
 }
 
+# These stand for a key the user gets elsewhere; a made-up value would look like a real one.
+PLACEHOLDERS = {'app.contact.gist', 'app.contact.slack.api_key', 'app.contact.tunnel.ssh.host_key_passphrase'}
+
 
 class TestConfigUtil:
 
@@ -90,6 +93,8 @@ class TestConfigUtil:
                     'plugins': ['sandcat', 'stockpile'],
                     'api_key_blue': 'mockhash',
                     'api_key_red': 'mockhash',
+                    'app.contact.ftp.pword': 'mocksecret',
+                    'app.contact.tunnel.ssh.user_password': 'mocksecret',
                     'crypt_salt': 'mocksecret',
                     'encryption_key': 'mocksecret',
                     'users': {
@@ -127,3 +132,12 @@ class TestConfigUtil:
         assert config['api_key_red'].startswith('$argon2id$'), (
             "api_key_red should be an argon2 hash after make_secure_config, got: %r" % config['api_key_red']
         )
+
+    def test_first_start_makes_every_secret_that_works_as_shipped(self, monkeypatch, shipped_secrets):
+        monkeypatch.chdir(pathlib.Path(__file__).parents[2])
+        first, second = make_secure_config(), make_secure_config()
+
+        made = set(shipped_secrets) - PLACEHOLDERS
+        assert {'api_key_red', 'encryption_key', 'app.contact.ftp.pword'} <= made
+        assert not {name for name in made if first[name] in (shipped_secrets[name], second[name])}
+        assert {name: first[name] for name in PLACEHOLDERS} == {name: shipped_secrets[name] for name in PLACEHOLDERS}
