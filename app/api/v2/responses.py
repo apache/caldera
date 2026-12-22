@@ -32,6 +32,14 @@ class JsonHttpNotFound(JsonHttpErrorResponse, web.HTTPNotFound):
     """An HTTP 404 response with a json formatted body."""
 
 
+class JsonHttpConflict(JsonHttpErrorResponse, web.HTTPConflict):
+    """An HTTP 409 response with a json formatted body."""
+
+
+class JsonHttpInternalServerError(JsonHttpErrorResponse, web.HTTPInternalServerError):
+    """An HTTP 500 response with a json formatted body."""
+
+
 @web.middleware
 async def apispec_request_validation_middleware(request, handler):
     """Middleware to handle errors thrown by schema validation

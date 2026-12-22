@@ -12,10 +12,14 @@ SENSITIVE_CONFIG_PROPS = frozenset([
     'crypt_salt',
     'encryption_key',
     'host',
+    'plugins.live.enabled',
     'port',
     'requirements',
     'users'
 ])
+
+# The plugin list is changed through its own address, /api/v2/plugins
+PLUGIN_LIST_PROPS = frozenset(['plugin', 'plugins'])
 
 
 def filter_keys(mapping, keys_to_remove):
@@ -66,23 +70,14 @@ class ConfigApiManager(BaseApiManager):
     def update_main_config(self, prop, value):
         validation.check_not_empty_string(prop, name='prop')
 
-        if is_sensitive_prop(prop):
+        if is_sensitive_prop(prop) or prop in PLUGIN_LIST_PROPS:
             raise ConfigUpdateNotAllowed(prop)
 
-        if prop == 'plugin':
-            enabled_plugins = self._config_interface.get_config(
-                name='main',
-                prop='plugins'
-            )
-
-            if value not in enabled_plugins:
-                enabled_plugins.append(value)
-        else:
-            self._config_interface.set_config(
-                name='main',
-                prop=prop,
-                value=value
-            )
+        self._config_interface.set_config(
+            name='main',
+            prop=prop,
+            value=value
+        )
 
     async def update_global_agent_config(self, sleep_min: int = None, sleep_max: int = None, watchdog: int = None,
                                          untrusted_timer: int = None, implant_name: str = None, architecture: str = None,

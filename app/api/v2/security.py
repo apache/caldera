@@ -1,8 +1,12 @@
 import inspect
 import functools
 import types
+from urllib.parse import urlsplit
 
 from aiohttp import web
+
+from app.api.v2.responses import JsonHttpForbidden
+from app.service.auth_svc import HEADER_API_KEY
 
 
 def is_handler_authentication_exempt(handler):
@@ -67,6 +71,23 @@ def authentication_required_middleware_factory(auth_svc):
             raise web.HTTPUnauthorized()
         return await handler(request)
     return authentication_required_middleware
+
+
+def require_same_site(request: web.Request) -> None:
+    """Refuse a change that does not come from a page of this server.
+
+    A browser names the address of the page in `Origin`, on every request that changes something. A request without
+    `Origin` is only good when it carries an API key, as one from a script does. The address has to be one of this
+    server, and the body json.
+    """
+    origin = request.headers.get('Origin')
+    if origin is None:
+        same_site = HEADER_API_KEY in request.headers
+    else:
+        host = urlsplit(origin).netloc.lower()
+        same_site = bool(host) and host == request.host.lower()
+    if not same_site or request.content_type != 'application/json':
+        raise JsonHttpForbidden('The request does not come from a page of this server')
 
 
 @web.middleware
