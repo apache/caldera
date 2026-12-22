@@ -209,7 +209,7 @@ class TestLink:
         json.dumps(restored.display)
         assert restored.outcome == dict(step_id=None, exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
 
-    def test_new_fields_are_saved_as_plain_data(self, ability, executor):
+    def test_new_fields_are_saved_as_plain_data(self, event_loop, ability, executor, fire_event_mock):
         """An older version can only load a saved state that names no class it does not have."""
         test_executor = executor(name='psh', platform='windows')
         link = Link(command='', paw='1', ability=ability(ability_id='123', executors=[test_executor]), executor=test_executor,
@@ -239,7 +239,7 @@ class TestLink:
         (-3, -1, None),
         (-2, -2, None),
     ])
-    def test_decision_is_recorded(self, fire_event_mock, before, after, state):
+    def test_decision_is_recorded(self, event_loop, fire_event_mock, before, after, state):
         link = Link(status=before)
         link.change_status(after, ('red', 'api_key'))
         assert link.status == after
