@@ -22,7 +22,9 @@ import pytest
 
 from argon2 import PasswordHasher
 from http import HTTPStatus
+from unittest.mock import patch
 
+from app.api.v2.managers.ability_api_manager import AbilityApiManager
 from app.objects.c_ability import Ability
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import Requirement, RequirementSchema
@@ -224,6 +226,15 @@ class TestAbilitiesApi:
         assert resp.status == HTTPStatus.OK
         ability = (await BaseService.get_service('data_svc').locate('abilities', {'ability_id': '123'}))[0]
         assert ability.schema.dump(ability) == updated_ability_payload
+
+    async def test_update_ability_file_folder(self, api_v2_client, api_cookies, test_ability):
+        """The folder is named after the stored tactic, which is lower case, not after the tactic of the request."""
+        with patch.object(AbilityApiManager, '_create_ability_filepath', autospec=True,
+                          side_effect=AbilityApiManager._create_ability_filepath) as create_filepath:
+            resp = await api_v2_client.patch('/api/v2/abilities/123', cookies=api_cookies,
+                                             json=dict(tactic='Collection'))
+        assert resp.status == HTTPStatus.OK
+        assert [call.args[1:] for call in create_filepath.call_args_list] == [('collection', '123')]
 
     async def test_unauthorized_update_ability(self, api_v2_client, test_ability, updated_ability_payload):
         resp = await api_v2_client.patch('/api/v2/abilities/123', json=updated_ability_payload)
