@@ -207,7 +207,8 @@ APACHE CALDERA (INCUBATING) SUBCOMPONENTS
 
 This product bundles the third-party components listed below. Each component
 is available under the license named in its entry. The full license texts are
-in the licenses/ directory, at the path given in each entry.
+in the licenses/ directory, at the path given in each entry; the text of the
+Apache License, Version 2.0, is at the top of this file.
 
 Plugins are not part of this source release: they are git submodules and
 `git archive` does not include them.

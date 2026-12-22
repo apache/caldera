@@ -93,7 +93,7 @@ source .calderavenv/bin/activate
 
 ### Get a release
 
-Official releases of Apache Caldera are source archives. Download `apache-caldera-x.x.x-incubating-src.tar.gz` from the [Apache download servers](https://www.apache.org/dyn/closer.lua/incubator/caldera/), where x.x.x is the version. Its signature (`.asc`), its checksum (`.sha512`) and the project's `KEYS` file are at <https://downloads.apache.org/incubator/caldera/>; [check the archive](https://www.apache.org/info/verification.html) with them before you use it. Then unpack it:
+Official releases of Apache Caldera are source archives. Download `apache-caldera-x.x.x-incubating-src.tar.gz` from the [Apache download servers](https://www.apache.org/dyn/closer.lua/incubator/caldera/), where x.x.x is the version. Its signature (`.asc`) and checksum (`.sha512`) are in the folder of the version at <https://downloads.apache.org/incubator/caldera/>, and the project's `KEYS` file is beside those folders. [Check the archive](https://www.apache.org/info/verification.html) with them before you use it. Then unpack it:
 ```Bash
 tar -xzf apache-caldera-x.x.x-incubating-src.tar.gz
 cd apache-caldera-x.x.x-incubating
