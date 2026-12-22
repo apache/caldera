@@ -27,8 +27,10 @@ of (this list is likely to be incomplete):
    static/scss/bulma/sass/). LICENSE identifies them.
 
  - The origin and license of the project logo, static/img/caldera-logo.png,
-   have not been reviewed. A contributor at MITRE added it in August 2021
-   (commit 28566b14); the repository does not record who drew it.
+   and of the browser tab icon, static/img/favicon.png, have not been
+   reviewed. Contributors at MITRE added the icon in December 2019 (commit
+   9bda73c3) and the logo in August 2021 (commit 28566b14); the repository
+   does not record who drew them.
 
  - Plugins, including the web interface (magma), are git submodules hosted
    outside the ASF. They are not part of this source release and have not
