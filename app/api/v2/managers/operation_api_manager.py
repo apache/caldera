@@ -76,7 +76,7 @@ class OperationApiManager(BaseApiManager):
             return dict(link=link.display, result='')
 
     async def set_operation_link_detection(self, operation_id: str, link_id: str, mark: dict, access: dict,
-                                           requester: tuple):
+                                           requester: tuple) -> dict:
         operation = await self.get_operation_object(operation_id, access)
         link = self.search_operation_for_link(operation, link_id)
         if not (link.collect or link.finish):

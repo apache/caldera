@@ -1,5 +1,7 @@
 import abc
 
+from aiohttp import web
+
 
 class AuthServiceInterface(abc.ABC):
 
@@ -46,7 +48,7 @@ class AuthServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def get_requester(self, request):
+    def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
         """
         Tell who sends a request
         :param request:

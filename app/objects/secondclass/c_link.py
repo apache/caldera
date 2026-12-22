@@ -175,11 +175,11 @@ class Link(BaseObject):
         return self._status
 
     @property
-    def detection(self):
+    def detection(self) -> dict | None:
         return self.detections[-1] if self.detections else None
 
     @property
-    def outcome(self):
+    def outcome(self) -> dict:
         return LinkSchema(only=['step_id', 'exit_code', 'fail_reason', 'cleans', 'decision', 'detection']).dump(self)
 
     @property
@@ -296,7 +296,7 @@ class Link(BaseObject):
             return 'skipped'
         return 'waiting' if self.status == self.states['PAUSE'] else 'queued'
 
-    def set_result(self, status, exit_code):
+    def set_result(self, status: int, exit_code: int | str | None) -> None:
         self.status = status
         self.exit_code = str(exit_code) if exit_code not in (None, '') else None
         if status == self.states['TIMEOUT']:
@@ -306,14 +306,14 @@ class Link(BaseObject):
         else:
             self.fail_reason = None
 
-    def set_agent_lost(self):
+    def set_agent_lost(self) -> bool:
         """Record that the agent stopped answering. Returns False if its result arrived before."""
         if self.finish or self.is_finished():
             return False
         self.fail_reason = 'agent_lost'
         return True
 
-    def change_status(self, status, requester):
+    def change_status(self, status: int, requester: tuple[str | None, str | None]) -> None:
         """Set the status somebody asks for, and record who approved or discarded the link."""
         if status != self.status:
             if status == self.states['DISCARD']:
@@ -322,7 +322,7 @@ class Link(BaseObject):
                 self.decision = dict(state='approved', **self._set_by(requester))
         self.status = status
 
-    def add_detection(self, mark, requester):
+    def add_detection(self, mark: dict, requester: tuple[str | None, str | None]) -> None:
         self.detections = [*self.detections, dict(mark, **self._set_by(requester))][-self.MAX_DETECTIONS:]
 
     def is_valid_status(self, status):

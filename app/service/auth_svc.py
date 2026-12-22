@@ -201,7 +201,7 @@ class AuthService(AuthServiceInterface, BaseService):
             return self.Access.BLUE, self.Access.APP
         return ()
 
-    async def get_requester(self, request):
+    async def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
         """Who sends a request, as (name, type): the account, or the group of the API key that was used."""
         username = await aiohttp_security_api.authorized_userid(request)
         if username:
