@@ -16,6 +16,7 @@
 # under the License.
 
 import json
+from unittest import mock
 
 import pytest
 
@@ -101,6 +102,15 @@ class TestKnowledgeService:
         relationships = await knowledge_svc.get_relationships(dict(edge='ubacon'))
         assert len(relationships) == 1
         assert relationships[0].source == dummy2
+
+    async def test_update_relationship_removes_its_target(self, knowledge_svc):
+        target = Fact('t', 'x')
+        relationship = Relationship(source=Fact('s', '1'), edge='removed', target=target)
+        await knowledge_svc.add_relationship(relationship)
+        await knowledge_svc.update_relationship(dict(edge='removed'), dict(target=None, score=3))
+        assert relationship.flat_display['target'] == {**Relationship(source=None).flat_display['target'], 'created': mock.ANY}
+        assert (relationship.score, target.trait) == (3, 't')
+        await knowledge_svc.delete_relationship(dict(edge='removed'))
 
     async def test_retrieve_fact(self, knowledge_svc, fire_event_mock):
         await knowledge_svc.add_fact(Fact(trait='ttestA', value='tdemoB', score=24,

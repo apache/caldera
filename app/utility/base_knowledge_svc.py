@@ -161,7 +161,9 @@ class BaseKnowledgeService(BaseService):
         for match in matches:
             for k, v in updates.items():
                 if getattr(match, k, "eMpTy") != "eMpTy":
-                    if isinstance(getattr(match, k), Fact) and not isinstance(v, Fact):
+                    if isinstance(getattr(match, k), Fact) and v is None:
+                        setattr(match, k, Fact('', None))  # as in a relationship that is made without one
+                    elif isinstance(getattr(match, k), Fact) and not isinstance(v, Fact):
                         handle = getattr(match, k)
                         for x in v.keys():
                             self._set_field(handle, x, v[x])
