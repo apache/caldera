@@ -1,7 +1,10 @@
+import copy
+
+import marshmallow as ma
 import pytest
 
 from app.objects.secondclass.c_goal import Goal
-from app.objects.c_objective import Objective
+from app.objects.c_objective import Objective, ObjectiveSchema
 from app.objects.secondclass.c_fact import Fact
 
 
@@ -103,3 +106,38 @@ class TestGoal:
         assert Objective(name='default', goals=[Goal()]).display['run_every_step'] is True
         assert Objective(name='default', goals=[real_goal]).display['run_every_step'] is False
         assert Objective(name='test', goals=[Goal(), real_goal]).display['run_every_step'] is False
+
+
+class TestLimits:
+
+    @pytest.mark.parametrize('limits', [{}, dict(max_steps=1), dict(max_minutes=1), dict(max_steps=10, max_minutes=60)])
+    def test_limits_survive_a_round_trip(self, limits):
+        objective = ObjectiveSchema().load(dict(id='123', name='test', goals=[], limits=limits))
+        assert objective.limits == limits
+        assert ObjectiveSchema().load(objective.display).limits == limits
+
+    @pytest.mark.parametrize('limits', [
+        None, '', 10, [], dict(max_steps=0), dict(max_steps=-1), dict(max_steps='ten'), dict(max_steps='10'),
+        dict(max_steps=1.5), dict(max_steps=True), dict(max_steps=None), dict(max_minutes=0), dict(max_step=10),
+        dict(max_steps=10, max_hosts=2)])
+    def test_limits_that_cannot_be_read_are_refused(self, limits):
+        with pytest.raises(ma.ValidationError):
+            ObjectiveSchema().load(dict(id='123', name='test', limits=limits))
+
+    def test_store_updates_and_removes_limits(self):
+        ram = dict(objectives=[])
+        stored = Objective(id='123', name='test', limits=dict(max_steps=5)).store(ram)
+        Objective(id='123', name='test', limits=dict(max_steps=3)).store(ram)
+        assert stored.limits == dict(max_steps=3)
+        Objective(id='123', name='test').store(ram)
+        assert stored.limits == {}
+
+    def test_objects_of_an_older_version_have_no_limits_and_no_proof(self):
+        """Objects that are restored from a saved state skip __init__ and only have the fields of that version."""
+        objective, goal = copy.copy(Objective(id='123', name='test', goals=[])), Goal(target='target', count=1)
+        del objective.__dict__['limits']
+        goal.__dict__.pop('met_by', None)
+        objective.goals = [goal]
+        assert objective.display['limits'] == {}
+        assert list(goal.met_by) == []
+        assert objective.completed([]) is False

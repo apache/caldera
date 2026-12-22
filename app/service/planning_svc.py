@@ -374,7 +374,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         links = []
         cleanup_commands = set()
         for link in operation.chain:
-            if link.paw != agent.paw:
+            if link.paw != agent.paw or link.refused:
                 continue
 
             for cleanup in link.executor.cleanup:

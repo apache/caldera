@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import uuid
@@ -16,8 +17,9 @@ from app.objects.c_adversary import AdversarySchema, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import AgentSchema
 from app.objects.c_source import SourceSchema
 from app.objects.c_planner import PlannerSchema
-from app.objects.c_objective import ObjectiveSchema
+from app.objects.c_objective import LimitsSchema, ObjectiveSchema
 from app.objects.secondclass.c_fact import FactSchema, OriginType
+from app.objects.secondclass.c_link import Link
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 from app.utility.base_planning_svc import BasePlanningService
@@ -96,7 +98,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     schema = OperationSchema()
 
-    stopped_because = ''  # The error that ended the operation. Class default, for restored operations.
+    stopped_because = ''  # The limit or the error that ended the operation. Class default, for restored operations.
 
     @property
     def unique(self):
@@ -151,7 +153,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     @property
     def progress(self) -> dict:
-        """Steps and minutes so far and, for each goal in the order of the objective, the facts that met it."""
+        """What was used of the limits and, for each goal in the order of the objective, the facts that met it."""
         proof = FactSchema(many=True, only=['trait', 'value', 'source', 'links', 'collected_by'])
         return dict(steps_used=self.steps_used, minutes_used=self.minutes_used,
                     goals=[dict(target=goal.target, achieved=goal.achieved, facts=proof.dump(goal.met_by))
@@ -250,6 +252,42 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.add_link(link)
         return link.id
 
+    def limit_reached(self) -> str:
+        """Tell which limit of the objective is reached; empty if none is."""
+        limits = self.objective.limits if self.objective else None
+        if limits:
+            if self.minutes_used >= limits.get('max_minutes', math.inf):
+                return 'The time limit of the objective is reached: %s min.' % limits['max_minutes']
+            if self.steps_used >= limits.get('max_steps', math.inf):
+                return 'The step limit of the objective is reached: %s.' % limits['max_steps']
+        return ''
+
+    def is_ended_by_limit(self) -> bool:
+        """True if a limit is reached and there is nothing left to wait for. Steps that agents already have may finish,
+        unless the time is up."""
+        if not self.limit_reached():
+            return False
+        trusted = [agent.paw for agent in self.agents if agent.trusted]
+        time_is_up = self.minutes_used >= self.objective.limits.get('max_minutes', math.inf)
+        return time_is_up or not any(link.collect and not link.finish and not link.can_ignore() and link.paw in trusted
+                                     for link in self.chain)
+
+    def allows_link(self, link: Link) -> bool:
+        """Decide if a link may be handed to its agent now, whoever added it. Clean-up may always run; a step beyond a
+        limit is discarded with the reason."""
+        reason = '' if link.cleanup else self.limit_reached()
+        if reason:
+            link.refused = reason
+            link.status = link.states['DISCARD']
+            self.add_ignored_link(link.id)
+        return not reason
+
+    def get_refusal(self, link: Link) -> str:
+        """Tell why a link that somebody wants to add is refused; empty if it is not."""
+        if link.cleanup and self.objective and self.objective.limits:
+            return 'This operation has limits, so only the operation itself can add clean-up steps.'
+        return self.limit_reached()
+
     async def get_start_error(self, data_svc) -> str:
         """Tell why the operation cannot start with the objective of its adversary; empty if it can."""
         if self.objective:
@@ -258,9 +296,16 @@ class Operation(FirstClassObjectInterface, BaseObject):
         if not objective:
             return 'The operation did not start: the objective %s of the adversary "%s" does not exist.' % (
                 self.adversary.objective, self.adversary.name)
+        if LimitsSchema().validate(objective.limits):
+            return 'The operation did not start: the limits of the objective "%s" cannot be read.' % objective.name
         return ''
 
     async def close(self, services):
+        if self.state not in self.get_finished_states() and not await self._is_objective_completed():
+            self.stopped_because = self.limit_reached()
+        for link in self.chain:
+            if not link.collect and link.status in (link.states['EXECUTE'], link.states['PAUSE']):
+                self.allows_link(link)
         await self._cleanup_operation(services)
         await self._is_objective_completed()  # Facts of the last steps may have come in since.
         await self._save_new_source(services)
@@ -305,7 +350,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return await self.is_finished() or self.auto_close
 
     async def is_finished(self):
-        return self.state in self.get_finished_states() or await self._is_objective_completed()
+        return self.state in self.get_finished_states() or await self._is_objective_completed() or \
+            self.is_ended_by_limit()
 
     async def _is_objective_completed(self):
         return bool(self.objective and self.objective.completed(await self.all_facts()))
@@ -391,10 +437,22 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def cede_control_to_planner(self, services):
         planner = await self._get_planning_module(services)
-        await planner.execute()
+        await self._execute_planner(planner)
         while not await self.is_closeable():
             await asyncio.sleep(10)
         await self.close(services)
+
+    async def _execute_planner(self, planner):
+        """Execute the planner until it is done or a limit ends the operation, even if the planner waits for a step or is
+        paused."""
+        execution = asyncio.ensure_future(planner.execute())
+        try:
+            while not execution.done() and not self.is_ended_by_limit():
+                await asyncio.wait([execution], timeout=5)
+            if execution.done():
+                execution.result()  # Raises what the planner raised.
+        finally:
+            execution.cancel()
 
     async def run(self, services):
         data_svc = services.get('data_svc')
@@ -425,7 +483,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await file_svc.save_file(file_name, logs_dumps.encode(), dest_dir, encrypt=False)
 
     async def _load_objective(self, data_svc):
-        if not self.objective:  # A resumed operation keeps its own copy, with its progress.
+        if not self.objective:  # A resumed operation keeps its own copy, with its progress and its limits.
             self.objective = deepcopy(await self._find_objective(data_svc))
 
     async def _find_objective(self, data_svc):
@@ -569,14 +627,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
             return dict(reason='Fact dependency not fulfilled', reason_id=self.Reason.FACT_DEPENDENCY.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
         elif not set(associated_links).isdisjoint(self.ignored_links):
-            return dict(reason='Link ignored - highly visible or discarded link',
-                        reason_id=self.Reason.LINK_IGNORED.value, ability_id=ability.ability_id,
-                        ability_name=ability.name)
+            refused = next((link.refused for link in self.chain if link.id in associated_links and link.refused), '')
+            return dict(reason=refused or 'Link ignored - highly visible or discarded link',
+                        reason_id=(self.Reason.OUTSIDE_LIMITS if refused else self.Reason.LINK_IGNORED).value,
+                        ability_id=ability.ability_id, ability_name=ability.name)
         elif not agent.trusted:
             return dict(reason='Agent not trusted', reason_id=self.Reason.UNTRUSTED.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
         elif state != 'finished':
             return dict(reason='Operation not completed', reason_id=self.Reason.OP_RUNNING.value,
+                        ability_id=ability.ability_id, ability_name=ability.name)
+        elif self.stopped_because:
+            return dict(reason=self.stopped_because, reason_id=self.Reason.OUTSIDE_LIMITS.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
         else:
             return dict(reason='Other', reason_id=self.Reason.OTHER.value,
@@ -643,6 +705,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         UNTRUSTED = 5
         OP_RUNNING = 6
         OTHER = 7
+        OUTSIDE_LIMITS = 11  # 8 to 10 are taken by the reasons for profile steps.
 
     class States(Enum):
         RUNNING = 'running'

@@ -6,6 +6,7 @@ from http import HTTPStatus
 from base64 import b64encode, b64decode
 
 from app.objects.c_adversary import Adversary
+from app.objects.c_objective import Objective
 from app.objects.c_source import SourceSchema
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
@@ -459,6 +460,9 @@ class TestOperationsApi:
         resp = await api_v2_client.get('/api/v2/operations/123/links/999/result', cookies=api_cookies)
         assert resp.status == HTTPStatus.NOT_FOUND
 
+    async def _get_operation(self):
+        return (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+
     async def test_operation_with_a_missing_objective_is_not_created(self, api_v2_client, api_cookies):
         data_svc = BaseService.get_service('data_svc')
         await data_svc.store(Adversary(adversary_id='no-objective', name='no objective', objective='gone'))
@@ -467,3 +471,36 @@ class TestOperationsApi:
         assert resp.status == HTTPStatus.BAD_REQUEST
         assert 'gone' in (await resp.json())['error']
         assert len(await data_svc.locate('operations')) == 1
+
+    async def test_limits_can_only_become_tighter(self, api_v2_client, api_cookies):
+        operation = await self._get_operation()
+        operation.objective = Objective(id='123', name='test', limits=dict(max_steps=5))
+        for limits, status, expected in (
+                (dict(max_steps=6), HTTPStatus.FORBIDDEN, dict(max_steps=5)),
+                (dict(max_steps=4, max_minutes=60), HTTPStatus.OK, dict(max_steps=4, max_minutes=60)),
+                (dict(max_steps=3, max_minutes=61), HTTPStatus.FORBIDDEN, dict(max_steps=4, max_minutes=60)),
+                (dict(max_steps=None), HTTPStatus.BAD_REQUEST, dict(max_steps=4, max_minutes=60)),
+                (dict(max_steps='3'), HTTPStatus.BAD_REQUEST, dict(max_steps=4, max_minutes=60)),
+                (None, HTTPStatus.BAD_REQUEST, dict(max_steps=4, max_minutes=60)),
+                ({}, HTTPStatus.OK, dict(max_steps=4, max_minutes=60))):
+            resp = await api_v2_client.patch('/api/v2/operations/123', cookies=api_cookies,
+                                             json=dict(objective=dict(limits=limits, goals=[], id='other')))
+            assert resp.status == status, limits
+            assert operation.objective.limits == expected
+            assert operation.objective.id == '123'
+        shown = await (await api_v2_client.get('/api/v2/operations/123', cookies=api_cookies)).json()
+        assert shown['objective']['limits'] == dict(max_steps=4, max_minutes=60)
+        assert shown['progress'] == dict(steps_used=0, minutes_used=0, goals=[])
+
+    async def test_step_outside_the_limits_is_refused_and_not_added(self, api_v2_client, api_cookies, mocker):
+        operation = await self._get_operation()
+        operation.objective = Objective(id='123', name='test', limits=dict(max_steps=1))
+        steps = len(operation.chain)
+        payload = dict(paw='123', executor=dict(platform='linux', name='sh', command='ls -a'))
+        for used, cleanup in ((0, 1), (1, 0)):
+            with mocker.patch('app.objects.c_operation.Operation.steps_used', used):
+                resp = await api_v2_client.post('/api/v2/operations/123/potential-links', cookies=api_cookies,
+                                                json=dict(payload, executor=dict(payload['executor']), cleanup=cleanup))
+                assert resp.status == HTTPStatus.FORBIDDEN
+                assert 'limit' in (await resp.json())['error']
+        assert len(operation.chain) == steps

@@ -91,7 +91,8 @@ class OperationApi(BaseObjectApi):
                           description='Create a new Caldera operation using the format provided in the '
                                       '`OperationSchema`. Required schema fields are as follows: "name", '
                                       '"adversary.adversary_id", "planner.id", and "source.id". An operation is '
-                                      'refused if the objective of its adversary does not exist.')
+                                      'refused if the objective of its adversary does not exist or has limits that '
+                                      'cannot be read.')
     @aiohttp_apispec.request_schema(OperationSchema)
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='The response is the newly-created operation report.')
@@ -103,7 +104,8 @@ class OperationApi(BaseObjectApi):
                           summary='Update fields within an operation',
                           description='Update one Caldera operation in memory based on the operation id (String '
                                       'UUID). The `state`, `autonomous` and `obfuscator` fields in the operation '
-                                      'object may be edited in the request body using the `OperationSchema`.',
+                                      'object may be edited in the request body using the `OperationSchema`. The '
+                                      '`limits` in the `objective` may be added or lowered, never raised.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',

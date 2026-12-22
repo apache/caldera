@@ -106,7 +106,7 @@ class TestRestSvc:
                                                                 'target': 'exhaustion',
                                                                 'achieved': False,
                                                                 'count': 1048576}],
-                                            'percentage': 0.0, 'description': '',
+                                            'percentage': 0.0, 'description': '', 'limits': {},
                                             'run_every_step': True,
                                             'id': '495a9828-cab1-44dd-a0ca-66e58177d8cc',
                                             'name': 'default'},
@@ -229,6 +229,32 @@ class TestRestSvc:
         modified_req = {'id': objs[0]['id'], 'description': 'modified objective'}
         modified_objs = event_loop.run_until_complete(internal_rest_svc.persist_objective({'access': [BaseWorld.Access.RED]}, modified_req))
         assert modified_req.items() <= modified_objs[0].items()
+
+    async def test_persist_objective_checks_limits_before_it_writes(self, data_svc):
+        access = {'access': [BaseWorld.Access.RED]}
+        data = {'bulk': [{'id': 'limits-good', 'name': 'good'}, {'id': 'limits-bad', 'name': 'bad', 'limits': {'max_steps': 'ten'}}]}
+        with pytest.raises(ma.ValidationError):
+            await RestService().persist_objective(access, data)
+        for objective_id in ('limits-good', 'limits-bad'):
+            assert not os.path.exists('data/objectives/%s.yml' % objective_id)
+            assert not await data_svc.locate('objectives', dict(id=objective_id))
+
+    async def test_persist_objective_keeps_limits_that_are_not_sent(self, init_base_world, data_svc, file_svc):
+        access = {'access': [BaseWorld.Access.RED]}
+        try:
+            for sent, stored in (({'limits': {'max_steps': 5}}, {'max_steps': 5}), ({}, {'max_steps': 5}), ({'limits': {}}, {})):
+                saved = await RestService().persist_objective(access, {'id': 'limits-kept', 'name': 'kept', **sent})
+                assert saved[0]['limits'] == stored
+        finally:
+            os.remove('data/objectives/limits-kept.yml')
+
+    async def test_persist_objective_does_not_drop_limits_that_cannot_be_read(self, init_base_world, data_svc, file_svc):
+        await data_svc.store(Objective(id='limits-unread', name='unread'))
+        objective = (await data_svc.locate('objectives', dict(id='limits-unread')))[0]
+        objective.limits, objective.access = None, BaseWorld.Access.RED
+        with pytest.raises(ma.ValidationError, match='cannot be read'):
+            await RestService().persist_objective({'access': [BaseWorld.Access.RED]}, {'id': 'limits-unread', 'name': 'new'})
+        assert not os.path.exists('data/objectives/limits-unread.yml')
 
     async def test_operation_with_a_missing_objective_is_refused(self, data_svc):
         await data_svc.store(Adversary(adversary_id='no-objective', name='no objective', objective='gone'))
