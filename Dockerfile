@@ -63,11 +63,18 @@ rm -rf /var/lib/apt/lists/*
 
 # Install Go from the official release archive (the apt version is too out-of-date).
 # The archive is checked against the SHA-256 listed for it on https://go.dev/dl/
-# before it is unpacked; update both values together.
+# before it is unpacked; update the version and both checksums together.
 ARG GO_VERSION=1.25.0
-ARG GO_SHA256=2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613
-RUN curl -fsSL "https://dl.google.com/go/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tar.gz && \
-echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - && \
+ARG GO_SHA256_AMD64=2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613
+ARG GO_SHA256_ARM64=05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae
+RUN arch="$(dpkg --print-architecture)" && \
+case "$arch" in \
+amd64) sum="${GO_SHA256_AMD64}" ;; \
+arm64) sum="${GO_SHA256_ARM64}" ;; \
+*) echo "No Go archive is listed here for ${arch}" >&2; exit 1 ;; \
+esac && \
+curl -fsSL "https://dl.google.com/go/go${GO_VERSION}.linux-${arch}.tar.gz" -o /tmp/go.tar.gz && \
+echo "${sum}  /tmp/go.tar.gz" | sha256sum -c - && \
 tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
 ENV PATH="$PATH:/usr/local/go/bin"
 RUN go version
