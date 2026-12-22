@@ -177,6 +177,19 @@ class Adversary(FirstClassObjectInterface, BaseObject):
                 steps.append(Step(None, step, {}))
         return steps
 
+    def start_error(self, planner):
+        """Tell why this profile cannot be started with this planner; None if it can."""
+        for position, step in enumerate(self.atomic_ordering, start=1):
+            if isinstance(step, dict):
+                unknown = (set(step) - set(StepSchema().fields)) | \
+                          (set(step.get('metadata', {})) - set(StepMetadataSchema().fields))
+                if unknown:
+                    return 'Step %d of the profile "%s" has fields that this version does not know: %s.' % (
+                        position, self.name, ', '.join(sorted(map(str, unknown))))
+        if self.has_step_objects and not planner.supports_steps:
+            return 'The planner "%s" does not support steps with their own values, and the profile "%s" has such steps.' % (
+                planner.name, self.name)
+
     def store(self, ram):
         existing = self.retrieve(ram['adversaries'], self.unique)
         if not existing:

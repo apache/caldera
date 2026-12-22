@@ -146,6 +146,9 @@ class OperationApiManager(BaseApiManager):
         fact_source_id = data.pop('source', {}).get('id', '')
         data['source'] = await self._construct_and_dump_source(fact_source_id)
         operation = OperationSchema().load(data)
+        start_error = operation.adversary.start_error(operation.planner)
+        if start_error:
+            raise JsonHttpBadRequest(start_error)
         await operation.update_operation_agents(self.services)
         allowed = self._get_allowed_from_access(access)
         operation.access = allowed

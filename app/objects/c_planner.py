@@ -16,6 +16,8 @@ class PlannerSchema(ma.Schema):
     stopping_conditions = ma.fields.List(ma.fields.Nested(FactSchema()))
     ignore_enforcement_modules = ma.fields.List(ma.fields.String())
     allow_repeatable_abilities = ma.fields.Boolean()
+    supports_steps = ma.fields.Boolean(metadata=dict(
+        description='The planner can run profiles that have steps with their own values.'))
     plugin = ma.fields.String(load_default=None)
 
     @ma.pre_load
@@ -34,12 +36,14 @@ class Planner(FirstClassObjectInterface, BaseObject):
     schema = PlannerSchema()
     display_schema = PlannerSchema(exclude=['module', 'ignore_enforcement_modules'])
 
+    supports_steps = False  # Class default for planners restored from a state that an older version saved.
+
     @property
     def unique(self):
         return self.hash(self.name)
 
     def __init__(self, name='', planner_id='', module='', params=None, stopping_conditions=None, description=None,
-                 ignore_enforcement_modules=(), allow_repeatable_abilities=False, plugin=''):
+                 ignore_enforcement_modules=(), allow_repeatable_abilities=False, plugin='', supports_steps=False):
         super().__init__()
         self.name = name
         self.planner_id = planner_id if planner_id else str(uuid.uuid4())
@@ -50,6 +54,7 @@ class Planner(FirstClassObjectInterface, BaseObject):
         self.ignore_enforcement_modules = ignore_enforcement_modules
         self.allow_repeatable_abilities = allow_repeatable_abilities
         self.plugin = plugin
+        self.supports_steps = supports_steps
 
     def store(self, ram):
         existing = self.retrieve(ram['planners'], self.unique)
@@ -62,6 +67,7 @@ class Planner(FirstClassObjectInterface, BaseObject):
             existing.update('plugin', self.plugin)
             existing.update('description', self.description)
             existing.update('allow_repeatable_abilities', self.allow_repeatable_abilities)
+            existing.update('supports_steps', self.supports_steps)
         return existing
 
     async def which_plugin(self):

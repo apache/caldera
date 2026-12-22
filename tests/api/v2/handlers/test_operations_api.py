@@ -206,6 +206,29 @@ class TestOperationsApi:
         resp = await api_v2_client.post('/api/v2/operations', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.BAD_REQUEST
 
+    @pytest.mark.parametrize('resource', ['operations', 'schedules'])
+    @pytest.mark.parametrize('supports_steps, extra, reason', [
+        (True, {}, None), (False, {}, 'does not support steps'), (True, {'note': 'x'}, 'does not know: note')])
+    async def test_create_operation_with_steps(self, api_v2_client, api_cookies, test_adversary, test_planner, resource,
+                                               supports_steps, extra, reason):
+        test_planner.supports_steps = supports_steps
+        test_adversary.atomic_ordering = [dict(ability_id='123', metadata=dict(step_id='a'), **extra)]
+        payload = dict(name='steps_test', planner={'id': test_planner.planner_id},
+                       adversary={'adversary_id': test_adversary.adversary_id}, source={'id': '123'})
+        if resource == 'schedules':
+            payload = dict(schedule='0 0 1 1 *', id='steps_test', task=payload)
+        stored = BaseService.get_service('data_svc').ram[resource]
+        count = len(stored)
+        resp = await api_v2_client.post(f'/api/v2/{resource}', cookies=api_cookies, json=payload)
+        assert resp.status == (HTTPStatus.BAD_REQUEST if reason else HTTPStatus.OK)
+        assert len(stored) == count + (0 if reason else 1)
+        if reason:
+            assert reason in await resp.text()
+        else:
+            adversary = getattr(stored[-1], 'task', stored[-1]).adversary
+            assert adversary.atomic_ordering == test_adversary.atomic_ordering
+            assert adversary.atomic_ordering[0] is not test_adversary.atomic_ordering[0]
+
     async def test_unauthorized_create_operation(self, api_v2_client):
         payload = dict(name='post_test', planner={'id': '123'},
                        adversary={'adversary_id': '123'}, source={'id': '123'})

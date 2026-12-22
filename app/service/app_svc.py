@@ -106,11 +106,15 @@ class AppService(AppServiceInterface, BaseService):
                     if sop.adversary:
                         full_adv = await self.get_service('data_svc').locate('adversaries', match=dict(adversary_id=sop.adversary.adversary_id))
                         if full_adv:
-                            sop.adversary = full_adv[0]
+                            sop.adversary = copy.deepcopy(full_adv[0])
                     if sop.planner:
                         full_planner = await self.get_service('data_svc').locate('planners', match=dict(planner_id=sop.planner.planner_id))
                         if full_planner:
                             sop.planner = full_planner[0]
+                    start_error = sop.adversary.start_error(sop.planner) if sop.adversary and sop.planner else None
+                    if start_error:
+                        self.log.error('Scheduled operation %s was not started. %s', sop.name, start_error)
+                        continue
                     if sop.source:
                         full_source = await self.get_service('data_svc').locate('sources', match=dict(id=sop.source.id))
                         if full_source:

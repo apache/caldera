@@ -279,6 +279,50 @@ class TestOperationStartup:
         assert scheduled.planner.module == 'app.planners.atomic'
         assert scheduled.source.name == 'scheduled source'
 
+    @pytest.mark.parametrize('supports_steps', [True, False])
+    def test_scheduled_operation_with_steps_gets_its_own_profile_or_does_not_start(self, event_loop, data_svc, supports_steps):
+        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        step = {'ability_id': 'sched-ability', 'metadata': {'step_id': 'a'}}
+        refused = Adversary(adversary_id='sched-steps', name='profile with steps', atomic_ordering=[step])
+        plain = Adversary(adversary_id='sched-plain', name='plain profile', atomic_ordering=['sched-ability'])
+        planner = Planner(planner_id='sched-steps-planner', name='sched steps planner', supports_steps=supports_steps)
+        stored = [('adversaries', dict(adversary_id=adversary.adversary_id)) for adversary in (refused, plain)]
+        stored.append(('planners', dict(planner_id=planner.planner_id)))
+        for obj in (refused, plain, planner):
+            event_loop.run_until_complete(data_svc.store(obj))
+        for adversary in (refused, plain):
+            task = Operation(name=adversary.name, adversary=adversary, planner=planner)
+            schedule = Schedule(schedule='* * * * *', task=task, id=adversary.adversary_id)
+            event_loop.run_until_complete(data_svc.store(schedule))
+            stored.append(('schedules', dict(id=schedule.id)))
+        started = []
+
+        async def fake_run(op, services):
+            started.append(op)
+
+        async def no_agents(op, services):
+            op.agents = []
+
+        try:
+            with mock.patch.object(Operation, 'run', fake_run), \
+                    mock.patch.object(Operation, 'update_operation_agents', no_agents):
+                with mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=_StopScheduler)):
+                    with pytest.raises(_StopScheduler):
+                        event_loop.run_until_complete(svc.run_scheduler())
+                event_loop.run_until_complete(asyncio.sleep(0))
+            kept = event_loop.run_until_complete(data_svc.locate('operations'))
+        finally:
+            construction_loop.close()
+            stored.extend(('operations', dict(id=op.id)) for op in started)
+            for ram_key, match in stored:
+                event_loop.run_until_complete(data_svc.remove(ram_key, match))
+        assert [op.adversary.adversary_id for op in started] == (['sched-steps'] if supports_steps else []) + ['sched-plain']
+        assert all(op in kept for op in started) and not any(op.name.startswith(refused.name) for op in kept if op not in started)
+        for op, adversary in zip(reversed(started), (plain, refused)):
+            assert op.adversary is not adversary
+        refused.atomic_ordering[0]['metadata']['step_id'] = 'changed'
+        assert not any(op.adversary.atomic_ordering == refused.atomic_ordering for op in started)
+
 
 class TestConstruction:
     def test_builds_in_a_thread_with_no_event_loop(self):

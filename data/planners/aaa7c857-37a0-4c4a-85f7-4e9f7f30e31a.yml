@@ -14,3 +14,4 @@ module: app.planners.atomic
 params: {}
 ignore_enforcement_modules: []
 allow_repeatable_abilities: False
+supports_steps: True

@@ -372,6 +372,18 @@ class TestProfileSteps:
             operation.chain = []
             assert sorted(commands(await run(operation, planning_svc))) == ['cp one x', 'cp one y']
 
+    async def test_links_and_planners_of_an_older_saved_state_load(self, world, planning_svc, data_svc):
+        operation = await world(['touch', 'who'], facts=[Fact('file.name', 'known')])
+        await finish(operation, (await planning_svc.get_links(operation, agent=operation.agents[0]))[0])
+        for stored, names in ((operation.chain[0], ('step_id', 'step_facts')), (operation.planner, ('supports_steps',))):
+            for name in names:
+                del stored.__dict__[name]
+        operation = pickle.loads(pickle.dumps(operation))
+        assert operation.planner.supports_steps is False
+        assert operation.chain[0].display['step_id'] is None
+        assert commands(await run_atomic(operation, planning_svc)) == ['touch known', 'whoami']
+        assert commands(await planning_svc.get_cleanup_links(operation)) == ['rm known']
+
     async def test_step_value_is_not_saved_into_a_source(self, world, planning_svc, data_svc):
         class RestStub:
             async def persist_source(self, access, data):
@@ -387,3 +399,13 @@ class TestProfileSteps:
         assert [(fact['trait'], fact['value']) for fact in rest_svc.saved['facts']] == \
             [('file.owner', 'bob'), ('file.name', 'found'), ('file.owner', 'eve')]
         assert [relationship['source']['value'] for relationship in rest_svc.saved['relationships']] == ['found']
+
+    @pytest.mark.parametrize('steps, planner_supports_steps, reason', [
+        (['who', 'who'], False, None), (['who', step('who', 'a')], True, None),
+        (['who', step('who', 'a')], False, 'planner "test" does not support steps'),
+        (['who', dict(step('who', 'a'), note='x')], True, 'Step 2 of the profile "p" has fields that this version does not know: note'),
+        ([{'ability_id': 'who', 'metadata': {'executor_fact': {}}}], True, 'does not know: executor_fact')])
+    async def test_what_keeps_a_profile_from_starting(self, steps, planner_supports_steps, reason):
+        adversary = AdversarySchema().load(dict(name='p', atomic_ordering=steps))
+        error = adversary.start_error(Planner(name='test', supports_steps=planner_supports_steps))
+        assert reason in error if reason else error is None

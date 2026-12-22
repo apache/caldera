@@ -9,6 +9,7 @@ from datetime import time
 import re
 import logging
 
+import marshmallow as ma
 import yaml
 from aiohttp import web
 
@@ -337,6 +338,9 @@ class RestService(RestServiceInterface, BaseService):
         group = data.pop('group', '')
         planner = await self.get_service('data_svc').locate('planners', match=dict(name=data.get('planner', 'atomic')))
         adversary = await self._construct_adversary_for_op(data.pop('adversary_id', ''))
+        start_error = adversary.start_error(planner[0])
+        if start_error:
+            raise ma.ValidationError(start_error)
         agents = await self.construct_agents_for_group(group)
         sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic')))
         allowed = self._get_allowed_from_access(access)

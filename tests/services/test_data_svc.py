@@ -377,3 +377,14 @@ class TestDataService:
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities')
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities/collection/123.yml')
         assert '' == data_svc._get_plugin_name('/full/path/to/plugin/test/data/abilities/collection/123.yml')
+
+    async def test_only_the_atomic_planner_of_core_is_marked_for_steps(self, data_svc):
+        await data_svc._load_planners(Plugin(data_dir='data', access=BaseWorld.Access.RED))
+        planner = (await data_svc.locate('planners', dict(name='atomic')))[0]
+        assert planner.supports_steps and planner.display['supports_steps']
+        assert not Planner(name='another').supports_steps
+
+    async def test_an_updated_planner_file_changes_the_mark(self, data_svc):
+        for mark in (False, True):
+            await data_svc.store(Planner(planner_id='marked', name='marked', supports_steps=mark))
+            assert (await data_svc.locate('planners', dict(planner_id='marked')))[0].supports_steps is mark
