@@ -5,6 +5,7 @@ from collections import namedtuple
 
 import marshmallow as ma
 
+from app.objects.c_planner import Planner
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 
@@ -148,16 +149,16 @@ class Adversary(FirstClassObjectInterface, BaseObject):
         self.plugin = plugin
 
     @property
-    def ability_ids(self):
+    def ability_ids(self) -> list[str]:
         """Ability id of every step, in profile order."""
         return [step['ability_id'] if isinstance(step, dict) else step for step in self.atomic_ordering]
 
     @property
-    def has_step_objects(self):
+    def has_step_objects(self) -> bool:
         return any(isinstance(step, dict) for step in self.atomic_ordering)
 
     @property
-    def steps(self):
+    def steps(self) -> list[Step]:
         """The steps to run, in profile order, as (step_id, ability_id, values per platform).
 
         An ability id that is listed as plain text has no step id and counts once, however often it is listed. A step
@@ -177,7 +178,7 @@ class Adversary(FirstClassObjectInterface, BaseObject):
                 steps.append(Step(None, step, {}))
         return steps
 
-    def start_error(self, planner):
+    def start_error(self, planner: Planner) -> str | None:
         """Tell why this profile cannot be started with this planner; None if it can."""
         for position, step in enumerate(self.atomic_ordering, start=1):
             if isinstance(step, dict):

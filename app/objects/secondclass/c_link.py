@@ -266,7 +266,7 @@ class Link(BaseObject):
         module = import_module(module_info['module'])
         return getattr(module, module_type)(module_info)
 
-    def is_step_value(self, fact):
+    def is_step_value(self, fact: Fact) -> bool:
         """True if the profile gave this value to the link, so that it was not found on a target."""
         given = self.step_facts.get(fact.trait)
         return given is not None and str(given.value).strip() == str(fact.value).strip()

@@ -310,7 +310,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             skipped_abilities.append({agent.paw: list(agent_skipped.values())})
         return skipped_abilities
 
-    async def get_skipped_steps_by_agent(self, data_svc):
+    async def get_skipped_steps_by_agent(self, data_svc: BaseService) -> list[dict[str, list[dict]]]:
         """List, for every agent, the profile steps that did not run, with the reason."""
         op_traits = set(f.trait for f in await self.all_facts())
         skipped_steps = []
