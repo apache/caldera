@@ -110,8 +110,8 @@ def test_get_filtered_config_throws_exception_on_not_found(base_world, data_svc)
 
 def test_update_main_config(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
-    manager.update_main_config(prop='foo.bar', value=100)
-    assert manager.get_filtered_config('main')['foo.bar'] == 100
+    manager.update_main_config(prop='app.contact.http', value='http://10.10.10.10:8888')
+    assert manager.get_filtered_config('main')['app.contact.http'] == 'http://10.10.10.10:8888'
 
 
 def test_update_main_config_throws_exception_on_sensitive_field(base_world, data_svc):
@@ -205,11 +205,11 @@ async def test_update_global_agent_config_sets_architecture(base_world, data_svc
     assert BaseWorld.get_config(prop='architecture', name='agents') == 'arm64'
 
 
-async def test_update_main_config_throws_validation_error_empty_prop(base_world, data_svc):
+def test_update_main_config_throws_validation_error_empty_prop(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_main_config(prop='', value=1234)
+        manager.update_main_config(prop='', value=1234)
 
 
 @pytest.mark.parametrize('value', ['', 'relative/path', '/', '/etc'])

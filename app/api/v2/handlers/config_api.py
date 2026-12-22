@@ -70,7 +70,11 @@ class ConfigApi(BaseApi):
 
     @aiohttp_apispec.docs(tags=['config'], summary='Update Main Config',
                           description='Use fields from the ConfigUpdateSchema in the request body to '
-                                      'update the main configuration file.')
+                                      'update the main configuration file. "prop" is app.contact.http, '
+                                      'objects.planners.default, ability_refresh, or plugin with the name of a plugin '
+                                      'to enable at the next start. A value the server cannot use is answered with 400. '
+                                      'Every other setting is answered with 403: change it in the configuration file '
+                                      'while the server is stopped.')
     @aiohttp_apispec.request_schema(ConfigUpdateSchema)
     async def update_main_config(self, request):
         data = await self.parse_json_body(

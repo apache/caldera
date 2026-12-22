@@ -18,11 +18,13 @@
 from typing import List
 
 from app.api.v2 import validation
+from app.api.v2.errors import DataValidationError
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import CONTACT_SECRETS
 
 
+# not shown by the API, and changed in the configuration file only
 SENSITIVE_CONFIG_PROPS = frozenset([
     'api_key_blue',
     'api_key_red',
@@ -36,8 +38,13 @@ SENSITIVE_CONFIG_PROPS = frozenset([
     *CONTACT_SECRETS
 ])
 
-READ_ONLY_CONFIG_PROPS = frozenset([
-    'exfil_dir'
+# The settings the API may change, beside 'plugin', which adds a plugin to the list 'plugins'. The running server reads
+# them each time it uses them, and _check_main_config_value knows which values it can use. Every other setting is changed
+# in the configuration file while the server is stopped.
+CHANGEABLE_CONFIG_PROPS = frozenset([
+    'ability_refresh',
+    'app.contact.http',
+    'objects.planners.default'
 ])
 
 
@@ -54,16 +61,6 @@ def filter_keys(mapping, keys_to_remove):
 def filter_sensitive_props(config_map):
     """Return a copy of `config_map` with top-level sensitive keys removed."""
     return filter_keys(config_map, keys_to_remove=SENSITIVE_CONFIG_PROPS)
-
-
-def is_sensitive_prop(prop):
-    """Return True if the input prop is a sensitive configuration property."""
-    return prop in SENSITIVE_CONFIG_PROPS
-
-
-def is_read_only_prop(prop):
-    """Return True if the input prop may be read, but not updated, through the API."""
-    return prop in READ_ONLY_CONFIG_PROPS
 
 
 class ConfigUpdateNotAllowed(Exception):
@@ -94,10 +91,8 @@ class ConfigApiManager(BaseApiManager):
     def update_main_config(self, prop, value):
         validation.check_not_empty_string(prop, name='prop')
 
-        if is_sensitive_prop(prop) or is_read_only_prop(prop):
-            raise ConfigUpdateNotAllowed(prop)
-
         if prop == 'plugin':
+            self._check_name('plugins', value, prop)
             enabled_plugins = self._config_interface.get_config(
                 name='main',
                 prop='plugins'
@@ -105,12 +100,30 @@ class ConfigApiManager(BaseApiManager):
 
             if value not in enabled_plugins:
                 enabled_plugins.append(value)
-        else:
+        elif prop in CHANGEABLE_CONFIG_PROPS:
             self._config_interface.set_config(
                 name='main',
                 prop=prop,
-                value=value
+                value=self._check_main_config_value(prop, value)
             )
+        else:
+            raise ConfigUpdateNotAllowed(prop)
+
+    def _check_main_config_value(self, prop, value):
+        """Take a changeable setting and its new value as text -> the value to store."""
+        value = value.strip()
+        if prop == 'ability_refresh':
+            validation.check_seconds(value, name=prop)
+            return int(value)
+        if prop == 'app.contact.http':
+            validation.check_http_address(value, name=prop)
+        else:
+            self._check_name('planners', value, prop)
+        return value
+
+    def _check_name(self, ram_key, value, prop):
+        if not self.find_object(ram_key, dict(name=value)):
+            raise DataValidationError(message=f'Value must be the name of one of the {ram_key}', name=prop, value=value)
 
     async def update_global_agent_config(self, sleep_min: int = None, sleep_max: int = None, watchdog: int = None,
                                          untrusted_timer: int = None, implant_name: str = None, architecture: str = None,
