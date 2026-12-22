@@ -114,6 +114,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     schema = OperationSchema()
 
+    # The id of the fact source that the operation has saved. An operation restored from a data/object_store saved before
+    # this attribute existed does not have it.
+    saved_source_id = None
+
     @property
     def unique(self):
         return self.hash('%s' % self.id)
@@ -468,9 +472,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
         When relationships in a fact source are defined with only a trait reference (no value),
         the matching fact from the source's fact list is returned so the relationship carries real
-        values.  If the fact already has a value, or no match is found, the original is returned.
+        values.  If the fact already has a value, or no match is found, the original is returned.  An operation
+        saved before 5.4.0 may have a relationship without a target.
         """
-        if fact.value is None:
+        if fact is not None and fact.value is None:
             for candidate in fact_list:
                 if candidate.trait == fact.trait:
                     return candidate
@@ -505,20 +510,21 @@ class Operation(FirstClassObjectInterface, BaseObject):
         def fact_to_dict(f):
             if f:
                 return dict(trait=f.trait, value=f.value, score=f.score)
-        # update this operation's earlier source of the same name, when a legacy save accepts its id; a source of
-        # another access is left alone
-        existing = [s for s in await services.get('data_svc').locate('sources', match=dict(name=self.name))
-                    if s.access == self.access and isinstance(s.id, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', s.id)]
-        source_id = existing[0].id if existing else str(uuid.uuid4())
+        # update the source that this operation has saved earlier, if it is still there; other sources of the same name
+        # are left alone
+        saved = await services.get('data_svc').locate('sources', match=dict(id=self.saved_source_id))
+        if not saved:
+            self.saved_source_id = str(uuid.uuid4())
         data = dict(
-            id=source_id,
+            id=self.saved_source_id,
             name=self.name,
             facts=[fact_to_dict(f) for link in self.chain for f in link.facts],
             relationships=[dict(source=fact_to_dict(r.source), edge=r.edge,
                                 target=fact_to_dict(r.target), score=r.score)
                            for link in self.chain for r in link.relationships]
         )
-        await services.get('rest_svc').persist_source(dict(access=[self.access]), data)
+        access = saved[0].access if saved else self.access
+        await services.get('rest_svc').persist_source(dict(access=[access]), data)
 
     async def update_operation_agents(self, services):
         self.agents = await services.get('rest_svc').construct_agents_for_group(self.group, access=self.access)
