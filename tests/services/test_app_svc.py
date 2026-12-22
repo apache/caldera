@@ -9,6 +9,7 @@ from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
+from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.utility.base_service import BaseService
 
@@ -188,6 +189,21 @@ class TestOperationStartup:
             construction_loop.close()
             event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
         assert operation.id in started
+
+    def test_resume_operations_finishes_links_whose_output_was_being_parsed(self, event_loop, data_svc):
+        svc, construction_loop = _build_app_svc_before_loop(event_loop)
+        operation = Operation(name='stopped while parsing', id='stopped-while-parsing-op')
+        parsing, waiting, discarded = [Link(id=str(status), status=status) for status in (0, -3, -2)]
+        operation.chain = [parsing, waiting, discarded]
+        event_loop.run_until_complete(data_svc.store(operation))
+        try:
+            _started_by_resume(event_loop, svc, during_wait=mock.AsyncMock())
+        finally:
+            construction_loop.close()
+            event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
+        assert parsing.finish
+        assert not waiting.finish
+        assert not discarded.finish
 
     def test_resume_operations_leaves_an_operation_created_during_the_wait(self, event_loop, data_svc):
         svc, construction_loop = _build_app_svc_before_loop(event_loop)

@@ -241,7 +241,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         for member in self.agents:
             if not member.trusted:
                 for link in await self._unfinished_links_for_agent(member.paw):
-                    link.status = link.states['UNTRUSTED']
+                    if not link.is_finished():  # its result is here, only the parser is still at work
+                        link.status = link.states['UNTRUSTED']
                 continue
             while len(await self._unfinished_links_for_agent(member.paw)) > 0:
                 await asyncio.sleep(3)
