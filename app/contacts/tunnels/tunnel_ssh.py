@@ -74,7 +74,7 @@ class SSHServerTunnel(asyncssh.SSHServer):
         return (username, '') != self._account
 
     def validate_password(self, username, password):
-        return password != '' and (username, password) == self._account
+        return bool(password) and (username, password) == self._account
 
     def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
         """Let asyncssh forward the connection to the address the client names."""

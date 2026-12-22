@@ -30,7 +30,7 @@ USER = 'sandcat'
 PASSWORD = 's4ndc4t!'
 CONFIGURED_PASSWORDS = {'text': PASSWORD, 'empty': '', 'missing': None, 'number': 1234}
 TRIED_USERS = [USER, 'SANDCAT', 'sandcat ', 'root', '', 'None']
-TRIED_PASSWORDS = [PASSWORD, 'S4NDC4T!', 'wrong', '', ' ', 'None', '1234', 'p\u00e4ss']
+TRIED_PASSWORDS = [PASSWORD, 'S4NDC4T!', 'wrong', '', ' ', 'None', '1234', 'p\u00e4ss', None]
 
 
 @pytest.fixture(scope='session')
@@ -140,7 +140,7 @@ class TestSshServerTunnel:
             needs_password = server.begin_auth(username)
             assert bool(needs_password) is not (username == USER and configured == ''), username
             for password in TRIED_PASSWORDS:
-                accepted = username == USER and password != '' and password == configured
+                accepted = username == USER and bool(password) and password == configured
                 assert bool(server.validate_password(username, password)) is accepted, (username, password)
 
     def test_missing_account_refuses_everyone(self):

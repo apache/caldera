@@ -156,6 +156,14 @@ class TestForAllPublicMethods:
         assert all(vars(decorated.cls)[name][0] == 'wrapped' for name in expected)
         assert vars(decorated.cls)['answer'][1] is Endpoints.answer
 
+    def test_method_that_dir_does_not_list_is_wrapped(self):
+        class Unlisted(type):
+            def __dir__(cls):
+                return []
+
+        cls = Unlisted('Endpoints', (), {'answer': lambda self: None})
+        assert for_all_public_methods(lambda member: 'wrapped')(cls).answer == 'wrapped'
+
     def test_private_and_inherited_members_stay_as_they_are(self, decorated):
         for name in _own_members(Endpoints, public=False):
             assert vars(decorated.cls)[name] is decorated.before[name], name

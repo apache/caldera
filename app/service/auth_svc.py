@@ -18,7 +18,6 @@
 from collections import namedtuple
 from functools import partial
 from importlib import import_module
-import inspect
 import os
 
 from aiohttp import web, web_request
@@ -54,10 +53,10 @@ def for_all_public_methods(decorator):
 
 
 def _decorate_public_methods(decorator, cls):
-    own_public = {name: member for name, member in inspect.getmembers(cls, callable)
-                  if name in vars(cls) and not name.startswith('_')}
+    own_public = {name: getattr(cls, name) for name in vars(cls) if not name.startswith('_')}
     for name, member in own_public.items():
-        setattr(cls, name, decorator(member))
+        if callable(member):
+            setattr(cls, name, decorator(member))
     return cls
 
 
