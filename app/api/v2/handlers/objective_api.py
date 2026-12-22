@@ -2,7 +2,7 @@ import aiohttp_apispec
 from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
-from app.api.v2.managers.base_api_manager import BaseApiManager
+from app.api.v2.managers.objective_api_manager import ObjectiveApiManager
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.objects.c_objective import Objective, ObjectiveSchema
 
@@ -11,7 +11,7 @@ class ObjectiveApi(BaseObjectApi):
     def __init__(self, services):
         super().__init__(description='objective', obj_class=Objective, schema=ObjectiveSchema, ram_key='objectives',
                          id_property='id', auth_svc=services['auth_svc'])
-        self._api_manager = BaseApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
+        self._api_manager = ObjectiveApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
 
     def add_routes(self, app: web.Application):
         router = app.router
@@ -60,7 +60,8 @@ class ObjectiveApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['objectives'],
                           summary='Update an objective',
-                          description='Update an objective using fields from the `ObjectiveSchema` in the request body.',
+                          description='Update an objective using fields from the `ObjectiveSchema` in the request body. A '
+                                      'limit that is not given stays; to remove limits, use the PUT request.',
                           parameters=[{
                             'in': 'path',
                             'name': 'id',

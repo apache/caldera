@@ -144,3 +144,26 @@ class TestObjectivesApi:
         assert objective == expected_new_objective_dump
         stored_objective = (await BaseService.get_service('data_svc').locate('objectives', {'id': '456'}))[0]
         assert stored_objective.schema.dump(stored_objective) == expected_new_objective_dump
+
+    @pytest.mark.parametrize('method, url', [('post', '/api/v2/objectives'), ('put', '/api/v2/objectives/limited'),
+                                             ('patch', '/api/v2/objectives/123')])
+    @pytest.mark.parametrize('limits', [dict(max_steps=0), dict(max_minutes='ten'), dict(max_hosts=2), None])
+    async def test_limits_that_cannot_be_read_are_refused(self, api_v2_client, api_cookies, test_objective, method, url,
+                                                          limits):
+        resp = await api_v2_client.request(method, url, cookies=api_cookies, json=dict(name='limited', limits=limits))
+        assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert [o.limits for o in await BaseService.get_service('data_svc').locate('objectives')] == [{}]
+
+    async def test_only_put_removes_limits(self, api_v2_client, api_cookies, new_objective_payload):
+        for method, limits, expected in (
+                ('put', dict(max_steps=5, max_minutes=60), dict(max_steps=5, max_minutes=60)),
+                ('patch', dict(max_steps=3), dict(max_steps=3, max_minutes=60)),
+                ('patch', dict(max_minutes=90), dict(max_steps=3, max_minutes=90)),
+                ('patch', {}, dict(max_steps=3, max_minutes=90)),
+                ('patch', None, dict(max_steps=3, max_minutes=90)),
+                ('put', dict(max_steps=2), dict(max_steps=2)),
+                ('put', None, {})):
+            payload = dict(new_objective_payload, **({} if limits is None else dict(limits=limits)))
+            resp = await api_v2_client.request(method, '/api/v2/objectives/456', cookies=api_cookies, json=payload)
+            assert resp.status == HTTPStatus.OK
+            assert (await resp.json())['limits'] == expected

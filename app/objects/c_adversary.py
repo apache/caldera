@@ -212,9 +212,8 @@ class Adversary(FirstClassObjectInterface, BaseObject):
         if not self.objective:
             self.objective = DEFAULT_OBJECTIVE_ID
         elif not next((objective for objective in objectives if objective.id == self.objective), None):
-            log.warning('Objective referenced in adversary %s but not found: %s. Setting default objective.',
-                        self.adversary_id, self.objective)
-            self.objective = DEFAULT_OBJECTIVE_ID
+            log.warning('Objective referenced in adversary %s but not found: %s. Operations with this adversary will not '
+                        'start.', self.adversary_id, self.objective)
 
         self.has_repeatable_abilities = self.check_repeatable_abilities(abilities)
 

@@ -75,6 +75,7 @@ class LinkSchema(ma.Schema):
     cleans = ma.fields.List(ma.fields.String(), dump_only=True)
     decision = ma.fields.Nested(DecisionSchema(), dump_only=True)
     detection = ma.fields.Nested(DetectionSchema(), dump_only=True)
+    refused = ma.fields.String(dump_only=True)
 
     @ma.pre_load()
     def fix_ability(self, link, **_):
@@ -111,6 +112,8 @@ class LinkSchema(ma.Schema):
     def prepare_dump(self, data, **_):
         if data.get('agent_reported_time', None) is None:
             data.pop('agent_reported_time', None)
+        if not data.get('refused'):
+            data.pop('refused', None)
         return data
 
 
@@ -128,6 +131,7 @@ class Link(BaseObject):
     # Trait to the value that the step gives it, or to None if it only has values for other platforms.
     # Read-only here; the planner gives each link of a step its own dict.
     step_facts = MappingProxyType({})
+    refused = ''  # Why the operation did not hand this step to an agent. Class default, for links restored from older versions.
 
     EVENT_EXCHANGE = 'link'
     EVENT_QUEUE_STATUS_CHANGED = 'status_changed'

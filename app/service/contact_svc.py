@@ -204,9 +204,10 @@ class ContactService(ContactServiceInterface, BaseService):
     async def _get_instructions(self, agent):
         ops = await self.get_service('data_svc').locate('operations', match=dict(finish=None))
         instructions = []
-        for link in [c for op in ops for c in op.chain
-                     if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
-            instructions.append(self._convert_link_to_instruction(link))
+        for operation, link in [(op, c) for op in ops for c in op.chain
+                                if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
+            if operation.allows_link(link):
+                instructions.append(self._convert_link_to_instruction(link))
         for link in [s_link for s_link in agent.links if not s_link.collect]:
             instructions.append(self._convert_link_to_instruction(link))
         return instructions

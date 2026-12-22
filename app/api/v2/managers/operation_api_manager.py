@@ -7,6 +7,7 @@ from typing import Any
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpNotFound, JsonHttpForbidden, JsonHttpBadRequest
 from app.objects.c_adversary import Adversary, AdversarySchema
+from app.objects.c_objective import LimitsSchema
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_source import SourceSchema
@@ -42,6 +43,9 @@ class OperationApiManager(BaseApiManager):
         if data.get('state'):
             await self.validate_operation_state(data, existing_operation)
         operation = await self.setup_operation(data, access)
+        start_error = await operation.get_start_error(self._data_svc)
+        if start_error:
+            raise JsonHttpBadRequest(start_error)
         operation.set_start_details()
         operation.store(self._data_svc.ram)
         asyncio.get_event_loop().create_task(operation.run(self.services))
@@ -54,7 +58,23 @@ class OperationApiManager(BaseApiManager):
 
     async def update_object(self, obj: Any, data: dict):
         await self.validate_operation_state(data, obj)
+        objective = data.pop('objective', None)
+        if isinstance(objective, dict) and 'limits' in objective:
+            self.tighten_limits(obj, objective['limits'])
         return super().update_object(obj, data)
+
+    def tighten_limits(self, operation: Operation, limits: dict) -> None:
+        """Limits of a started operation can be added or lowered, never raised. A limit that is not given stays."""
+        errors = LimitsSchema().validate(limits)
+        if errors:
+            raise JsonHttpBadRequest('The limits cannot be read.', details=errors)
+        if not operation.objective:
+            raise JsonHttpBadRequest('This operation has no objective yet.')
+        current = operation.objective.limits
+        raised = [name for name, value in limits.items() if value > current.get(name, value)]
+        if raised:
+            raise JsonHttpForbidden('Limits of a started operation cannot be raised: %s.' % ', '.join(raised))
+        operation.objective.limits = {**current, **limits}
 
     async def get_operation_links(self, operation_id: str, access: dict):
         operation = await self.get_operation_object(operation_id, access)
@@ -128,6 +148,9 @@ class OperationApiManager(BaseApiManager):
                               host=agent.host, deadman=data.get('deadman', False), used=data.get('used', []),
                               relationships=data.get('relationships', [])))
         link.apply_id(agent.host)
+        refusal = operation.get_refusal(link)
+        if refusal:
+            raise JsonHttpForbidden(refusal)
         await operation.apply(link)
         return link.display
 
