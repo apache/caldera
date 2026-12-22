@@ -81,6 +81,13 @@ class TestKnowledgeService:
         assert len(facts) == 1
         assert facts[0].value == 'udemo2'
 
+    async def test_update_fact_with_empty_values(self, knowledge_svc, fire_event_mock):
+        await knowledge_svc.add_fact(Fact(trait='utest', value='empty', score=0))
+        updates = dict(score=5, technique_id='T1234', links=['a'], collected_by=['thin_air'])
+        await knowledge_svc.update_fact(criteria=dict(trait='utest', value='empty'), updates=updates)
+        fact = (await knowledge_svc.get_facts(dict(trait='utest', value='empty')))[0]
+        assert {name: getattr(fact, name) for name in updates} == updates
+
     async def test_update_relationship(self, knowledge_svc):
         dummy = Fact(trait='utest', value='udemo', score=1, collected_by=['thin_air'], technique_id='T1234')
         dummy2 = Fact(trait='utest2', value='udemo2', score=1, collected_by=['thin_air'], technique_id='T4321')
