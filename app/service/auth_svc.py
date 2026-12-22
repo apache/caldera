@@ -16,6 +16,7 @@
 # under the License.
 
 from collections import namedtuple
+from functools import partial
 from importlib import import_module
 import inspect
 import os
@@ -43,24 +44,21 @@ CONFIG_API_KEY_BLUE = 'api_key_blue'
 CONFIG_AUTH_LOGIN_HANDLER = 'auth.login.handler.module'
 
 
-def _own_public_callables(cls):
-    """The callables that ``cls`` itself defines, not a parent class, under a name without a leading underscore."""
-    return {name: member for name, member in inspect.getmembers(cls, callable)
-            if name in vars(cls) and not name.startswith('_')}
-
-
 def for_all_public_methods(decorator):
     """Class decorator that puts ``decorator`` on every public method of the class.
 
     Private methods, properties and inherited methods are left alone, so a method a class inherits is only guarded
     if the parent class is decorated as well.
     """
-    def decorate_class(cls):
-        for name, member in _own_public_callables(cls).items():
-            setattr(cls, name, decorator(member))
-        return cls
+    return partial(_decorate_public_methods, decorator)
 
-    return decorate_class
+
+def _decorate_public_methods(decorator, cls):
+    own_public = {name: member for name, member in inspect.getmembers(cls, callable)
+                  if name in vars(cls) and not name.startswith('_')}
+    for name, member in own_public.items():
+        setattr(cls, name, decorator(member))
+    return cls
 
 
 def check_authorization(func):
