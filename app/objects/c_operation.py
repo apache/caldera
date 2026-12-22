@@ -17,7 +17,7 @@ from app.objects.c_agent import AgentSchema
 from app.objects.c_source import SourceSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_objective import ObjectiveSchema
-from app.objects.secondclass.c_fact import OriginType
+from app.objects.secondclass.c_fact import FactSchema, OriginType
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 from app.utility.base_planning_svc import BasePlanningService
@@ -53,6 +53,7 @@ class OperationSchema(ma.Schema):
     auto_close = ma.fields.Boolean()
     visibility = ma.fields.Integer()
     objective = ma.fields.Nested(ObjectiveSchema())
+    progress = ma.fields.Function(lambda obj: obj.progress)
     use_learning_parsers = ma.fields.Boolean()
     group = ma.fields.String(load_default='')
     source = ma.fields.Nested(SourceSchema())
@@ -130,6 +131,28 @@ class Operation(FirstClassObjectInterface, BaseObject):
             from_state=previous_state,
             to_state=value
         )
+
+    @property
+    def steps_used(self) -> int:
+        """Steps handed to an agent. The same ability on two agents is two steps; clean-up does not count."""
+        return len([link for link in self.chain if link.collect and not link.cleanup])
+
+    @property
+    def minutes_used(self) -> int:
+        """Full minutes since the start. Time in which the operation was paused, or the server was off, counts."""
+        if not self.start:
+            return 0
+        end = self.get_timestamp_from_string(self.finish) if self.finish else datetime.now(timezone.utc)
+        seconds = (end.replace(tzinfo=timezone.utc) - self.start.replace(tzinfo=timezone.utc)).total_seconds()
+        return max(0, int(seconds // 60))
+
+    @property
+    def progress(self) -> dict:
+        """Steps and minutes so far and, for each goal in the order of the objective, the facts that met it."""
+        proof = FactSchema(many=True, only=['trait', 'value', 'source', 'links', 'collected_by'])
+        return dict(steps_used=self.steps_used, minutes_used=self.minutes_used,
+                    goals=[dict(target=goal.target, achieved=goal.achieved, facts=proof.dump(goal.met_by))
+                           for goal in (self.objective.goals if self.objective else [])])
 
     def __init__(self, name, adversary=None, agents=None, id='', jitter='2/8', source=None, planner=None,
                  state='running', autonomous=True, obfuscator='plain-text', group=None, auto_close=True, visibility=50,
@@ -226,6 +249,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def close(self, services):
         await self._cleanup_operation(services)
+        await self._is_objective_completed()  # Facts of the last steps may have come in since.
         await self._save_new_source(services)
         await services.get('event_svc').fire_event(
             exchange=Operation.EVENT_EXCHANGE,
@@ -268,10 +292,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return await self.is_finished() or self.auto_close
 
     async def is_finished(self):
-        if self.state in [self.states['FINISHED'], self.states['OUT_OF_TIME'], self.states['CLEANUP']] \
-                or (self.objective and self.objective.completed(await self.all_facts())):
-            return True
-        return False
+        return self.state in self.get_finished_states() or await self._is_objective_completed()
+
+    async def _is_objective_completed(self):
+        return bool(self.objective and self.objective.completed(await self.all_facts()))
 
     def link_status(self):
         return -3 if self.autonomous else -1
@@ -315,6 +339,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                           start=self.start.strftime(self.TIME_FORMAT),
                           steps=[], finish=self.finish, planner=self.planner.name, adversary=self.adversary.display,
                           jitter=self.jitter, objectives=self.objective.display,
+                          progress=self.progress,
                           facts=[f.display for f in await self.all_facts()])
             agents_steps = {a.paw: {'steps': []} for a in self.agents}
             for step in self.chain:

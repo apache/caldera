@@ -29,6 +29,8 @@ class Goal(BaseObject):
     MAX_GOAL_COUNT = 2**20
     NUMBER_OPERATORS = ('<', '>', '<=', '>=')
 
+    met_by = ()  # The facts that met this goal. Class default, because restored goals may not have it.
+
     @staticmethod
     def parse_operator(operator):
         """Get the check for an operator. It takes the value of the fact first, then the value of the goal."""
@@ -47,13 +49,18 @@ class Goal(BaseObject):
         return lambda x, y: x == y
 
     def satisfied(self, all_facts=None):
-        temp_count = 0
-        for fact in (all_facts or []):
-            if self.target == fact.trait and self._is_met_by(fact.value):
-                temp_count += 1
-        if temp_count >= self.count:
+        met_by = [fact for fact in (all_facts or []) if self.target == fact.trait and self._is_met_by(fact.value)]
+        if len(met_by) >= self.count:
             self.achieved = True
+            self.met_by = met_by
+        elif all_facts is not None and not self.achieved:
+            self.met_by = met_by
         return self.achieved
+
+    @property
+    def is_endless(self) -> bool:
+        """True for the goal of the default objective, which is there to never be met."""
+        return self.target == 'exhaustion' and self.count >= self.MAX_GOAL_COUNT
 
     def __init__(self, target='exhaustion', value='complete', count=None, operator='=='):
         super().__init__()

@@ -105,8 +105,11 @@ class TestRestSvc:
                                                                 'achieved': False,
                                                                 'count': 1048576}],
                                             'percentage': 0.0, 'description': '',
+                                            'run_every_step': True,
                                             'id': '495a9828-cab1-44dd-a0ca-66e58177d8cc',
-                                            'name': 'default'}}
+                                            'name': 'default'},
+                              'progress': {'steps_used': 0, 'minutes_used': 0,
+                                           'goals': [{'target': 'exhaustion', 'achieved': False, 'facts': []}]}}
         internal_rest_svc = rest_svc(event_loop)
         operation = event_loop.run_until_complete(internal_rest_svc.create_operation(access=dict(
             access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
@@ -149,7 +152,8 @@ class TestRestSvc:
                      'deadman_enabled': False, 'available_contacts': ['unknown'], 'pending_contact': 'unknown',
                      'host_ip_addrs': [], 'upstream_dest': '://None:None', 'status': 'alive'}],
                 'visibility': 50, 'autonomous': 1, 'chain': [], 'auto_close': False, 'objective': '',
-                'obfuscator': 'plain-text', 'use_learning_parsers': False}
+                'obfuscator': 'plain-text', 'use_learning_parsers': False,
+                'progress': {'steps_used': 0, 'minutes_used': 0, 'goals': []}}
         internal_rest_svc = rest_svc(event_loop)
         operation = event_loop.run_until_complete(internal_rest_svc.create_operation(access=dict(
             access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),

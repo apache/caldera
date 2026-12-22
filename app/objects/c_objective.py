@@ -17,6 +17,7 @@ class ObjectiveSchema(ma.Schema):
     description = ma.fields.String()
     goals = ma.fields.List(ma.fields.Nested(GoalSchema))
     percentage = ma.fields.Float(dump_only=True)
+    run_every_step = ma.fields.Boolean(dump_only=True)
 
     @ma.pre_load
     def remove_properties(self, data, **_):
@@ -42,8 +43,14 @@ class Objective(FirstClassObjectInterface, BaseObject):
             return 100 * (len([g for g in self.goals if g.satisfied() is True])/len(self.goals))
         return 0
 
+    @property
+    def run_every_step(self) -> bool:
+        """True if the goals never end the operation: it ends when the planner has no more steps."""
+        return all(goal.is_endless for goal in self.goals)
+
     def completed(self, facts=None):
-        return not any(x.satisfied(facts) is False for x in self.goals)
+        """Check every goal, so that each one shows its progress. Without goals there is nothing to complete."""
+        return bool(self.goals) and all([goal.satisfied(facts) for goal in self.goals])
 
     def __init__(self, id='', name='', description='', goals=None):
         super().__init__()

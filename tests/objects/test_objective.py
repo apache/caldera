@@ -71,3 +71,35 @@ class TestGoal:
         multi = Objective(id='123', name='test', goals=[test_goal1, test_goal2])
         assert multi.completed([test_fact]) is False
         assert multi.percentage == 50
+
+    @pytest.mark.parametrize('met', [(0,), (1,), (2,), (0, 2), (0, 1, 2)])
+    def test_every_goal_shows_its_progress(self, met):
+        goals = [Goal(target='target%d' % i, value='value', count=1) for i in range(3)]
+        objective = Objective(id='123', name='test', goals=goals)
+        facts = [Fact(trait='target%d' % i, value='value') for i in met]
+        assert objective.completed(facts) is (len(met) == 3)
+        assert objective.percentage == pytest.approx(100 * len(met) / 3)
+        assert [list(goal.met_by) for goal in goals] == [[f for f in facts if f.trait == goal.target] for goal in goals]
+
+    def test_proof_shows_partial_progress_and_stays_once_the_goal_is_reached(self):
+        goal = Goal(target='target', value='value', count=2)
+        facts = [Fact(trait='target', value='value'), Fact(trait='target', value='value')]
+        goal.satisfied(facts[:1])
+        assert (goal.achieved, goal.met_by) == (False, facts[:1])
+        goal.satisfied([])
+        assert (goal.achieved, goal.met_by) == (False, [])
+        goal.satisfied(facts)
+        goal.satisfied([])
+        goal.satisfied()
+        assert (goal.achieved, goal.met_by) == (True, facts)
+
+    def test_objective_without_goals_is_not_completed(self):
+        objective = Objective(id='123', name='test')
+        assert objective.completed([Fact(trait='target', value='value')]) is False
+        assert objective.run_every_step is True
+
+    def test_run_every_step_marks_only_objectives_that_cannot_be_completed(self):
+        real_goal = Goal(target='target', value='value', count=1)
+        assert Objective(name='default', goals=[Goal()]).display['run_every_step'] is True
+        assert Objective(name='default', goals=[real_goal]).display['run_every_step'] is False
+        assert Objective(name='test', goals=[Goal(), real_goal]).display['run_every_step'] is False
