@@ -21,6 +21,7 @@ import os.path
 import jinja2
 import pytest
 import random
+import re
 import string
 import uuid
 import yaml
@@ -93,6 +94,18 @@ def init_base_world():
         BaseWorld.apply_config('main', yaml.load(c, Loader=yaml.FullLoader), apply_hash=True)
     BaseWorld.apply_config('agents', BaseWorld.strip_yml(os.path.join(CONFIG_DIR, 'agents.yml'))[0])
     BaseWorld.apply_config('payloads', BaseWorld.strip_yml(os.path.join(CONFIG_DIR, 'payloads.yml'))[0])
+
+
+@pytest.fixture(scope='session')
+def shipped_secrets():
+    """The settings of conf/default.yml that hold a password, key, token or salt -> the values they are shipped with.
+    They are found by their name or by the placeholder they hold."""
+    says_secret = re.compile('pass|pword|key|token|secret|salt', re.IGNORECASE)
+    with open(os.path.join(CONFIG_DIR, 'default.yml')) as c:
+        found = {name: value for name, value in yaml.safe_load(c).items()
+                 if says_secret.search(name) or (isinstance(value, str) and says_secret.search(value))}
+    del found['app.contact.tunnel.ssh.host_key_file']  # the name of a file, not what is in it
+    return found
 
 
 @pytest.fixture

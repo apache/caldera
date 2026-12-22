@@ -17,6 +17,7 @@
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpNotFound
+from app.utility.config_util import CONTACT_SECRETS
 
 
 class AgentApiManager(BaseApiManager):
@@ -39,7 +40,8 @@ class AgentApiManager(BaseApiManager):
                                       'description': ability.description, 'command': executor.command,
                                       'variations': variations})
 
-        app_config = {k: v for k, v in self.get_config().items() if k.startswith('app.')}
+        app_config = {k: v for k, v in self.get_config().items()
+                      if k.startswith('app.') and k not in CONTACT_SECRETS}
         app_config.update({f'agents.{k}': v for k, v in self.get_config(name='agents').items()})
 
         return dict(abilities=raw_abilities, app_config=app_config)

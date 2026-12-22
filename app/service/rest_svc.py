@@ -39,6 +39,7 @@ from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.base_service import BaseService
+from app.utility.config_util import CONTACT_SECRETS
 
 
 class RestService(RestServiceInterface, BaseService):
@@ -490,7 +491,8 @@ class RestService(RestServiceInterface, BaseService):
                                       'description': ability.description, 'command': executor.command,
                                       'variations': variations})
 
-        app_config = {k: v for k, v in self.get_config().items() if k.startswith('app.')}
+        app_config = {k: v for k, v in self.get_config().items()
+                      if k.startswith('app.') and k not in CONTACT_SECRETS}
         app_config.update({'agents.%s' % k: v for k, v in self.get_config(name='agents').items()})
 
         return dict(abilities=raw_abilities, app_config=app_config)

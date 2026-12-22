@@ -17,7 +17,10 @@
 
 """Tests for the config handler (ConfigApi in app/api/v2/handlers/config_api.py) through its routes: PATCH
 /api/v2/config/main answers 403 for exfil_dir and leaves it as it was, GET /api/v2/config/main still shows it, and
-PATCH still updates a property that may be changed."""
+PATCH still updates a property that may be changed. No answer of the server holds a password, key or token of the
+configuration."""
+import copy
+
 from http import HTTPStatus
 
 import pytest
@@ -72,3 +75,36 @@ class TestConfigApi:
             assert BaseWorld.get_config(prop) == 'on'
         finally:
             BaseWorld.get_config().pop(prop, None)
+
+    async def test_every_other_setting_shown_can_be_saved(self, config_client, monkeypatch):
+        """The settings page sends back each setting as text, one at a time."""
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', copy.deepcopy(BaseWorld.get_config()))
+        shown = await (await config_client.get('/config/main', headers=KEYS['red'])).json()
+        for prop in shown.keys() - {'plugins', 'exfil_dir'}:
+            resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop=prop, value='new'))
+            assert resp.status == HTTPStatus.OK, prop
+            assert (await resp.json()) == {**shown, prop: 'new'}
+            BaseWorld.set_config('main', prop, shown[prop])
+
+    @pytest.mark.parametrize('team', ['red', 'blue'])
+    async def test_no_answer_holds_a_secret(self, api_v2_client, config_client, monkeypatch, shipped_secrets, team):
+        """Puts a marker in every secret setting, then asks for the configuration and for every page and listing of
+        the core server that takes no parameter."""
+        markers = {name: f'marker-{number}-' for number, name in enumerate(shipped_secrets)
+                   if name not in ('api_key_blue', 'api_key_red')}  # stored as hashes; the login needs them
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', {**BaseWorld.get_config(), **markers})
+        paths = {route.resource.canonical for route in api_v2_client.app.router.routes()
+                 if route.method == 'GET' and '{' not in route.resource.canonical} - {'/logout'}
+        assert {'/api/v2/deploy_commands', '/advanced/configurations'} <= paths
+
+        answers = {path: await api_v2_client.get(path, headers=KEYS[team], allow_redirects=False) for path in paths}
+        answers['settings'] = await config_client.get('/config/main', headers=KEYS[team])
+        answers['saved setting'] = await config_client.patch('/config/main', headers=KEYS[team],
+                                                             json=dict(prop='reports_dir', value='/tmp'))
+        answers['legacy agent configuration'] = await api_v2_client.post(
+            '/api/rest', headers=KEYS[team], json=dict(index='agent_configuration', ability_id='none'))
+
+        for name in ('/api/v2/deploy_commands', 'settings', 'saved setting', 'legacy agent configuration'):
+            assert answers[name].status == HTTPStatus.OK, name
+            assert 'app.contact.http' in await answers[name].text(), name
+        assert not {name for name, answer in answers.items() if 'marker-' in await answer.text()}

@@ -16,6 +16,7 @@
 # under the License.
 
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import CONTACT_SECRETS
 
 
 class BaseObject(BaseWorld):
@@ -105,7 +106,7 @@ class BaseObject(BaseWorld):
         if encoded_string:
             decoded_test = self.decode_bytes(encoded_string)
             for k, v in self.get_config().items():
-                if k.startswith('app.'):
+                if k.startswith('app.') and k not in CONTACT_SECRETS:
                     var = '#{%s}' % k
                     decoded_test = decoded_test.replace(var, str(v).strip())
             return self.encode_string(decoded_test)

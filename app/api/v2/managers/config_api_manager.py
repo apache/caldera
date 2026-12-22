@@ -20,6 +20,7 @@ from typing import List
 from app.api.v2 import validation
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import CONTACT_SECRETS
 
 
 SENSITIVE_CONFIG_PROPS = frozenset([
@@ -31,7 +32,8 @@ SENSITIVE_CONFIG_PROPS = frozenset([
     'host',
     'port',
     'requirements',
-    'users'
+    'users',
+    *CONTACT_SECRETS
 ])
 
 READ_ONLY_CONFIG_PROPS = frozenset([

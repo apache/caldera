@@ -45,6 +45,9 @@ To modify these values, edit the {{ config_path }} file and restart Caldera.
 LOCAL_CONF_PATH = 'conf/local.yml'
 SECRET_OPTIONS = ('api_key_blue', 'api_key_red', 'crypt_salt', 'encryption_key')
 HASHED_OPTIONS = ('api_key_blue', 'api_key_red')
+# the passwords and tokens of the contacts: no API answer shows them, and they are changed in the config file only
+CONTACT_SECRETS = ('app.contact.ftp.pword', 'app.contact.gist', 'app.contact.slack.api_key',
+                   'app.contact.tunnel.ssh.host_key_passphrase', 'app.contact.tunnel.ssh.user_password')
 
 
 def _is_hashed(val):

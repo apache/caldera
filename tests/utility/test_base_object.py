@@ -20,6 +20,7 @@ import pytest
 from app.utility.base_object import BaseObject
 from app.utility.base_object import AppConfigGlobalVariableIdentifier
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import CONTACT_SECRETS
 
 
 @pytest.fixture
@@ -44,6 +45,14 @@ def test_replace_app_props(base_world):
     replaced = base_object.replace_app_props(BaseWorld.encode_string(command))
     expected = 'echo #{foo} foo bar #{app.foo.do.not.replace.me}'
     assert expected == BaseWorld.decode_bytes(replaced)
+
+
+@pytest.mark.parametrize('name', CONTACT_SECRETS)
+def test_replace_app_props_leaves_contact_credentials_alone(base_world, name):
+    BaseWorld.set_config(name='main', prop=name, value='configured')
+    command = 'echo #{%s} #{app.foo}' % name
+    replaced = BaseObject().replace_app_props(BaseWorld.encode_string(command))
+    assert BaseWorld.decode_bytes(replaced) == 'echo #{%s} foo' % name
 
 
 def test_is_global_variable_identifies_variable_starting_with_app(base_world):

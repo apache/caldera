@@ -89,6 +89,18 @@ def test_get_filtered_config_all_sensitive_keys_filtered(base_world, data_svc):
     assert filtered == {}
 
 
+def test_shipped_secrets_are_neither_shown_nor_changed(base_world, data_svc, shipped_secrets):
+    assert {'api_key_red', 'app.contact.ftp.pword', 'app.contact.gist'} <= set(shipped_secrets)
+    base_world.apply_config('main', dict(shipped_secrets, shown='yes'))
+    manager = ConfigApiManager(data_svc, None)
+
+    assert manager.get_filtered_config('main') == dict(shown='yes')
+    for name in shipped_secrets:
+        with pytest.raises(ConfigUpdateNotAllowed):
+            manager.update_main_config(prop=name, value='changed')
+    assert base_world.get_config(name='main') == dict(shipped_secrets, shown='yes')
+
+
 def test_get_filtered_config_throws_exception_on_not_found(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
