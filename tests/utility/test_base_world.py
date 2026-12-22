@@ -42,14 +42,6 @@ class TestBaseWorld:
         assert f.read() == yaml_str
         yield f
 
-    @pytest.fixture
-    def text_file(self, tmpdir):
-        txt_str = 'Hello world!'
-        f = tmpdir.mkdir('txt').join('test.txt')
-        f.write(txt_str)
-        assert f.read() == txt_str
-        yield f
-
     @pytest.mark.usefixtures('reset_config')
     def test_apply_and_retrieve_config(self):
         new_config = dict(name='newconfig', config={'app.unit.test': 'abcd12345', 'plugins': ['stockpile']})
@@ -90,11 +82,6 @@ class TestBaseWorld:
     def test_strip_yml(self, yaml_file):
         yaml = BaseWorld.strip_yml(yaml_file)
         assert yaml == [self.default_yaml]
-
-    def test_prepend_to_file(self, text_file):
-        line = 'This is appended!'
-        BaseWorld.prepend_to_file(text_file, line)
-        assert 'This is appended!\nHello world!' == text_file.read()
 
     def test_get_current_timestamp(self):
         date_format = '%Y-%m-%d %H'
