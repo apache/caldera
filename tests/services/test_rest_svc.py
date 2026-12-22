@@ -256,6 +256,16 @@ class TestRestSvc:
             await RestService().persist_objective({'access': [BaseWorld.Access.RED]}, {'id': 'limits-unread', 'name': 'new'})
         assert not os.path.exists('data/objectives/limits-unread.yml')
 
+    async def test_persist_objective_saves_all_or_nothing(self, init_base_world, data_svc, file_svc):
+        """The second objective would lose its limits, so the first one is not saved either."""
+        await data_svc.store(Objective(id='limits-unread', name='unread'))
+        (await data_svc.locate('objectives', dict(id='limits-unread')))[0].limits = None
+        with pytest.raises(ma.ValidationError, match='cannot be read'):
+            await RestService().persist_objective({'access': [BaseWorld.Access.RED]}, {'bulk': [
+                {'id': 'limits-first', 'name': 'first'}, {'id': 'limits-unread', 'name': 'new'}]})
+        assert not os.path.exists('data/objectives/limits-first.yml')
+        assert not await data_svc.locate('objectives', dict(id='limits-first'))
+
     async def test_operation_with_a_missing_objective_is_refused(self, data_svc):
         await data_svc.store(Adversary(adversary_id='no-objective', name='no objective', objective='gone'))
         operations = len(await data_svc.locate('operations'))
@@ -266,7 +276,9 @@ class TestRestSvc:
 
     async def test_saving_an_adversary_keeps_the_objective_it_names(self, init_base_world, data_svc, file_svc):
         try:
-            for objective, stored in (({'objective': 'gone'}, 'gone'), ({}, '495a9828-cab1-44dd-a0ca-66e58177d8cc')):
+            default = '495a9828-cab1-44dd-a0ca-66e58177d8cc'
+            for objective, stored in (({'objective': 'gone'}, 'gone'), ({}, default), ({'objective': ''}, default),
+                                      ({'objective': []}, default), ({'objective': {'id': 'gone', 'name': 'shown whole'}}, 'gone')):
                 adversary = {'id': 'names-objective', 'name': 'test', 'description': 'test', 'atomic_ordering': [], **objective}
                 saved = await RestService().persist_adversary({'access': [BaseWorld.Access.RED]}, adversary)
                 assert saved[0]['objective'] == stored
@@ -274,6 +286,25 @@ class TestRestSvc:
         finally:
             if os.path.exists('data/adversaries/names-objective.yml'):
                 os.remove('data/adversaries/names-objective.yml')
+
+    @pytest.mark.parametrize('change', [{'objective': {'name': 'no id'}}, {'name': ['no text']}, {'atomic_ordering': []}])
+    async def test_adversary_that_could_not_be_loaded_again_is_not_saved(self, init_base_world, data_svc, file_svc, change):
+        """The last case: a file in the old form with phases cannot take steps as well."""
+        path = 'data/adversaries/not-ruined.yml'
+        content = 'id: not-ruined\nname: test\n' + ('phases: {1: [step]}\n' if 'atomic_ordering' in change else '')
+        try:
+            with open(path, 'w') as f:
+                f.write(content)
+            await data_svc.load_yaml_file(Adversary, path, BaseWorld.Access.RED)
+            with pytest.raises(ma.ValidationError):
+                await RestService().persist_adversary({'access': [BaseWorld.Access.RED]}, {
+                    'id': 'not-ruined', 'name': 'new', 'atomic_ordering': [], **change})
+            with open(path) as f:
+                assert f.read() == content
+            assert (await data_svc.locate('adversaries', dict(adversary_id='not-ruined')))[0].name == 'test'
+        finally:
+            os.remove(path)
+            await data_svc.remove('adversaries', dict(adversary_id='not-ruined'))
 
     def test_delete_adversary(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)

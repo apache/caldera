@@ -1,0 +1,210 @@
+import ast
+import inspect
+import json
+import pathlib
+import textwrap
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import yaml
+from aiohttp import web
+
+from app.api.rest_api import RestApi
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
+from app.objects.c_objective import Objective
+from app.objects.c_planner import Planner
+from app.objects.c_source import Source
+from app.service.file_svc import FileSvc
+from app.service.rest_svc import RestService
+from app.utility.base_world import BaseWorld
+
+# One valid file for each kind of object that the old API saves, in the order in which they need each other.
+FILES = dict(
+    objectives=(Objective, dict(id='rt-objective', name='own', description='test', limits=dict(max_steps=3),
+                                goals=[dict(target='a', value='b', count=1, operator='==')])),
+    abilities=(Ability, dict(id='rt-ability', name='step', description='test', tactic='discovery',
+                             technique=dict(attack_id='T1', name='test'),
+                             platforms=dict(linux=dict(sh=dict(command='run', cleanup='clean', timeout=30))))),
+    adversaries=(Adversary, dict(id='rt-adversary', name='profile', description='test', tags=['tag'], objective='rt-objective',
+                                 atomic_ordering=['rt-ability'])),
+    planners=(Planner, dict(id='rt-planner', name='planner', description='test', module='app.planners.atomic', params={},
+                            stopping_conditions=[], ignore_enforcement_modules=[])),
+    sources=(Source, dict(id='rt-source', name='facts', facts=[dict(trait='a', value='b')], rules=[dict(action='DENY', trait='a')],
+                          relationships=[dict(source=dict(trait='a', value='b'), edge='has', target=dict(trait='c', value='d'))])),
+)
+ID_KEYS = dict(abilities='ability_id', adversaries='adversary_id', agents='paw')
+CHANGES = dict(planners=('stopping_conditions', [dict(trait='c', value='d')]), agents=('sleep_max', 9))  # The others: a new name.
+STARTS_WORK = {'operations'}  # Sending one starts a new operation.
+SET_BY_THE_SERVER = {'created', 'unique'}  # Facts and relationships get these each time they are loaded.
+WRONG_VALUES = ({'wrong': 1}, ['wrong'], None)
+
+
+def _get_paths(value, path=()):
+    """Get the path of every value inside an object, at any depth."""
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, inner in items:
+        yield (*path, key)
+        yield from _get_paths(inner, (*path, key))
+
+
+def _replace(value, path, new):
+    value = json.loads(json.dumps(value))
+    parent = value
+    for key in path[:-1]:
+        parent = parent[key]
+    parent[path[-1]] = new
+    return value
+
+
+def _covers(shown, sent):
+    """Check that everything that was sent is shown again. The server may add fields."""
+    if isinstance(sent, dict):
+        return isinstance(shown, dict) and all(key in shown and _covers(shown[key], value) for key, value in sent.items()
+                                               if key not in SET_BY_THE_SERVER)
+    if isinstance(sent, list):
+        return isinstance(shown, list) and len(shown) == len(sent) and all(map(_covers, shown, sent))
+    return shown == sent
+
+
+class LegacyApi:
+    """The old API with its own data folder, without a server."""
+
+    def __init__(self, data_svc):
+        self.data_svc = data_svc
+        self.api = RestApi.__new__(RestApi)
+        self.api.log, self.api.rest_svc = data_svc.log, RestService()
+        self.api.auth_svc = AsyncMock(get_permissions=AsyncMock(return_value=[BaseWorld.Access.RED]))
+
+    @property
+    def saved_kinds(self):
+        """The kinds of objects that a PUT to the old API takes, read from its code."""
+        tree = ast.parse(textwrap.dedent(inspect.getsource(RestApi)))
+        put = next(node.value for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == 'PUT')
+        return [kind for kind in self.data_svc.ram if kind in {entry.arg for entry in put.keywords}]
+
+    async def reset(self):
+        for objects in self.data_svc.ram.values():
+            objects.clear()
+        for path in pathlib.Path('data').rglob('*.yml'):
+            path.unlink()
+        await self.data_svc.store(Objective(id='rt-default', name='default'))
+        for kind, (_, content) in FILES.items():
+            folder = pathlib.Path('data', kind, content['tactic'] if kind == 'abilities' else '')
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / (content['id'] + '.yml')).write_text(yaml.dump([content] if kind == 'abilities' else content))
+        agent = Agent(paw='rt-agent', sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux')
+        agent.access = BaseWorld.Access.RED
+        await self.data_svc.store(agent)
+        assert await self.get_unreadable_files() == []
+
+    async def get_unreadable_files(self):
+        """Read all files again, like the next start of the server."""
+        unreadable = []
+        for kind, (object_class, _) in FILES.items():
+            for path in pathlib.Path('data', kind).rglob('*.yml'):
+                try:
+                    if kind == 'abilities':
+                        await self.data_svc.load_ability_file(str(path), BaseWorld.Access.RED)
+                    else:
+                        await self.data_svc.load_yaml_file(object_class, str(path), BaseWorld.Access.RED)
+                except Exception:
+                    unreadable.append(str(path))
+        return unreadable
+
+    async def send(self, method, kind, data):
+        """Returns the status and the answer."""
+        body = json.loads(json.dumps(dict(data, index=kind)))
+        try:
+            response = await self.api.rest_core(SimpleNamespace(method=method, json=AsyncMock(return_value=body)))
+        except web.HTTPException as e:
+            response = e
+        return response.status, json.loads(response.text) if response.content_type == 'application/json' else response.text
+
+    async def show(self, kind):
+        """Get the test object as the old API shows it, with the id under the name that a PUT takes."""
+        key = ID_KEYS.get(kind, 'id')
+        shown = next(obj for obj in (await self.send('POST', kind, {}))[1] if obj[key].startswith('rt-') and obj[key] != 'rt-default')
+        return shown if kind == 'agents' else dict(shown, id=shown[key])
+
+    async def get_state(self):
+        """Everything that a refused request must leave alone: the files, and what the API answers for each kind."""
+        files = {str(path): path.read_bytes() for path in sorted(pathlib.Path('data').rglob('*')) if path.is_file()}
+        return files, {kind: await self.send('POST', kind, {}) for kind in FILES}
+
+
+@pytest.fixture
+async def legacy_api(data_svc, monkeypatch, tmp_path):
+    before = dict(BaseWorld._app_configuration)
+    for name, file_name in (('main', 'default'), ('agents', 'agents')):
+        BaseWorld.apply_config(name, BaseWorld.strip_yml('conf/%s.yml' % file_name)[0])
+    monkeypatch.chdir(tmp_path)
+    FileSvc()  # It registers itself, and reads the configuration when it is made.
+    api = LegacyApi(data_svc)
+    await api.reset()
+    yield api
+    for objects in data_svc.ram.values():
+        objects.clear()
+    BaseWorld._app_configuration.clear()
+    BaseWorld._app_configuration.update(before)
+
+
+class TestLegacyApiRoundTrip:
+
+    # Known faults, older than these tests. A test fails once one of them is repaired, so that the entry goes away.
+    CANNOT_SEND_BACK = {'abilities': 'It shows executors and reads platforms.',
+                        'agents': 'It only takes the fields that can be changed, not the whole agent.',
+                        'planners': 'It writes stopping conditions in a form that no file of a planner may have.'}
+    WRITES_BEFORE_IT_CHECKS = {'abilities', 'planners'}
+    NOT_SHOWN = {'adjustments'}  # A client cannot know that a source has them, and removes them from its file.
+
+    async def test_tables_match_the_app(self, legacy_api):
+        assert set(legacy_api.saved_kinds) == set(FILES) | {'agents'} | STARTS_WORK
+        for kind, (object_class, content) in FILES.items():
+            shown = await legacy_api.show(kind)
+            assert [value for value in shown.values() if value], kind
+            fields = {name for name, field in object_class.schema.fields.items() if not field.dump_only}
+            if kind not in ('abilities', 'planners'):  # These two are saved in another form than they are shown.
+                missing = fields - set(content) - self.NOT_SHOWN - {ID_KEYS.get(kind), 'plugin'}
+                assert not missing, 'Give these fields an example in FILES: %s' % missing
+                assert not self.NOT_SHOWN & set(shown)
+
+    async def test_what_is_shown_can_be_changed_and_sent_back(self, legacy_api):
+        """Nothing that a client did not change may be lost, also after the next start of the server."""
+        failed = set()
+        for kind in set(legacy_api.saved_kinds) - STARTS_WORK:
+            await legacy_api.reset()
+            field, value = CHANGES.get(kind, ('name', 'new name'))
+            shown = await legacy_api.show(kind)
+            for changes in ({}, {field: value}):
+                sent = {**shown, **changes}
+                status, _ = await legacy_api.send('PUT', kind, sent)
+                if status != 200 or await legacy_api.get_unreadable_files() or not _covers(await legacy_api.show(kind), sent):
+                    failed.add(kind)
+        assert failed == set(self.CANNOT_SEND_BACK)
+
+    async def test_refused_request_changes_nothing(self, legacy_api):
+        """Put a wrong value in every place of every object. If the request is refused, files and objects stay as they were, and
+        whatever the answer is, every file can be read again and every object shown."""
+        failed, places = {}, 0
+        for kind, (_, content) in FILES.items():
+            await legacy_api.reset()
+            before = await legacy_api.get_state()
+            body = content if kind == 'abilities' else await legacy_api.show(kind)  # An ability is not shown in the form it is sent in.
+            for path in _get_paths(body):
+                places += 1
+                wrong_bodies = [_replace(body, path, wrong) for wrong in WRONG_VALUES]
+                for data in (*wrong_bodies, dict(bulk=[dict(body, name='new name'), wrong_bodies[0]])):
+                    status, _ = await legacy_api.send('PUT', kind, data)
+                    after = await legacy_api.get_state()
+                    if after != before:
+                        broken = await legacy_api.get_unreadable_files()
+                        broken += [other for other, (shown, _) in after[1].items() if shown != 200]
+                        if status != 200 or broken:
+                            failed.setdefault(kind, []).append((path, status, broken))
+                        await legacy_api.reset()
+                        before = await legacy_api.get_state()
+        assert places >= 148, 'Fewer places than on the day this test was written.'
+        assert set(failed) == self.WRITES_BEFORE_IT_CHECKS, {kind: found[:3] for kind, found in failed.items()}
