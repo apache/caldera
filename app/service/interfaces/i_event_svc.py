@@ -24,7 +24,7 @@ class EventServiceInterface(abc.ABC):
     def observe_event(self, event, callback):
 
         """
-        Register an event handler
+        Register an event handler. It is called for the events this server fires with fire_event.
         :param event: The event topic and (optional) subtopic, separated by a '/'
         :param callback: The function that will handle the event
         :return: None

@@ -17,6 +17,8 @@
 
 import asyncio
 import json
+import logging
+import secrets
 import websockets
 
 from datetime import datetime, timezone
@@ -34,11 +36,14 @@ class EventService(EventServiceInterface, BaseService):
         self.global_listeners = []
         self.default_exchange = 'caldera'
         self.default_queue = 'general'
+        self._authorization = 'Bearer %s' % secrets.token_urlsafe(32)  # sent with every event this server fires
+        self._connection_log = self.create_logger('event_svc_connection')
+        self._connection_log.setLevel(logging.INFO)  # at debug level the headers of each event would be logged
 
     async def observe_event(self, callback, exchange=None, queue=None):
         """
         Register a callback for a certain event. Callback is fired when
-        an event of that type is observed.
+        this server fires an event of that type with fire_event.
 
         :param callback: Callback function
         :type callback: function
@@ -50,7 +55,7 @@ class EventService(EventServiceInterface, BaseService):
         exchange = exchange or self.default_exchange
         queue = queue or self.default_queue
         path = '/'.join([exchange, queue])
-        handle = _Handle(path, callback)
+        handle = _Handle(path, callback, self._authorization)
         ws_contact = await self.contact_svc.get_contact('websocket')
         ws_contact.handler.handles.append(handle)
 
@@ -97,16 +102,20 @@ class EventService(EventServiceInterface, BaseService):
             asyncio.get_event_loop().create_task(self.notify_global_event_listeners('/'.join([exchange, queue]),
                                                                                     **callback_kwargs))
         d = json.dumps(callback_kwargs)
-        async with websockets.connect(uri) as websocket:
+        # an event goes to this server itself, so it never passes through a proxy
+        async with websockets.connect(uri, additional_headers={'Authorization': self._authorization},
+                                      proxy=None, logger=self._connection_log) as websocket:
             asyncio.get_event_loop().create_task(self.handle_exceptions(websocket.send(d)))
             await asyncio.sleep(0)  # yield control to event loop
 
 
 class _Handle:
 
-    def __init__(self, tag, callback):
+    def __init__(self, tag, callback, authorization):
         self.tag = tag
         self.callback = callback
+        self.authorization = authorization
 
     async def run(self, socket, path, services):
-        return await self.callback(socket, path, services)
+        if secrets.compare_digest(socket.request.headers.get('Authorization', ''), self.authorization):
+            return await self.callback(socket, path, services)
