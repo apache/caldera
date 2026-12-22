@@ -80,6 +80,11 @@ class Contact(BaseWorld):
             raise
 
     async def accept(self, reader, writer):
+        if self.server and not self.server.is_serving():
+            # The server took this connection just before stop() closed it, but this handler runs only now, after stop()
+            # ended the connections it knew of. Python 3.12 would wait for this one too.
+            writer.transport.abort()
+            return
         self.connections.add(writer.transport)
         await self.tcp_handler.accept(reader, writer)
 

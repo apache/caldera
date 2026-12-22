@@ -338,5 +338,43 @@ class TestContactStop:
         assert all(writer.transport.is_closing() for writer in writers)
         client.close()
 
+    @pytest.mark.parametrize('hangs_up', [False, True], ids=['client-stays', 'client-left'])
+    async def test_stop_ends_a_connection_whose_handler_runs_after_the_stop(self, init_base_world, tcp_c2, hangs_up):
+        """asyncio takes a connection a few loop turns before it runs the contact's handler for it. Here a stop comes in
+        between, as it can when a client connects at that moment."""
+        arrived, stopped = asyncio.Event(), asyncio.Event()
+        writers = []
+
+        async def late_accept(reader, writer):
+            writers.append(writer)
+            arrived.set()
+            await stopped.wait()
+            await Contact.accept(tcp_c2, reader, writer)
+
+        with mock.patch.dict(BaseWorld._app_configuration['main'], {'app.contact.tcp': '127.0.0.1:0'}), \
+                mock.patch.object(tcp_c2, 'accept', late_accept):
+            await tcp_c2.start()
+            await self._until(lambda: tcp_c2.server)
+            _, client = await asyncio.open_connection(*tcp_c2.server.sockets[0].getsockname())
+            await asyncio.wait_for(arrived.wait(), timeout=5)
+            if hangs_up:
+                client.close()
+            stop = asyncio.ensure_future(tcp_c2.stop())
+            await asyncio.sleep(0.1)
+            stopped.set()
+            try:
+                done, _ = await asyncio.wait({stop}, timeout=5)
+                closed = [writer.transport.is_closing() for writer in writers]
+            finally:
+                for writer in writers:  # lets a contact that is still waiting for it end
+                    writer.transport.abort()
+                await asyncio.wait({stop}, timeout=5)
+                client.close()
+
+        assert done, 'the contact still waits for a connection'
+        stop.result()
+        assert tcp_c2.server_task.done() and tcp_c2.op_loop_task.done()
+        assert closed == [True]
+
     async def test_stop_before_start(self, tcp_c2):
         await tcp_c2.stop()
