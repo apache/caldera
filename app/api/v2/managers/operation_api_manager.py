@@ -195,6 +195,8 @@ class OperationApiManager(BaseApiManager):
         source = await self.services['data_svc'].locate('sources', match=dict(id=source_id, access=usable))
         if not source:
             source = (await self.services['data_svc'].locate('sources', match=dict(name='basic', access=usable)))
+        if not source:
+            raise JsonHttpBadRequest('Choose a fact source: there is none with the given id, and no default one named basic')
         return SourceSchema().dump(source[0])
 
     async def _call_ability_plugin_hooks(self, ability, executor):
