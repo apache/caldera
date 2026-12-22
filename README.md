@@ -166,7 +166,11 @@ Finally, start the server.
 python3 server.py --insecure --build
 ```
 
-The `--build` flag automatically installs any VueJS UI dependencies, bundles the UI into a dist directory and is served by the Caldera server. You will only have to use the `--build` flag again if you add any plugins or make any changes to the UI. Once started, log into http://localhost:8888 using the default credentials red/admin. Then go into Plugins -> Training and complete the capture-the-flag style training course to learn how to use Caldera.
+The `--build` flag automatically installs any VueJS UI dependencies, bundles the UI into a dist directory and is served by the Caldera server. Use the `--build` flag again after you update Caldera, add a plugin or change the UI; without it, the server keeps showing the UI that was built last. Once started, log into http://localhost:8888 using the default credentials red/admin. Then go into Plugins -> Training and complete the capture-the-flag style training course to learn how to use Caldera.
+
+With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again.
+
+To update an installation, stop the server, keep `conf/local.yml`, `conf/agents.yml` and the `data/` folder, and start the new version with `--build`.
 
 If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondingly, do not use the `--build` flag for earlier versions as not required.
 
@@ -213,7 +217,7 @@ docker run -it -p 8888:8888 caldera-extended
 The `FROM` line names the image built above (`caldera`); use your own image name if you chose another.
 
 **Docker Container Notes**
-- The Caldera container will automatically generate keys/usernames/password on first start.
+- The Caldera container will automatically generate keys/usernames/password on first start and show the login passwords and API keys once, in its output (`docker logs <container ID>`). The configuration file holds only their hashes.
 - If you wish to override the default configuration or avoid automatically generated keys/passwords, consider bind-mounting your own configuration file with the `-v <your_path>/conf.yml:/usr/src/app/conf/local.yml` flag.
 - Data stored by Caldera is ephemeral by default. If you wish to make it persistent, use docker volumes and/or bind mounts (`-v <path_to_your_data_or_volume_name>:/usr/src/app/data/`). Ensure that the directory structure is the same as in the `data/` directory on GitHub, as Caldera will refuse to create these sub-directories if they are missing. Lastly, make sure that the configuration file is also made persistent to prevent issues with encryption keys.
 - The `builder` plugin will not work within Docker.
