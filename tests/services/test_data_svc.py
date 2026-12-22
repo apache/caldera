@@ -1,19 +1,23 @@
 import glob
 import json
 import logging
+import pathlib
+import pytest
 import yaml
 
 from unittest import mock
 from unittest.mock import patch, call
 
 from app.objects.c_ability import Ability
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import Agent
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.objects.secondclass.c_executor import Executor
 from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
 from app.utility.base_world import BaseWorld
 
 
@@ -377,3 +381,78 @@ class TestDataService:
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities')
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities/collection/123.yml')
         assert '' == data_svc._get_plugin_name('/full/path/to/plugin/test/data/abilities/collection/123.yml')
+
+    @pytest.mark.parametrize('file_name, bad_file', [
+        ('bad.yml', 'id: bad\nname: bad\nlimits: {max_steps: ten}\n'),
+        ('bad.yml', 'name: no id\nlimits: {max_step: 10}\n'),
+        ('bad.yml', 'id: bad\nname: [\n'),
+        ('bad.yml', 'bad'),
+        ('other-name.yml', 'id: bad\nname: bad\ngoals: [{target: a, value: 5}]\n')])
+    async def test_objective_file_that_cannot_be_read_blocks_only_itself(self, tmp_path, file_name, bad_file):
+        data_svc = DataService()
+        folder = tmp_path / 'objectives'
+        folder.mkdir()
+        for name in ('a', 'z'):
+            (folder / f'{name}.yml').write_text(f'id: {name}\nname: {name}\nlimits: {{max_steps: 5}}\n')
+        (folder / file_name).write_text(bad_file)
+        # An earlier version of the objective, as restored from a saved state, must not be used either.
+        await data_svc.store(Objective(id='bad', name='bad'))
+        for _ in range(2):
+            await data_svc._load_objectives(Plugin(data_dir=str(tmp_path)))
+            limits = {objective.id: objective.limits for objective in await data_svc.locate('objectives')}
+            assert limits == dict(a=dict(max_steps=5), z=dict(max_steps=5), bad=None)
+        (folder / file_name).write_text('id: bad\nname: bad\n')
+        await data_svc._load_objectives(Plugin(data_dir=str(tmp_path)))
+        assert (await data_svc.locate('objectives', dict(id='bad')))[0].limits == {}
+
+    async def test_default_objective_that_cannot_be_read_is_not_replaced(self, tmp_path):
+        data_svc = DataService()
+        (tmp_path / 'objectives').mkdir()
+        (tmp_path / 'objectives' / f'{DEFAULT_OBJECTIVE_ID}.yml').write_text('name: default\nlimits: {max_steps: ten}\n')
+        await data_svc._load_objectives(Plugin(data_dir=str(tmp_path)))
+        await data_svc._verify_default_objective_exists()
+        objectives = await data_svc.locate('objectives')
+        assert [(o.id, o.name, o.limits) for o in objectives] == [(DEFAULT_OBJECTIVE_ID, 'default', None)]
+
+
+class TestUnreadableDataFiles:
+    """A data file that cannot be read keeps no other data file from loading. The folders come from the service itself."""
+
+    KNOWN_ISSUES = {'adversaries', 'payloads', 'planners', 'sources'}  # The rest of the folder and the folders after it are skipped.
+
+    @pytest.fixture(autouse=True)
+    def own_file_svc(self, monkeypatch):
+        """Loading needs the file service and two configurations, whatever an earlier test left behind."""
+        monkeypatch.setitem(BaseWorld._app_configuration, 'payloads', dict(standard_payloads={}, special_payloads={}, extensions={}))
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(crypt_salt='BLAH', encryption_key='ADMIN123'))
+        return FileSvc()
+
+    async def _load(self, folder, monkeypatch):
+        """Returns the folders that are searched for data files, and the names of the objects of each collection."""
+        patterns, iglob = [], glob.iglob
+        with monkeypatch.context() as patch_glob:
+            patch_glob.setattr(glob, 'iglob', lambda pattern, **kwargs: patterns.append(pattern) or sorted(iglob(pattern, **kwargs)))
+            data_svc = DataService()
+            await data_svc._load([Plugin(name='test', data_dir=str(folder))])
+        searched = [pathlib.PurePath(pattern) for pattern in patterns if pattern.startswith(str(folder)) and pattern.endswith('.yml')]
+        return ({path.relative_to(folder).parts[0] for path in searched},
+                {name: {getattr(obj, 'name', '') for obj in objects} for name, objects in data_svc.ram.items()})
+
+    async def test_every_other_file_is_loaded(self, tmp_path, monkeypatch):
+        folders, _ = await self._load(tmp_path, monkeypatch)
+        assert folders >= {'abilities', 'objectives'} | self.KNOWN_ISSUES
+        failed = set()
+        for unreadable in folders:
+            for folder in folders:
+                path = tmp_path / unreadable / folder
+                path.mkdir(parents=True)
+                for name in ('a', 'z'):
+                    entry = 'id: %s\nname: %s\n' % (name, name)
+                    if folder == 'abilities':
+                        entry = '- {id: %s, name: %s, tactic: test, technique_id: T1, technique_name: test}\n' % (name, name)
+                    (path / (name + '.yml')).write_text(entry)
+            (tmp_path / unreadable / unreadable / 'b.yml').write_text('[')
+            _, loaded = await self._load(tmp_path / unreadable, monkeypatch)
+            if any(not {'a', 'z'} <= loaded[folder] for folder in folders if folder in loaded):
+                failed.add(unreadable)
+        assert failed == self.KNOWN_ISSUES
