@@ -98,6 +98,10 @@ class AbilityApiManager(BaseApiManager):
         if 'executors' in data and not data.get('executors'):
             raise JsonHttpBadRequest(f'Cannot create ability {data["id"]}: at least one executor required')
 
+        if data.get('requirements') is None:
+            # the ability file is loaded with an empty list when it names no requirements; a null cannot be loaded
+            data.pop('requirements', None)
+
         if 'name' in data and not data.get('name'):
             raise JsonHttpBadRequest(f'Cannot create ability {data["id"]} due to missing name')
 

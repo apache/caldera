@@ -115,8 +115,6 @@ ALSO_CHANGED = {
 KNOWN_ISSUES = {
     r'(PATCH|PUT) /abilities/{ability_id}:tactic null': (
         ServerError, 'the tactic names the folder of an ability and has to be text'),
-    r'PUT /abilities/{ability_id}:requirements null': (
-        AssertionError, 'an ability is removed before its file is loaded, which needs a list of requirements'),
     r'PATCH /planners/{planner_id}:name .*': (
         AssertionError, 'a planner is found by its name: a new name makes a second planner with the same id'),
     r'PATCH /planners/{planner_id}:stopping_conditions .*': (
