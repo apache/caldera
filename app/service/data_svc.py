@@ -137,6 +137,7 @@ class DataService(DataServiceInterface, BaseService):
                 for c_object in ram[key]:
                     await self.store(c_object)
             await self._keep_own_team_agents_of_restored_operations()
+            await self._keep_own_team_sources_of_restored_operations()
             self.log.debug('Restored data from persistent storage')
         self.log.debug('There are %s jobs in the scheduler' % len(self.ram['schedules']))
 
@@ -147,6 +148,23 @@ class DataService(DataServiceInterface, BaseService):
         for op in await self.locate('operations', match=dict(finish=None)):
             if op.access in (self.Access.RED, self.Access.BLUE):
                 op.agents = [agent for agent in op.agents if agent.access == op.access]
+
+    async def _keep_own_team_sources_of_restored_operations(self):
+        """A restored operation or schedule of a team (RED or BLUE) keeps a fact source of that team or a shared one. If it
+        was saved with any other, or with a copy of it, it gets an empty one instead; the fact source itself does not
+        change. A schedule that was saved without a team belongs to the team of its operation."""
+        restored = [(op, op.access, 'operation %s' % op.id) for op in await self.locate('operations')]
+        for schedule in await self.locate('schedules'):
+            if schedule.task:
+                if schedule.access == self.Access.APP and schedule.task.access in (self.Access.RED, self.Access.BLUE):
+                    schedule.access = schedule.task.access
+                restored.append((schedule.task, schedule.access, 'schedule %s' % schedule.id))
+        stored = {source.id: source for source in await self.locate('sources')}
+        for op, access, name in restored:
+            if op.source and any(source.belongs_to_other_team(access) for source in (op.source, stored.get(op.source.id, op.source))):
+                op.source = Source(name='not available')
+                op.source.access = access
+                self.log.warning('The %s has an empty fact source now: its team cannot use the one it was saved with.' % name)
 
     async def apply(self, collection):
         if collection not in self.ram:
