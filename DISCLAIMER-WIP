@@ -23,7 +23,9 @@ of (this list is likely to be incomplete):
 
  - Some bundled third-party files have been modified locally
    (static/jquery/jquery.multi-select.js, static/css/multi-select.css,
-   static/css/lib/bulma-tooltip.min.css). LICENSE identifies them.
+   static/css/lib/bulma-tooltip.min.css, and components/menu.sass and
+   utilities/derived-variables.sass under static/scss/bulma/sass/). LICENSE
+   identifies them.
 
  - The origin and license of the project logo, static/img/caldera-logo.png,
    have not been reviewed. A contributor at MITRE added it in August 2021

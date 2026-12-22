@@ -213,6 +213,25 @@ Plugins are not part of this source release: they are git submodules and
 `git archive` does not include them.
 
 --------------------------------------------------------------------------------
+Apache License, Version 2.0
+--------------------------------------------------------------------------------
+
+aioftp 0.18.1
+  Files:   app/contacts/contact_ftp.py (part of the file)
+  Notice:  The project names no copyright holder. Its author is pohmelie.
+  License: The Apache License, Version 2.0, at the top of this file
+  Note:    The method stor() of the class FtpHandler is adapted from
+           aioftp/server.py. Source: https://github.com/aio-libs/aioftp
+
+aiohttp-security 0.4.0
+  Files:   app/service/auth_svc.py (part of the file)
+  Notice:  Copyright 2015-2018 Andrew Svetlov and aio-libs team
+  License: The Apache License, Version 2.0, at the top of this file
+  Note:    The class DictionaryAuthorizationPolicy and the User tuple come from
+           the demo in demo/dictionary_auth/.
+           Source: https://github.com/aio-libs/aiohttp-security
+
+--------------------------------------------------------------------------------
 MIT License
 --------------------------------------------------------------------------------
 
@@ -221,10 +240,12 @@ jQuery 1.12.4 (includes Sizzle)
   Notice:  Copyright jQuery Foundation and other contributors
   License: licenses/LICENSE-jquery-1.12.4.txt
 
-Alpine.js 3.1.0
+Alpine.js 3.1.0 (includes @vue/reactivity 3.1.1 and @vue/shared 3.1.1)
   Files:   static/js/lib/alpine.min.js
-  Notice:  Copyright (c) 2019-2021 Caleb Porzio and contributors
-  License: licenses/LICENSE-alpinejs.txt
+  Notice:  Copyright (c) 2019-2021 Caleb Porzio and contributors (Alpine.js);
+           Copyright (c) 2018-present, Yuxi (Evan) You (@vue/reactivity and
+           @vue/shared)
+  License: licenses/LICENSE-alpinejs.txt, licenses/LICENSE-vue.txt
   Note:    The upstream minified build carries no copyright or license notice.
            The bundled copy adds only an "eslint-disable" comment.
 
@@ -235,6 +256,11 @@ Bulma 0.9.2 (includes minireset.css 0.0.6)
   Notice:  Copyright (c) 2020 Jeremy Thomas (Bulma);
            Copyright (c) 2016 Jeremy Thomas (minireset.css)
   License: licenses/LICENSE-bulma.txt, licenses/LICENSE-minireset.txt
+  Note:    Two Sass sources are modified locally:
+           static/scss/bulma/sass/components/menu.sass (a background color
+           for menu labels) and
+           static/scss/bulma/sass/utilities/derived-variables.sass (white
+           text colors).
 
 bulma-toast 2.3.1
   Files:   static/js/lib/bulma-toast.min.js
