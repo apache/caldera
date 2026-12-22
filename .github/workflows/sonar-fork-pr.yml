@@ -125,7 +125,7 @@ jobs:
           # values come from the payload, not the artifact. If the PR head
           # moved after the Code Quality run, this fails closed and the
           # newer run produces its own scan.
-          if ! curl -fsSL \
+          if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
