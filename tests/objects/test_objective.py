@@ -36,7 +36,8 @@ class TestGoal:
         assert test_goal4.satisfied(all_facts=[test_facta, test_factb, test_factc]) is True
 
     @pytest.mark.parametrize('operator, met_by', [
-        ('<', ['9']), ('<=', ['9', '10']), ('>', ['100']), ('>=', ['10', '100']), ('==', ['10']), ('in', ['10', '100'])])
+        ('<', ['9']), ('<=', ['9', '10']), ('>', ['100']), ('>=', ['10', '100']), ('==', ['10']), ('=', ['10']), ('in', ['10', '100']),
+        ('=>', ['10'])])  # An unknown operator in a running operation that an older version saved.
     def test_fact_value_is_compared_with_goal_value(self, operator, met_by):
         """A goal reads as "target operator value", and numbers are compared as numbers: 9 is below 10."""
         for found in ('9', '10', '100'):

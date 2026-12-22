@@ -154,6 +154,17 @@ class TestObjectivesApi:
         assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
         assert [o.limits for o in await BaseService.get_service('data_svc').locate('objectives')] == [{}]
 
+    @pytest.mark.parametrize('method, url', [('post', '/api/v2/objectives'), ('put', '/api/v2/objectives/456'),
+                                             ('patch', '/api/v2/objectives/123')])
+    async def test_unknown_operator_is_refused(self, api_v2_client, api_cookies, test_objective, new_objective_payload, method, url):
+        before = [o.display for o in await BaseService.get_service('data_svc').locate('objectives')]
+        for operator in ('=>', '', 'IN', '===', ' =='):
+            new_objective_payload['goals'][0]['operator'] = operator
+            resp = await api_v2_client.request(method, url, cookies=api_cookies, json=new_objective_payload)
+            assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+            assert f'Unknown operator "{operator}". Use one of these' in (await resp.json())['json']['goals']['0']['operator'][0]
+        assert [o.display for o in await BaseService.get_service('data_svc').locate('objectives')] == before
+
     async def test_only_put_removes_limits(self, api_v2_client, api_cookies, new_objective_payload):
         for method, limits, expected in (
                 ('put', dict(max_steps=5, max_minutes=60), dict(max_steps=5, max_minutes=60)),

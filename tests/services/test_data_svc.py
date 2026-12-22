@@ -435,6 +435,18 @@ class TestDataService:
         messages = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
         assert len(messages) == 1 and str(tmp_path / collection / 'b.yml') in messages[0] and cause in messages[0]
 
+    async def test_objective_file_with_an_unknown_operator(self, tmp_path, caplog):
+        data_svc = DataService()
+        (tmp_path / 'objectives').mkdir()
+        for name, operator in dict(a='=', b='=>', z='>=').items():
+            (tmp_path / 'objectives' / f'{name}.yml').write_text(
+                f'id: {name}\nname: {name}\ngoals: [{{target: t, value: "5", count: 1, operator: "{operator}"}}]\n')
+        await data_svc._load_objectives(Plugin(data_dir=str(tmp_path)))
+        assert {o.id: [goal.operator for goal in o.goals] for o in await data_svc.locate('objectives')} == dict(a=['='], b=[], z=['>='])
+        assert 'b.yml' in caplog.text and 'Unknown operator "=>". Use one of these' in caplog.text
+        operation = Operation(name='op', adversary=Adversary(adversary_id='adv', name='adv', objective='b'))
+        assert await operation.get_start_error(data_svc) == 'The operation did not start: the objective "b" cannot be read.'
+
 
 class TestUnreadableDataFiles:
     """A data file that cannot be read is named in the log and keeps no other data file from loading. The loaders and the

@@ -4,13 +4,26 @@ import marshmallow as ma
 
 from app.utility.base_object import BaseObject
 
+# How a goal compares the value of a fact (x) with its own value (y). The examples in the manual say '=' for equal.
+OPERATORS = {
+    '==': lambda x, y: x == y,
+    '=': lambda x, y: x == y,
+    '<': lambda x, y: x < y,
+    '>': lambda x, y: x > y,
+    '<=': lambda x, y: x <= y,
+    '>=': lambda x, y: x >= y,
+    'in': lambda x, y: y in x,
+    '*': lambda x, y: True,
+}
+
 
 class GoalSchema(ma.Schema):
 
     target = ma.fields.String()
     value = ma.fields.String()
     count = ma.fields.Integer()
-    operator = ma.fields.String()
+    operator = ma.fields.String(validate=ma.validate.OneOf(
+        tuple(OPERATORS), error='Unknown operator "{input}". Use one of these, in quotes in a file: {choices}'))
     achieved = ma.fields.Boolean(dump_only=True)
 
     @ma.pre_load
@@ -33,20 +46,11 @@ class Goal(BaseObject):
 
     @staticmethod
     def parse_operator(operator):
-        """Get the check for an operator. It takes the value of the fact first, then the value of the goal."""
-        if operator == '<':
-            return lambda x, y: x < y
-        if operator == '>':
-            return lambda x, y: x > y
-        if operator == '<=':
-            return lambda x, y: x <= y
-        if operator == '>=':
-            return lambda x, y: x >= y
-        if operator == 'in':
-            return lambda x, y: y in x
-        if operator == '*':
-            return lambda x, y: True
-        return lambda x, y: x == y
+        """Get the check for an operator. It takes the value of the fact first, then the value of the goal.
+
+        New goals with an unknown operator are refused. A running operation that an older version saved can still have
+        one: it keeps its meaning there, which is equal."""
+        return OPERATORS.get(operator, OPERATORS['=='])
 
     def satisfied(self, all_facts=None):
         met_by = [fact for fact in (all_facts or []) if self.target == fact.trait and self._is_met_by(fact.value)]
