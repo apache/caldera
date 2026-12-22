@@ -18,12 +18,14 @@
 import glob
 import json
 import logging
+
+import pytest
 import yaml
 
 from unittest import mock
 from unittest.mock import patch, call
 
-from app.objects.c_ability import Ability
+from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
@@ -375,6 +377,23 @@ class TestDataService:
                 await data_svc.load_ability_file('plugins/testing/data/discovery/101.yml', BaseWorld.Access.RED)
                 mock_exception.assert_called_once_with(mock.ANY)
                 assert 'Failed to load ability file plugins/testing/data/discovery/101.yml' in mock_exception.call_args.args[0]
+
+    @pytest.mark.parametrize('field', [name for name in AbilitySchema().fields if name not in ('ability_id', 'executors')])
+    @pytest.mark.parametrize('null', [True, False])
+    async def test_load_ability_file_without_a_value(self, tmp_path, data_svc, field, null):
+        """An ability needs an id and executors, any other field can be null or left out."""
+        ability_id = f'without-{field}-{null}'
+        ability = Ability(ability_id=ability_id, name='test', description='test', tactic='discovery', technique_id='T1033',
+                          technique_name='test', executors=[Executor(name='sh', platform='linux', command='id')])
+        entry = AbilitySchema().dump(ability)
+        entry['id'] = entry.pop('ability_id')
+        entry.pop(field)
+        if null:
+            entry[field] = None
+        path = tmp_path / 'discovery.yml'
+        path.write_text(yaml.dump([entry]))
+        await data_svc.load_ability_file(str(path), BaseWorld.Access.RED)
+        assert len(await data_svc.locate('abilities', dict(ability_id=ability_id))) == 1
 
     def test_get_plugin_name(self, data_svc):
         assert 'test' == data_svc._get_plugin_name('plugins/test')

@@ -17,6 +17,7 @@
 
 import glob
 import os
+import shutil
 import uuid
 import pytest
 
@@ -95,11 +96,8 @@ def test_ability(event_loop, api_v2_client, executor):
     yield ability
 
     # cleanup
-    if os.path.exists('data/abilities/collection/123.yml'):
-        try:
-            os.remove('data/abilities/collection/123.yml')
-        except OSError:
-            pass
+    for path in glob.glob('data/abilities/*/123.yml'):
+        os.remove(path)
 
 
 async def _login(client, username, permissions=None, group=None):
@@ -235,6 +233,53 @@ class TestAbilitiesApi:
                                              json=dict(tactic='Collection'))
         assert resp.status == HTTPStatus.OK
         assert [call.args[1:] for call in create_filepath.call_args_list] == [('collection', '123')]
+
+    async def test_update_ability_in_a_folder_with_capitals(self, api_v2_client, api_cookies, test_ability):
+        """On a disk that ignores case, the folder of the lower case tactic is the same folder."""
+        folder = 'data/abilities/Mixed-Case'
+        os.makedirs(folder)
+        try:
+            with open(os.path.join(folder, '123.yml'), 'w') as f:
+                f.write('[]')
+            resp = await api_v2_client.patch('/api/v2/abilities/123', cookies=api_cookies,
+                                             json=dict(tactic='Mixed-Case', description='saved'))
+            assert resp.status == HTTPStatus.OK
+            path, = glob.glob('data/abilities/*/123.yml')
+            with open(path) as f:
+                assert 'description: saved' in f.read()
+        finally:
+            shutil.rmtree(folder)
+            shutil.rmtree(folder.lower(), ignore_errors=True)
+
+    @pytest.mark.parametrize('method', ['patch', 'put'])
+    @pytest.mark.parametrize('update', [
+        {'requirements': 'text'},
+        {'requirements': ['text']},
+        {'additional_info': 'text'},
+        {'executors': [{'name': 'sh', 'platform': 'linux', 'timeout': 'text'}]},
+    ])
+    async def test_ability_stays_when_its_update_cannot_be_loaded(self, api_v2_client, api_cookies, test_ability, method, update):
+        url = '/api/v2/abilities/123'
+        assert (await api_v2_client.patch(url, cookies=api_cookies, json={'description': 'saved'})).status == HTTPStatus.OK
+        path, = glob.glob('data/abilities/*/123.yml')
+        with open(path) as f:
+            saved = f.read()
+        before = await (await api_v2_client.get(url, cookies=api_cookies)).json()
+        for tactic in (before['tactic'], 'collection'):
+            resp = await api_v2_client.request(method, url, cookies=api_cookies, json={**before, **update, 'tactic': tactic})
+            assert HTTPStatus.BAD_REQUEST <= resp.status < HTTPStatus.INTERNAL_SERVER_ERROR
+            assert await (await api_v2_client.get(url, cookies=api_cookies)).json() == before
+            assert glob.glob('data/abilities/*/123.yml') == [path]
+            with open(path) as f:
+                assert f.read() == saved
+
+    async def test_replace_ability_with_required_fields_only(self, api_v2_client, api_cookies, test_ability):
+        body = dict(name='replaced', tactic='collection', executors=[dict(name='sh', platform='linux', command='id')])
+        resp = await api_v2_client.put('/api/v2/abilities/123', cookies=api_cookies, json=body)
+        assert resp.status == HTTPStatus.OK
+        ability = await resp.json()
+        assert (ability['name'], ability['tactic'], ability['technique_id']) == ('replaced', 'collection', '')
+        assert [os.path.dirname(path) for path in glob.glob('data/abilities/*/123.yml')] == ['data/abilities/collection']
 
     async def test_unauthorized_update_ability(self, api_v2_client, test_ability, updated_ability_payload):
         resp = await api_v2_client.patch('/api/v2/abilities/123', json=updated_ability_payload)

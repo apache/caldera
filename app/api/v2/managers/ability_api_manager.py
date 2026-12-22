@@ -45,10 +45,7 @@ class AbilityApiManager(BaseApiManager):
         self._validate_ability_data(create=True, data=data)
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
-        if data.get('tactic') not in file_path:
-            await self.remove_object_from_disk_by_id(obj_id, ram_key)
-            file_path = self._create_ability_filepath(data.get('tactic'), obj_id)
-        await self._save_and_reload_object(file_path, data, type(obj), obj.access)
+        await self._save_in_tactic_folder(file_path, data, type(obj), obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
 
     async def remove_object_from_disk_by_id(self, identifier: str, ram_key: str):
@@ -61,10 +58,7 @@ class AbilityApiManager(BaseApiManager):
         existing_obj_data = AbilitySchema().dump(obj)
         existing_obj_data.update(self._filter_loadable_fields(data, obj_class))
         self._validate_ability_data(create=False, data=existing_obj_data)
-        if existing_obj_data.get('tactic') not in file_path:
-            await self.remove_object_from_disk_by_id(obj_id, ram_key)
-            file_path = self._create_ability_filepath(existing_obj_data.get('tactic'), obj_id)
-        await self._save_and_reload_object(file_path, existing_obj_data, obj_class, obj.access)
+        await self._save_in_tactic_folder(file_path, existing_obj_data, obj_class, obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
 
     def _validate_ability_data(self, create: bool, data: dict):
@@ -98,10 +92,6 @@ class AbilityApiManager(BaseApiManager):
         if 'executors' in data and not data.get('executors'):
             raise JsonHttpBadRequest(f'Cannot create ability {data["id"]}: at least one executor required')
 
-        if data.get('requirements') is None:
-            # the ability file is loaded with an empty list when it names no requirements; a null cannot be loaded
-            data.pop('requirements', None)
-
         if 'name' in data and not data.get('name'):
             raise JsonHttpBadRequest(f'Cannot create ability {data["id"]} due to missing name')
 
@@ -111,8 +101,32 @@ class AbilityApiManager(BaseApiManager):
             os.makedirs(tactic_dir)
         return os.path.join(tactic_dir, '%s.yml' % obj_id)
 
+    async def _save_in_tactic_folder(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
+        """Save and reload an ability. Its file moves if the path does not have its tactic."""
+        new_path = file_path
+        if data.get('tactic') not in file_path:
+            new_path = self._create_ability_filepath(data.get('tactic'), data['id'])
+        await self._save_and_reload_object(new_path, data, obj_type, access)
+        if os.path.exists(file_path) and not os.path.samefile(new_path, file_path):
+            os.remove(file_path)
+
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
+        """Save an ability to its file and load it from there. If it cannot be loaded, e.g. because of a value of another
+        type, the file and the stored abilities are put back as they were."""
+        abilities_before = list(self.find_objects('abilities'))
+        file_before = None
+        if os.path.exists(file_path):
+            with open(file_path, 'rb') as f:
+                file_before = f.read()
         await self._file_svc.save_file(file_path, yaml.dump([data], encoding='utf-8', sort_keys=False),
                                        '', encrypt=False)
         await self._data_svc.remove('abilities', dict(ability_id=data['id']))
         await self._data_svc.load_ability_file(file_path, access)
+        if not self.find_object('abilities', dict(ability_id=data['id'])):
+            self._data_svc.ram['abilities'][:] = abilities_before
+            if file_before is None:
+                os.remove(file_path)
+            else:
+                with open(file_path, 'wb') as f:
+                    f.write(file_before)
+            raise JsonHttpBadRequest(f'Ability {data["id"]} cannot be loaded with these values. The server log shows the reason.')

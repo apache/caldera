@@ -125,6 +125,10 @@ KNOWN_ISSUES = {
         OtherType, 'an ability file is loaded without converting its flags'),
     r'PATCH /sources/{id}:(facts|relationships) alone': (
         ServerError, 'SourceSchema needs the id to set the origin of facts and relationships'),
+    r'PUT /sources/{id}:id left out': (
+        ServerError, 'SourceSchema needs the id to set the origin of facts and relationships'),
+    r'PUT /(sources/{id}:(facts|rules|relationships)|adversaries/{adversary_id}:atomic_ordering) left out': (
+        OtherType, 'the class has an empty tuple as default for these lists'),
     r'(PATCH|PUT) /sources/{id}:adjustments .*': (
         NotStored, 'SourceSchema loads adjustments in the format of a source file, not in the one it shows'),
     r'PUT /agents/{paw}:(architecture|platform|server|upstream_dest|username|location|pid|ppid|executors|privilege=Elevated|'
@@ -133,6 +137,8 @@ KNOWN_ISSUES = {
     r'PUT /schedules/{id}:task\.(id|name|adversary|jitter=3/9|planner|auto_close|visibility|objective|use_learning_parsers|'
     r'group|source) .*': (
         NotStored, 'Schedule.store takes over the state, autonomous and obfuscator of the task'),
+    r'PUT /schedules/{id}:task\.(planner|source) left out': (
+        ServerError, 'an operation without a planner or a source cannot be shown'),
     r'PATCH /operations/{id}/links/{link_id}:status=0 (changed|alone)': (
         NotStored, 'the status 0 (success) counts as no status'),
 }
@@ -158,12 +164,14 @@ def _is_enum(value):
 
 
 def _with(values, path, value):
-    """A copy of a nested dictionary with one value replaced."""
+    """A copy of a nested dictionary with one value replaced, or left out if it is ma.missing."""
     values = copy.deepcopy(values)
     holder = values
     for key in path[:-1]:
         holder = holder.setdefault(key, {})
-    if path:
+    if path and value is ma.missing:
+        holder.pop(path[-1], None)
+    elif path:
         holder[path[-1]] = value
     return values
 
@@ -226,6 +234,7 @@ class Api:
         - changed: the whole object with another value,
         - as text: the same, with numbers and flags as text,
         - null: the whole object without a value for the field,
+        - left out: the whole object without the field, as PUT allows,
         - alone: only the value, as PATCH allows.
 
         The fields of a nested object count one by one if the route accepts the object, a list counts as one field.
@@ -238,6 +247,8 @@ class Api:
                     path = (_key(field), _key(f)) if nested else (_key(f),)
                     if accepted and f.allow_none:
                         yield Case(target.route, path, None, True, 'null')
+                    if accepted and target.method == 'PUT':
+                        yield Case(target.route, path, None, True, 'left out')
                     for choice in self.choices(f) or [None]:
                         yield Case(target.route, path, choice, accepted is not None, 'changed')
                         if accepted and self._has_numbers(f):
@@ -577,7 +588,7 @@ class Server:
         return HTTPStatus.OK, found
 
     async def update(self, route, path=(), value=None, sent=None, alone=False):
-        """Send a whole object with one value changed, or only that value, and read everything again."""
+        """Send a whole object with one value changed or left out, or only that value, and read everything again."""
         target = self.api.targets[route]
         if route not in self._picked:
             url, criteria = await self.pick(target)
@@ -642,7 +653,8 @@ CASES = {'%s:%s%s %s' % (case.route, '.'.join(case.path), '' if case.choice is N
 
 def _known_issue(case_id):
     return [pytest.mark.xfail(raises=error, reason=reason, strict=True)
-            for pattern, (error, reason) in KNOWN_ISSUES.items() if re.fullmatch(pattern, case_id)]
+            for pattern, (error, reason) in KNOWN_ISSUES.items() if re.fullmatch(pattern, case_id) and
+            not (error is NotStored and case_id.endswith(' left out'))]
 
 
 @pytest.fixture(scope='module')
@@ -724,7 +736,7 @@ class TestUpdateRoundTrip:
         case = CASES[case_id]
         schema = API.targets[case.route].schema
         field = API.field(schema, case.path)
-        value = case.choice
+        value = ma.missing if case.kind == 'left out' else case.choice
         if value is None and case.kind != 'null':
             value = API.another_example(field, API.example(field, 1))
         outcome = update(case.route, case.path, value, _as_text(value) if case.kind == 'as text' else value, case.kind == 'alone')
@@ -735,7 +747,7 @@ class TestUpdateRoundTrip:
         own = API.collection_of(schema)
         if own and field.name == API.collections[own].id_property and len(case.path) == 1:
             not_stored = case.path  # the id in the url decides
-        if case.kind == 'null':
+        if case.kind in ('null', 'left out'):
             not_stored = set(not_stored) & set(outcome.not_stored)
         _check(outcome, not_stored, ALSO_CHANGED.get(name, ()))
         if case.choice is None and case.kind in ('changed', 'alone'):

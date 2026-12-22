@@ -197,7 +197,7 @@ class DataService(DataServiceInterface, BaseService):
                     privilege = ab.pop('privilege', None)
                     repeatable = ab.pop('repeatable', False)
                     singleton = ab.pop('singleton', False)
-                    requirements = await self.convert_v0_ability_requirements(ab.pop('requirements', []))
+                    requirements = await self.convert_v0_ability_requirements(ab.pop('requirements', None) or [])
                     buckets = ab.pop('buckets', [tactic])
                     ab.pop('access', None)
                     plugin = self._get_plugin_name(filename)
@@ -225,13 +225,13 @@ class DataService(DataServiceInterface, BaseService):
         """Checks if ability file follows v0 technique_name format, otherwise assumes v1 ability formatting."""
         if 'technique' in ability_data:
             return ability_data.pop('technique', dict()).get('name')
-        return ability_data.pop('technique_name')
+        return ability_data.pop('technique_name', None)
 
     def convert_v0_ability_technique_id(self, ability_data: dict):
         """Checks if ability file follows v0 technique_id format, otherwise assumes v1 ability formatting."""
         if 'technique' in ability_data:
             return ability_data.get('technique', dict()).get('attack_id')
-        return ability_data.pop('technique_id')
+        return ability_data.pop('technique_id', None)
 
     async def convert_v0_ability_requirements(self, requirements_data: list):
         """Checks if ability file follows v0 requirement format, otherwise assumes v1 ability formatting."""
