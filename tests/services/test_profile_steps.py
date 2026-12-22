@@ -246,7 +246,6 @@ class TestProfileSteps:
     async def test_profile_knows_the_abilities_of_its_steps(self):
         assert Adversary(atomic_ordering=[step('touch', file_name='one')]).has_ability('touch')
 
-    @pytest.mark.xfail(strict=True, reason='The legacy API looks a step up as if it were an ability id.')
     async def test_legacy_api_lists_the_abilities_of_all_steps(self, world):
         await world([step('touch', file_name='one'), 'who'])
         shown = await RestService().display_objects('adversaries', dict(adversary_id='profile'))
@@ -409,3 +408,12 @@ class TestProfileSteps:
         adversary = AdversarySchema().load(dict(name='p', atomic_ordering=steps))
         error = adversary.start_error(Planner(name='test', supports_steps=planner_supports_steps))
         assert reason in error if reason else error is None
+
+    async def test_legacy_api_gives_back_what_it_showed(self, world, data_svc):
+        steps = ['who', step('touch', 'a', file_name='one'), dict(step('touch', 'b'), name='kept'), {'ability_id': 'who'},
+                 step('no-such-ability', 'c')]
+        await world(steps)
+        shown = (await RestService().display_objects('adversaries', dict(adversary_id='profile')))[0]['atomic_ordering']
+        assert [RestService._entry_to_step(entry) for entry in shown] == steps
+        for written, read in ((dict(id='who'), 'who'), (dict(ability_id='who'), 'who'), (steps[1], steps[1]), (steps[2], steps[2])):
+            assert RestService._entry_to_step(written) == read

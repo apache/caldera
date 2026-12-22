@@ -13,10 +13,10 @@ import marshmallow as ma
 import yaml
 from aiohttp import web
 
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, AdversarySchema
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
-from app.objects.c_ability import Ability
+from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_source import Source
 from app.objects.c_schedule import Schedule
 from app.objects.secondclass.c_executor import Executor
@@ -40,6 +40,9 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        for adv in data:
+            adv['atomic_ordering'] = [self._entry_to_step(entry) for entry in adv['atomic_ordering']]
+            AdversarySchema(only=['atomic_ordering']).load(dict(atomic_ordering=adv['atomic_ordering']), partial=True)
         r = []
         for adv in data:
             r.extend(await self._persist_adversary(access, adv))
@@ -440,15 +443,33 @@ class RestService(RestServiceInterface, BaseService):
     async def _explode_display_results(self, object_name, results):
         if object_name == 'adversaries':
             for adv in results:
-                adv['atomic_ordering'] = [ab.display for ab_id in adv['atomic_ordering'] for ab in
-                                          await self.get_service('data_svc').locate('abilities',
-                                                                                    match=dict(ability_id=ab_id))]
+                adv['atomic_ordering'] = [entry for step in adv['atomic_ordering'] for entry in
+                                          await self._step_to_entries(step)]
                 if adv['objective']:
                     objectives = await self.get_service('data_svc').locate('objectives',
                                                                            match=dict(id=adv['objective']))
                     if objectives:
                         adv['objective'] = objectives[0].display
         return results
+
+    async def _step_to_entries(self, step):
+        """Show a profile step as the ability it uses. A step object is added as it is, so that it can be saved again."""
+        ability_id = step['ability_id'] if isinstance(step, dict) else step
+        abilities = await self.get_service('data_svc').locate('abilities', match=dict(ability_id=ability_id))
+        if isinstance(step, dict):
+            return [dict(ab.display, step=step) for ab in abilities or [Ability(ability_id=ability_id)]]
+        return [ab.display for ab in abilities]
+
+    @staticmethod
+    def _entry_to_step(entry):
+        """Read a profile step from what _step_to_entries() shows, a step object, or a dictionary that starts with an id."""
+        if not entry or not isinstance(entry, dict):
+            return entry
+        if isinstance(entry.get('step'), dict):
+            return entry['step']
+        if 'metadata' in entry or ('ability_id' in entry and set(entry) - set(AbilitySchema().fields)):
+            return entry
+        return list(entry.values())[0]
 
     async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data):
         await self.get_service('data_svc').remove(ram_key, data)
@@ -472,7 +493,6 @@ class RestService(RestServiceInterface, BaseService):
         if not adv.get('id') or not adv['id']:
             adv['id'] = str(uuid.uuid4())
         obj_default = (await self._services.get('data_svc').locate('objectives', match=dict(name='default')))[0]
-        adv['atomic_ordering'] = [list(ab_dict.values())[0] for ab_dict in adv['atomic_ordering']]
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='data')
         if file_path:
             # exists
