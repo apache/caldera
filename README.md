@@ -91,24 +91,15 @@ python3 -m venv .calderavenv
 source .calderavenv/bin/activate
 ```
 
-Concise installation steps:
-```Bash
-git clone https://github.com/apache/caldera.git --recursive
-cd caldera
-pip3 install -r requirements.txt
-pip3 install lxml==6.2.1
-python3 tools/fetch_webfonts.py
-python3 server.py --insecure --build
-```
-The debrief plugin, which is enabled by default, needs `lxml`. The `fetch_webfonts.py` step installs icon fonts. Both are explained below.
+### Get a release
 
-Full steps:
-Start by cloning this repository recursively, passing the desired version/release in x.x.x format. This will pull in all available plugins.
+Official releases of Apache Caldera are source archives. Download `apache-caldera-x.x.x-incubating-src.tar.gz` from the [Apache download servers](https://www.apache.org/dyn/closer.lua/incubator/caldera/), where x.x.x is the version. Its signature (`.asc`), its checksum (`.sha512`) and the project's `KEYS` file are at <https://downloads.apache.org/incubator/caldera/>; [check the archive](https://www.apache.org/info/verification.html) with them before you use it. Then unpack it:
 ```Bash
-git clone https://github.com/apache/caldera.git --recursive --branch x.x.x
+tar -xzf apache-caldera-x.x.x-incubating-src.tar.gz
+cd apache-caldera-x.x.x-incubating
 ```
 
-If you start from the source release archive (`apache-caldera-x.x.x-incubating-src.tar.gz`) instead of a clone, note that it holds the core framework only. The plugin directories in it are empty, and the server needs the plugins to start. The file `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
+The archive holds the core framework only. The plugin directories in it are empty, and the server needs the plugins to start. The file `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
 ```Bash
 grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do
     if [ ! -d "$dir/.git" ]; then
@@ -118,9 +109,32 @@ grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do
     git -C "$dir" checkout --detach "$commit" || break
 done
 ```
-If a plugin cannot be fetched, the loop stops after the error message from Git. Run it again to continue: plugins that were already cloned are reused. The recursive clone of the same version gives the same plugin commits.
+If a plugin cannot be fetched, the loop stops after the error message from Git. Run it again to continue: plugins that were already cloned are reused.
 
-Next, install the PIP requirements:
+Continue with [Install and start](#install-and-start).
+
+### Get the development version
+
+To work on Caldera itself, clone the Git repository instead. Its branches hold unreleased code that has not been voted on; use a release for anything else. The recursive clone also fetches the plugins, at the commits that the core repository pins:
+```Bash
+git clone https://github.com/apache/caldera.git --recursive
+cd caldera
+```
+To get the code of a released version with its plugins, add `--branch x.x.x` to the `git clone` command.
+
+### Install and start
+
+Concise steps, in the top directory of the unpacked archive or of the clone:
+```Bash
+pip3 install -r requirements.txt
+pip3 install lxml==6.2.1
+python3 tools/fetch_webfonts.py
+python3 server.py --insecure --build
+```
+The debrief plugin, which is enabled by default, needs `lxml`. The `fetch_webfonts.py` step installs icon fonts. Both are explained below.
+
+Full steps:
+First, install the PIP requirements:
 ```Bash
 pip3 install -r requirements.txt
 ```
@@ -160,10 +174,8 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
 
 ## Docker Installation
 
-Local build:
+Local build: [get a release](#get-a-release) and fetch its plugins as described above (or, for development, make a recursive clone). Then run this in its top directory:
 ```sh
-git clone https://github.com/apache/caldera.git --recursive
-cd caldera
 docker build --build-arg VARIANT=full -t caldera .
 docker run -it -p 8888:8888 caldera
 ```
