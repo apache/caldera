@@ -179,6 +179,30 @@ class TestPlanningService:
             timeout = True
         assert timeout is True
 
+    @pytest.mark.parametrize('batch', [False, True])
+    @pytest.mark.parametrize('deleted_while_waiting', [False, True])
+    async def test_exhaust_bucket_ends_when_agent_is_deleted(self, deleted_while_waiting, batch, setup_planning_test,
+                                                             planning_svc, knowledge_svc, mocker):
+        """The bucket of a deleted agent must end, not queue the same links again and again."""
+        ability, agent, operation, _ = setup_planning_test
+        operation.adversary.atomic_ordering = [ability.ability_id]
+        assert await planning_svc.get_links(operation, ['test'], agent), 'no links, so the bucket would end anyway'
+        if not deleted_while_waiting:
+            operation.agents = []
+
+        async def delete_agent(_):
+            assert operation.agents, 'still waiting for a deleted agent'
+            operation.agents = []
+
+        def add_link(link):
+            assert not operation.chain, 'queued another link for a deleted agent'
+            operation.chain.append(link)
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent), \
+                mocker.patch.object(operation, 'add_link', side_effect=add_link):
+            await planning_svc.exhaust_bucket(PlannerFake(operation), 'test', operation, agent, batch=batch)
+        assert len(operation.chain) == int(deleted_while_waiting)
+
     async def test_add_ability_to_bucket(self, setup_planning_test, planning_svc):
         b1 = 'salvador'
         b2 = 'hardin'

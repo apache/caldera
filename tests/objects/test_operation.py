@@ -1,8 +1,10 @@
 import asyncio
 import base64
+import contextlib
 import inspect
 import json
 import os
+import signal
 from base64 import b64encode
 from unittest import mock
 from unittest.mock import MagicMock
@@ -12,9 +14,11 @@ import pytest
 from app.objects.c_operation import Operation
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
+from app.planners.atomic import LogicalPlanner
 from app.service.file_svc import FileSvc
 from app.service.interfaces.i_event_svc import EventServiceInterface
 from app.service.interfaces.i_planning_svc import PlanningServiceInterface
+from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.objects.c_source import Source
@@ -33,6 +37,21 @@ LINK1_FINISH_TIME = '2021-01-01T08:02:00Z'
 LINK2_DECIDE_TIME = OP_START_TIME = '2021-01-01T09:00:00Z'
 LINK2_COLLECT_TIME = '2021-01-01T09:01:00Z'
 LINK2_FINISH_TIME = '2021-01-01T09:02:00Z'
+
+
+@contextlib.contextmanager
+def processor_time_limit(seconds):
+    """Stop code that loops without a pause. An asyncio timeout cannot do that, and a busy machine does not matter here."""
+    def stop(*_):
+        raise RuntimeError('still looping after %s seconds of processor time' % seconds)
+
+    previous_handler = signal.signal(signal.SIGVTALRM, stop)
+    signal.setitimer(signal.ITIMER_VIRTUAL, seconds, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+        signal.signal(signal.SIGVTALRM, previous_handler)
 
 
 @pytest.fixture
@@ -821,27 +840,37 @@ class TestOperation:
         assert list(report['steps']) == expected
 
     @pytest.mark.parametrize('deleted_while_waiting', [False, True])
+    @pytest.mark.parametrize('tested_class, fewest_methods', [(Operation, 40), (PlanningService, 15)])
     async def test_every_method_works_with_a_deleted_agent(
-            self, deleted_while_waiting, operation_agent, test_agent, operation_adversary, test_ability, make_test_link,
-            agent_config, data_svc, knowledge_svc, planning_svc, obfuscator, fake_event_svc):
-        """No Operation method may fail, or wait without a limit, because an agent in its chain was deleted.
+            self, tested_class, fewest_methods, deleted_while_waiting, operation_agent, test_agent, operation_adversary,
+            ability, executor, test_ability, make_test_link, agent_config, data_svc, knowledge_svc, planning_svc, obfuscator,
+            fake_event_svc):
+        """No method that runs an operation may fail, or loop without a limit, because an agent was deleted.
 
-        The methods are read from the class, so a new one is checked without a change here.
+        The methods are read from the classes, so a new one is checked without a change here.
         """
         # wait_for_completion keeps waiting for a deleted agent, but its caller stops it after a time limit
-        expected_errors = {'wait_for_completion'} if deleted_while_waiting else set()
+        expected_errors = {'wait_for_completion'} if tested_class is Operation and deleted_while_waiting else set()
+        next_ability = ability(ability_id='not-run-yet', name='not run yet', buckets=['discovery'],
+                               executors=[executor(name='psh', platform='windows', command='whoami')])
+        await data_svc.store(next_ability)
+        operation_adversary.atomic_ordering = [next_ability.ability_id]
         await data_svc.remove('agents', match=dict(paw=operation_agent.paw))
         await data_svc.store(Objective(id='default', name='default', goals=[Goal()]))
         services = dict(data_svc=data_svc, event_svc=fake_event_svc, planning_svc=planning_svc,
                         file_svc=mock.MagicMock(spec=FileSvc), rest_svc=mock.MagicMock(spec=RestService))
 
-        async def error_when_called(name):
+        def make_operation():
             op = Operation(name='test', agents=[operation_agent, test_agent], adversary=operation_adversary,
-                           planner=Planner(name='atomic', module='app.planners.atomic'))
+                           planner=Planner(name='atomic', module='app.planners.atomic'), source=Source(name='test'))
             op.set_start_details()
             op.objective = Objective(id='obj', name='test', goals=[Goal()])
             op.chain = [make_test_link(i, paw) for i, paw in enumerate([operation_agent.paw, operation_agent.paw, test_agent.paw])]
             op.chain[0].finish = op.chain[2].finish = MOCK_LINK_FINISH_TIME
+            return op
+
+        async def error_when_called(name):
+            op = make_operation()
             running_link = op.chain[1]
 
             async def delete_agent(_):
@@ -854,22 +883,28 @@ class TestOperation:
             known_args = dict(services, services=services, ability=test_ability, agent=operation_agent, agent_executors=['psh'],
                               agent_paw=operation_agent.paw, agent_ran=set(), cleanup_link_count=1, link=running_link,
                               link_ids=[running_link.id], logs=[], op_facts=[], output=False, paw=operation_agent.paw,
-                              ram=dict(operations=[]), state=op.state)
-            method = getattr(op, name)
+                              ram=dict(operations=[]), state=op.state, operation=op, planner=LogicalPlanner(op, planning_svc),
+                              abilities=[next_ability], links=[running_link], link_status=op.link_status(), bucket='discovery',
+                              current_bucket='discovery', state_machine=['discovery'])
+            method = getattr(op if tested_class is Operation else planning_svc, name)
+            args = [known_args.get(arg.name, mock.MagicMock() if arg.default is arg.empty else arg.default)
+                    for arg in inspect.signature(method).parameters.values()]
             try:
-                with mock.patch('asyncio.sleep', side_effect=delete_agent):
-                    result = method(*[known_args.get(arg, mock.MagicMock()) for arg in inspect.signature(method).parameters])
+                with mock.patch('asyncio.sleep', side_effect=delete_agent), processor_time_limit(5):
+                    result = method(*args)
                     if inspect.isawaitable(result):
                         await result
             except Exception as error:
                 return repr(error)
 
-        methods = [name for name, _ in inspect.getmembers(Operation, inspect.isroutine)
-                   if name in vars(Operation) and name != '__init__']
-        assert len(methods) > 40, 'too few methods found, so this test proves little'
+        methods = [name for name, _ in inspect.getmembers(tested_class, inspect.isroutine)
+                   if name in vars(tested_class) and name != '__init__']
+        assert len(methods) > fewest_methods, 'too few methods found, so this test proves little'
         with mock.patch.dict(BaseWorld._app_configuration, main=dict(reports_dir='/tmp'), agents=agent_config):
             errors = {name: error for name in methods if (error := await error_when_called(name))}
-        assert set(errors) == expected_errors, errors
+            assert set(errors) == expected_errors, errors
+            with mock.patch('asyncio.sleep', side_effect=asyncio.TimeoutError), processor_time_limit(5):
+                assert await planning_svc.get_links(make_operation(), agent=operation_agent), 'no links, so every loop would end anyway'
 
     async def test_init_source_seeds_relationship_with_resolved_facts(self, knowledge_svc, fire_event_mock, adversary):
         """Relationships in a fact source that use trait-only fact references should be seeded

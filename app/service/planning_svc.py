@@ -21,7 +21,8 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :type bucket: string
         :param operation: Operation to run links on
         :type operation: Operation
-        :param agent: Agent to run links on, defaults to None
+        :param agent: Agent to run links on, defaults to None. The bucket
+            ends when this agent is no longer part of the operation.
         :type agent: Agent, optional
         :param batch: Push all bucket links immediately. Will check if
             operation has been stopped (by user) after all bucket links
@@ -37,7 +38,8 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :type condition_stop: bool, optional
         """
         l_ids = []
-        while True:
+        # links of an agent that left the operation never finish, so the bucket would never run out of them
+        while not agent or any(member.paw == agent.paw for member in operation.agents):
             links = await self.get_links(operation, [bucket], agent)
             if len(links) == 0:
                 break
