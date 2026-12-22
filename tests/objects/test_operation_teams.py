@@ -1,0 +1,242 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Tests which facts and relationships an operation uses of those that were added without an operation: its own team's
+and those of no team. Everything that an operation does with them is tested with each kind of owner."""
+
+import json
+import re
+import sys
+from base64 import b64decode
+from types import SimpleNamespace
+
+import pytest
+
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.c_objective import Objective
+from app.objects.c_operation import Operation
+from app.objects.c_planner import Planner
+from app.objects.c_source import Source
+from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact, OriginType, WILDCARD_STRING
+from app.objects.secondclass.c_goal import Goal
+from app.objects.secondclass.c_link import Link, update_scores
+from app.objects.secondclass.c_relationship import Relationship
+from app.objects.secondclass.c_requirement import Requirement
+from app.utility.base_world import BaseWorld
+
+Access = BaseWorld.Access
+ALWAYS = {'of no team', 'of its fact source', 'learned'}
+USED = {  # what an operation uses, by its access; one of no team or a hidden one keeps using everything
+    Access.RED: {'of RED', *ALWAYS},
+    Access.BLUE: {'of BLUE', *ALWAYS},
+    Access.APP: {'of RED', 'of BLUE', *ALWAYS},
+    Access.HIDDEN: {'of RED', 'of BLUE', *ALWAYS},
+}
+
+
+def _values(text):
+    return set(re.findall(r'<([\w ]+)>', text))
+
+
+class RequirementOfTest:
+    """A requirement as the plugins have them: the operation knows a fact, and a relationship from it."""
+
+    def __init__(self, info):
+        self.info = info
+
+    async def enforce(self, link, operation):
+        used = {(fact.trait, fact.value) for fact in link.used}
+        return used <= {(fact.trait, fact.value) for fact in await operation.all_facts()} and \
+            used <= {(r.source.trait, r.source.value) for r in await operation.all_relationships()}
+
+
+@pytest.fixture
+async def knowledge(data_svc, knowledge_svc, fire_event_mock):
+    """The knowledge service, without facts and relationships."""
+    async def clear():
+        for objects in data_svc.ram.values():
+            objects.clear()
+        await knowledge_svc.delete_fact(criteria=None)
+        await knowledge_svc.delete_relationship(criteria=None)
+
+    await clear()
+    yield knowledge_svc
+    await clear()
+
+
+@pytest.fixture
+def add(knowledge):
+    async def _add(name, source=WILDCARD_STRING, access=Access.APP, trait='test.trait'):
+        """Stores a fact, and a relationship from it to another fact."""
+        ends = [Fact(trait=t, value='<%s>' % name, source=source, origin_type=OriginType.USER) for t in (trait, 'test.other')]
+        relationship = Relationship(source=ends[0], edge='has', target=ends[1], origin=source)
+        for item in (*ends, relationship):
+            item.access = access
+        for fact in ends:
+            await knowledge.add_fact(fact)
+        await knowledge.add_relationship(relationship)
+        return ends[0]
+    return _add
+
+
+@pytest.fixture
+def start(knowledge, data_svc, monkeypatch):
+    async def _start(access):
+        """An operation with an agent and an ability that needs the fact test.trait."""
+        monkeypatch.setitem(sys.modules, 'requirement_of_test', SimpleNamespace(Requirement=RequirementOfTest))
+        executor = Executor(name='sh', platform='linux', command='echo "#{test.trait}"')
+        ability = Ability(ability_id='needs-a-fact', name='needs a fact', tactic='test', executors=[executor],
+                          requirements=[Requirement(module='requirement_of_test', relationship_match=[dict(source='test.trait')])])
+        agent = Agent(paw='paw', platform='linux', executors=['sh'], group='blue' if access is Access.BLUE else 'red')
+        source = Source(id='source', name='source', facts=[Fact(trait='test.trait', value='<of its fact source>')],
+                        relationships=[Relationship(source=Fact('test.trait', '<of its fact source>'), edge='has',
+                                                    target=Fact('test.other', '<of its fact source>'))])
+        operation = Operation(name='operation', id='operation', agents=[agent], source=source, access=access,
+                              adversary=Adversary(adversary_id='1', name='a', description='', atomic_ordering=['needs-a-fact']),
+                              planner=Planner(planner_id='1', name='p', module='', params={}))
+        operation.objective = Objective(id='1', name='o', goals=[Goal(target='test.trait', value='<of RED>', count=1)])
+        operation.set_start_details()
+        obfuscator = Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text')
+        for obj in (source, ability, agent, operation, obfuscator):
+            await data_svc.store(obj)
+        await operation._init_source()
+        return operation
+    return _start
+
+
+@pytest.mark.parametrize('access', USED)
+class TestOperationUsesFactsOfItsTeam:
+    @pytest.fixture
+    async def operation(self, access, start, add):
+        for team in (Access.RED, Access.BLUE):
+            await add('of %s' % team.name, access=team)
+        await add('of no team')
+        operation = await start(access)
+        await add('learned', source=operation.id, access=access)
+        return operation
+
+    async def test_facts(self, operation, access):
+        assert {f.value for f in await operation.all_facts()} == {'<%s>' % name for name in USED[access]}
+        for name in set.union(*USED.values()):
+            assert await operation.has_fact('test.trait', '<%s>' % name) == (name in USED[access])
+
+    async def test_relationships(self, operation, access):
+        relationships = await operation.all_relationships()
+        assert {r.source.value for r in relationships} == {'<%s>' % name for name in USED[access]}
+        facts = {fact.unique for fact in await operation.all_facts()}
+        assert {end.unique for r in relationships for end in (r.source, r.target)} - facts == \
+            {Fact('test.other', '<of its fact source>').unique}, 'the ends are facts of the operation, if the source has them'
+
+    async def test_report(self, operation, access, data_svc):
+        report = await operation.report(file_svc=None, data_svc=data_svc)  # files are only read for the output
+        assert _values(json.dumps(report['facts'])) == USED[access]
+
+    async def test_commands(self, operation, access, planning_svc, data_svc):
+        """The links that a planner gets, which includes the check of the requirement."""
+        links = await planning_svc.get_links(operation, agent=operation.agents[0])
+        commands = [b64decode(link.command).decode().replace('\\', '') for link in links]  # without the escaping
+        assert _values(' '.join(commands)) == USED[access]
+        assert len(links) == len(USED[access])
+
+    async def test_stopping_condition(self, operation, access, planning_svc):
+        for name in set.union(*USED.values()):
+            condition = Fact(trait='test.trait', value='<%s>' % name)
+            assert await planning_svc.check_stopping_conditions([condition], operation) == (name in USED[access])
+
+    async def test_objective(self, operation, access):
+        assert operation.objective.completed(await operation.all_facts()) == ('of RED' in USED[access])
+
+
+@pytest.mark.parametrize('access', USED)
+async def test_one_team(access, start, add, knowledge):
+    """With one team an operation uses everything that is stored for it, for its fact source and without an operation."""
+    team = access if access is not Access.APP else Access.RED
+    await add('of the team', access=team)
+    await add('of no team')
+    operation = await start(access)
+    await add('learned', source=operation.id, access=access)
+    stored = await knowledge.get_facts(dict(source=operation.id))
+    assert [f.value for f in stored] == ['<of the team>'] * 2 + ['<of no team>'] * 2 + ['<learned>'] * 2
+    assert await operation.all_facts() == operation.source.facts + stored
+    assert await operation.all_relationships() == await knowledge.get_relationships(dict(origin='source')) + \
+        await knowledge.get_relationships(dict(origin=operation.id))
+
+
+class TestLearnWhatTheOtherTeamHasAdded:
+    """An operation or agent learns a fact that the other team has added without an operation."""
+
+    @pytest.fixture(params=['operation', 'agent'])
+    async def learner(self, request, start):
+        """The team is BLUE: (the link that learns, its operation or None)."""
+        operation = await start(Access.BLUE)
+        ability = Ability(ability_id='1', executors=[Executor('sh', 'linux')])
+        link = Link(command='', paw='paw', ability=ability, id='link', executor=Executor('sh', 'linux'))
+        return link, operation if request.param == 'operation' else None
+
+    @staticmethod
+    async def _learn(link, operation):
+        ends = [Fact(trait, '<learned>') for trait in ('test.trait', 'learned.trait')]
+        await link.create_relationships([Relationship(source=ends[0], edge='learned', target=ends[1])], operation)
+
+    async def _check(self, link, operation, fact, before):
+        assert fact.display == before, 'the fact of the other team changes'
+        found = [f for f in (await operation.all_facts() if operation else link.facts) if f.trait == 'test.trait' and
+                 f.value == '<learned>']
+        assert [f.access for f in found] == [Access.BLUE]
+        assert (found[0].links, found[0].relationships, found[0].collected_by) == \
+            (['link'], ['test.trait(<learned>) : learned : learned.trait(<learned>)'], ['paw'])
+        return found[0]
+
+    async def test_learn(self, learner, add):
+        link, operation = learner
+        fact = await add('learned', access=Access.RED)
+        fact.relationships.append('added by hand')
+        before = fact.display
+        for _ in range(2):  # the second time the fact is known
+            await self._learn(link, operation)
+            await self._check(link, operation, fact, before)
+
+    async def test_added_later(self, learner, add):
+        link, operation = learner
+        await self._learn(link, operation)
+        fact = await add('learned', access=Access.RED)
+        before = fact.display
+        await self._learn(link, operation)
+        await self._check(link, operation, fact, before)
+
+    async def test_update_scores(self, learner, add):
+        link, operation = learner
+        fact = await add('learned', access=Access.RED)
+        before = fact.display
+        await self._learn(link, operation)
+        await update_scores(operation, 4, [Fact('test.trait', '<learned>')], link.facts)
+        assert (await self._check(link, operation, fact, before)).score == 5
+
+    async def test_same_fact_of_both_teams(self, learner, add):
+        """The own team's copy is used and updated."""
+        link, operation = learner
+        red, blue = [await add('learned', access=team) for team in (Access.RED, Access.BLUE)]
+        before = red.display
+        await self._learn(link, operation)
+        await update_scores(operation, 4, [Fact('test.trait', '<learned>')], link.facts)
+        assert red.display == before
+        if operation:
+            assert [f.score for f in await operation.all_facts() if f is blue] == [5]

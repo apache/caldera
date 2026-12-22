@@ -213,7 +213,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             seeded_facts = await data_svc_handle.get_facts_from_source(self.source.id)
             seeded_facts = [f for f in seeded_facts if f.score > 0]
         learned_facts = await knowledge_svc_handle.get_facts(criteria=dict(source=self.id))
-        learned_facts = [f for f in self._without_copies(learned_facts) if f.score > 0]
+        learned_facts = [f for f in self._without_copies(learned_facts)
+                         if f.score > 0 and not f.belongs_to_other_team(self.access)]
         return seeded_facts + learned_facts
 
     def _without_copies(self, facts):
@@ -238,7 +239,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         if self.source:
             seeded_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.source.id))
         learned_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.id))
-        return seeded_relationships + learned_relationships
+        return [r for r in seeded_relationships + learned_relationships if not r.belongs_to_other_team(self.access)]
 
     def ran_ability_id(self, ability_id):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]

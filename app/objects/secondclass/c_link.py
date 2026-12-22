@@ -297,34 +297,34 @@ class Link(BaseObject):
 
     async def save_fact(self, operation, fact, score, relationship):
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
+        access = await self._access_of_findings(operation)
         all_facts = await operation.all_facts() if operation else self.facts
         source = operation.id if operation else self.id
         rl = [relationship] if relationship else []
         if all([fact.trait, fact.value]):
             if operation and operation.source:
                 if any([(fact.trait, fact.value) == (x.trait, x.value) for x in
-                        await knowledge_svc_handle.get_facts(criteria=dict(source=operation.source.id))]):
+                        await _get_facts_for_team(dict(source=operation.source.id), access)]):
                     source = operation.source.id
             fact.source = source  # Manual addition to ensure the check works correctly
             if not await knowledge_svc_handle.check_fact_exists(fact, all_facts):
                 f_gen = Fact(trait=fact.trait, value=fact.value, source=source, score=score, collected_by=[self.paw],
                              technique_id=self.ability.technique_id, links=[self.id], relationships=rl,
                              origin_type=OriginType.LEARNED)
-                f_gen.access = await self._access_of_findings(operation)
+                f_gen.access = access
                 self.facts.append(f_gen)
                 await knowledge_svc_handle.add_fact(f_gen)
             else:
-                existing_fact = (await knowledge_svc_handle.get_facts(criteria=dict(trait=fact.trait,
-                                                                                    value=fact.value,
-                                                                                    source=fact.source)))[0]
+                criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
+                existing_facts = await _get_facts_for_team(criteria, access)
+                existing_fact = existing_facts[0]
                 if self.id not in existing_fact.links:
                     existing_fact.links.append(self.id)
                 if relationship not in existing_fact.relationships:
                     existing_fact.relationships.append(relationship)
                 if self.paw not in existing_fact.collected_by and existing_fact not in self.used:
                     existing_fact.collected_by.append(self.paw)
-                await knowledge_svc_handle.update_fact(criteria=dict(trait=fact.trait, value=fact.value,
-                                                                     source=fact.source),
+                await knowledge_svc_handle.update_fact(criteria=_criteria_for(existing_facts, criteria),
                                                        updates=dict(links=existing_fact.links,
                                                                     relationships=existing_fact.relationships,
                                                                     collected_by=existing_fact.collected_by))
@@ -335,6 +335,17 @@ class Link(BaseObject):
                     self.facts.append(existing_fact)
 
 
+async def _get_facts_for_team(criteria, access):
+    """The facts that match, without those that the other team has added."""
+    facts = await BaseService.get_service('knowledge_svc').get_facts(criteria=criteria)
+    return [fact for fact in facts if not fact.belongs_to_other_team(access)]
+
+
+def _criteria_for(facts, criteria):
+    """The criteria, narrowed to these facts of those that match."""
+    return dict(criteria, _knowledge_id=tuple(fact._knowledge_id for fact in facts))
+
+
 async def update_scores(operation, increment, used, facts):
     knowledge_svc_handle = BaseService.get_service('knowledge_svc')
     for uf in used:
@@ -342,6 +353,7 @@ async def update_scores(operation, increment, used, facts):
         for found_fact in all_facts:
             if found_fact.unique == uf.unique:
                 found_fact.score += increment
-                await knowledge_svc_handle.update_fact(dict(trait=found_fact.trait, value=found_fact.value,
-                                                            source=found_fact.source), dict(score=found_fact.score))
+                criteria = dict(trait=found_fact.trait, value=found_fact.value, source=found_fact.source)
+                own_facts = await _get_facts_for_team(criteria, operation.access if operation else found_fact.access)
+                await knowledge_svc_handle.update_fact(_criteria_for(own_facts, criteria), dict(score=found_fact.score))
                 break

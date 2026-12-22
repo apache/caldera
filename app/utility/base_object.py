@@ -102,6 +102,11 @@ class BaseObject(BaseWorld):
     def created(self, value):
         self._created = value
 
+    def belongs_to_other_team(self, access):
+        """True if this object belongs to one team and `access` is the other one. An object or access without a team
+        (APP, HIDDEN) is of no other team."""
+        return {self.access, access} == {self.Access.RED, self.Access.BLUE}
+
     def replace_app_props(self, encoded_string):
         if encoded_string:
             decoded_test = self.decode_bytes(encoded_string)
