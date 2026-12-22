@@ -109,6 +109,24 @@ class TestWhoMayChangePlugins:
                 assert (answer, len(plugin_svc.asked)) == (200, 1), (method, path, caller)
                 plugin_svc.asked.clear()
 
+    async def test_no_header_ends_in_a_server_error(self, api_v2_client, api_cookies, plugin_svc):
+        """Whatever a header holds, the answer is a yes or a refusal, and a refused request asks for nothing."""
+        good = {'Content-Type': 'application/json', 'Origin': str(api_v2_client.make_url('')).rstrip('/')}
+        # Python cannot read the first ones as an address, and the others neither as a number, a date nor a list
+        texts = ('http://[::1', 'http://caldera]:x', '\u2100', '', ' ', ';', '=', '%', '"', '[/red]', '-1', 'a' * 5000)
+        headers = (*good, HEADER_API_KEY, 'Referer', 'Cookie', 'User-Agent', 'Accept', 'Accept-Language', 'Accept-Encoding',
+                   'Authorization', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Requested-With', 'If-Modified-Since', 'Range')
+        answers = set()
+        for method, path, body in change_routes():
+            for header in headers:
+                for text in texts:
+                    async with api_v2_client.request(method, path, data=body, headers={**good, header: text}, cookies=api_cookies) as resp:
+                        assert resp.status in (200, 401, 403), (method, path, header, text)
+                    assert len(plugin_svc.asked) == (resp.status == 200), (method, path, header, text)
+                    plugin_svc.asked.clear()
+                    answers.add(resp.status)
+        assert answers >= {200, 403}
+
     async def test_plugin_of_the_other_team(self, plugin_svc, send, test_plugin):
         test_plugin.access = BaseWorld.Access.BLUE
         assert (await send(*SWITCH, '{"enabled": false}', user='red'))[0] == 200

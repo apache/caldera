@@ -177,6 +177,9 @@ async def test_authentication_exempt_bound_method_returns_200(base_world, aiohtt
     (False, {'Origin': ''}),
     (False, {'Origin': 'http://caldera:8889'}),
     (False, {'Origin': 'http://caldera:8888.example.org'}),
+    (False, {'Origin': 'http://[::1'}),
+    (False, {'Origin': 'http://caldera:8888]'}),
+    (False, {'Origin': 'http://[caldera:8888]', HEADER_API_KEY: 'abc123'}),
     (False, {'Origin': 'http://example.org', HEADER_API_KEY: 'abc123'}),
     (False, {'Origin': 'http://caldera:8888', 'Content-Type': 'text/plain'})
 ])

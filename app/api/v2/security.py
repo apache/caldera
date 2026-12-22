@@ -84,7 +84,10 @@ def require_same_site(request: web.Request) -> None:
     if origin is None:
         same_site = HEADER_API_KEY in request.headers
     else:
-        host = urlsplit(origin).netloc.lower()
+        try:
+            host = urlsplit(origin).netloc.lower()
+        except ValueError:  # not an address
+            host = ''
         same_site = bool(host) and host == request.host.lower()
     if not same_site or request.content_type != 'application/json':
         raise JsonHttpForbidden('The request does not come from a page of this server')
