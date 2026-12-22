@@ -1,8 +1,11 @@
 import glob
+import importlib.util
 import json
 import logging
 import pathlib
 import pytest
+import sys
+import traceback
 import yaml
 
 from unittest import mock
@@ -15,9 +18,12 @@ from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
+from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
+from app.utility.base_object import BaseObject
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 
@@ -414,45 +420,124 @@ class TestDataService:
         objectives = await data_svc.locate('objectives')
         assert [(o.id, o.name, o.limits) for o in objectives] == [(DEFAULT_OBJECTIVE_ID, 'default', None)]
 
+    @pytest.mark.parametrize('collection, content, cause', [
+        ('sources', 'name: b\nfacts: [{trait: a, value: 1}]\n', "KeyError: 'id'"),
+        ('sources', 'id: b\nname: b\nrules: [{action: DENY, colour: red}]\n', 'colour'),
+        ('planners', 'id: b\nname: b\nstopping_conditions: 5\n', 'stopping_conditions'),
+        ('planners', 'id: b\nname: [\n', 'line 3')])
+    async def test_source_or_planner_file_that_cannot_be_read(self, tmp_path, caplog, collection, content, cause):
+        data_svc = DataService()
+        (tmp_path / collection).mkdir()
+        for name, text in dict(a='id: a\nname: a\n', b=content, z='id: z\nname: z\n').items():
+            (tmp_path / collection / f'{name}.yml').write_text(text)
+        await getattr(data_svc, f'_load_{collection}')(Plugin(data_dir=str(tmp_path)))
+        assert {obj.name for obj in await data_svc.locate(collection)} == {'a', 'z'}
+        messages = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+        assert len(messages) == 1 and str(tmp_path / collection / 'b.yml') in messages[0] and cause in messages[0]
+
 
 class TestUnreadableDataFiles:
-    """A data file that cannot be read keeps no other data file from loading. The folders come from the service itself."""
+    """A data file that cannot be read is named in the log and keeps no other data file from loading. The loaders and the
+    folders they search come from the service itself, for core and for one plugin."""
 
-    KNOWN_ISSUES = {'adversaries', 'payloads', 'planners', 'sources'}  # The rest of the folder and the folders after it are skipped.
+    MIN_FOLDERS = 17
+    GOOD_FILE = 'id: {0}\nname: {0}\n'
+    GOOD_FILES = {  # For the folders where GOOD_FILE is not valid.
+        'abilities': '- {{id: {0}, name: {0}, tactic: test, technique_id: T1, technique_name: test}}\n',
+        'data_encoders': 'import app.data_encoders.plain_text as plain_text\n\n\ndef load():\n    encoder = plain_text.load()\n    encoder.name = "{0}"\n    return encoder\n',
+        'packers': 'name = "{0}"\n\n\nasync def check_dependencies(app_svc):\n    return True\n',
+        'payloads': 'standard_payloads: {{{0}: {{id: 1}}}}\n',
+    }
+    UNREADABLE = {'.yml': (b'[', b'text', b'\xff'), '.py': (b'(', b'raise OSError', b'')}
+    # The first two get a part of an ability file, the last one reads the settings.
+    SEARCH_NO_FILES = {'_load_ability_requirements', '_load_executor_parsers', '_load_extensions'}
 
-    @pytest.fixture(autouse=True)
-    def own_file_svc(self, monkeypatch):
-        """Loading needs the file service and two configurations, whatever an earlier test left behind."""
-        monkeypatch.setitem(BaseWorld._app_configuration, 'payloads', dict(standard_payloads={}, special_payloads={}, extensions={}))
-        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(crypt_salt='BLAH', encryption_key='ADMIN123'))
-        return FileSvc()
+    @classmethod
+    def _get_words(cls, value):
+        """Get every text that a value holds, at any depth."""
+        if isinstance(value, str):
+            return {value}
+        if isinstance(value, dict):
+            value = [*value.keys(), *value.values()]
+        elif isinstance(value, BaseObject):
+            value = vars(value).values()
+        elif not isinstance(value, (list, tuple, set)):
+            return set()
+        return set().union(*(cls._get_words(part) for part in value))
 
-    async def _load(self, folder, monkeypatch):
-        """Returns the folders that are searched for data files, and the names of the objects of each collection."""
-        patterns, iglob = [], glob.iglob
-        with monkeypatch.context() as patch_glob:
-            patch_glob.setattr(glob, 'iglob', lambda pattern, **kwargs: patterns.append(pattern) or sorted(iglob(pattern, **kwargs)))
-            data_svc = DataService()
-            await data_svc._load([Plugin(name='test', data_dir=str(folder))])
-        searched = [pathlib.PurePath(pattern) for pattern in patterns if pattern.startswith(str(folder)) and pattern.endswith('.yml')]
-        return ({path.relative_to(folder).parts[0] for path in searched},
-                {name: {getattr(obj, 'name', '') for obj in objects} for name, objects in data_svc.ram.items()})
+    @staticmethod
+    def _import_from_working_folder(name):
+        """The same file name holds something else each time, so nothing may stay in the list of imported modules."""
+        spec = importlib.util.spec_from_file_location(name, name.replace('.', '/') + '.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
-    async def test_every_other_file_is_loaded(self, tmp_path, monkeypatch):
-        folders, _ = await self._load(tmp_path, monkeypatch)
-        assert folders >= {'abilities', 'objectives'} | self.KNOWN_ISSUES
-        failed = set()
-        for unreadable in folders:
-            for folder in folders:
-                path = tmp_path / unreadable / folder
-                path.mkdir(parents=True)
-                for name in ('a', 'z'):
-                    entry = 'id: %s\nname: %s\n' % (name, name)
-                    if folder == 'abilities':
-                        entry = '- {id: %s, name: %s, tactic: test, technique_id: T1, technique_name: test}\n' % (name, name)
-                    (path / (name + '.yml')).write_text(entry)
-            (tmp_path / unreadable / unreadable / 'b.yml').write_text('[')
-            _, loaded = await self._load(tmp_path / unreadable, monkeypatch)
-            if any(not {'a', 'z'} <= loaded[folder] for folder in folders if folder in loaded):
-                failed.add(unreadable)
-        assert failed == self.KNOWN_ISSUES
+    async def _load(self, service_class, monkeypatch):
+        """Load everything, like a start does. Returns every text that is stored then, and the loaders of each folder searched."""
+        loaders = {name for name in dir(service_class) if name.startswith('_load_')}
+        searched, iglob = {}, glob.iglob
+
+        def recording_iglob(pattern, **kwargs):
+            callers = loaders & {frame.f_code.co_name for frame, _ in traceback.walk_stack(sys._getframe())}
+            if callers:
+                searched[pattern.split('/*')[0], pathlib.PurePath(pattern).suffix] = callers
+            return sorted(iglob(pattern, **kwargs))
+
+        with monkeypatch.context() as patch_start:
+            patch_start.setattr(BaseService, '_services', {})
+            patch_start.setattr(BaseWorld, '_app_configuration', dict(
+                main={}, payloads=dict(standard_payloads={}, special_payloads={}, extensions={})))
+            patch_start.setattr(FileSvc, '_get_encryptor', mock.Mock())  # Slow, and nothing is encrypted here.
+            patch_start.setattr(glob, 'iglob', recording_iglob)
+            patch_start.setattr('app.service.data_svc.import_module', self._import_from_working_folder)
+            data_svc, file_svc = service_class(), FileSvc()
+            await data_svc._load([Plugin(name='test', data_dir='plugins/test/data')])
+            stored = self._get_words([data_svc.ram, vars(file_svc), BaseWorld._app_configuration])
+        assert loaders - set().union(*searched.values()) == self.SEARCH_NO_FILES
+        return stored, searched
+
+    async def _find_failures(self, service_class, folder, monkeypatch, caplog):
+        """Returns the folders where an unreadable file keeps another file from loading, and those where the log does not name it."""
+        monkeypatch.chdir(folder)
+        _, searched = await self._load(service_class, monkeypatch)
+        good_names = set()
+        for data_folder, suffix in searched:
+            pathlib.Path(data_folder).mkdir(parents=True, exist_ok=True)
+            for position in ('a', 'z'):
+                name = '%s_%s' % (data_folder.replace('/', '_'), position)
+                content = self.GOOD_FILES.get(pathlib.PurePath(data_folder).name, self.GOOD_FILE)
+                pathlib.Path(data_folder, name + suffix).write_text(content.format(name))
+                good_names.add(name)
+        stored, _ = await self._load(service_class, monkeypatch)
+        assert good_names <= stored, 'These need a valid example in GOOD_FILES.'
+        lost, unnamed = set(), set()
+        for data_folder, suffix in searched:
+            unreadable_file = pathlib.Path(data_folder, 'b' + suffix)
+            for content in self.UNREADABLE[suffix]:
+                unreadable_file.write_bytes(content)
+                caplog.clear()
+                stored, _ = await self._load(service_class, monkeypatch)
+                if not good_names <= stored:
+                    lost.add(data_folder)
+                if not any(record.levelno > logging.DEBUG and str(unreadable_file) in record.getMessage() for record in caplog.records):
+                    unnamed.add(data_folder)
+            unreadable_file.unlink()
+        assert len(searched) >= self.MIN_FOLDERS
+        return lost, unnamed
+
+    async def test_every_other_file_is_loaded(self, tmp_path, monkeypatch, caplog):
+        assert await self._find_failures(DataService, tmp_path, monkeypatch, caplog) == (set(), set())
+
+    async def test_new_kind_of_data_file_is_checked_too(self, tmp_path, monkeypatch, caplog):
+        class ServiceWithNewKind(DataService):
+            async def _load_adversaries(self, plugin):
+                await self._load_notes(plugin)
+                await super()._load_adversaries(plugin)
+
+            async def _load_notes(self, plugin):
+                for filename in glob.iglob('%s/notes/*.yml' % plugin.data_dir):
+                    await self.load_yaml_file(Source, filename, plugin.access)
+
+        new_folders = {'data/notes', 'plugins/test/data/notes'}
+        assert await self._find_failures(ServiceWithNewKind, tmp_path, monkeypatch, caplog) == (new_folders, new_folders)
