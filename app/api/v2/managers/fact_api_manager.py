@@ -223,10 +223,11 @@ class FactApiManager(BaseApiManager):
 
     async def delete_facts(self, criteria: dict, access: dict) -> list:
         """Delete the facts that match the criteria and that the caller may access. A fact without a source is found with
-        every source, but it belongs to none: criteria with a source delete only what has exactly that source.
+        every source, but it belongs to none: criteria with a source delete only what has exactly that source. An empty
+        text, which such a fact shows, stands for no source.
         """
         facts = [fact for fact in await self.find_facts(criteria, access)
-                 if fact.source == criteria.get('source', fact.source)]
+                 if (fact.source or '') == (criteria.get('source', fact.source) or '')]
         await self.knowledge_svc.delete_fact(criteria=self._criteria_for(facts, criteria))
         return facts
 

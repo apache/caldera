@@ -728,6 +728,16 @@ class TestUpdateRoundTrip:
         assert outcome.status[0] == HTTPStatus.OK, outcome.status
         _check(outcome)
 
+    @pytest.mark.parametrize('route', [route for route, target in API.targets.items() if target.by_criteria])
+    def test_find_an_object_by_what_it_shows(self, seeded_server, route):
+        seeded_server.run(seeded_server.reset())
+        target = API.targets[route]
+        url, criteria = seeded_server.run(seeded_server.pick(target))
+        shown, _ = seeded_server.run(seeded_server.read(target, url, criteria))
+        for criteria in (shown, *({name: value} for name, value in shown.items())):
+            status, answer = seeded_server.run(seeded_server.request('GET', url, criteria))
+            assert status == HTTPStatus.OK and shown in answer['found'], '%s finds %s' % (criteria, answer)
+
     @pytest.mark.parametrize('case_id', [pytest.param(case_id, marks=_known_issue(case_id)) for case_id in CASES])
     def test_change_one_value(self, seeded_server, update, case_id):
         case = CASES[case_id]

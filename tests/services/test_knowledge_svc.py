@@ -15,6 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import json
+
+import pytest
+
 from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
@@ -108,6 +112,24 @@ class TestKnowledgeService:
         readable = facts[0].display
         assert readable['value'] == 'tdemoA'
         assert readable['score'] == 42
+
+    @pytest.mark.parametrize('fact', [Fact('shown', '7', source='s', origin_type=OriginType.USER, technique_id='T1', links=['l']),
+                                      Fact('shown', 7)])
+    async def test_retrieve_by_what_is_shown(self, knowledge_svc, fire_event_mock, fact):
+        """A fact is found by each value it shows and by all of them, a relationship by those of its facts."""
+        relationship = Relationship(source=fact, edge='shown', target=Fact('other', 'x'))
+        await knowledge_svc.add_fact(fact)
+        await knowledge_svc.add_relationship(relationship)
+        shown = json.loads(json.dumps(fact.display))
+        for criteria in (shown, *({name: value} for name, value in shown.items())):
+            assert fact in await knowledge_svc.get_facts(criteria), criteria
+            assert relationship in await knowledge_svc.get_relationships(dict(source=criteria)), criteria
+            assert await knowledge_svc.get_relationships(dict(target=criteria, edge='none')) == []
+        for name, value in dict(value='8', origin_type='SEEDED', score=2, created='2000-01-01T00:00:00Z', source='x').items():
+            assert fact not in await knowledge_svc.get_facts({**shown, name: value}), name
+        await knowledge_svc.delete_fact(shown)
+        await knowledge_svc.delete_relationship(dict(edge='shown'))
+        assert fact not in await knowledge_svc.get_facts(dict(trait='shown'))
 
     async def test_retrieve_relationship(self, knowledge_svc):
         dummy = Fact(trait='ttest', value='tdemo', score=1, collected_by=['thin_air'], technique_id='T1234')

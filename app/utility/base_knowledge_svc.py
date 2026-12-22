@@ -20,6 +20,8 @@ import os
 import pickle
 import shutil
 import uuid
+from datetime import datetime
+from enum import Enum
 
 import app.service.data_svc
 from app.utility.base_service import BaseService
@@ -375,13 +377,34 @@ class BaseKnowledgeService(BaseService):
                 ret.append(entry)
         return ret
 
+    @classmethod
+    def _is_same_value(cls, stored, wanted):
+        """
+        Compare a stored value with one to search for, which can be in the form the API shows
+        """
+        return stored == wanted or cls._as_shown(stored) == cls._as_shown(wanted)
+
+    @classmethod
+    def _as_shown(cls, value):
+        """
+        The API shows an empty text for no value, the name of an origin type and a time as text. Numbers are shown as
+        text here, as the value of a fact can be either.
+        """
+        if value is None:
+            return ''
+        if isinstance(value, Enum):
+            return value.name
+        if isinstance(value, datetime):
+            return value.strftime(cls.TIME_FORMAT)
+        return str(value) if isinstance(value, (int, float)) else value
+
     def _wildcard_match(self, obj, criteria):
         """
         Modified variant of the normal `match` method for objects that will return matches for wildcard fields
             [fact object].source
             [relationship object].origin
         :param obj: The object to validate
-        :param criteria: The values to check against
+        :param criteria: The values to check against, as they are stored or as the API shows them
         """
         if not criteria:
             return obj
@@ -392,8 +415,8 @@ class BaseKnowledgeService(BaseService):
     def _criterion_holds(self, obj, k, v):
         held = getattr(obj, k)
         if type(v) is tuple:
-            return any(held == val for val in v)
-        if held == v:
+            return any(self._is_same_value(held, val) for val in v)
+        if self._is_same_value(held, v):
             return True
         if isinstance(held, Fact):  # this is a match based on a fact object in a relationship
             return not isinstance(v, Fact) and bool(self._wildcard_match(held, v))

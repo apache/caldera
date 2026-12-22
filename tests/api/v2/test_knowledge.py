@@ -397,6 +397,18 @@ async def test_patch_learned_relationship_as_it_is_shown(knowledge_webapp, aioht
     assert len(await knowledge_svc.get_relationships(criteria=dict(edge='learned'))) == 1
 
 
+async def test_delete_fact_without_a_source_as_it_is_shown(knowledge_webapp, aiohttp_client, fire_event_mock):
+    client = await aiohttp_client(knowledge_webapp)
+    knowledge_svc = BaseService.get_service('knowledge_svc')
+    for source in (None, 'other'):
+        await knowledge_svc.add_fact(Fact('a.b', '1', source=source))
+    shown, = [fact for fact in (await (await client.get('/facts', json=dict(trait='a.b'), headers=headers)).json())['found']
+              if fact['source'] != 'other']
+    resp = await client.delete('/facts', json=shown, headers=headers)
+    assert (resp.status, await resp.json()) == (200, dict(removed=[shown]))
+    assert [fact.source for fact in await knowledge_svc.get_facts(criteria=dict(trait='a.b'))] == ['other']
+
+
 async def test_patch_fact_ignores_read_only_fields(knowledge_webapp, aiohttp_client, fire_event_mock):
     client = await aiohttp_client(knowledge_webapp)
     await client.post('/facts', json=dict(trait='host.name', value='alpha'), headers=headers)
