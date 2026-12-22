@@ -342,6 +342,95 @@ class TestOperationsApi:
         resp = await api_v2_client.patch('/api/v2/operations/123/links/789', json=payload, cookies=api_cookies)
         assert resp.status == HTTPStatus.FORBIDDEN
 
+    async def test_approving_a_link_records_who_did_it(self, api_v2_client, api_cookies):
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        link.status = link.states['PAUSE']
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=dict(status=-3))
+        decision = (await resp.json())['decision']
+        assert decision.pop('set_at')
+        assert decision == dict(state='approved', set_by='admin', set_by_type='account')
+
+    async def test_discarding_a_link_over_the_old_api_records_who_did_it(self, api_v2_client, api_cookies):
+        resp = await api_v2_client.put('/api/rest', cookies=api_cookies,
+                                       json=dict(index='chain', link_id=Link(id='456').unique, status=-2))
+        assert resp.status == HTTPStatus.OK
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        assert (link.status, link.decision['state'], link.decision['set_by']) == (-2, 'discarded', 'admin')
+
+    async def test_mark_a_link_of_a_finished_operation(self, api_v2_client, api_cookies, mocker):
+        operation = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        operation.state = operation.states['FINISHED']
+        operation.chain[1].finish = '2026-01-01T00:00:00Z'
+        payload = dict(state='detected', note='Alert after 2 minutes', evidence=['ALERT-4711'])
+        with mocker.patch.object(BaseService.get_service('event_svc'), 'fire_event', mocker.AsyncMock()) as fire_event:
+            resp = await api_v2_client.put('/api/v2/operations/123/links/789/detection', cookies=api_cookies, json=payload)
+        assert resp.status == HTTPStatus.OK
+        link = await resp.json()
+        assert link['status'] == 0
+        assert link['detection'].pop('set_at')
+        assert link['detection'] == dict(payload, set_by='admin', set_by_type='account')
+        fire_event.assert_called_once_with(exchange='link', queue='detection_changed', link='789', state='detected',
+                                           set_by='admin')
+
+        resp = await api_v2_client.put('/api/v2/operations/123/links/789/detection', cookies=api_cookies,
+                                       json=dict(state='unknown'))
+        assert (await resp.json())['detection']['state'] == 'unknown'
+        assert [mark['state'] for mark in operation.chain[1].detections] == ['detected', 'unknown']
+
+    async def test_mark_with_an_api_key(self, api_v2_client):
+        operation = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        operation.access = operation.Access.RED
+        operation.chain[1].finish = '2026-01-01T00:00:00Z'
+        url, body = '/api/v2/operations/123/links/789/detection', dict(state='not_detected')
+        resp = await api_v2_client.put(url, headers=dict(KEY='BLUEADMIN123'), json=body)
+        assert resp.status == HTTPStatus.FORBIDDEN
+        assert not operation.chain[1].detections
+        resp = await api_v2_client.put(url, headers=dict(KEY='ADMIN123'), json=body)
+        assert resp.status == HTTPStatus.OK
+        mark = (await resp.json())['detection']
+        assert (mark['set_by'], mark['set_by_type']) == ('red', 'api_key')
+
+    async def test_mark_is_set_when_its_event_cannot_be_delivered(self, api_v2_client, api_cookies, mocker):
+        operation = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        operation.chain[1].finish = '2026-01-01T00:00:00Z'
+        with mocker.patch.object(BaseService.get_service('event_svc'), 'fire_event',
+                                 mocker.AsyncMock(side_effect=ConnectionRefusedError)):
+            resp = await api_v2_client.put('/api/v2/operations/123/links/789/detection', cookies=api_cookies,
+                                           json=dict(state='detected'))
+        assert resp.status == HTTPStatus.OK
+
+    async def test_mark_a_link_no_agent_collected(self, api_v2_client, api_cookies):
+        resp = await api_v2_client.put('/api/v2/operations/123/links/456/detection', cookies=api_cookies,
+                                       json=dict(state='detected'))
+        assert resp.status == HTTPStatus.BAD_REQUEST
+
+    @pytest.mark.parametrize('body', [
+        dict(),
+        dict(state='seen'),
+        dict(state='detected', set_by='somebody'),
+        dict(state='detected', set_at='2026-01-01T00:00:00Z'),
+        dict(state='detected', note='x' * 2001),
+        dict(state='detected', evidence=['x'] * 11),
+        dict(state='detected', evidence=['x' * 501]),
+        ['detected'],
+    ])
+    async def test_mark_with_a_wrong_body(self, api_v2_client, api_cookies, body):
+        operation = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        operation.chain[1].finish = '2026-01-01T00:00:00Z'
+        resp = await api_v2_client.put('/api/v2/operations/123/links/789/detection', cookies=api_cookies, json=body)
+        assert resp.status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY)
+        assert not operation.chain[1].detections
+
+    @pytest.mark.parametrize('path', ['999/links/789', '123/links/999'])
+    async def test_mark_something_that_does_not_exist(self, api_v2_client, api_cookies, path):
+        resp = await api_v2_client.put(f'/api/v2/operations/{path}/detection', cookies=api_cookies,
+                                       json=dict(state='detected'))
+        assert resp.status == HTTPStatus.NOT_FOUND
+
+    async def test_unauthorized_mark(self, api_v2_client):
+        resp = await api_v2_client.put('/api/v2/operations/123/links/789/detection', json=dict(state='detected'))
+        assert resp.status == HTTPStatus.UNAUTHORIZED
+
     async def test_get_potential_links(self, api_v2_client, api_cookies, mocker, async_return):
         BaseService.get_service('rest_svc').build_potential_abilities = mocker.Mock()
         BaseService.get_service('rest_svc').build_potential_abilities.return_value = async_return([])

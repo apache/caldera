@@ -9,7 +9,7 @@ from app.api.v2.responses import JsonHttpNotFound
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.api.v2.schemas.link_result_schema import LinkResultSchema
 from app.objects.c_operation import Operation, OperationSchema, OperationSchemaAlt, OperationOutputRequestSchema
-from app.objects.secondclass.c_link import LinkSchema
+from app.objects.secondclass.c_link import DetectionSchema, LinkSchema
 
 
 class OperationApi(BaseObjectApi):
@@ -32,6 +32,7 @@ class OperationApi(BaseObjectApi):
         router.add_get('/operations/{id}/links/{link_id}', self.get_operation_link)
         router.add_get('/operations/{id}/links/{link_id}/result', self.get_operation_link_result)
         router.add_patch('/operations/{id}/links/{link_id}', self.update_operation_link)
+        router.add_put('/operations/{id}/links/{link_id}/detection', self.set_operation_link_detection)
         router.add_post('/operations/{id}/potential-links', self.create_potential_link)
         router.add_get('/operations/{id}/potential-links', self.get_potential_links)
         router.add_get('/operations/{id}/potential-links/{paw}', self.get_potential_links_by_paw)
@@ -286,7 +287,39 @@ class OperationApi(BaseObjectApi):
         link_id = request.match_info.get('link_id')
         access = await self.get_request_permissions(request)
         data = await request.json()
-        link = await self._api_manager.update_operation_link(operation_id, link_id, data, access)
+        link = await self._api_manager.update_operation_link(operation_id, link_id, data, access,
+                                                             await self._auth_svc.get_requester(request))
+        return web.json_response(link)
+
+    @aiohttp_apispec.docs(tags=['operations'],
+                          summary='Record whether defenders saw a link',
+                          description='Sets whether the command of the link was seen by defenders: `state` is '
+                                      '`detected`, `not_detected` or `unknown`, with an optional `note` (String) and '
+                                      '`evidence` (list of Strings). The server records who set it and when. The last '
+                                      'mark counts; to undo a mark, set `unknown`. Allowed once an agent has collected '
+                                      'the command, also in finished operations.',
+                          parameters=[{
+                              'in': 'path',
+                              'name': 'id',
+                              'schema': {'type': 'string'},
+                              'required': 'true',
+                              'description': 'String UUID of the Operation containing desired link.'},
+                              {
+                              'in': 'path',
+                              'name': 'link_id',
+                              'schema': {'type': 'string'},
+                              'required': 'true',
+                              'description': 'String UUID of the Link with the above operation.'}
+                          ])
+    @aiohttp_apispec.request_schema(DetectionSchema)
+    @aiohttp_apispec.response_schema(LinkSchema, description='The link with its new mark.')
+    async def set_operation_link_detection(self, request: web.Request):
+        operation_id = request.match_info.get('id')
+        link_id = request.match_info.get('link_id')
+        access = await self.get_request_permissions(request)
+        mark = await self.parse_json_body(request, DetectionSchema())
+        requester = await self._auth_svc.get_requester(request)
+        link = await self._api_manager.set_operation_link_detection(operation_id, link_id, mark, access, requester)
         return web.json_response(link)
 
     @aiohttp_apispec.docs(tags=['operations'],

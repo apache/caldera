@@ -308,6 +308,14 @@ class TestPlanningService:
         assert len(link_list) == 1
         assert BaseWorld.decode_bytes(link_list[0].command) == executor.cleanup[0]
 
+    async def test_cleanup_link_names_every_link_it_cleans(self, setup_planning_test, planning_svc):
+        ability, agent, operation, other_ability = setup_planning_test
+        for link_id, link_ability in (('one', ability), ('two', ability), ('three', other_ability)):
+            operation.add_link(Link.load(dict(command='', paw=agent.paw, ability=link_ability, id=link_id,
+                                              executor=next(link_ability.executors), status=0)))
+        links = list(await planning_svc.get_cleanup_links(operation=operation, agent=agent))
+        assert sorted(link.cleans for link in links) == [['one', 'two'], ['three']]
+
     async def test_generate_and_trim_links(self, setup_planning_test, planning_svc):
         ability, agent, operation, _ = setup_planning_test
         generated_links = await planning_svc.generate_and_trim_links(agent, operation, [ability])

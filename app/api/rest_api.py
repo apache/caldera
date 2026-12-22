@@ -79,7 +79,7 @@ class RestApi(BaseWorld):
                     objectives=lambda d: self.rest_svc.persist_objective(access, d),
                     planners=lambda d: self.rest_svc.update_planner(d),
                     agents=lambda d: self.rest_svc.update_agent_data(d),
-                    chain=lambda d: self.rest_svc.update_chain_data(d),
+                    chain=lambda d: self._update_chain_data(request, d),
                     operations=lambda d: self.rest_svc.create_operation(access, d),
                     schedule=lambda d: self.rest_svc.create_schedule(access, d),
                     link=lambda d: self.rest_svc.apply_potential_link(Link.load(d)),
@@ -119,6 +119,9 @@ class RestApi(BaseWorld):
             raise web.HTTPBadRequest(content_type='application/json', text=json.dumps(e.messages))
         except Exception as e:
             self.log.error(repr(e), exc_info=True)
+
+    async def _update_chain_data(self, request, data):
+        return await self.rest_svc.update_chain_data(data, await self.auth_svc.get_requester(request))
 
     async def upload_file(self, request):
         dir_name = request.headers.get('Directory', None)

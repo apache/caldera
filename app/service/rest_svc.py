@@ -160,9 +160,9 @@ class RestService(RestServiceInterface, BaseService):
             await agent.gui_modification(**data)
             return agent.display
 
-    async def update_chain_data(self, data):
+    async def update_chain_data(self, data, requester=(None, None)):
         link = await self.get_service('app_svc').find_link(data.pop('link_id'))
-        link.status = data.get('status')
+        link.change_status(data.get('status'), requester)
         if data.get('command'):
             link.command = data.get('command')
         return ''
