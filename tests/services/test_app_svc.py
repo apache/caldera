@@ -27,6 +27,7 @@ from app.objects.c_planner import Planner
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.service.app_svc import AppService
+from app.service.contact_svc import ContactService
 from app.utility.base_service import BaseService
 
 
@@ -299,3 +300,29 @@ class TestConstruction:
         with ThreadPoolExecutor(max_workers=1) as executor:
             svc = executor.submit(AppService, None).result()
         assert isinstance(svc, AppService)
+
+
+async def _fail():
+    raise OSError('mock error')
+
+
+async def _hang():
+    await asyncio.Event().wait()
+
+
+class TestTeardown:
+    @pytest.mark.parametrize('bad_stop', [_fail, _hang])
+    async def test_state_is_saved_whatever_a_contact_does(self, monkeypatch, app_svc, bad_stop):
+        """teardown saves the objects and the facts when a contact cannot be stopped."""
+        monkeypatch.setattr('app.service.contact_svc.STOP_TIMEOUT', 0.2, raising=False)
+        contact_svc = ContactService()
+        contact_svc.contacts = [mock.Mock(stop=bad_stop)]
+        data_svc = mock.Mock(locate=mock.AsyncMock(return_value=[]), save_state=mock.AsyncMock())
+        knowledge_svc = mock.Mock(save_state=mock.AsyncMock())
+        with mock.patch.dict(app_svc._services, contact_svc=contact_svc, data_svc=data_svc, knowledge_svc=knowledge_svc), \
+                mock.patch.object(app_svc, '_save_configurations', mock.AsyncMock()) as save_configurations, \
+                mock.patch.object(app_svc, '_write_reports', mock.AsyncMock()):
+            await asyncio.wait_for(app_svc.teardown(), timeout=5)
+
+        for save in (save_configurations, data_svc.save_state, knowledge_svc.save_state):
+            save.assert_awaited_once()

@@ -275,3 +275,68 @@ class TestContact:
         with mock.patch.object(ContactService, 'handle_heartbeat', return_value=('dummy_paw', [dummy_instruction])):
             event_loop.run_until_complete(tcp_c2.handle_sessions())
         assert len(tcp_c2.tcp_handler.sessions) == 1
+
+
+class TestContactStop:
+    """Stopping the contact ends every connection, whatever its client did: Python 3.12 waits for the open ones."""
+
+    AGENT = json.dumps(dict(executors='sh', platform='linux', host='Caldera')).encode() + b'\n'
+    REPLY = json.dumps(dict(status=0, pwd='/', response='')).encode()
+
+    @pytest.fixture
+    async def started(self, init_base_world, tcp_c2):
+        """The started contact on a free port, with the writers of the connections it accepts."""
+        writers = []
+        accept = tcp_c2.tcp_handler.accept
+
+        async def recording_accept(reader, writer):
+            writers.append(writer)
+            await accept(reader, writer)
+
+        with mock.patch.dict(BaseWorld._app_configuration['main'], {'app.contact.tcp': '127.0.0.1:0'}), \
+                mock.patch.object(tcp_c2.tcp_handler, 'accept', recording_accept), \
+                mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(paw='testpaw'), [])):
+            await tcp_c2.start()
+            await self._until(lambda: tcp_c2.server)
+            yield tcp_c2, writers
+            for writer in writers:  # lets a contact that is still waiting for them end
+                writer.transport.abort()
+            await asyncio.wait({tcp_c2.server_task, tcp_c2.op_loop_task}, timeout=5)
+
+    @staticmethod
+    async def _until(condition):
+        for _ in range(500):
+            if condition():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError('the contact did not get ready')
+
+    @pytest.mark.parametrize('sent, hangs_up, sessions', [
+        ([AGENT, REPLY], False, 1),
+        ([AGENT, REPLY], True, 1),
+        ([], False, 0),
+        ([], True, 0),
+        ([b'GET / HTTP/1.0\r\n'], False, 0),
+    ], ids=['agent', 'agent-that-left', 'silent-client', 'port-scan', 'other-protocol'])
+    async def test_stop_ends_every_connection(self, started, sent, hangs_up, sessions):
+        contact, writers = started
+        reader, client = await asyncio.open_connection(*contact.server.sockets[0].getsockname())
+        for data in sent:
+            client.write(data)
+            await client.drain()
+        if hangs_up:
+            client.close()
+        await self._until(lambda: writers and len(contact.tcp_handler.sessions) == sessions)
+        await asyncio.sleep(0.3)
+
+        stop = asyncio.ensure_future(contact.stop())
+        done, _ = await asyncio.wait({stop}, timeout=5)
+
+        assert done, 'the contact still waits for a connection'
+        stop.result()
+        assert contact.server_task.done() and contact.op_loop_task.done()
+        assert all(writer.transport.is_closing() for writer in writers)
+        client.close()
+
+    async def test_stop_before_start(self, tcp_c2):
+        await tcp_c2.stop()

@@ -29,6 +29,8 @@ from app.service.interfaces.i_contact_svc import ContactServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
+STOP_TIMEOUT = 5  # seconds that the contacts get to stop, all together
+
 
 def report(func):
     async def wrapper(*args, **kwargs):
@@ -57,12 +59,20 @@ class ContactService(ContactServiceInterface, BaseService):
             self.log.error('Failed to start %s contact: %s' % (contact.name, e))
 
     async def deregister_contacts(self):
-        try:
-            for contact in self.contacts:
-                await self._stop_c2_channel(contact=contact)
+        """Stop all contacts at the same time. One that fails, or is not done after STOP_TIMEOUT, is logged and left:
+        the server saves its state after this, so no contact may hold it up."""
+        stops = {asyncio.ensure_future(self._stop_c2_channel(contact=contact)): contact for contact in self.contacts}
+        if stops:
+            await asyncio.wait(stops, timeout=STOP_TIMEOUT)
+        for stop, contact in stops.items():
+            if not stop.done():
+                self.log.error('Failed to stop %s contact: not done after %s seconds' % (contact.name, STOP_TIMEOUT))
+            elif stop.cancelled():
+                self.log.error('Failed to stop %s contact: cancelled' % contact.name)
+            elif stop.exception():
+                self.log.error('Failed to stop %s contact: %s' % (contact.name, stop.exception()))
+            else:
                 self.log.debug('Deregistered contact: %s' % contact.name)
-        except Exception as e:
-            self.log.error('Failed to stop %s contact: %s' % (contact.name, e))
 
     async def register_tunnel(self, tunnel):
         try:

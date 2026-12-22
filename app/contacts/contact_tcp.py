@@ -20,6 +20,7 @@ import json
 import secrets
 import socket
 import time
+import weakref
 
 from typing import Tuple
 
@@ -42,6 +43,7 @@ class Contact(BaseWorld):
         self.server_task = None
         self.op_loop_task = None
         self.server = None
+        self.connections = weakref.WeakSet()  # the transport of each connection, whether it became a session or not
 
     async def start(self):
         loop = asyncio.get_event_loop()
@@ -50,6 +52,12 @@ class Contact(BaseWorld):
         self.op_loop_task = loop.create_task(self.operation_loop())
 
     async def stop(self):
+        if self.server:
+            self.server.close()
+        for transport in list(self.connections):
+            # Python 3.12 waits for every open connection when a server stops. abort() ends one without waiting for the
+            # client to read what was sent to it.
+            transport.abort()
         tasks_to_stop = [t for t in (self.server_task, self.op_loop_task) if t is not None]
         for t in tasks_to_stop:
             if t:
@@ -59,7 +67,7 @@ class Contact(BaseWorld):
 
     async def start_server(self, host, port):
         try:
-            self.server = await asyncio.start_server(self.tcp_handler.accept, host, port)
+            self.server = await asyncio.start_server(self.accept, host, port)
             async with self.server:
                 await self.server.serve_forever()
         except asyncio.CancelledError:
@@ -71,6 +79,10 @@ class Contact(BaseWorld):
                 self.log.debug('Closed TCP contact server.')
             raise
 
+    async def accept(self, reader, writer):
+        self.connections.add(writer.transport)
+        await self.tcp_handler.accept(reader, writer)
+
     async def operation_loop(self):
         try:
             while True:
@@ -79,11 +91,6 @@ class Contact(BaseWorld):
                 await asyncio.sleep(20)
         except asyncio.CancelledError:
             self.log.debug('Canceling TCP contact operation loop task.')
-            for sess in self.tcp_handler.sessions:
-                self.log.debug(f'Closing session {sess.id}.')
-                sess.writer.close()
-                await sess.writer.wait_closed()
-            self.log.debug('Closed TCP contact sessions.')
             raise
 
     async def handle_sessions(self):

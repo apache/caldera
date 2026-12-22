@@ -15,11 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import base64
 import json
 import os
+from unittest import mock
+
 import pytest
 
+from app.service.contact_svc import ContactService
 from app.service.rest_svc import RestService
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_result import Result
@@ -114,3 +118,40 @@ class TestContactSvc:
             os.remove(os.path.join('data', 'results', '12345'))
         except FileNotFoundError:
             print('Unable to cleanup test_save_ability_hooks_with_no_link result files')
+
+
+class _Contact:
+    """A contact that behaves as told when it is stopped: it stops, fails, is cancelled or never gets done."""
+
+    def __init__(self, behaviour):
+        self.name = behaviour
+        self.behaviour = behaviour
+        self.stopped = False
+
+    async def stop(self):
+        if self.behaviour == 'fails':
+            raise OSError('mock error')
+        if self.behaviour == 'is cancelled':
+            raise asyncio.CancelledError
+        if self.behaviour == 'hangs':
+            await asyncio.Event().wait()
+        self.stopped = True
+
+
+class TestDeregisterContacts:
+    @pytest.mark.parametrize('bad', ['fails', 'is cancelled', 'hangs'])
+    async def test_one_bad_contact_keeps_no_other_open(self, monkeypatch, bad):
+        monkeypatch.setattr('app.service.contact_svc.STOP_TIMEOUT', 0.2, raising=False)
+        svc = ContactService()
+        svc.log = mock.Mock()
+        without_stop = mock.Mock(spec=['name'])  # a contact need not have a stop method
+        svc.contacts = [_Contact('stops'), _Contact(bad), without_stop, _Contact('stops')]
+
+        await asyncio.wait_for(svc.deregister_contacts(), timeout=5)
+
+        assert [contact.stopped for contact in (svc.contacts[0], svc.contacts[3])] == [True, True]
+        assert [bad in call.args[0] for call in svc.log.error.mock_calls] == [True]
+
+    async def test_no_contacts(self):
+        svc = ContactService()
+        await svc.deregister_contacts()
