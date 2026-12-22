@@ -18,6 +18,7 @@ from app.objects.c_source import SourceSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_objective import ObjectiveSchema
 from app.objects.secondclass.c_fact import OriginType
+from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
@@ -391,6 +392,48 @@ class Operation(FirstClassObjectInterface, BaseObject):
             logging.error('Error generating operation report (%s)' % self.name, exc_info=True)
             raise
 
+    async def steps_report(self, data_svc):
+        """The steps of the profile, each with the commands it led to and why the other agents got none."""
+        recorded = self.steps_at_start is not None
+        steps = [dict(step, step_known='recorded' if recorded else 'derived', runs=[], not_run=[])
+                 for step in (self.steps_at_start if recorded else await self._describe_steps(data_svc))]
+        links = [link for link in self.chain if not link.cleanup]
+        cleanup_links = [link for link in self.chain if link.cleanup]
+        cleaners = defaultdict(list)
+        for link_id, cleanup in [(link_id, cleanup) for cleanup in cleanup_links for link_id in cleanup.cleans]:
+            cleaners[link_id].append(cleanup)
+        # An older version did not record what a clean-up link cleans
+        unclear = set(cleanup.paw for cleanup in cleanup_links if not cleanup.cleans)
+        places = self._place_links(links, steps, recorded)
+        other_runs = []
+        for link in links:
+            run = dict(self._describe_run(link, places),
+                       cleanup=self._describe_cleanup(link, cleaners.get(link.id, []), link.paw in unclear))
+            if len(places[link.id]) == 1:
+                places[link.id][0]['runs'].append(run)
+                continue
+            for step in places[link.id]:
+                step['step_known'] = 'ambiguous'
+            note = 'The profile uses this ability more than once. Which step this was is not recorded' if places[link.id] \
+                else 'Not from a step of the profile'
+            other_runs.append(dict(run, name=link.ability.name, ability_id=link.ability.ability_id, note=note,
+                                   attack=self._get_attack_metadata_for_event_log(link.ability)))
+        guesses = {} if recorded else await self._guess_reasons(data_svc)
+        for step in steps:
+            step['detection_counts'] = self._count_detections(step['runs'])
+            if step['step_known'] != 'ambiguous':
+                paws = set(run['paw'] for run in step['runs'])
+                step['not_run'] = [self._describe_missing_run(step, agent, guesses) for agent in self.agents
+                                   if agent.paw not in paws]
+        runs = [run for step in steps for run in step['runs']] + other_runs
+        skipped = [step for step in steps if step['step_known'] != 'ambiguous' and not any(map(self._has_started, step['runs']))]
+        return dict(operation=dict(id=self.id, name=self.name, state=self.state, start=self._to_text(self.start),
+                                   finish=self.finish),
+                    objective=await self._describe_objective(),
+                    summary=dict(steps=len(steps), commands_run=len(list(filter(self._has_started, runs))),
+                                 steps_skipped=len(skipped), **self._count_detections(runs)),
+                    steps=steps, other_runs=other_runs)
+
     async def event_logs(self, file_svc, data_svc, output=False):
         # Ignore discarded / high visibility links that did not actually run.
         return [await self._convert_link_to_event_log(step, file_svc, data_svc, output=output) for step in self.chain
@@ -429,6 +472,111 @@ class Operation(FirstClassObjectInterface, BaseObject):
                               dict(tactic=None, technique_name=None, technique_id=None),
                               values=deepcopy(step.values)))
         return steps
+
+    def _place_links(self, links, steps, recorded):
+        """Get the steps that each link may come from, by link id. A link of an older version does not name its step."""
+        by_key, by_ability = {}, defaultdict(list)
+        for step in steps:
+            by_key[self._step_key(step['step_id'], step['ability_id'])] = [step]
+            by_ability[step['ability_id']].append(step)
+        return {link.id: by_key.get(self._step_key(link.step_id, link.ability.ability_id), []) if recorded or link.step_id
+                else by_ability.get(link.ability.ability_id, []) for link in links}
+
+    def _describe_run(self, link, places):
+        """One command on one agent, as the steps report shows it."""
+        state = link.result_state(self._has_ended())
+        return dict(link_id=link.id, paw=link.paw, host=link.host,
+                    result=dict(state=state, status=link.status, exit_code=link.exit_code,
+                                reason=link.fail_reason or ('stopped_early' if state == 'skipped' else None)),
+                    times=dict(planned=self._to_text(link.decide), collected=self._to_text(link.collect),
+                               started_on_host=self._to_text(link.agent_reported_time), finished=link.finish),
+                    decision=link.decision,
+                    values=[self._describe_value(fact, link, places) for fact in link.used],
+                    found=[dict(name=fact.trait, value=fact.value) for fact in link.facts],
+                    detection=link.detection,
+                    detection_history=list(reversed(link.detections[:-1])))
+
+    @staticmethod
+    def _describe_value(fact, link, places):
+        """A value that a command used, and where it came from (None if that is not recorded)."""
+        origins = {OriginType.SEEDED: 'start', OriginType.IMPORTED: 'imported', OriginType.USER: 'user', OriginType.LEARNED: 'step'}
+        origin = 'profile' if link.is_step_value(fact) else origins.get(fact.origin_type)
+        value = {'name': fact.trait, 'value': fact.value, 'from': origin}
+        if origin == 'step':
+            found_by = fact.links[0] if fact.links else None
+            steps = places.get(found_by, [])
+            value.update(step_id=steps[0]['step_id'] if len(steps) == 1 else None, link_id=found_by)
+        return value
+
+    def _describe_cleanup(self, link, cleaners, is_unclear):
+        """How far the clean-up of a command got. The server does not check that it worked."""
+        states = set(cleanup.result_state(self._has_ended()) for cleanup in cleaners)
+        if not cleaners and not any(link.executor.cleanup):
+            state = 'not_needed'
+        elif not cleaners and is_unclear:
+            state = 'not_known'
+        elif not cleaners:
+            state = 'not_tried' if self._has_ended() else 'waiting'
+        elif states & {'failed', 'timed_out'}:
+            state = 'failed'
+        elif states == {'worked'}:
+            state = 'done_not_checked'
+        elif states & {'running', 'queued', 'waiting'}:
+            state = 'waiting'
+        else:
+            state = 'not_known' if states & {'no_answer', 'agent_lost'} else 'not_tried'
+        return dict(state=state, link_ids=[cleanup.id for cleanup in cleaners])
+
+    def _describe_missing_run(self, step, agent, guesses):
+        """Why a step gave an agent no command. `recorded` is false if the reason is worked out now."""
+        key = self._step_key(step['step_id'], step['ability_id'])
+        entry = dict(paw=agent.paw, host=agent.host, recorded=True, first_at=None, last_at=None)
+        note = (self.step_notes or {}).get(key, {}).get(agent.paw)
+        if note:
+            return dict(entry, **note)
+        if (agent.paw, key) in guesses:
+            code, text = guesses[(agent.paw, key)]
+            return dict(entry, code=code, text=text, recorded=False)
+        if self._has_ended():
+            return dict(entry, code='stopped_early', text='The operation ended before this step', recorded=False)
+        return dict(entry, code='not_yet', text='No command yet')
+
+    async def _guess_reasons(self, data_svc):
+        """For operations of an older version, which did not record why a step gave an agent no command."""
+        codes = {self.Reason.PLATFORM: 'wrong_platform', self.Reason.EXECUTOR: 'wrong_platform',
+                 self.Reason.PRIVILEGE: 'no_rights', self.Reason.FACT_DEPENDENCY: 'value_missing',
+                 self.Reason.STEP_VALUE: 'value_missing', self.Reason.UNTRUSTED: 'agent_lost',
+                 self.Reason.ABILITY: 'ability_not_found', self.Reason.SINGLETON: 'already_done'}
+        unknown = {self.Reason.OTHER.value: 'The reason is not recorded'}
+        return {(paw, self._step_key(entry['step_id'], entry['ability_id'])):
+                (codes.get(self.Reason(entry['reason_id'])), unknown.get(entry['reason_id'], entry['reason']))
+                for skipped in await self.get_skipped_steps_by_agent(data_svc) for paw, entries in skipped.items()
+                for entry in entries if entry['reason_id'] != self.Reason.OP_RUNNING.value}
+
+    async def _describe_objective(self):
+        """The objective, with the number of facts that meet each goal."""
+        if not self.objective:
+            return None
+        objective, facts = self.objective.display, await self.all_facts()
+        for goal, entry in zip(self.objective.goals, objective['goals']):
+            entry['found'] = len([fact for fact in facts if fact.trait == goal.target and
+                                  Goal(goal.target, goal.value, 1, goal.operator).satisfied([fact])])
+        return objective
+
+    def _has_ended(self):
+        return self.state in [self.states['FINISHED'], self.states['OUT_OF_TIME']]
+
+    @staticmethod
+    def _has_started(run):
+        return bool(run['times']['collected'] or run['times']['finished'])
+
+    def _count_detections(self, runs):
+        """Count the marks of the commands that started. No mark counts as unknown, never as not detected."""
+        states = [run['detection']['state'] if run['detection'] else 'unknown' for run in runs if self._has_started(run)]
+        return {state: states.count(state) for state in ('detected', 'not_detected', 'unknown')}
+
+    def _to_text(self, moment):
+        return moment.strftime(self.TIME_FORMAT) if moment else None
 
     async def _note_steps_left_out(self, planner):
         """Record why the planner ended, for each step and agent that has neither a command nor another reason."""

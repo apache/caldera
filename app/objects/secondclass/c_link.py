@@ -279,6 +279,23 @@ class Link(BaseObject):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],
                                self.states['ERROR'], self.states['TIMEOUT']]
 
+    def result_state(self, operation_ended):
+        """Tell in one word how far this link got. `finish`, not `status`, says that its result is there."""
+        results = {self.states['SUCCESS']: 'worked', self.states['ERROR']: 'failed', self.states['TIMEOUT']: 'timed_out'}
+        if self.finish or (operation_ended and self.status in results):
+            return results.get(self.status, 'failed')
+        if self.status == self.states['HIGH_VIZ']:
+            return 'too_visible'
+        if self.status == self.states['DISCARD'] and not self.collect:
+            return 'discarded'
+        if self.fail_reason == 'agent_lost' or self.status == self.states['UNTRUSTED']:
+            return 'agent_lost'
+        if self.collect or self.status in results:
+            return 'no_answer' if operation_ended else 'running'
+        if operation_ended:
+            return 'skipped'
+        return 'waiting' if self.status == self.states['PAUSE'] else 'queued'
+
     def set_result(self, status, exit_code):
         self.status = status
         self.exit_code = str(exit_code) if exit_code not in (None, '') else None

@@ -33,6 +33,10 @@ class OperationApiManager(BaseApiManager):
         event_logs = await operation.event_logs(file_svc=self._file_svc, data_svc=self._data_svc, output=output)
         return event_logs
 
+    async def get_operation_steps(self, operation_id: str, access: dict):
+        operation = await self.get_operation_object(operation_id, access)
+        return await operation.steps_report(self._data_svc)
+
     async def create_object_from_schema(self, schema: SchemaMeta, data: dict,
                                         access: BaseWorld.Access, existing_operation: Operation = None):
         if data.get('state'):

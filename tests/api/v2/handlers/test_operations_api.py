@@ -5,6 +5,7 @@ import pytest
 from http import HTTPStatus
 from base64 import b64encode, b64decode
 
+from app.api.v2.schemas.operation_steps_schemas import OperationStepsSchema
 from app.objects.c_source import SourceSchema
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
@@ -277,6 +278,23 @@ class TestOperationsApi:
         op_id = finished_operation_payload['id']
         resp = await api_v2_client.patch(f'/api/v2/operations/{op_id}', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.BAD_REQUEST
+
+    async def test_get_operation_steps(self, api_v2_client, api_cookies, test_operation, test_agent):
+        operation = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        operation.adversary.atomic_ordering = [dict(ability_id='123', metadata=dict(step_id='a')), 'no-such-ability']
+        operation.chain[0].step_id = 'a'
+        operation.chain[1].finish = '2026-01-01T00:00:00Z'
+        operation.note_step(None, 'no-such-ability', test_agent.paw, 'ability_not_found', 'This ability is not on the server')
+        operation.steps_at_start = await operation._describe_steps(BaseService.get_service('data_svc'))
+        resp = await api_v2_client.get('/api/v2/operations/123/steps', cookies=api_cookies)
+        assert resp.status == HTTPStatus.OK
+        answer = await resp.json()
+        assert set(answer) == set(OperationStepsSchema().fields)
+        assert (answer['operation']['name'], answer['operation']['state']) == (test_operation['name'], 'paused')
+        assert [(step['step_id'], [run['result']['state'] for run in step['runs']], [entry['code'] for entry in step['not_run']])
+                for step in answer['steps']] == [('a', ['queued'], []), (None, [], ['ability_not_found'])]
+        assert [(run['link_id'], run['result']['state'], run['name']) for run in answer['other_runs']] == \
+            [('789', 'worked', 'Manual Command')]
 
     async def test_get_links(self, api_v2_client, api_cookies, active_link):
         resp = await api_v2_client.get('/api/v2/operations/123/links', cookies=api_cookies)
