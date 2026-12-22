@@ -49,7 +49,7 @@ class LinkSchema(ma.Schema):
     output = ma.fields.String()
     deadman = ma.fields.Boolean()
     agent_reported_time = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, load_default=None)
-    metadata = ma.fields.Dict(keys=ma.fields.String(), values=ma.fields.Raw(), allow_none=True)
+    step_id = ma.fields.String(load_default=None, allow_none=True)
 
     @ma.pre_load()
     def fix_ability(self, link, **_):
@@ -97,6 +97,10 @@ class Link(BaseObject):
                                       'output', 'used.unique'])
 
     RESERVED = dict(origin_link_id='#{origin_link_id}')
+
+    # Class defaults, because links restored from a state that an older version saved have none of these.
+    step_id = None  # The profile step this link belongs to; None if the step is a plain ability id.
+    step_facts = {}  # Trait to the value that the step gives it, or to None if it only has values for other platforms.
 
     EVENT_EXCHANGE = 'link'
     EVENT_QUEUE_STATUS_CHANGED = 'status_changed'
@@ -161,7 +165,7 @@ class Link(BaseObject):
         return variable in cls.RESERVED
 
     def __init__(self, command='', plaintext_command='', paw='', ability=None, executor=None, status=-3, score=0, jitter=0, cleanup=0, id='',
-                 pin=0, host=None, deadman=False, used=None, relationships=None, agent_reported_time=None, metadata=None):
+                 pin=0, host=None, deadman=False, used=None, relationships=None, agent_reported_time=None, step_id=None):
         super().__init__()
         self.id = str(id)
         self.command = command
@@ -187,7 +191,8 @@ class Link(BaseObject):
         self.output = False
         self.deadman = deadman
         self.agent_reported_time = agent_reported_time
-        self.metadata = metadata or {}
+        self.step_id = step_id
+        self.step_facts = {}
 
     def __eq__(self, other):
         if isinstance(other, Link):

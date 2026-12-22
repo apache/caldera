@@ -1,4 +1,5 @@
 import base64
+import datetime
 import inspect
 import pickle
 import uuid
@@ -13,6 +14,7 @@ from app.objects.c_planner import Planner
 from app.objects.c_source import Source
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
+from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_requirement import Requirement
 from app.objects.secondclass.c_rule import Rule
@@ -24,7 +26,16 @@ VALUES = ['plain', 'two words', '"quoted"', "it's", 'a$b', ' padded ', 'back\\sl
 BAD_STEPS = [5, None, [], {}, {'metadata': {}}, {'ability_id': None}, {'ability_id': 'touch', 'metadata': None},
              {'ability_id': 'touch', 'metadata': []}, {'ability_id': 'touch', 'metadata': {'executor_facts': None}},
              {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': {'trait': 'a', 'value': 'b'}}}},
-             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'trait': 'a', 'value': 'b'}, {'trait': 'a', 'value': 'c'}]}}}]
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'trait': 'a', 'value': 'b'}, {'trait': 'a', 'value': 'c'}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'trait': 'a'}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'value': 'b'}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'trait': 'a', 'value': None}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'trait': 'a', 'value': ['b']}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [{'trait': 'a', 'value': 'b', 'score': 2}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linx': [{'trait': 'a', 'value': 'b'}]}}},
+             {'ability_id': 'touch', 'metadata': {'executor_facts': {'linux': [], 'Linux': []}}},
+             {'ability_id': 'touch', 'metadata': {'step_id': ''}}, {'ability_id': 'touch', 'metadata': {'step_id': 5}},
+             {'ability_id': 'touch', 'metadata': {'group': 5}}, {'ability_id': 'touch', 'note': datetime.date(2026, 1, 1)}]
 
 
 def step(ability_id, step_id=None, **values):
@@ -63,6 +74,8 @@ async def world(ability, agent, executor, operation, data_svc, knowledge_svc, pl
         await data_svc.store(ability(ability_id='guarded', name='guarded', buckets=['test'],
                                      executors=[executor(name='sh', platform='linux', command='cat #{file.name}')],
                                      requirements=[Requirement(module='never.met', relationship_match=[{}])]))
+        await data_svc.store(ability(ability_id='once', name='once', buckets=['test', 'other'], singleton=True,
+                                     executors=[executor(name='sh', platform='linux', command='mkdir #{file.name}')]))
         agents = [agent(sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform=platform, paw=platform)
                   for platform in platforms]
         for item in agents:
@@ -157,52 +170,41 @@ class TestProfileSteps:
         links = await planning_svc.generate_and_trim_links(operation.agents[0], operation, data_svc.ram['abilities'])
         assert commands(links) == ['whoami']
 
-    @pytest.mark.parametrize('value', [
-        value if value == 'plain' else pytest.param(value, marks=pytest.mark.xfail(
-            strict=True, reason='Step values are stripped, not escaped, and dropped when they are not text.'))
-        for value in VALUES], ids=repr)
+    @pytest.mark.parametrize('value', VALUES, ids=repr)
     async def test_step_value_gives_the_same_command_as_a_fact(self, world, planning_svc, value):
         expected = commands(await run_atomic(await world(['touch'], facts=[Fact('file.name', value)]), planning_svc))
         assert commands(await run_atomic(await world([step('touch', file_name=value)]), planning_svc)) == expected
 
-    @pytest.mark.xfail(strict=True, reason='A limited variable, #{trait[filters(...)]}, ignores the step value.')
     async def test_step_value_wins_for_a_limited_variable(self, world, planning_svc):
         operation = await world([step('first', file_name='own')], facts=[Fact('file.name', 'known')])
         assert commands(await run_atomic(operation, planning_svc)) == ['cat own']
 
-    @pytest.mark.xfail(strict=True, reason='Step values skip the allow and deny rules of the fact source.')
     async def test_step_values_obey_the_source_rules(self, world, planning_svc):
         rules = [Rule(action=RuleAction.DENY, trait='file.name', match='forbidden')]
         operation = await world([step('touch', file_name='forbidden')], rules=rules)
         assert commands(await run_atomic(operation, planning_svc)) == []
 
-    @pytest.mark.xfail(strict=True, reason='Requirements are not checked when the step supplies every variable.')
     async def test_step_values_do_not_skip_requirements(self, world, planning_svc):
         operation = await world([step('guarded', file_name='own')])
         assert commands(await run_atomic(operation, planning_svc)) == []
 
-    @pytest.mark.xfail(strict=True, reason='A step equal to an earlier one counts as already completed.')
     async def test_equal_steps_run_once_each(self, world, planning_svc):
         steps = [step('touch', 'a', file_name='one'), 'who', step('touch', 'b', file_name='one')]
         assert commands(await run_atomic(await world(steps), planning_svc)) == ['touch one', 'whoami', 'touch one']
 
-    @pytest.mark.xfail(strict=True, reason='An ability id listed twice now runs twice with the batch and buckets planners.')
     async def test_repeated_ability_ids_of_old_profiles_run_once(self, world, planning_svc):
         assert commands(await run_batch(await world(['who', 'touch', 'who']), planning_svc)) == ['whoami']
 
-    @pytest.mark.xfail(strict=True, reason='A value for a variable the command does not have is recorded as used.')
     async def test_only_used_values_are_recorded(self, world, planning_svc):
         links = await run_atomic(await world([step('who', file_name='one')]), planning_svc)
         assert links[0].used == []
 
     @pytest.mark.parametrize('value', ['two words', '#{file.target}'])
-    @pytest.mark.xfail(strict=True, reason='The command gets the raw step value, its clean-up command the escaped one.')
     async def test_cleanup_gets_the_same_value_as_the_command(self, world, planning_svc, value):
         operation = await world([step('touch', file_name=value)], facts=[Fact('file.target', 'known')])
         command = commands(await run_atomic(operation, planning_svc))[0]
         assert commands(await planning_svc.get_cleanup_links(operation)) == [command.replace('touch', 'rm', 1)]
 
-    @pytest.mark.xfail(strict=True, reason='Nothing in a link shows which profile step it came from.')
     async def test_link_shows_its_step(self, world, planning_svc):
         operation = await world([step('touch', 'a', file_name='one'), 'who', step('touch', 'b', file_name='two')])
         await run_atomic(operation, planning_svc)
@@ -227,14 +229,11 @@ class TestProfileSteps:
                    for entries in agent.values() for entry in entries]
         assert skipped == ['touch']
 
-    @pytest.mark.parametrize('bad', [
-        bad if bad is None else pytest.param(bad, marks=pytest.mark.xfail(
-            strict=True, reason='The schema accepts any value as a step.')) for bad in BAD_STEPS], ids=repr)
+    @pytest.mark.parametrize('bad', BAD_STEPS, ids=repr)
     async def test_schema_rejects_malformed_steps(self, bad):
         with pytest.raises(ma.ValidationError):
             AdversarySchema().load(dict(adversary_id='a', name='a', atomic_ordering=[bad]))
 
-    @pytest.mark.xfail(strict=True, reason='The schema does not look at step ids.')
     async def test_schema_rejects_a_step_id_used_twice(self):
         with pytest.raises(ma.ValidationError):
             AdversarySchema().load(dict(name='a', atomic_ordering=[step('touch', 'a'), step('touch', 'a')]))
@@ -247,7 +246,6 @@ class TestProfileSteps:
         await link.create_relationships([found], operation)
         assert [fact.trait for fact in await operation.all_facts()] == ['file.owner']
 
-    @pytest.mark.xfail(strict=True, reason='has_ability() compares the id with the whole step.')
     async def test_profile_knows_the_abilities_of_its_steps(self):
         assert Adversary(atomic_ordering=[step('touch', file_name='one')]).has_ability('touch')
 
@@ -257,7 +255,74 @@ class TestProfileSteps:
         shown = await RestService().display_objects('adversaries', dict(adversary_id='profile'))
         assert [entry['ability_id'] for entry in shown[0]['atomic_ordering']] == ['touch', 'who']
 
-    @pytest.mark.xfail(strict=True, reason='The profile accepts metadata, and any other name, that its schema silently drops.')
     async def test_profile_accepts_only_what_its_schema_shows(self):
         arguments = set(inspect.signature(Adversary.__init__).parameters) - {'self'}
         assert arguments <= set(AdversarySchema().fields)
+
+    async def test_profile_lists_the_ability_id_of_every_step(self):
+        adversary = Adversary(atomic_ordering=['who', step('touch', 'a'), {'ability_id': 'who'}, 'who'])
+        assert adversary.ability_ids == ['who', 'touch', 'who', 'who']
+        assert Adversary().ability_ids == []
+
+    async def test_platform_names_are_compared_in_lower_case(self):
+        bad = step('touch', file_name='one')
+        bad['metadata']['executor_facts'] = {'Linux': [dict(trait='file.name', value=10)]}
+        adversary = AdversarySchema().load(dict(name='a', atomic_ordering=[bad]))
+        assert adversary.atomic_ordering[0]['metadata']['executor_facts'] == {'linux': [dict(trait='file.name', value='10')]}
+
+    async def test_a_step_without_an_id_gets_its_position_in_the_operation_only(self, world, planning_svc):
+        steps = [{'ability_id': 'who'}, 'who', {'ability_id': 'who'}, step('who', '#3')]
+        operation = await world(steps)
+        assert [link.step_id for link in await run_atomic(operation, planning_svc)] == ['#1', None, '##3', '#3']
+        assert operation.adversary.atomic_ordering == [{'ability_id': 'who'}, 'who', {'ability_id': 'who'}, step('who', '#3')]
+
+    async def test_an_ability_in_two_buckets_runs_once_per_step(self, world, planning_svc):
+        operation = await world([step('once', 'a', file_name='one'), step('once', 'b', file_name='two')])
+        links = await planning_svc.get_links(operation, buckets=['test', 'other'])
+        assert [link.step_id for link in links] == ['a', 'b']
+
+    async def test_steps_come_in_profile_order_whatever_their_score(self, world, planning_svc):
+        operation = await world(['who', step('touch', 'a', file_name='one'), 'touch', step('who', 'b')],
+                                facts=[Fact('file.name', 'known', score=9)])
+        assert commands(await planning_svc.get_links(operation)) == ['whoami', 'touch one', 'touch known', 'whoami']
+
+    async def test_a_plain_profile_keeps_the_order_by_score(self, world, planning_svc):
+        operation = await world(['who', 'touch'], facts=[Fact('file.name', 'known', score=9)])
+        assert commands(await planning_svc.get_links(operation)) == ['touch known', 'whoami']
+
+    async def test_a_value_does_not_reach_another_step(self, world, planning_svc):
+        operation = await world([step('touch', 'a', file_name='own'), 'touch', step('touch', 'b')],
+                                facts=[Fact('file.name', 'known')])
+        assert commands(await run_atomic(operation, planning_svc)) == ['touch own', 'touch known', 'touch known']
+        assert [fact.value for fact in await operation.all_facts()] == ['known']
+
+    async def test_an_edited_command_does_not_run_its_step_again(self, world, planning_svc, ability):
+        operation = await world([step('touch', 'a', file_name='one')])
+        link = (await planning_svc.get_links(operation))[0]
+        link.ability, link.command = ability(ability_id='edited'), link.encode_string('touch other')
+        await finish(operation, link)
+        assert await planning_svc.get_links(operation) == []
+
+    async def test_a_plain_id_listed_twice_counts_once_beside_step_objects(self, world, planning_svc):
+        operation = await world(['who', step('who', 'a'), 'who'])
+        assert [link.step_id for link in await planning_svc.get_links(operation)] == [None, 'a']
+
+    async def test_a_step_that_ran_stays_done_when_its_values_come_in_another_order(self, world, planning_svc):
+        operation = await world([step('copy', 'a', file_name='one', file_target='two')])
+        link = (await run_atomic(operation, planning_svc))[0]
+        link.used.reverse()  # A restart can change the order in which the variables of a command are filled in.
+        assert await planning_svc.get_links(operation) == []
+
+    async def test_a_step_with_its_link_id_in_the_command_runs_once(self, world, planning_svc, data_svc, ability, executor):
+        planning_svc.add_global_variable_owner(Link)
+        operation = await world([step('report', 'a', file_name='one')])
+        await data_svc.store(ability(ability_id='report', name='report', executors=[
+            executor(name='sh', platform='linux', command='send #{file.name} #{origin_link_id}')]))
+        link = (await run_atomic(operation, planning_svc))[0]
+        assert commands(operation.chain) == ['send one %s' % link.id]
+
+    async def test_step_with_several_known_values_runs_each_once(self, world, planning_svc):
+        operation = await world([step('copy', 'a', file_name='one')], facts=[Fact('file.target', 'x'), Fact('file.target', 'y')])
+        for run in (run_atomic, run_batch):
+            operation.chain = []
+            assert sorted(commands(await run(operation, planning_svc))) == ['cp one x', 'cp one y']

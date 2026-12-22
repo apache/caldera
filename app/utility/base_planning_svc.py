@@ -105,7 +105,9 @@ class BasePlanningService(BaseService):
                 link.apply_id(agent.host)
                 continue
 
-            relevant_facts = await self._build_relevant_facts(variables, facts)
+            # A trait that the profile step sets never gets its value from the known facts.
+            link_facts = [f for f in link.step_facts.values() if f] + [f for f in facts if f.trait not in link.step_facts]
+            relevant_facts = await self._build_relevant_facts(variables, link_facts)
             valid_facts = [await self._trim_by_limit(
                 decoded_test,
                 (await rule_set.apply_rules(facts=fact_set))[0]
@@ -148,10 +150,16 @@ class BasePlanningService(BaseService):
         """
         completed_links = [lnk for lnk in operation.chain if lnk.paw == agent.paw and (lnk.finish or lnk.can_ignore())]
 
+        def is_completed(link):
+            if link.step_id is None:
+                return any(link == done for done in completed_links if done.step_id is None)
+            return any(link.used == done.used or link.plaintext_command == done.plaintext_command
+                       for done in completed_links if done.step_id == link.step_id)
+
         singleton_links = await BasePlanningService._list_historic_duplicate_singletons(operation)
 
         return [lnk for lnk in links if lnk.ability.repeatable or
-                (lnk not in completed_links and
+                (not is_completed(lnk) and
                  not any([lnk.command == x.command for x in singleton_links]))]
 
     @staticmethod

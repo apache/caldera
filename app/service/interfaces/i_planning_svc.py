@@ -12,7 +12,8 @@ class PlanningServiceInterface(abc.ABC):
         :param buckets:
         :param agent:
         :param trim: call trim_links() on list of links before returning
-        :return: a list of links
+        :return: a list of links; in profile order if the profile has steps with their own values. The step_id of a
+            link tells which of these steps it belongs to, because several steps can use one ability.
         """
         raise NotImplementedError
 

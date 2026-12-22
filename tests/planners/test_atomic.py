@@ -2,16 +2,13 @@
 import pytest
 from unittest.mock import AsyncMock
 
+from app.objects.c_adversary import Adversary
 from app.planners.atomic import LogicalPlanner
-
-
-class AdversaryStub():
-    atomic_ordering = ['ability_a', 'ability_b', 'ability_c']
 
 
 class OperationStub():
     def __init__(self):
-        self.adversary = AdversaryStub()
+        self.adversary = Adversary(atomic_ordering=['ability_a', 'ability_b', 'ability_c'])
         self.agents = ['agent_1']
         self.wait_for_links_completion = AsyncMock()
         self.apply = AsyncMock(side_effect=self._apply_side_effect)
@@ -35,6 +32,7 @@ class AbilityStub():
 
 class LinkStub():
     def __init__(self, ability_id):
+        self.step_id = None
         self.ability = AbilityStub(ability_id)
         self.id = 'link_' + ability_id
 
