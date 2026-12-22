@@ -17,12 +17,19 @@
 
 import asyncio
 import logging
+import re
+
+from pathlib import Path
+from unittest import mock
 
 import pytest
 import aiohttp
 import asyncssh
+import yaml
 
-from app.contacts.tunnels.tunnel_ssh import SSHServerTunnel
+from rich.text import Text
+
+from app.contacts.tunnels.tunnel_ssh import Contacts, SSHServerTunnel
 from app.contacts.tunnels.tunnel_ssh import Tunnel as SshTunnel
 from app.utility.base_world import BaseWorld
 
@@ -38,6 +45,8 @@ def ssh_contact_base_world():
     BaseWorld.apply_config(name='main', config={'app.contact.tunnel.ssh.user_name': 'sandcat',
                                                 'app.contact.tunnel.ssh.user_password': 's4ndc4t!',
                                                 'app.contact.tunnel.ssh.socket': '0.0.0.0:8122',
+                                                'host': '0.0.0.0',
+                                                'port': 8888,
                                                 'app.contact.tunnel.ssh.host_key_file': 'REPLACE_WITH_KEY_FILE_PATH,',
                                                 'app.contact.tunnel.ssh.host_key_passphrase': 'REPLACE_WITH_KEY_FILE_PASSPHRASE',
                                                 'plugins': ['sandcat', 'stockpile'],
@@ -88,12 +97,14 @@ def ssh_key():
 
 
 @pytest.fixture
-async def ssh_server(ssh_key):
-    """Starts SSH servers on free local ports that hand each connection to a SSHServerTunnel, and stops them."""
+async def ssh_server(ssh_key, echo_port):
+    """Starts SSH servers on free local ports that hand each connection to a SSHServerTunnel, and stops them. The
+    echo service takes the place of the agent contacts."""
     servers = []
 
     async def start(password=PASSWORD):
-        server = await asyncssh.create_server(lambda: SSHServerTunnel({}, USER, password), '127.0.0.1', 0,
+        contacts = Contacts(names={'localhost', 'caldera.example'}, ports={echo_port}, address='localhost')
+        server = await asyncssh.create_server(lambda: SSHServerTunnel({}, USER, password, contacts), '127.0.0.1', 0,
                                               server_host_keys=[ssh_key])
         servers.append(server)
         return server.get_port()
@@ -126,8 +137,8 @@ async def _sign_in(port, **login):
         pass
 
 
-async def _echo_through_tunnel(conn, echo_port):
-    reader, writer = await conn.open_connection('127.0.0.1', echo_port)
+async def _echo_through_tunnel(conn, echo_port, host='localhost'):
+    reader, writer = await conn.open_connection(host, echo_port)
     writer.write(b'hello')
     return await reader.readexactly(5)
 
@@ -135,7 +146,7 @@ async def _echo_through_tunnel(conn, echo_port):
 class TestSshServerTunnel:
     @pytest.mark.parametrize('configured', CONFIGURED_PASSWORDS.values(), ids=CONFIGURED_PASSWORDS)
     def test_only_the_configured_account_signs_in(self, configured):
-        server = SSHServerTunnel({}, USER, configured)
+        server = SSHServerTunnel({}, USER, configured, None)
         for username in TRIED_USERS:
             needs_password = server.begin_auth(username)
             assert bool(needs_password) is not (username == USER and configured == ''), username
@@ -144,7 +155,7 @@ class TestSshServerTunnel:
                 assert bool(server.validate_password(username, password)) is accepted, (username, password)
 
     def test_missing_account_refuses_everyone(self):
-        server = SSHServerTunnel({}, None, None)
+        server = SSHServerTunnel({}, None, None, None)
         for username in TRIED_USERS:
             assert server.begin_auth(username)
             assert not any(server.validate_password(username, password) for password in TRIED_PASSWORDS)
@@ -153,6 +164,34 @@ class TestSshServerTunnel:
     async def test_signed_in_client_reaches_a_service_through_the_tunnel(self, ssh_server, echo_port, method):
         async with _connect(await ssh_server(), preferred_auth=method) as conn:
             assert await _echo_through_tunnel(conn, echo_port) == b'hello'
+
+    @pytest.mark.parametrize('host', ['localhost', 'LOCALHOST', 'caldera.example', '127.0.0.1'])
+    async def test_every_name_of_the_server_leads_to_the_server_itself(self, ssh_server, echo_port, host):
+        """caldera.example resolves nowhere and 127.0.0.1 is only the address the client connected to."""
+        async with _connect(await ssh_server()) as conn:
+            assert await _echo_through_tunnel(conn, echo_port, host) == b'hello'
+
+    async def test_other_ports_and_hosts_are_refused(self, ssh_server, echo_port):
+        port = await ssh_server()
+        async with _connect(port) as conn:
+            for host, number in [('localhost', port), ('localhost', 0), ('caldera.example', port),
+                                 ('other.example', echo_port), ('0.0.0.0', echo_port), ('', echo_port)]:
+                with pytest.raises(asyncssh.ChannelOpenError, match='Connection refused'):
+                    await conn.open_connection(host, number)
+            assert await _echo_through_tunnel(conn, echo_port) == b'hello'
+
+    @pytest.mark.parametrize('host', ['[/x]', '[red]', 'a\nb', '\x1b[2J', '\u202e', 'x' * 5000],
+                             ids=['closing-tag', 'tag', 'new-line', 'escape-code', 'text-direction', 'long'])
+    async def test_refusal_is_logged_without_the_name_asked_for(self, ssh_server, caplog, host):
+        """The server's log reads square brackets as markup and fails on a closing tag that nothing opened."""
+        async with _connect(await ssh_server()) as conn:
+            with caplog.at_level(logging.DEBUG, logger='ssh_server'), \
+                    pytest.raises(asyncssh.ChannelOpenError, match='Connection refused'):
+                await conn.open_connection(host, 22)
+        refusal, = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+        assert 'refused port 22 of another host' in refusal
+        assert host not in refusal
+        assert Text.from_markup(refusal).plain == refusal
 
     async def test_signed_in_client_gets_no_shell(self, ssh_server):
         async with _connect(await ssh_server()) as conn:
@@ -196,6 +235,76 @@ class TestSshServerTunnel:
                              ids=['clean', 'reset', 'lost'])
     def test_only_a_broken_connection_is_logged_as_an_error(self, caplog, error, level):
         with caplog.at_level(logging.DEBUG, logger='ssh_server'):
-            SSHServerTunnel({}, USER, PASSWORD).connection_lost(error)
+            SSHServerTunnel({}, USER, PASSWORD, None).connection_lost(error)
         assert [record.levelno for record in caplog.records] == [level]
         assert str(error or '') in caplog.text
+
+
+DEFAULT_CONFIG = yaml.safe_load((Path(__file__).parents[2] / 'conf' / 'default.yml').read_text())
+AGENT_CONTACTS = ('port', 'app.contact.http', 'app.contact.tcp')  # the contacts agents reach over TCP
+
+
+@pytest.fixture
+def tunnel_side(monkeypatch):
+    """Takes settings that differ from conf/default.yml -> the server side of a tunnel client under them."""
+    async def start(**settings):
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', {**DEFAULT_CONFIG, **settings})
+        tunnel = SshTunnel({})
+        with mock.patch.object(asyncssh, 'create_server') as create_server, \
+                mock.patch.object(asyncssh, 'read_private_key'):
+            await tunnel.start()
+        create_server.assert_called_once()
+        side = tunnel.server_factory()
+        conn = mock.Mock()
+        conn.get_extra_info.side_effect = dict(sockname=('192.0.2.7', 8022), peername=('192.0.2.9', 50000)).get
+        conn.forward_connection.side_effect = lambda host, port: (host, port)
+        side.connection_made(conn)
+        return side
+    return start
+
+
+def _asked_by_sandcat(server, tunnel):
+    """Takes sandcat's -server and -tunnelAddr -> the host and port it asks the tunnel for, as ssh_tunnel.go and
+    tunnel.go in plugins/sandcat/gocat/contact work them out."""
+    protocol, address = server.split('://')
+    host, _, port = address.partition(':')
+    tunnel_host = host if tunnel.isdigit() else tunnel.split(':')[0]
+    return 'localhost' if tunnel_host == host else host, int(port or dict(http=80, https=443)[protocol])
+
+
+class TestTunnelContacts:
+    @pytest.mark.parametrize('settings, server, tunnel, leads_to', [
+        ({}, 'http://192.0.2.7:8888', '8022', ('localhost', 8888)),
+        ({}, 'http://caldera.example:8888', '8022', ('localhost', 8888)),
+        ({}, 'http://caldera.example:8888', 'caldera.example:8022', ('localhost', 8888)),
+        ({}, 'http://192.0.2.7:8888', 'caldera.example:8022', ('localhost', 8888)),
+        ({}, 'http://0.0.0.0:8888', '127.0.0.1:8022', ('localhost', 8888)),
+        ({'app.contact.http': 'http://Caldera.example:8888'}, 'http://caldera.example:8888', '192.0.2.7:8022',
+         ('localhost', 8888)),
+        ({'port': 9000}, 'http://192.0.2.7:9000', '8022', ('localhost', 9000)),
+        ({'host': '192.0.2.8', 'port': 9000}, 'http://192.0.2.8:9000', '8022', ('192.0.2.8', 9000)),
+        ({'host': '192.0.2.8'}, 'http://192.0.2.8:8888', '192.0.2.7:8022', ('192.0.2.8', 8888)),
+        ({'host': '127.0.0.1'}, 'http://caldera.example:8888', '8022', ('127.0.0.1', 8888)),
+        ({'app.contact.http': 'https://caldera.example:8443'}, 'https://caldera.example:8443', '8022',
+         ('localhost', 8443)),
+        ({'app.contact.http': 'https://caldera.example'}, 'https://caldera.example', '8022', ('localhost', 443)),
+        ({'app.contact.http': 'caldera.example:80/'}, 'http://caldera.example', '192.0.2.7:8022', ('localhost', 80)),
+    ])
+    async def test_agent_reaches_its_server(self, tunnel_side, settings, server, tunnel, leads_to):
+        side = await tunnel_side(**settings)
+        assert side.connection_requested(*_asked_by_sandcat(server, tunnel), '0.0.0.0', 0) == leads_to
+
+    async def test_only_agent_contacts_are_reached(self, tunnel_side):
+        """Checks every port that conf/default.yml names."""
+        side = await tunnel_side()
+        ports = {setting: int(re.search(r'(\d+)$', str(value)).group(1)) for setting, value in DEFAULT_CONFIG.items()
+                 if re.search(r':\d+$', str(value)) or setting.split('.')[-1] == 'port'}
+        assert set(AGENT_CONTACTS) < set(ports)
+        reached = {setting for setting, port in ports.items()
+                   if side.connection_requested('localhost', port, '0.0.0.0', 0)}
+        assert reached == set(AGENT_CONTACTS)
+
+    @pytest.mark.parametrize('missing', ['host', 'app.contact.http', 'app.contact.tcp'])
+    async def test_missing_setting_leaves_the_web_server_reachable(self, tunnel_side, missing):
+        side = await tunnel_side(**{missing: None})
+        assert side.connection_requested('localhost', 8888, '0.0.0.0', 0) == ('localhost', 8888)

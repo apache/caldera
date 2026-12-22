@@ -17,9 +17,19 @@
 
 import os
 
+from collections import namedtuple
+from urllib.parse import urlsplit
+
 import asyncssh
 
 from app.utility.base_world import BaseWorld
+
+LOOPBACK_NAMES = ('localhost', '127.0.0.1', '::1')
+ALL_ADDRESSES = ('0.0.0.0', '::')  # nosec
+
+# What the tunnel leads to: the names a client may use for this server, the ports of the contacts that agents reach
+# over TCP, and the address this server answers them at.
+Contacts = namedtuple('Contacts', ['names', 'ports', 'address'])
 
 
 class Tunnel(BaseWorld):
@@ -30,6 +40,7 @@ class Tunnel(BaseWorld):
         self.services = services
         self._user_name = self.get_config('app.contact.tunnel.ssh.user_name')
         self._user_password = self.get_config('app.contact.tunnel.ssh.user_password')
+        self._contacts = None
 
     async def start(self):
         ssh_endpoint = self.get_config('app.contact.tunnel.ssh.socket')
@@ -43,27 +54,52 @@ class Tunnel(BaseWorld):
             self.log.info('Generating temporary SSH private key. Was unable to use provided SSH private key')
             host_key = asyncssh.generate_private_key('ssh-rsa', comment='temporary key')
         try:
+            self._contacts = self._read_contacts()
             await asyncssh.create_server(self.server_factory, addr, int(port),
                                          server_host_keys=[host_key])
         except Exception as e:
             self.log.error('Error starting SSH server: %s' % e)
 
     def server_factory(self):
-        return SSHServerTunnel(self.services, self._user_name, self._user_password)
+        return SSHServerTunnel(self.services, self._user_name, self._user_password, self._contacts)
+
+    def _read_contacts(self):
+        """Take the configuration -> the Contacts an agent may ask the tunnel for.
+
+        An agent asks for 'localhost' if it was given one name for its server and for the tunnel, and for the name of
+        its server if they differ. The port is that of its server: the web server, the address in app.contact.http
+        when a proxy on this server stands in front of it, or the TCP contact.
+        """
+        host = (self.get_config('host') or ALL_ADDRESSES[0]).lower()
+        endpoints = [(host, int(self.get_config('port')))]
+        for setting in ('app.contact.http', 'app.contact.tcp'):
+            if self.get_config(setting):
+                endpoints.append(self._split_address(self.get_config(setting)))
+        return Contacts(names={*LOOPBACK_NAMES, *(name for name, _ in endpoints if name)},
+                        ports={port for _, port in endpoints},
+                        address='localhost' if host in ALL_ADDRESSES else host)
+
+    @staticmethod
+    def _split_address(address):
+        """Take 'https://server.example' or '0.0.0.0:7010' -> its host and port, by default the port of HTTP(S)."""
+        parts = urlsplit(address if '://' in address else f'http://{address}')
+        return parts.hostname, parts.port or (443 if parts.scheme == 'https' else 80)
 
 
 class SSHServerTunnel(asyncssh.SSHServer):
     """The server side of one SSH client. The configured account signs in with its password and can then open
-    connections through the tunnel to any address this server reaches; it gets no shell.
+    connections through the tunnel to the agent contacts of this server; it gets no shell.
 
     asyncssh calls these methods and sets their names, parameters and the meaning of what they return.
     """
 
-    def __init__(self, services, user_name, user_password):
+    def __init__(self, services, user_name, user_password, contacts):
         super().__init__()
         self.services = services
         self.log = BaseWorld.create_logger('ssh_server')
         self._account = (user_name, user_password)
+        self._contacts = contacts
+        self._conn = None
         self._client = None
 
     def password_auth_supported(self):
@@ -77,12 +113,20 @@ class SSHServerTunnel(asyncssh.SSHServer):
         return bool(password) and (username, password) == self._account
 
     def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
-        """Let asyncssh forward the connection to the address the client names."""
-        self.log.debug('SSH tunnel client %s opens %s:%s for %s:%s', self._client, dest_host, dest_port,
-                       orig_host, orig_port)
-        return True
+        """Forward the connection if the client names this server and the port of an agent contact. It then goes to
+        this server whatever the name stands for. The log leaves out the names the client sent."""
+        names = {*self._contacts.names, self._conn.get_extra_info('sockname')[0]}
+        own = dest_host.lower() in names
+        if not own or dest_port not in self._contacts.ports:
+            self.log.warning('SSH tunnel client %s was refused port %d of %s. The tunnel leads only to ports %s of this '
+                             'server, named %s', self._client, dest_port, 'this server' if own else 'another host',
+                             ', '.join(map(str, sorted(self._contacts.ports))), ', '.join(sorted(names)))
+            return False
+        self.log.debug('SSH tunnel client %s opens port %d of this server', self._client, dest_port)
+        return self._conn.forward_connection(self._contacts.address, dest_port)
 
     def connection_made(self, conn):
+        self._conn = conn
         self._client = conn.get_extra_info('peername')
         self.log.debug('SSH tunnel client %s connected', self._client)
 
