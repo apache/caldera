@@ -27,8 +27,10 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp import web
 
+from app.objects.c_agent import Agent
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
+from app.objects.c_source import Source
 from app.objects.secondclass.c_goal import Goal
 from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
@@ -158,3 +160,26 @@ async def test_operation_saves_its_own_source(rest, data_svc):
     await op._save_new_source(services)
     again = [s for s in await data_svc.locate('sources', match=dict(name=name)) if s.id != other]
     assert [s.id for s in again] == [own[0].id]
+
+
+@pytest.mark.parametrize('kind', ['operations', 'agents'])
+async def test_new_source_with_the_id_of_another_object(rest, data_svc, kind):
+    """Facts name an operation, agent or fact source by its id, so a new fact source needs another one."""
+    svc, created = rest
+    item_id = '%s-%s' % (kind, uuid.uuid4().hex[:8])
+    created.append(item_id)
+    obj = Operation(id=item_id, name='o', access=A.BLUE) if kind == 'operations' else Agent(paw=item_id, group='blue')
+    await data_svc.store(obj)
+    other_id = 'sources-%s' % uuid.uuid4().hex[:8]
+    created.append(other_id)
+    try:
+        with pytest.raises(web.HTTPBadRequest):
+            await _save(svc, 'sources', RED, _source(other_id, 'red-new'), _source(item_id, 'red-new'))
+        for source_id in (other_id, item_id):
+            assert await _stored(svc, 'sources', source_id) is None and _file(source_id) is None
+        # one of a saved state can still be changed
+        await data_svc.store(Source(id=item_id, name='saved', facts=[]))
+        await _save(svc, 'sources', RED, _source(item_id, 'changed'))
+        assert (await _stored(svc, 'sources', item_id)).name == 'changed'
+    finally:
+        data_svc.ram[kind].remove(obj)

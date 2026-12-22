@@ -17,6 +17,7 @@
 
 import abc
 from app.service.interfaces.i_object_svc import ObjectServiceInterface
+from app.utility.base_world import BaseWorld
 
 
 class DataServiceInterface(ObjectServiceInterface):
@@ -67,6 +68,28 @@ class DataServiceInterface(ObjectServiceInterface):
         :param object_name:
         :param match: dict()
         :return: a list of c_object types
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    async def locate_by_fact_source(self, source_id: str) -> list:
+        """
+        Find the objects that facts with this source, and relationships with this origin, belong to
+
+        :param source_id:
+        :return: a list of operations and fact sources
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    async def is_fact_source_id(self, source_id: str, access: BaseWorld.Access) -> bool:
+        """
+        Tell whether facts can be stored by this id already. A new operation or fact source needs another one.
+
+        :param source_id:
+        :param access: the access of the new object
+        :return: True for the id of an operation, a fact source, an agent or a link that an agent got directly, and of
+            a deleted fact source that an operation of the other team still has
         """
         raise NotImplementedError
 

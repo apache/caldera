@@ -26,6 +26,7 @@ from typing import Any, List
 from base64 import b64encode, b64decode
 
 from app.api.v2.errors import DataValidationError
+from app.api.v2.responses import JsonHttpBadRequest
 from app.utility.base_world import BaseWorld
 
 
@@ -85,6 +86,8 @@ class BaseApiManager(BaseWorld):
         obj_id = data.get(id_property) or str(uuid.uuid4())
         obj_id = self._sanitize_id(obj_id)
         data[id_property] = obj_id
+        if self.find_object(ram_key, {id_property: obj_id}):
+            raise JsonHttpBadRequest(f'An object of the {ram_key} with given id already exists: {obj_id}')
 
         file_path = await self._get_new_object_file_path(data[id_property], ram_key)
         allowed = self._get_allowed_from_access(access)

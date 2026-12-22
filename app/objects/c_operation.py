@@ -210,12 +210,22 @@ class Operation(FirstClassObjectInterface, BaseObject):
         data_svc_handle = BaseService.get_service('data_svc')
         seeded_facts = []
         if self.source:
-            seeded_facts = await data_svc_handle.get_facts_from_source(self.source.id)
+            sources = await data_svc_handle.locate('sources', match=dict(id=self.source.id))
+            if not any(source.belongs_to_other_team(self.access) for source in sources):
+                seeded_facts = await data_svc_handle.get_facts_from_source(self.source.id)
             seeded_facts = [f for f in seeded_facts if f.score > 0]
         learned_facts = await knowledge_svc_handle.get_facts(criteria=dict(source=self.id))
-        learned_facts = [f for f in self._without_copies(learned_facts)
-                         if f.score > 0 and not f.belongs_to_other_team(self.access)]
+        learned_facts = [f for f in await self._without_other_team(self._without_copies(learned_facts), self.id)
+                         if f.score > 0]
         return seeded_facts + learned_facts
+
+    async def _without_other_team(self, items, source_id):
+        """The facts or relationships that do not belong to the other team, of those found for the id of an operation or
+        fact source. What is stored by that id without a team belongs to each object that has the id."""
+        owners = await BaseService.get_service('data_svc').locate_by_fact_source(source_id)
+        shared = not any(owner.belongs_to_other_team(self.access) for owner in owners)
+        return [item for item in items if not item.belongs_to_other_team(self.access) and
+                (shared or item.access != self.Access.APP or getattr(item, 'origin', item.source) != source_id)]
 
     def _without_copies(self, facts):
         """Both teams may have added the same fact without an operation: use the one of the operation's team, else the
@@ -238,8 +248,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         seeded_relationships = []
         if self.source:
             seeded_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.source.id))
+            seeded_relationships = await self._without_other_team(seeded_relationships, self.source.id)
         learned_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.id))
-        return [r for r in seeded_relationships + learned_relationships if not r.belongs_to_other_team(self.access)]
+        return seeded_relationships + await self._without_other_team(learned_relationships, self.id)
 
     def ran_ability_id(self, ability_id):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]

@@ -300,8 +300,10 @@ class Link(BaseObject):
         operation, or agent, of the link. This is not so for a fact of a shared fact source."""
         if access in (self.Access.APP, fact.access):
             return True
-        sources = await BaseService.get_service('data_svc').locate('sources', match=dict(id=fact.source))
-        owners = {source.access for source in sources}
+        data_svc = BaseService.get_service('data_svc')
+        owners = {owner.access for owner in await data_svc.locate_by_fact_source(fact.source)}
+        owners.update(other.access for other in await data_svc.locate('operations')
+                      if other.source and other.source.id == fact.source)
         if fact.source == (operation.id if operation else self.id):
             owners.add(access)
         return owners == {access}

@@ -16,9 +16,16 @@
 # under the License.
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
+from app.api.v2.responses import JsonHttpBadRequest
 
 
 class FactSourceApiManager(BaseApiManager):
     def __init__(self, data_svc, file_svc, knowledge_svc):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self.knowledge_svc = knowledge_svc
+
+    async def create_on_disk_object(self, data: dict, access: dict, ram_key: str, id_property: str, obj_class: type):
+        source_id = data.get(id_property) and self._sanitize_id(data[id_property])
+        if source_id and await self._data_svc.is_fact_source_id(source_id, self._get_allowed_from_access(access)):
+            raise JsonHttpBadRequest(f'The id is in use already, choose another one for the fact source: {source_id}')
+        return await super().create_on_disk_object(data, access, ram_key, id_property, obj_class)

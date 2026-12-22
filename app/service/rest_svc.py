@@ -142,6 +142,12 @@ class RestService(RestServiceInterface, BaseService):
             data = [data]
         self._check_file_ids(data)
         await self._check_stored_access('sources', 'id', data, access)
+        data_svc = self.get_service('data_svc')
+        for source in data:
+            source_id = source.get('id') if isinstance(source, dict) else None
+            if source_id and not await data_svc.locate('sources', match=dict(id=source_id)) and \
+                    await data_svc.is_fact_source_id(source_id, self._get_allowed_from_access(access)):
+                raise web.HTTPBadRequest(body='The id is in use already, choose another one for the fact source')
         r = []
         for source in data:
             r.extend(await self._persist_source(access, source))
@@ -530,7 +536,8 @@ class RestService(RestServiceInterface, BaseService):
         adversary = await self._construct_adversary_for_op(data.pop('adversary_id', ''))
         allowed = self._get_allowed_from_access(access)
         agents = await self.construct_agents_for_group(group, access=allowed)
-        sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic')))
+        sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic'),
+                                                                                  access=(allowed, self.Access.APP)))
 
         return Operation(name=name, planner=planner[0], agents=agents, adversary=adversary,
                          group=group, jitter=data.pop('jitter', '2/8'), source=next(iter(sources), None),

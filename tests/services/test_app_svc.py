@@ -291,6 +291,36 @@ class TestOperationStartup:
         assert scheduled.planner.module == 'app.planners.atomic'
         assert scheduled.source.name == 'scheduled source'
 
+    @pytest.mark.parametrize('source_access, name', [('RED', 'stored'), ('APP', 'stored'), ('BLUE', 'of the schedule')])
+    def test_scheduled_operation_uses_no_source_of_the_other_team(self, event_loop, data_svc, build_app_svc_before_loop,
+                                                                  stop_scheduler, source_access, name):
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
+        source = Source(id='sched-team-source', name='stored', facts=[])
+        source.access = data_svc.Access[source_access]
+        task = Operation(name='scheduled for a team', source=Source(id=source.id, name='of the schedule', facts=[]))
+        schedule = Schedule(schedule='* * * * *', task=task, id='sched-team')
+        schedule.access = data_svc.Access.RED
+        for obj in (source, schedule):
+            event_loop.run_until_complete(data_svc.store(obj))
+        started = []
+
+        async def fake_run(op, services):
+            started.append(op)
+
+        try:
+            with mock.patch.object(Operation, 'run', fake_run), \
+                    mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=stop_scheduler)):
+                with pytest.raises(stop_scheduler):
+                    event_loop.run_until_complete(svc.run_scheduler())
+            event_loop.run_until_complete(asyncio.sleep(0))
+        finally:
+            construction_loop.close()
+            event_loop.run_until_complete(data_svc.remove('schedules', dict(id=schedule.id)))
+            event_loop.run_until_complete(data_svc.remove('sources', dict(id=source.id)))
+            for op in started:
+                event_loop.run_until_complete(data_svc.remove('operations', dict(id=op.id)))
+        assert [(op.access, op.source.name) for op in started] == [(data_svc.Access.RED, name)]
+
 
 class TestConstruction:
     """Checks that AppService can be built where no event loop is running."""

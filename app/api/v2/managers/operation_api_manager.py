@@ -52,6 +52,8 @@ class OperationApiManager(BaseApiManager):
 
     async def create_object_from_schema(self, schema: SchemaMeta, data: dict,
                                         access: BaseWorld.Access, existing_operation: Operation = None):
+        if data.get('id') and await self._data_svc.is_fact_source_id(data['id'], self._get_allowed_from_access(access)):
+            raise JsonHttpBadRequest(f'The id is in use already, choose another one for the operation: {data["id"]}')
         if data.get('state'):
             await self.validate_operation_state(data, existing_operation)
         operation = await self.setup_operation(data, access)
@@ -167,7 +169,7 @@ class OperationApiManager(BaseApiManager):
         adversary_id = data.pop('adversary', {}).get('adversary_id', '')
         data['adversary'] = await self._construct_and_dump_adversary(adversary_id)
         fact_source_id = data.pop('source', {}).get('id', '')
-        data['source'] = await self._construct_and_dump_source(fact_source_id)
+        data['source'] = await self._construct_and_dump_source(fact_source_id, self._get_allowed_from_access(access))
         operation = OperationSchema().load(data)
         operation.access = self._get_allowed_from_access(access)
         await operation.update_operation_agents(self.services)
@@ -188,10 +190,11 @@ class OperationApiManager(BaseApiManager):
             adv = adv[0]
         return AdversarySchema().dump(adv)
 
-    async def _construct_and_dump_source(self, source_id: str):
-        source = await self.services['data_svc'].locate('sources', match=dict(id=source_id))
+    async def _construct_and_dump_source(self, source_id: str, access: BaseWorld.Access):
+        usable = (access, self.Access.APP)
+        source = await self.services['data_svc'].locate('sources', match=dict(id=source_id, access=usable))
         if not source:
-            source = (await self.services['data_svc'].locate('sources', match=dict(name='basic')))
+            source = (await self.services['data_svc'].locate('sources', match=dict(name='basic', access=usable)))
         return SourceSchema().dump(source[0])
 
     async def _call_ability_plugin_hooks(self, ability, executor):

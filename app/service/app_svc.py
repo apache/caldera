@@ -139,7 +139,8 @@ class AppService(AppServiceInterface, BaseService):
                             if full_planner:
                                 sop.planner = full_planner[0]
                         if sop.source:
-                            full_source = await self.get_service('data_svc').locate('sources', match=dict(id=sop.source.id))
+                            full_source = await self.get_service('data_svc').locate('sources', match=dict(id=sop.source.id,
+                                                                                                          access=(sop.access, self.Access.APP)))
                             if full_source:
                                 sop.source = full_source[0]
                         await sop.update_operation_agents(self.get_services())

@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import marshmallow as ma
+from aiohttp import web
 
 from app.api.v2.errors import DataValidationError
 from app.api.v2.managers.base_api_manager import BaseApiManager
@@ -433,6 +434,20 @@ async def test_update_planner_on_disk_object_cannot_set_id(mocker):
         assert written_data['id'] == '123'
         assert written_data['id'] != 'client-chosen-id'
         assert written_data['description'] == 'a legitimate update'
+
+
+async def test_new_object_with_the_id_of_a_stored_one(mocker):
+    """The id is cleaned before it is used: the cleaned one may belong to a stored object, which is not replaced."""
+    stored = Planner(planner_id='123', name='stored', module='m')
+    data_svc = StubDataService()
+    data_svc.ram['planners'] = [stored]
+    manager = BaseApiManager(data_svc=data_svc, file_svc=None)
+    with mocker.patch.object(manager, '_save_and_reload_object', new_callable=AsyncMock) as save_and_reload:
+        for planner_id in ('123', '1/2/3', '123!'):
+            with pytest.raises(web.HTTPBadRequest):
+                await manager.create_on_disk_object(dict(planner_id=planner_id, name='new'), dict(access=[stored.access]),
+                                                    'planners', 'planner_id', Planner)
+        save_and_reload.assert_not_called()
 
 
 def test_sanitize_id():

@@ -20,6 +20,8 @@ the own team and to everyone, and what belongs to the other team is neither show
 
 The routes come from the app, so a new route is tested without a change here: a route is about facts or relationships if
 its path or one of its schemas says so. PLACES has each kind of id a fact can have as its source.
+
+TestTwoTeamsAtWork uses all routes: each team works with facts, makes objects and reads what there is.
 """
 
 import asyncio
@@ -27,20 +29,28 @@ import itertools
 import json
 import os
 import re
-from collections import namedtuple
+import warnings
+from collections import defaultdict, namedtuple
 from http import HTTPStatus
 from unittest import mock
 
+import aiohttp_apispec
 import pytest
 from aiohttp import test_utils, web
 from argon2 import PasswordHasher
 
 from app.api.v2 import make_app
+from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.handlers.fact_api import FactApi
+from app.api.v2.responses import apispec_request_validation_middleware
 from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
-from app.objects.c_source import Source
+from app.objects.c_planner import Planner
+from app.objects.c_source import Source, SourceSchema
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact, FactSchema, FactUpdateRequestSchema, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
@@ -151,6 +161,10 @@ class Server:
         await self.auth_svc.set_login_handlers(app_svc.get_services())
         self.app.router.add_post('/enter', self.auth_svc.login_user)
         app_svc.register_subapp('/api/v2', make_app(app_svc.get_services()))
+        with warnings.catch_warnings():
+            warnings.filterwarnings('ignore', message='Multiple schemas resolved to the name')
+            aiohttp_apispec.setup_aiohttp_apispec(self.app, in_place=True)
+        self.app.middlewares.extend([apispec_request_validation_middleware, aiohttp_apispec.validation_middleware])
         server = test_utils.TestServer(self.app)
         self.clients = {}
         for name, caller in CALLERS.items():
@@ -270,6 +284,8 @@ def running_server(tmp_path_factory):
     server = Server()
     try:
         server.run(server.start())
+        for kind in server.data_svc.ram:
+            os.mkdir(os.path.join('data', kind))
         yield server
     finally:
         server.run(server.stop())
@@ -520,12 +536,224 @@ class TestWhatAnIdStandsFor:
         status, answer = server.run(server.request('red user', 'POST /facts', fact))
         assert (status, _shown(answer)) == (HTTPStatus.OK, {('new', 'one')})
 
+    @pytest.mark.parametrize('name', [name for name, place in PLACES['blue'].items() if place.exists])
+    @pytest.mark.parametrize('route', ['POST /operations', 'POST /sources', 'PUT /sources/{id}'])
+    def test_id_of_a_new_object(self, server, route, name):
+        """The id of a new operation or fact source is one that nobody uses yet."""
+        def stored():
+            return [(obj.id, obj.name, obj.access) for kind in ('operations', 'sources') for obj in server.data_svc.ram[kind]]
+
+        before = stored()
+        id = PLACES['blue'][name].id
+        for chosen in (id, id + '!') if 'sources' in route else (id,):  # the id of a fact source is cleaned
+            status, answer = server.run(server.request('red user', route, dict(id=chosen, name='new', facts=[]), id=chosen))
+            assert status in (HTTPStatus.BAD_REQUEST, HTTPStatus.FORBIDDEN), answer
+            assert stored() == before
+        for team, listed in itertools.product(TEAMS, LISTS):
+            assert (('blue', name) in self._shown(server, '%s user' % team, listed, id)) == (team == 'blue')
+
+    def test_id_of_the_own_objects(self, server):
+        """A deleted fact source can be made again, and a stored one can be changed whatever its id is."""
+        self._add(server, 'source', 'operation-of-red', 'red')
+        for route, id in (('POST /sources', 'copied-source-of-red'), ('PUT /sources/{id}', 'operation-of-red')):
+            status, answer = server.run(server.request('red user', route, dict(id=id, name='changed', facts=[]), id=id))
+            assert status == HTTPStatus.OK, answer
+            [source] = server.run(server.data_svc.locate('sources', dict(id=id)))
+            assert (source.name, source.access) == ('changed', Access.RED)
+
     @pytest.mark.parametrize('listed', LISTS)
     def test_learned_about_a_shared_fact(self, server, listed):
         """The other team sees the shared fact, not what was learned about it."""
         link = next(agent for agent in server.data_svc.ram['agents'] if agent.paw == 'agent-of-red').links[0]
-        operation = Operation(id='another', name='another', source=Source(id='source-of-every'), access=Access.RED)
+        [source] = server.run(server.data_svc.locate('sources', dict(id='source-of-every')))
+        source.facts = [Fact(**server.end('every', 'fact source', 'source'), source=source.id)]
+        operation = Operation(id='another', name='another', source=source, access=Access.RED)
+        server.data_svc.ram['operations'].append(operation)
         ends = [Fact(**server.end(owner, 'fact source', trait)) for owner, trait in (('every', 'source'), ('red', 'learned'))]
         server.run(link.create_relationships([Relationship(source=ends[0], edge='seeded', target=ends[1])], operation))
         assert {owner for owner, _ in self._shown(server, 'blue user', listed)} == {'blue', 'every'}
         assert ('red', 'fact source') in self._shown(server, 'red user', listed, 'another')
+
+
+class TestTwoTeamsAtWork:
+    """Each team learns something about every fact that it knows, makes objects with every id that there is, and names every
+    fact source. An answer for a team, and what its operations use, holds nothing of the other team.
+
+    What belongs to a team holds its name, see _shown(). The ids of the objects are known to everyone."""
+
+    @staticmethod
+    def _handlers(*methods):
+        """[(route, its handler)] of the app."""
+        return [('%s %s' % (route.method, route.resource.canonical), route.handler)
+                for route in make_app(mock.MagicMock()).router.routes() if route.method in methods]
+
+    def _makers(self):
+        """[(route, name of the id, schema of the body)] of the routes that make an object with an id that the user chooses."""
+        for route, handler in self._handlers('POST', 'PUT'):
+            api = getattr(handler, '__self__', None)
+            if isinstance(api, BaseObjectApi) and not isinstance(api, FactApi) and \
+                    route.split('/', 2)[2:] == ['{%s}' % api.id_property] * route.startswith('PUT'):
+                [schema] = [s['schema'] for s in handler.__schemas__ if s['location'] == 'json']
+                yield route, api.id_property, schema
+
+    @pytest.fixture
+    def world(self, server, monkeypatch):
+        """Each team has an agent on the same computer, and operations with each fact source that it may use: with the
+        stored one and with a copy."""
+        async def start(operation, services):
+            operation.set_start_details()
+            await operation._init_source()
+            await operation._load_objective(server.data_svc)
+
+        monkeypatch.setattr(Operation, 'run', start)
+        monkeypatch.setitem(BaseWorld._app_configuration, 'agents', dict(sleep_min=1, sleep_max=2, watchdog=0,
+                                                                         untrusted_timer=90, deployments=[]))
+        monkeypatch.setitem(BaseWorld._app_configuration['main'], 'reachable_host_traits', ['learned'])
+        ram = server.data_svc.ram
+        operations = [(o.name, o.id, o.source) for o in ram['operations'] if o.name in TEAMS]  # a shared one uses all facts
+        ram['operations'].clear()
+        self._store(server, Objective(id='objective', name='default', goals=[]), Access.APP)
+        planner = Planner(planner_id='planner', name='atomic', module='app.planners.atomic', params={}, description='')
+        obfuscator = Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text')
+        for obj in (planner, obfuscator):
+            self._store(server, obj, Access.APP)
+        self._store(server, Source(id='basic', name='basic', facts=[Fact('seeded', '<every: basic>', source='basic')]), Access.APP)
+        for source in ram['sources'][:-1]:
+            source.facts = [Fact('seeded', 'something that everyone can find', source=source.id),
+                            Fact('seeded', '<%s: fact of the source>' % source.name, source=source.id)]
+        for agent in ram['agents']:
+            agent.host, agent.executors, agent.platform = 'computer', ['sh'], 'linux'
+        for operation in operations:
+            self._operation(server, *operation)
+        for team, access in TEAMS.items():
+            uses_a_fact = Executor('sh', 'linux', 'echo #{learned}')
+            self._store(server, Ability(ability_id='ability-of-%s' % team, name='test', executors=[uses_a_fact]), access)
+            for source in [s for s in ram['sources'] if s.access in (access, Access.APP)]:
+                self._operation(server, team, '%s-with-%s' % (team, source.id), source)
+                self._operation(server, team, '%s-with-a-copy-of-%s' % (team, source.id), self._copy(source))
+        return server
+
+    @staticmethod
+    def _source(server, id):
+        return server.run(server.data_svc.locate('sources', dict(id=id)))[0]
+
+    @staticmethod
+    def _copy(source):
+        return SourceSchema().load(SourceSchema().dump(source))
+
+    @staticmethod
+    def _store(server, obj, access):
+        obj.access = access
+        return server.run(server.data_svc.store(obj))
+
+    def _operation(self, server, team, id, source):
+        [planner] = server.data_svc.ram['planners']
+        adversary = Adversary(adversary_id='', name='test', atomic_ordering=[])
+        operation = Operation(id=id, name='<%s: operation>' % team, source=source, planner=planner, adversary=adversary,
+                              agents=[agent for agent in server.data_svc.ram['agents'] if agent.group == team])
+        server.run(self._store(server, operation, TEAMS[team]).run(None))
+
+    @staticmethod
+    def _ids(server):
+        """The ids of everything that facts can be stored for, and of what is deleted."""
+        ram = server.data_svc.ram
+        links = [link.id for agent in ram['agents'] for link in agent.links]
+        return sorted({*IDS, *links, *(o.id for o in ram['operations'] + ram['sources']), *(a.paw for a in ram['agents'])})
+
+    def _keep_saved_objects(self, server):
+        """Objects of a saved state: an operation of one team and a fact source of the other one have the same id."""
+        for team, other in (TEAMS, reversed(TEAMS)):
+            operations, sources = ([o for o in server.data_svc.ram[kind] if o.access == TEAMS[other] and other in o.id]
+                                   for kind in ('operations', 'sources'))
+            for source in sources:
+                self._operation(server, team, source.id, self._source(server, 'basic'))
+            for operation in operations:
+                facts = [Fact('seeded', '<%s: fact of the source>' % team, source=operation.id)]
+                self._store(server, Source(id=operation.id, name=team, facts=facts), TEAMS[team])
+                self._operation(server, team, '%s-with-%s' % (team, operation.id), self._source(server, operation.id))
+
+    def _make_objects(self, server):
+        """Each team asks for objects with each id, and for operations with the fact source that has the id."""
+        ram, made = server.data_svc.ram, defaultdict(set)
+        shared = [obj.id for obj in ram['operations'] + ram['sources'] if obj.access == Access.APP]
+        for (number, (route, name, schema)), team, id in itertools.product(enumerate(self._makers(), 1), TEAMS, IDS):
+            if team in id or id in shared:  # each team may change these
+                continue
+            operation = dict(name='made', state='paused', planner=dict(id='planner'), adversary=dict(adversary_id=''))
+            values = dict(operation, schedule='0 0 * * *', group=team, tactic='test', atomic_ordering=[], goals=[],
+                          facts=[dict(trait='seeded', value='<%s: made>' % team)],
+                          executors=['sh'] if name == 'paw' else [dict(name='sh', platform='other', command='')])
+            for chosen, source in ((id, 'basic'), (id + '!' * number, id)):  # the second one is new, or the same when it is cleaned
+                values.update({name: chosen}, source=dict(id=source), task=dict(operation, id=chosen, source=dict(id=source)))
+                body = {key: value for key, value in values.items() if key in schema.fields and not schema.fields[key].dump_only}
+                status, _ = server.run(server.request('%s user' % team, route, body, **{name: chosen}))
+                if status == HTTPStatus.OK:
+                    made[route].add(team)
+        assert dict(made) == {route: set(TEAMS) for route, _, _ in self._makers()}, 'both teams can use each route'
+
+    @staticmethod
+    def _learn(server):
+        """The links of each team learn something about each fact that everyone can find or that their operation knows."""
+        ram = server.data_svc.ram
+        seeds = {(fact.trait, fact.value) for source in ram['sources'] for fact in source.facts if not _shown(fact.value)}
+        for team, access in TEAMS.items():
+            learners = [(link, None) for agent in ram['agents'] if agent.access == access for link in agent.links]
+            for operation in [o for o in ram['operations'] if o.access == access]:
+                executor = Executor('sh', 'linux')
+                learners.append((Link(paw='<%s: agent>' % team, ability=Ability(ability_id='1', executors=[executor]), command='',
+                                      executor=executor, id='<%s: link>' % team, host='computer'), operation))
+                operation.chain.append(learners[-1][0])
+            for link, operation in learners:
+                known = server.run(operation.all_facts()) if operation else []
+                for trait, value in sorted(seeds | {(fact.trait, fact.value) for fact in known}):
+                    learned = Relationship(source=Fact(trait, value), edge='learned', target=Fact('learned', '<%s: learned>' % team))
+                    server.run(link.create_relationships([learned], operation))
+
+    def _read(self, server, team, ids):
+        """Ask every route that tells something -> {route: owners and places in its answers}."""
+        shown = defaultdict(set)
+        for route, handler in self._handlers('GET', 'POST'):
+            names = re.findall(r'{(\w+)}', route)
+            if route.startswith('POST') and not names:
+                continue
+            body = dict(score=1) if ROUTES.get(route) and not names else None if route.startswith('GET') else {}
+            parts = [ids] + [[id % owner for owner in TEAMS for id in ('<%s: link>', 'agent-of-%s')]] * (len(names) - 1)
+            for values in itertools.product(*parts[:len(names)]):
+                status, answer = server.run(server.request('%s user' % team, route, body, **dict(zip(names, values))))
+                assert status < 500, (route, values, answer)
+                if status == HTTPStatus.OK:
+                    shown[route] |= _shown(answer)
+        return shown
+
+    def test_nothing_of_the_other_team(self, world):
+        self._learn(world)
+        self._keep_saved_objects(world)
+        self._make_objects(world)
+        self._learn(world)
+        for team, other in (TEAMS, reversed(TEAMS)):
+            shown = self._read(world, team, self._ids(world))
+            finds = {route for route, owners in shown.items() if (team, 'learned') in owners}
+            assert finds >= {route for route in ROUTES if route.startswith('GET')} and len(finds) >= 16, ('the team finds its own', finds)
+            for operation in [o for o in world.data_svc.ram['operations'] if o.access == TEAMS[team]]:
+                used = world.run(operation.all_facts()) + world.run(operation.all_relationships())
+                shown[operation.id] = _shown(json.dumps([Server._display(item) for item in used], default=str))
+                assert (team, 'learned') in shown[operation.id], 'an operation uses what it learned'
+            assert {place: owners for place, owners in shown.items() if other in dict(owners)} == {}
+
+    def test_fact_source_of_a_new_operation(self, world):
+        """A new operation gets the fact source that it names, or the default one if the team may not use it."""
+        services = world.data_svc.get_services()
+        sources = [(source.id, source.name, source.access) for source in world.data_svc.ram['sources']]
+        for (team, access), (id, name, source_access) in itertools.product(TEAMS.items(), sources):
+            status, answer = world.run(world.request('%s user' % team, 'POST /operations', dict(name='new', source=dict(id=id))))
+            assert status == HTTPStatus.OK, answer
+            legacy = world.run(services['rest_svc']._build_operation_object(dict(access=(access, Access.APP)),
+                                                                            dict(name='new', source=name)))
+            expected = id if source_access in (access, Access.APP) else 'basic'
+            assert json.loads(answer)['source']['id'] == expected
+            assert legacy.source.id == expected if expected == id else legacy.source is None
+
+    def test_routes_that_make_objects(self):
+        """A route for a new kind of object is tested without a change here; see to it that _make_objects() can use it."""
+        made = {route.split('/')[1] for route, _, _ in self._makers()}
+        assert made >= {path.split('/')[1] for path in ('/operations', '/sources')} and len(made) >= 7

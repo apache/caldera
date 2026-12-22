@@ -301,3 +301,87 @@ class TestLearnAboutAnExistingFact:
         await self._learn(operation, '<of its fact source>')
         [fact] = await knowledge.get_facts(dict(source='source', trait='test.trait'))
         assert self._told(fact) == (['link'], ['paw'], ['test.trait(<of its fact source>) : learned : learned.trait(<secret>)'])
+
+    async def test_shared_fact_that_is_deleted(self, start, knowledge):
+        """The link still has the shared fact, which its fact source has too: the new fact of the operation tells what is
+        learned."""
+        operation = await start(Access.RED)
+        link = await self._learn(operation, '<of its fact source>')
+        [shared] = [fact for fact in link.facts if fact.trait == 'test.trait']
+        before = shared.display
+        await knowledge.delete_fact(dict(source='source'))
+        for _ in range(2):
+            ends = Fact('test.trait', shared.value), Fact('learned.trait', '<secret>')
+            await link.create_relationships([Relationship(source=ends[0], edge='learned', target=ends[1])], operation)
+        assert shared.display == before
+        [own] = await knowledge.get_facts(dict(source=operation.id, trait='test.trait'))
+        assert self._told(own) == (['link'], ['paw'], ['test.trait(<of its fact source>) : learned : learned.trait(<secret>)'])
+
+
+class TestIdsOfASavedState:
+    """In a saved state objects of both teams can have the same id: an operation uses nothing of the other team."""
+
+    @pytest.fixture
+    async def operation(self, start, add, data_svc):
+        """The one of BLUE, its fact source is of BLUE too."""
+        operation = await start(Access.BLUE)
+        [source] = data_svc.ram['sources']
+        source.access = Access.BLUE
+        await add('saved without a team', source=operation.id)
+        return operation
+
+    @staticmethod
+    async def _used(operation):
+        return _values(json.dumps([fact.display for fact in await operation.all_facts()] +
+                                  [r.flat_display for r in await operation.all_relationships()], default=str))
+
+    @staticmethod
+    async def _another(data_svc, id, source=None):
+        operation = Operation(id=id, name='another', source=source, access=Access.RED)
+        await operation._init_source()
+        return await data_svc.store(operation)
+
+    @pytest.mark.parametrize('stored', ['before', 'after'])
+    async def test_operation_with_the_id_of_a_fact_source(self, operation, data_svc, stored):
+        learn = TestLearnAboutAnExistingFact._learn
+        if stored == 'before':
+            another = await self._another(data_svc, 'source')
+        await learn(operation, '<of its fact source>')
+        told = [fact for fact in operation.source.facts if fact.relationships]
+        assert bool(told) == (stored == 'after'), 'the fact tells it while only its own team has the id'
+        if stored == 'after':
+            another = await self._another(data_svc, 'source')
+        assert await self._used(another) == set()
+        assert await self._used(operation) == {'of its fact source', 'secret', 'saved without a team'}
+
+    async def test_own_fact_tells_what_is_learned(self, operation, add, data_svc):
+        """The other team does not see it, whatever has the same id."""
+        source = Source(id=operation.id, name='another', facts=[])
+        source.access = Access.RED
+        await data_svc.store(source)
+        fact = await add('known', source=operation.id, access=Access.BLUE)
+        await TestLearnAboutAnExistingFact._learn(operation, '<known>')
+        assert (fact.links, fact.relationships) == (['link'], ['test.trait(<known>) : learned : learned.trait(<secret>)'])
+
+    async def test_fact_source_with_the_id_of_an_operation(self, operation, data_svc):
+        source = Source(id=operation.id, name='another', facts=[Fact('test.trait', '<of the other source>')])
+        source.access = Access.RED
+        another = await self._another(data_svc, 'another', await data_svc.store(source))
+        await TestLearnAboutAnExistingFact._learn(operation, '<of its fact source>')
+        assert await self._used(another) == {'of the other source'}
+        assert await self._used(operation) == {'of its fact source', 'secret'}  # it is not known whose the saved one is
+
+    async def test_operation_with_the_fact_source_of_the_other_team(self, operation, data_svc):
+        another = await self._another(data_svc, 'another', operation.source)
+        await TestLearnAboutAnExistingFact._learn(operation, '<of its fact source>')
+        assert await self._used(another) == set()
+        assert await self._used(operation) == {'of its fact source', 'secret', 'saved without a team'}
+        assert 'secret' not in json.dumps([fact.display for fact in another.source.facts])
+
+    async def test_shared_fact_source(self, operation, data_svc):
+        """Both teams use it, with what is stored for it without a team."""
+        data_svc.ram['sources'][0].access = Access.APP
+        another = await self._another(data_svc, 'another', operation.source)
+        await TestLearnAboutAnExistingFact._learn(operation, '<of its fact source>')
+        assert await self._used(another) == {'of its fact source'}
+        assert await self._used(operation) == {'of its fact source', 'secret', 'saved without a team'}

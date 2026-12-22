@@ -39,6 +39,7 @@ from app.objects.secondclass.c_parser import Parser
 from app.objects.secondclass.c_requirement import Requirement, RequirementSchema
 from app.service.interfaces.i_data_svc import DataServiceInterface
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 MIN_MODULE_LEN = 1
 
@@ -553,3 +554,12 @@ class DataService(DataServiceInterface, BaseService):
             self.log.error('Found multiple fact sources with the same id', fact_source_id)
             return []
         return fact_sources[0].facts
+
+    async def locate_by_fact_source(self, source_id: str) -> list:
+        return [obj for name in ('operations', 'sources') for obj in await self.locate(name, match=dict(id=source_id))]
+
+    async def is_fact_source_id(self, source_id: str, access: BaseWorld.Access) -> bool:
+        return bool(await self.locate_by_fact_source(source_id)) or \
+            any(source_id in (agent.paw, *(link.id for link in agent.links)) for agent in await self.locate('agents')) or \
+            any(operation.source and operation.source.id == source_id and operation.belongs_to_other_team(access)
+                for operation in await self.locate('operations'))
