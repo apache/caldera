@@ -61,7 +61,6 @@ SERVER_MADE = {('adversaries', EVERYTHING), ('objectives', DEFAULT_OBJECTIVE_ID)
 # Older than this test: a change of these fields is refused or not the same later. The test fails once one of them works, so
 # that the entry goes away.
 KNOWN_ISSUES = {
-    ('planners', 'ordinary'): {'ignore_enforcement_modules'},  # Used after the next start only.
     ('objectives', DEFAULT_OBJECTIVE_ID): {'limits'},  # Not an issue: it is shared by all teams, so it takes none.
 }
 SET_BY_THE_SERVER = {'created', 'unique'}  # Facts and relationships get these each time they are loaded.

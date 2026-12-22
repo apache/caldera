@@ -110,6 +110,7 @@ class Planner(FirstClassObjectInterface, BaseObject):
             existing.update('params', self.params)
             existing.update('plugin', self.plugin)
             existing.update('description', self.description)
+            existing.update('ignore_enforcement_modules', self.ignore_enforcement_modules)
             existing.update('allow_repeatable_abilities', self.allow_repeatable_abilities)
             existing.update('supports_steps', self.supports_steps)
         return existing

@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
+
 from app.objects.c_planner import Planner
 
 
@@ -27,3 +29,20 @@ class TestPlannerStore:
         assert Planner(name='second', planner_id='2').store(ram) is not stored
         assert [(p.name, p.planner_id) for p in ram['planners']] == [('renamed', '1'), ('second', '2')]
         assert stored.description == 'same name'
+
+    @pytest.mark.parametrize('field, value', [
+        ('description', 'changed'),
+        ('params', {'depth': 2}),
+        ('stopping_conditions', [{'a.b': '1'}]),
+        ('ignore_enforcement_modules', ['app.requirements.basic']),
+        ('allow_repeatable_abilities', True),
+        ('supports_steps', True),
+    ])
+    def test_store_updates_a_planner(self, field, value):
+        ram = dict(planners=[])
+        stored = Planner(name='test', planner_id='1').store(ram)
+        changed = Planner(name='test', planner_id='1', **{field: value})
+        assert getattr(stored, field) != getattr(changed, field)
+        changed.store(ram)
+        assert ram['planners'] == [stored]
+        assert getattr(stored, field) == getattr(changed, field)
