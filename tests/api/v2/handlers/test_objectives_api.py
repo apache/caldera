@@ -1,7 +1,11 @@
+import pathlib
+
 import pytest
+import yaml
 
 from http import HTTPStatus
 
+from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective, ObjectiveSchema
 from app.objects.secondclass.c_goal import Goal
 from app.utility.base_service import BaseService
@@ -167,3 +171,23 @@ class TestObjectivesApi:
             resp = await api_v2_client.request(method, '/api/v2/objectives/456', cookies=api_cookies, json=payload)
             assert resp.status == HTTPStatus.OK
             assert (await resp.json())['limits'] == expected
+
+    async def test_objective_without_a_file_can_be_changed(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
+        """The default objective is made by the server, so it has no file at first."""
+        monkeypatch.chdir(tmp_path)
+        pathlib.Path('data/objectives').mkdir(parents=True)
+        data_svc = BaseService.get_service('data_svc')
+        await data_svc._verify_default_objective_exists()
+        objective = (await data_svc.locate('objectives'))[0]
+        objective.access, objective.limits = data_svc.Access.RED, dict(max_minutes=90)
+        url = '/api/v2/objectives/' + DEFAULT_OBJECTIVE_ID
+        expected = await (await api_v2_client.get(url, cookies=api_cookies)).json()
+        for change in (dict(limits=dict(max_steps=3)), dict(description='changed'), dict(limits=dict(max_minutes=60))):
+            resp = await api_v2_client.patch(url, cookies=api_cookies, json=change)
+            assert resp.status == HTTPStatus.OK
+            expected.update({**change, 'limits': {**expected['limits'], **change.get('limits', {})}})
+            assert await resp.json() == expected
+        stored = yaml.safe_load(pathlib.Path('data/objectives', DEFAULT_OBJECTIVE_ID + '.yml').read_text())
+        assert stored['limits'] == dict(max_steps=3, max_minutes=60)
+        assert not {'percentage', 'run_every_step'} & set(stored)
+        assert [objective.run_every_step for objective in await data_svc.locate('objectives')] == [True]
