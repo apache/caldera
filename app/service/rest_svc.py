@@ -462,14 +462,21 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     def _entry_to_step(entry):
-        """Read a profile step from what _step_to_entries() shows, a step object, or a dictionary that starts with an id."""
+        """Read a profile step from what _step_to_entries() shows, a step object, or a dictionary with nothing but an id.
+
+        Any other dictionary stays whole, so that no field gets lost: AdversarySchema refuses it if it has no ability id,
+        and Adversary.start_error() names the fields that this version does not know.
+        """
         if not entry or not isinstance(entry, dict):
             return entry
-        if isinstance(entry.get('step'), dict):
-            return entry['step']
-        if 'metadata' in entry or ('ability_id' in entry and set(entry) - set(AbilitySchema().fields)):
-            return entry
-        return list(entry.values())[0]
+        if len(entry) == 1 and 'metadata' not in entry:
+            return list(entry.values())[0]
+        shown, step = set(AbilitySchema().fields), entry.get('step')
+        if set(entry) == shown:
+            return entry['ability_id']
+        if set(entry) == shown | {'step'} and isinstance(step, dict) and step.get('ability_id') == entry['ability_id']:
+            return step
+        return entry
 
     async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data):
         await self.get_service('data_svc').remove(ram_key, data)

@@ -29,6 +29,9 @@ from app.objects.c_source import Source
 from app.utility.base_service import BaseService
 
 STEP = {'ability_id': '123', 'metadata': {'step_id': 'a', 'executor_facts': {'linux': [{'trait': 'a.b', 'value': 'c'}]}}}
+FULL_STEP = {'ability_id': '123', 'name': 'own name', 'note': 'own note',
+             'metadata': {'step_id': 'b', 'group': 'files', 'later': 'kept', 'executor_facts': {
+                 'linux': [{'trait': 'a.b', 'value': 'café'}, {'trait': 'a.c', 'value': '\\'}], 'windows': [], 'darwin': []}}}
 
 
 @pytest.fixture
@@ -57,8 +60,18 @@ class TestLegacyApiSteps:
         assert resp.status == HTTPStatus.OK
         assert (await resp.json())[0]['atomic_ordering'] == ['123', STEP, '123']
 
-    @pytest.mark.parametrize('bad', [5, {}, {'metadata': {}}, STEP, {'ability_id': '1', 'metadata': {'executor_facts': {'linux': [{}]}}}],
-                             ids=repr)
+    async def test_a_step_keeps_every_field(self, api_v2_client, api_cookies, data_svc_with_profile):
+        steps = [FULL_STEP, {'ability_id': '123', 'name': 'own name'}]
+        for _ in range(2):  # as written by hand, then as the API shows it
+            resp = await self._send(api_v2_client, api_cookies, 'put', index='adversaries', id='full', name='full', description='',
+                                    atomic_ordering=steps)
+            assert resp.status == HTTPStatus.OK
+            assert (await resp.json())[0]['atomic_ordering'] == [FULL_STEP, {'ability_id': '123', 'name': 'own name'}]
+            steps = (await (await self._send(api_v2_client, api_cookies, 'post', index='adversaries', adversary_id='full')).json())[0][
+                'atomic_ordering']
+
+    @pytest.mark.parametrize('bad', [5, {}, {'metadata': {}}, STEP, {'ability_id': '1', 'metadata': {'executor_facts': {'linux': [{}]}}},
+                                     {'id': '123', 'note': 'x'}], ids=repr)
     async def test_a_bad_step_is_refused_and_nothing_is_stored(self, api_v2_client, api_cookies, data_svc_with_profile, bad):
         def stored():
             return [adversary.display for adversary in data_svc_with_profile.ram['adversaries']], glob.glob('data/adversaries/*')

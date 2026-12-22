@@ -15,15 +15,18 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import ast
 import base64
 import datetime
 import inspect
 import pickle
 import uuid
+from pathlib import Path
 
 import marshmallow as ma
 import pytest
 
+from app.objects.c_ability import AbilitySchema
 from app.objects.c_adversary import Adversary, AdversarySchema
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
@@ -39,6 +42,7 @@ from app.planners.atomic import LogicalPlanner
 from app.service.rest_svc import RestService
 from app.utility.rule_set import RuleAction
 
+APP = Path(__file__).parents[2] / 'app'
 VALUES = ['plain', 'two words', '"quoted"', "it's", 'a$b', ' padded ', 'back\\slash', 10, 1.5, True]
 BAD_STEPS = [5, None, [], {}, {'metadata': {}}, {'ability_id': None}, {'ability_id': 'touch', 'metadata': None},
              {'ability_id': 'touch', 'metadata': []}, {'ability_id': 'touch', 'metadata': {'executor_facts': None}},
@@ -450,3 +454,21 @@ class TestProfileSteps:
         assert [RestService._entry_to_step(entry) for entry in shown] == steps
         for written, read in ((dict(id='who'), 'who'), (dict(ability_id='who'), 'who'), (steps[1], steps[1]), (steps[2], steps[2])):
             assert RestService._entry_to_step(written) == read
+
+    @pytest.mark.parametrize('field', [*sorted(set(AbilitySchema().fields) - {'ability_id'}), 'step', 'note'])
+    async def test_legacy_api_keeps_a_step_field_whatever_its_name(self, field):
+        for value in ('own', {'ability_id': 'other'}):
+            for given in ({'ability_id': 'who', field: value}, {field: value, 'ability_id': 'who'}):
+                assert RestService._entry_to_step(given) == given
+
+    async def test_legacy_api_refuses_a_step_that_it_cannot_keep_whole(self):
+        for given in ({'id': 'who', 'note': 'x'}, {'note': 'x', 'id': 'who'}, {'step': {'ability_id': 'who'}, 'note': 'x'}):
+            with pytest.raises(ma.ValidationError):
+                AdversarySchema().load(dict(name='a', atomic_ordering=[RestService._entry_to_step(given)]))
+
+    async def test_only_the_profile_reads_its_raw_steps(self):
+        """A raw step is a text or an object, so all other code has to ask the profile for its ability_ids or steps."""
+        files = [path for path in sorted(APP.rglob('*.py')) if path.name != 'c_adversary.py']
+        assert len(files) > 100
+        assert ['%s:%d' % (path.relative_to(APP), node.lineno) for path in files for node in ast.walk(ast.parse(path.read_text()))
+                if isinstance(node, ast.Attribute) and node.attr == 'atomic_ordering' and isinstance(node.ctx, ast.Load)] == []
