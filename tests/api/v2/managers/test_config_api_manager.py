@@ -22,6 +22,8 @@ from app.api.v2.managers import config_api_manager
 from app.api.v2.managers.config_api_manager import ConfigApiManager, ConfigNotFound, ConfigUpdateNotAllowed
 from app.utility.base_world import BaseWorld
 
+RED = dict(access=(BaseWorld.Access.RED, BaseWorld.Access.APP))
+
 
 class StubDataService:
     def __init__(self,):
@@ -123,7 +125,7 @@ def test_update_main_config_throws_exception_on_sensitive_field(base_world, data
 
 async def test_update_global_agent_config(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
-    await manager.update_global_agent_config(sleep_min=5, sleep_max=10)
+    await manager.update_global_agent_config(RED, sleep_min=5, sleep_max=10)
 
     agent_config = manager.get_filtered_config('agents')
     assert agent_config['sleep_min'] == 5
@@ -134,7 +136,7 @@ async def test_update_global_agent_config_allows_partial_updates(base_world, dat
     manager = ConfigApiManager(data_svc, None)
     agent_config = manager.get_filtered_config('agents')
 
-    await manager.update_global_agent_config()  # no arguments passed in--should no-op
+    await manager.update_global_agent_config(RED)  # no arguments passed in--should no-op
     assert manager.get_filtered_config('agents') == agent_config
 
 
@@ -148,6 +150,7 @@ async def test_update_global_agent_config_updates_list_properties(base_world, ab
 
     manager = ConfigApiManager(data_svc=stub_data_svc, file_svc=None)
     await manager.update_global_agent_config(
+        RED,
         deadman_abilities=['ability-1', 'ability-2'],
         bootstrap_abilities=['ability-3']
     )
@@ -161,47 +164,47 @@ async def test_update_global_agent_config_throws_validation_error_bad_sleep_min(
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_global_agent_config(sleep_min=-1)
+        await manager.update_global_agent_config(RED, sleep_min=-1)
 
 
 async def test_update_global_agent_config_throws_validation_error_bad_sleep_max(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_global_agent_config(sleep_max=-1)
+        await manager.update_global_agent_config(RED, sleep_max=-1)
 
 
 async def test_update_global_agent_config_throws_validation_error_bad_watchdog(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_global_agent_config(watchdog=-1)
+        await manager.update_global_agent_config(RED, watchdog=-1)
 
 
 async def test_update_global_agent_config_throws_validation_error_bad_untrusted_timer(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_global_agent_config(untrusted_timer=-1)
+        await manager.update_global_agent_config(RED, untrusted_timer=-1)
 
 
 async def test_update_global_agent_config_throws_validation_error_bad_implant_name(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_global_agent_config(implant_name='')
+        await manager.update_global_agent_config(RED, implant_name='')
 
 
 async def test_update_global_agent_config_throws_validation_error_bad_architecture(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
 
     with pytest.raises(errors.DataValidationError):
-        await manager.update_global_agent_config(architecture='')
+        await manager.update_global_agent_config(RED, architecture='')
 
 
 async def test_update_global_agent_config_sets_architecture(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
-    await manager.update_global_agent_config(architecture='arm64')
+    await manager.update_global_agent_config(RED, architecture='arm64')
     assert BaseWorld.get_config(prop='architecture', name='agents') == 'arm64'
 
 

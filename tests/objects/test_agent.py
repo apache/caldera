@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
+
 from base64 import b64decode
 from datetime import timedelta
 
@@ -104,6 +106,19 @@ class TestAgent:
 
         preferred_executor = event_loop.run_until_complete(agent.get_preferred_executor(test_ability))
         assert preferred_executor is executor_cmd  # prefer agent's first executor, not ability's
+
+    @pytest.mark.parametrize('group', ['red', 'blue', 'other'])
+    @pytest.mark.parametrize('method, setting', [('bootstrap', 'bootstrap_abilities'), ('deadman', 'deadman_abilities')])
+    def test_new_agent_gets_shared_abilities_and_those_of_its_team(self, event_loop, data_svc, obfuscator, init_base_world,
+                                                                   monkeypatch, method, setting, group):
+        for access in BaseWorld.Access:
+            ability = Ability(ability_id=access.name, name=access.name, access=access,
+                              executors=[Executor(name='sh', platform='linux', command='whoami')])
+            event_loop.run_until_complete(data_svc.store(ability))
+        monkeypatch.setitem(BaseWorld.get_config(name='agents'), setting, [access.name for access in BaseWorld.Access])
+        agent = Agent(paw='123', group=group, executors=['sh'], platform='linux')
+        event_loop.run_until_complete(getattr(agent, method)(data_svc))
+        assert [link.ability.ability_id for link in agent.links] == ['APP', 'BLUE' if group == 'blue' else 'RED']
 
     def test_set_pending_executor_path_update(self):
         original_executors = ['cmd', 'test']

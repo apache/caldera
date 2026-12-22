@@ -55,7 +55,8 @@ class ConfigApi(BaseApi):
 
     @aiohttp_apispec.docs(tags=['config'], summary='Update Agent Config',
                           description='Use fields from the AgentConfigUpdateSchema in the request body to '
-                                      'update the Agent Configuration file.')
+                                      'update the Agent Configuration file. You can add and remove the abilities you '
+                                      'can see. An ability of another team stays in its list.')
     @aiohttp_apispec.request_schema(AgentConfigUpdateSchema)
     @aiohttp_apispec.response_schema(AgentConfigUpdateSchema,
                                      description='The response consists of data from the Agent configuration file '
@@ -63,8 +64,9 @@ class ConfigApi(BaseApi):
     async def update_agents_config(self, request):
         schema = AgentConfigUpdateSchema()
         data = await self.parse_json_body(request, schema)
+        access = await self.get_request_permissions(request)
 
-        await self._api_manager.update_global_agent_config(**data)
+        await self._api_manager.update_global_agent_config(access, **data)
         agents_config = self._api_manager.get_filtered_config('agents')
         return web.json_response(schema.dump(agents_config))
 

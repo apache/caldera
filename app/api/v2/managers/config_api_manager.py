@@ -21,7 +21,7 @@ from app.api.v2 import validation
 from app.api.v2.errors import DataValidationError
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.utility.base_world import BaseWorld
-from app.utility.config_util import CONTACT_SECRETS
+from app.utility.config_util import CONTACT_SECRETS, select_ability_ids
 
 
 # not shown by the API, and changed in the configuration file only
@@ -125,9 +125,10 @@ class ConfigApiManager(BaseApiManager):
         if not self.find_object(ram_key, dict(name=value)):
             raise DataValidationError(message=f'Value must be the name of one of the {ram_key}', name=prop, value=value)
 
-    async def update_global_agent_config(self, sleep_min: int = None, sleep_max: int = None, watchdog: int = None,
+    async def update_global_agent_config(self, access: dict, sleep_min: int = None, sleep_max: int = None, watchdog: int = None,
                                          untrusted_timer: int = None, implant_name: str = None, architecture: str = None,
                                          bootstrap_abilities: List[str] = None, deadman_abilities=None):
+        """Set the defaults of new agents. The lists of abilities change as select_ability_ids says."""
         set_config = self._config_interface.set_config
 
         if sleep_min is not None:
@@ -149,26 +150,17 @@ class ConfigApiManager(BaseApiManager):
             validation.check_not_empty_string(architecture, name='architecture')
             set_config(name='agents', prop='architecture', value=architecture)
         if bootstrap_abilities is not None:
-            await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities')
+            await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities', access)
         if deadman_abilities is not None:
-            await self._update_agent_ability_list_property(deadman_abilities, 'deadman_abilities')
+            await self._update_agent_ability_list_property(deadman_abilities, 'deadman_abilities', access)
 
-    async def _get_loaded_ability_ids(self):
-        return set(x.ability_id for x in await self._data_svc.locate('abilities'))
-
-    async def _update_agent_ability_list_property(self, ability_id_list, prop):
+    async def _update_agent_ability_list_property(self, ability_id_list, prop, access):
         """Set the specified agent config property with the specified abilities."""
-        abilities_to_set = []
-        loaded_ability_ids = await self._get_loaded_ability_ids()
+        requested = [ability_id.strip() for ability_id in ability_id_list]
+        current = self._config_interface.get_config(name='agents', prop=prop) or []
+        abilities_to_set = select_ability_ids(requested, current, await self._data_svc.locate('abilities'), access)
 
-        for ability_id in ability_id_list:
-            ability_id = ability_id.strip()
-
-            if not ability_id:
-                continue
-            elif ability_id in loaded_ability_ids:
-                abilities_to_set.append(ability_id)
-            else:
-                self.log.debug('Could not find ability with id "%s"', ability_id)
+        for ability_id in set(filter(None, requested)).difference(abilities_to_set):
+            self.log.debug('Could not find ability with id "%s"', ability_id)
 
         self._config_interface.set_config(name='agents', prop=prop, value=abilities_to_set)

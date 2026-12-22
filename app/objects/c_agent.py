@@ -287,19 +287,11 @@ class Agent(FirstClassObjectInterface, BaseObject):
         return False
 
     async def bootstrap(self, data_svc):
-        abilities = []
-        for i in self.get_config(name='agents', prop='bootstrap_abilities'):
-            for a in await data_svc.locate('abilities', match=dict(ability_id=i)):
-                abilities.append(a)
+        abilities = await self._get_configured_abilities(data_svc, 'bootstrap_abilities')
         await self.task(abilities, obfuscator='plain-text')
 
     async def deadman(self, data_svc):
-        abilities = []
-        deadman_abilities = self.get_config(name='agents', prop='deadman_abilities')
-        if deadman_abilities:
-            for i in deadman_abilities:
-                for a in await data_svc.locate('abilities', match=dict(ability_id=i)):
-                    abilities.append(a)
+        abilities = await self._get_configured_abilities(data_svc, 'deadman_abilities')
         await self.task(abilities, obfuscator='plain-text', deadman=True)
 
     async def task(self, abilities, obfuscator, facts=(), deadman=False):
@@ -377,6 +369,15 @@ class Agent(FirstClassObjectInterface, BaseObject):
         executor_change = self.executor_change_to_assign
         self._executor_change_to_assign = None
         return executor_change
+
+    async def _get_configured_abilities(self, data_svc, prop):
+        """Get the abilities named by a setting that all teams share: those of this agent's team and the shared ones."""
+        abilities = []
+        for i in self.get_config(name='agents', prop=prop) or []:
+            for a in await data_svc.locate('abilities', match=dict(ability_id=i)):
+                if a.access in (self.Access.APP, self.access):
+                    abilities.append(a)
+        return abilities
 
     def _replace_payload_data(self, decoded_cmd, file_svc):
         for uuid in re.findall(self.RESERVED['payload'], decoded_cmd):

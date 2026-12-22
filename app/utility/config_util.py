@@ -95,6 +95,26 @@ def hash_config_creds(config):
     return any_hashed
 
 
+def select_ability_ids(requested, current, abilities, access):
+    """
+    Takes the ability ids a user asks for, the ids in the setting now, the loaded abilities and the user's access ->
+    the ids to put in the setting. A user adds and removes the abilities they can see. An ability in the setting that
+    they cannot see stays, at the end if they did not ask for it. Any other id is left out. access=None, the trusted
+    in-process path, sees every ability.
+    """
+    visible = {ability.ability_id for ability in abilities if access is None or ability.access in access['access']}
+    unseen = {ability.ability_id for ability in abilities} - visible
+    kept = [ability_id for ability_id in current if ability_id in unseen]
+    selected = []
+    for ability_id in requested:
+        if ability_id in kept:
+            kept.remove(ability_id)
+            selected.append(ability_id)
+        elif ability_id in visible:
+            selected.append(ability_id)
+    return selected + kept
+
+
 def make_secure_config():
     with open('conf/default.yml', 'r') as fle:
         config = yaml.safe_load(fle)

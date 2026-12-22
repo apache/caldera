@@ -29,7 +29,7 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 from app.utility.config_util import HASHED_OPTIONS, SECRET_OPTIONS
-from app.utility.config_util import hash_config_creds, verify_hash, ensure_local_config, make_secure_config
+from app.utility.config_util import hash_config_creds, verify_hash, ensure_local_config, make_secure_config, select_ability_ids
 
 
 NON_SENSITIVE_CONF = {
@@ -149,3 +149,11 @@ class TestConfigUtil:
         assert {'api_key_red', 'encryption_key', 'app.contact.ftp.pword'} <= made
         assert not {name for name in made if first[name] in (shipped_secrets[name], second[name])}
         assert {name: first[name] for name in PLACEHOLDERS} == {name: shipped_secrets[name] for name in PLACEHOLDERS}
+
+    def test_select_ability_ids(self):
+        abilities = [mock.Mock(ability_id=name, access=name) for name in ('red', 'blue', 'shared')]
+        user = dict(access=('red', 'shared'))
+        assert select_ability_ids(['shared', 'red', 'blue', 'none'], [], abilities, user) == ['shared', 'red']
+        assert select_ability_ids(['red'], ['blue', 'shared', 'none'], abilities, user) == ['red', 'blue']
+        assert select_ability_ids(['blue', 'red', 'blue'], ['red', 'blue'], abilities, user) == ['blue', 'red']
+        assert select_ability_ids(['blue', 'none'], ['red'], abilities, None) == ['blue']

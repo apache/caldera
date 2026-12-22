@@ -660,6 +660,27 @@ class TestRestSvc:
             update_data, dict(access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP))))
         assert agent_config.get('deadman_abilities') == want
 
+    @pytest.mark.parametrize('name', ['sleep_min', 'sleep_max', 'watchdog', 'untrusted', 'implant_name'])
+    def test_update_agent_data_refuses_a_default_no_agent_could_use(self, event_loop, rest_svc, monkeypatch, name):
+        internal_rest_svc = rest_svc(event_loop)
+        monkeypatch.setitem(BaseWorld._app_configuration, 'agents', dict(BaseWorld.get_config(name='agents')))
+        before = dict(BaseWorld.get_config(name='agents'))
+        for value in (['5'], {'5': 5}) + ((-1, 1.5, '-1', 'often', '') if name != 'implant_name' else (5,)):
+            update_data = dict(sleep_min=7, sleep_max=8, watchdog=9, untrusted=91, implant_name='other',
+                               bootstrap_abilities='', deadman_abilities='')
+            with pytest.raises(web.HTTPBadRequest):
+                event_loop.run_until_complete(internal_rest_svc.update_agent_data(dict(update_data, **{name: value})))
+            assert BaseWorld.get_config(name='agents') == before
+
+    def test_update_agent_data_stores_numbers(self, event_loop, rest_svc, monkeypatch):
+        internal_rest_svc = rest_svc(event_loop)
+        monkeypatch.setitem(BaseWorld._app_configuration, 'agents', dict(BaseWorld.get_config(name='agents')))
+        config = event_loop.run_until_complete(internal_rest_svc.update_agent_data(
+            dict(sleep_min='7', sleep_max=8, watchdog='0', untrusted=None, implant_name='', bootstrap_abilities=None,
+                 deadman_abilities=None)))
+        assert (config['sleep_min'], config['sleep_max'], config['watchdog'], config['untrusted_timer']) == (7, 8, 0, 90)
+        assert config['implant_name'] == 'splunkd'
+
     def test_list_exfil_files_with_operation_id_returns_correct_files(self, event_loop, rest_svc, data_svc):
         """Regression test for #3155: _get_operation_exfil_folders must return paw-only keys so
         list_exfil_files does not filter out every file when an operation_id is supplied.

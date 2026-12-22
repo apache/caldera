@@ -39,7 +39,7 @@ from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.base_service import BaseService
-from app.utility.config_util import CONTACT_SECRETS
+from app.utility.config_util import CONTACT_SECRETS, select_ability_ids
 
 
 class RestService(RestServiceInterface, BaseService):
@@ -288,7 +288,7 @@ class RestService(RestServiceInterface, BaseService):
             return None
         paw = data.pop('paw', None)
         if paw is None:
-            await self._update_global_props(**data)
+            await self._update_global_props(access, **data)
             return self.get_config(name='agents')
         for agent in await self.get_service('data_svc').locate('agents', match={'paw': paw, **(access or {})}):
             await agent.gui_modification(**data)
@@ -574,10 +574,13 @@ class RestService(RestServiceInterface, BaseService):
         return Adversary.load(dict(adversary_id='ad-hoc', name='ad-hoc', description='an empty adversary profile',
                                    atomic_ordering=[]))
 
-    async def _update_global_props(self, sleep_min, sleep_max, watchdog, untrusted, implant_name,
+    async def _update_global_props(self, access, sleep_min, sleep_max, watchdog, untrusted, implant_name,
                                    bootstrap_abilities, deadman_abilities):
-        """Update global agent properties
+        """Update global agent properties. Raises HTTPBadRequest, before anything is set, for a time that is not a whole
+        number and for a name that is not text.
 
+        :param access: Access of the caller, None for the trusted in-process path
+        :type access: dict
         :param sleep_min: Beacon min sleep time (seconds)
         :type sleep_min: int
         :param sleep_max: Beacon max sleep time (seconds)
@@ -593,33 +596,37 @@ class RestService(RestServiceInterface, BaseService):
         :param deadman_abilities: Comma-separated ability UUIDs
         :type deadman_abilities: str
         """
-        self.set_config(name='agents', prop='sleep_min', value=sleep_min)
-        self.set_config(name='agents', prop='sleep_max', value=sleep_max)
-        self.set_config(name='agents', prop='untrusted_timer', value=untrusted)
-        self.set_config(name='agents', prop='watchdog', value=watchdog)
+        times = dict(sleep_min=sleep_min, sleep_max=sleep_max, untrusted_timer=untrusted, watchdog=watchdog)
+        times = {name: str(value) for name, value in times.items() if value is not None}
+        if not all(re.fullmatch('[0-9]+', value) for value in times.values()):
+            raise web.HTTPBadRequest(body='sleep_min, sleep_max, untrusted and watchdog need a whole number of seconds')
+        if implant_name and not isinstance(implant_name, str):
+            raise web.HTTPBadRequest(body='implant_name needs to be text')
+        for name, value in times.items():
+            self.set_config(name='agents', prop=name, value=int(value))
         if implant_name:
             self.set_config(name='agents', prop='implant_name', value=implant_name)
         if bootstrap_abilities is not None:
-            await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities')
+            await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities', access)
 
         if deadman_abilities is not None:
-            await self._update_agent_ability_list_property(deadman_abilities, 'deadman_abilities')
+            await self._update_agent_ability_list_property(deadman_abilities, 'deadman_abilities', access)
 
-    async def _update_agent_ability_list_property(self, abilities_str, prop_name):
+    async def _update_agent_ability_list_property(self, abilities_str, prop_name, access):
         """Set the specified agent config property with the specified abilities.
 
         :param abilities_str: Comma-separated ability UUIDs
         :type abilities_str: str
         :param prop_name: name of the configuration property to set (e.g. 'bootstrap_abilities', 'deadman_abilities')
         :type prop_name: str
+        :param access: Access of the caller, None for the trusted in-process path
+        :type access: dict
         """
-        abilities = []
-        ability_id_list = [ability_id.strip() for ability_id in abilities_str.split(',') if ability_id.strip()]
-        for ability_id in ability_id_list:
-            if await self.get_service('data_svc').locate('abilities', dict(ability_id=ability_id.strip())):
-                abilities.append(ability_id)
-            else:
-                self.log.debug('Could not find ability with id "{}" for property "{}"'.format(ability_id, prop_name))
+        requested = [ability_id.strip() for ability_id in abilities_str.split(',') if ability_id.strip()]
+        abilities = select_ability_ids(requested, self.get_config(name='agents', prop=prop_name) or [],
+                                       await self.get_service('data_svc').locate('abilities'), access)
+        for ability_id in set(requested).difference(abilities):
+            self.log.debug('Could not find ability with id "{}" for property "{}"'.format(ability_id, prop_name))
         self.set_config(name='agents', prop=prop_name, value=abilities)
 
     async def _explode_display_results(self, object_name, results):

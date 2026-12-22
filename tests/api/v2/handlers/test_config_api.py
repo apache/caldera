@@ -17,10 +17,12 @@
 
 """Tests for the config handler (ConfigApi in app/api/v2/handlers/config_api.py) through its routes. PATCH
 /api/v2/config/main changes a few settings, after a check of the new value, and answers 403 for every other one; GET
-/api/v2/config/main still shows it. No answer of the server holds a password, key or token of the configuration.
+/api/v2/config/main still shows it. PATCH /api/v2/config/agents and the legacy index 'agents' change the lists of
+abilities a new agent gets only as far as the user can see the abilities. No answer of the server holds a password, key
+or token of the configuration.
 
-The settings come from conf/default.yml, so a new one is tested without a change here. The tables below hold what the
-file cannot tell:
+The settings come from conf/default.yml and the lists of abilities from the schema of the request, so a new one is
+tested without a change here. The tables below hold what these files cannot tell:
 
 - FILE_ONLY: the settings that are shown, but changed in the configuration file only, and why.
 - EXAMPLES: values that can be saved for a setting, with the value that is stored, and values that cannot.
@@ -30,6 +32,7 @@ import copy
 from http import HTTPStatus
 from pathlib import Path
 
+import marshmallow as ma
 import pytest
 import yaml
 from aiohttp import web
@@ -37,14 +40,17 @@ from aiohttp import web
 from app.api.v2.handlers.config_api import ConfigApi
 from app.api.v2.managers import config_api_manager
 from app.api.v2.responses import json_request_validation_middleware
+from app.api.v2.schemas.config_schemas import AgentConfigUpdateSchema
 from app.api.v2.security import authentication_required_middleware_factory
 from app.contacts.tunnels.tunnel_ssh import Tunnel
+from app.objects.c_ability import Ability
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 KEYS = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
+ACCESS = dict(red=(BaseWorld.Access.RED, BaseWorld.Access.APP), blue=(BaseWorld.Access.BLUE, BaseWorld.Access.APP))
 
 READ_AT_START = 'the server reads it at the start'
 FOLDER = 'names a folder or file of the server'
@@ -87,6 +93,8 @@ EXAMPLES = {
         {'config-api-planner': 'config-api-planner'},
         ['', 'no-such-planner']),
 }
+ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
+                 if isinstance(field, ma.fields.List) and not field.dump_only]
 
 
 def shipped_settings():
@@ -98,14 +106,40 @@ def shipped_settings():
 async def config_client(aiohttp_client, api_v2_client, monkeypatch):
     """Takes the services api_v2_client sets up -> a client for an app that serves ConfigApi's routes behind the
     same middlewares as the v2 API. The configuration is a copy, so a test may change it."""
-    monkeypatch.setitem(BaseWorld._app_configuration, 'main', copy.deepcopy(BaseWorld.get_config()))
+    for name in ('main', 'agents'):
+        monkeypatch.setitem(BaseWorld._app_configuration, name, copy.deepcopy(BaseWorld.get_config(name=name)))
     services = {name: BaseService.get_service(name) for name in ('auth_svc', 'data_svc', 'file_svc')}
     await services['data_svc'].store(Planner(name='config-api-planner'))
     await services['data_svc'].store(Plugin(name='config-api-plugin'))
     app = web.Application(middlewares=[authentication_required_middleware_factory(services['auth_svc']),
                                        json_request_validation_middleware])
     ConfigApi(services).add_routes(app)
+    await services['auth_svc'].apply(app, BaseWorld.get_config('users'))
     return await aiohttp_client(app)
+
+
+@pytest.fixture
+async def abilities(config_client):
+    """Stores two abilities of every access -> their ids by access."""
+    data_svc = BaseService.get_service('data_svc')
+    ids = {access: ['%s-%s' % (access.name.lower(), number) for number in range(2)] for access in BaseWorld.Access}
+    for access, ability_ids in ids.items():
+        for ability_id in ability_ids:
+            ability = await data_svc.store(Ability(ability_id=ability_id, name=ability_id))
+            ability.access = access
+    return ids
+
+
+@pytest.fixture
+def save_ability_list(config_client, api_v2_client):
+    """Saves one list of abilities as a user of a team, through the v2 or the legacy API -> the answer."""
+    async def _save(api, team, name, ability_ids):
+        if api == 'v2':
+            return await config_client.patch('/config/agents', headers=KEYS[team], json={name: ability_ids})
+        settings = dict(dict.fromkeys(ABILITY_LISTS), sleep_min=30, sleep_max=60, watchdog=0, untrusted=90, implant_name='')
+        settings[name] = ', '.join(ability_ids)
+        return await api_v2_client.put('/api/rest', headers=KEYS[team], json=dict(settings, index='agents'))
+    return _save
 
 
 class TestConfigApi:
@@ -194,3 +228,44 @@ class TestConfigApi:
             assert answers[name].status == HTTPStatus.OK, name
             assert 'app.contact.http' in await answers[name].text(), name
         assert not {name for name, answer in answers.items() if 'marker-' in await answer.text()}
+
+
+@pytest.mark.parametrize('name', ABILITY_LISTS)
+@pytest.mark.parametrize('team', KEYS)
+@pytest.mark.parametrize('api', ['v2', 'legacy'])
+class TestAgentAbilityLists:
+
+    async def test_a_user_adds_only_abilities_they_can_see(self, abilities, save_ability_list, api, team, name):
+        BaseWorld.set_config('agents', name, [])
+        requested = [*(ability_id for ids in abilities.values() for ability_id in ids), 'no-such-ability']
+        resp = await save_ability_list(api, team, name, requested)
+        assert resp.status == HTTPStatus.OK
+        assert (await resp.json())[name] == BaseWorld.get_config(name, 'agents')
+        assert BaseWorld.get_config(name, 'agents') == [
+            ability_id for access, ids in abilities.items() if access in ACCESS[team] for ability_id in ids]
+
+    async def test_an_ability_the_user_cannot_see_stays(self, abilities, save_ability_list, api, team, name):
+        stored = [ids[0] for ids in abilities.values()]
+        unseen = [ids[0] for access, ids in abilities.items() if access not in ACCESS[team]]
+        shared = abilities[BaseWorld.Access.APP][1]
+
+        BaseWorld.set_config('agents', name, list(stored))
+        await save_ability_list(api, team, name, [*stored, shared])  # the agents page sends the whole list
+        assert BaseWorld.get_config(name, 'agents') == [*stored, shared]
+        await save_ability_list(api, team, name, [shared])
+        assert BaseWorld.get_config(name, 'agents') == [shared, *unseen]
+        await save_ability_list(api, team, name, [])
+        assert BaseWorld.get_config(name, 'agents') == unseen
+        await save_ability_list(api, team, name, unseen * 2)
+        assert BaseWorld.get_config(name, 'agents') == unseen
+
+    async def test_an_ability_that_is_not_loaded_goes(self, abilities, save_ability_list, api, team, name):
+        BaseWorld.set_config('agents', name, ['no-such-ability'])
+        await save_ability_list(api, team, name, ['no-such-ability'])
+        assert BaseWorld.get_config(name, 'agents') == []
+
+    async def test_a_list_is_made_when_there_is_none(self, abilities, save_ability_list, api, team, name):
+        BaseWorld.get_config(name='agents').pop(name, None)
+        shared = abilities[BaseWorld.Access.APP]
+        await save_ability_list(api, team, name, shared)
+        assert BaseWorld.get_config(name, 'agents') == shared
