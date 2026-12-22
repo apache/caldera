@@ -192,6 +192,13 @@ class TestProfileSteps:
         expected = commands(await run_atomic(await world(['touch'], facts=[Fact('file.name', value)]), planning_svc))
         assert commands(await run_atomic(await world([step('touch', file_name=value)]), planning_svc)) == expected
 
+    @pytest.mark.parametrize('value, shown', [('café', 'café'), ('Übung 日本語', 'Übung\\ 日本語'), ('back\\slash', 'back\\\\slash')])
+    async def test_a_value_reaches_the_command_and_its_clean_up(self, world, planning_svc, value, shown):
+        for steps, facts in (([step('touch', file_name=value)], []), (['touch'], [Fact('file.name', value)])):
+            operation = await world(steps, facts=facts)
+            assert commands(await run_atomic(operation, planning_svc)) == ['touch ' + shown]
+            assert commands(await planning_svc.get_cleanup_links(operation)) == ['rm ' + shown]
+
     async def test_step_value_wins_for_a_limited_variable(self, world, planning_svc):
         operation = await world([step('first', file_name='own')], facts=[Fact('file.name', 'known')])
         assert commands(await run_atomic(operation, planning_svc)) == ['cat own']
