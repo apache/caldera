@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, AsyncMock
 
 from app.objects.c_adversary import Adversary
 from app.objects.c_obfuscator import Obfuscator
-from app.objects.c_source import Source
+from app.objects.c_source import Adjustment, Source
 from app.objects.c_agent import Agent
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
@@ -320,6 +320,16 @@ class TestPlanningService:
         ability, agent, operation, _ = setup_planning_test
         generated_links = await planning_svc.generate_and_trim_links(agent, operation, [ability])
         assert 1 == len(generated_links)
+
+    @pytest.mark.parametrize('known, status', [(False, -3), (True, -5)])
+    async def test_adjustment_applies_only_if_its_fact_exists(self, setup_planning_test, planning_svc, knowledge_svc, fire_event_mock,
+                                                              known, status):
+        ability, agent, operation, _ = setup_planning_test
+        operation.source.adjustments = [Adjustment(ability_id=ability.ability_id, trait='antivirus', value='on', offset=20)]
+        if known:
+            await knowledge_svc.add_fact(Fact(trait='antivirus', value='on', source=operation.id))
+        links = await planning_svc.generate_and_trim_links(agent, operation, [ability])
+        assert [link.status for link in links] == [status]
 
     async def test_link_fact_coverage(self, setup_planning_test, planning_svc):
         _, agent, operation, ability = setup_planning_test
