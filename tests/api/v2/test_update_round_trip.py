@@ -105,7 +105,6 @@ SET_BY_SERVER = {
 
 LEFT_OUT = {
     'Ability.access': 'an ability cannot be created with an access',
-    'Executor.variations': 'the command of a variation is shown encoded and encoded again when it is sent back',
     'Planner.stopping_conditions': 'a planner with stopping conditions cannot be loaded',
 }
 

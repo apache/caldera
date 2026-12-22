@@ -36,7 +36,8 @@ class Variation(BaseObject):
 
     @property
     def command(self):
-        return self.replace_app_props(self._command)
+        """The command as it was given: this is what the schema shows and what is saved."""
+        return self.decode_bytes(self._command, strip_newlines=False)
 
     @property
     def raw_command(self):
