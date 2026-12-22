@@ -17,11 +17,13 @@
 
 import asyncio
 import copy
+import errno
 import gc
 import glob
 import inspect
 import os
 import pickle
+import socket
 import sys
 from unittest.mock import AsyncMock
 
@@ -68,6 +70,12 @@ TASKS = []
 class DemoService(BaseService):
     def __init__(self):
         self.add_service('demo_svc', self)
+        self.server = None
+
+    async def close(self):
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
 
     async def payload(self, headers):
         return 'demo.sh', 'demo.sh'
@@ -95,6 +103,10 @@ async def work():
 
 async def add_service(services):
     DemoService()
+
+
+async def add_port(services):
+    services['demo_svc'].server = await asyncio.start_server(lambda reader, writer: writer.close(), '127.0.0.1', 0)
 
 
 async def add_page(services):
@@ -152,7 +164,7 @@ async def do_nothing(services):
     pass
 
 
-ENABLE = [add_service, add_page, add_folder, add_pages_of_its_own, add_payload, add_packer, add_websocket, add_listener]
+ENABLE = [add_service, add_port, add_task, add_page, add_folder, add_pages_of_its_own, add_payload, add_packer, add_websocket, add_listener]
 EXPAND = [add_obfuscator, add_encoder, add_requirement, add_ability, add_task, do_nothing]
 
 
@@ -160,6 +172,8 @@ async def run(services, steps, first):
     for number, step in enumerate(steps, first):
         await step(services)
         if BaseWorld.get_config('demo.steps') == number:
+            if BaseWorld.get_config('demo.cancelled'):
+                raise asyncio.CancelledError
             raise ValueError('stopped after %s' % step.__name__)
 '''
 
@@ -178,6 +192,10 @@ async def enable(services):
 
 async def expansion(services):
     await parts.run(services, parts.EXPAND, len(parts.ENABLE) + 1)
+
+
+async def destroy(services):
+    await services['demo_svc'].close()  # fails when it is called twice for one start
 '''
 
 FILES = {
@@ -222,6 +240,30 @@ def held_code_of(name):
     return found
 
 
+def open_ports():
+    """How many TCP ports this process listens on, no matter who opened them."""
+    found = set()
+    for number in os.listdir('/dev/fd'):
+        try:
+            copy_of_it = os.dup(int(number))
+        except OSError:  # closed since it was listed
+            continue
+        try:
+            sock = socket.socket(fileno=copy_of_it)
+        except OSError:  # not a socket
+            os.close(copy_of_it)
+            continue
+        with sock:
+            if sock.family in (socket.AF_INET, socket.AF_INET6) and sock.type == socket.SOCK_STREAM and sock.getsockname()[1]:
+                try:
+                    sock.getpeername()
+                except OSError as e:  # it has a port and nobody at the other end
+                    if e.errno == errno.ENOTCONN:
+                        found.add(sock.getsockname())
+    assert found  # the test client's server
+    return len(found)
+
+
 @pytest.fixture
 async def app_svc(api_v2_client, plugin_on_disk, monkeypatch):
     app_svc, services = BaseService.get_service('app_svc'), dict(BaseService.get_services())
@@ -237,6 +279,10 @@ async def app_svc(api_v2_client, plugin_on_disk, monkeypatch):
     ram['abilities'].append(Ability(ability_id='mine', name='mine', executors=[Executor(name='sh', platform='linux')]))
     await data_svc.create_or_update_everything_adversary()
     yield app_svc
+    for plugin in ram['plugins']:
+        destroy = plugin.get_hook('destroy') if plugin.started else None
+        if destroy:
+            await destroy(app_svc.get_services())  # closes the port
     ram['plugins'].clear()  # else the client imports their code again when it ends
     BaseService.get_services().clear()
     BaseService.get_services().update(services)
@@ -277,6 +323,28 @@ async def demo(add_plugin):
 
 
 @pytest.fixture
+def start_server(app_svc, plugin_on_disk):
+    """Start a plugin the way server.py does it before the server answers its first request."""
+    async def start(name='demo', **files):
+        data_svc = BaseService.get_service('data_svc')
+        plugin_on_disk(name, **files)
+        data_svc.ram['plugins'].clear()
+        app_svc._loaded_plugins, app_svc._expansions_loaded = [], False  # as in a new process
+        BaseWorld.set_config('main', 'plugins', ['other', name])
+        await app_svc.load_plugins([name])
+        for _ in range(500):
+            if app_svc.get_loaded_plugins() and not app_svc.get_loaded_plugins()[0].changing:
+                break
+            await asyncio.sleep(0.01)
+        plugin, = app_svc.get_loaded_plugins()
+        enabled = await data_svc.locate('plugins', dict(enabled=True))
+        await data_svc.reload_data(enabled)
+        await app_svc.load_plugin_expansions(enabled)
+        return plugin
+    return start
+
+
+@pytest.fixture
 def shape(app_svc):
     """What the server holds and serves now, so that a test can see any difference."""
     def make():
@@ -292,6 +360,7 @@ def shape(app_svc):
             listeners=len(services['event_svc'].global_listeners),
             requirements=sorted(services['planning_svc']._cached_requirement_modules),
             templates=app_svc._template_loader().searchpath,
+            ports=open_ports(),
             tasks=sorted(t.get_coro().__qualname__ for t in asyncio.all_tasks() if t.get_coro().__qualname__ != 'RequestHandler.start'),
         )
     return make
@@ -356,6 +425,9 @@ class TestOnOffReload:
             assert changes(before, shape()) == {}, step.__name__
             assert held_code_of('demo') == [], step.__name__
             assert (settings.read_text(), (await get(api_v2_client, '/plugin/demo/gui'))[0]) == (saved, 404)
+            if number % 2:  # what was undone is not undone again
+                assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[]), step.__name__
+                assert (demo.state, changes(before, shape())) == ('off', {}), step.__name__
             tried += 1
         assert tried > 10
         BaseWorld.set_config('main', 'demo.steps', 0)
@@ -407,6 +479,96 @@ class TestOnOffReload:
             pickle.loads(pickle.dumps({k: v for k, v in data_svc.ram.items() if k not in data_svc.NOT_SAVED}))
             await plugin_svc.switch(plugin, False)
         print('\n%d plugins checked: %s' % (len(plugins), ', '.join(p.name for p in plugins)))
+
+
+class TestServerStartThatFailed:
+    """Caldera starts also when a plugin does not, and leaves what that plugin has added by then. The next change has to deal with it."""
+
+    WAYS = {  # what a user can do next, by the state that the plugin is in
+        'failed': ('on', 'on, and it fails again', 'off'),
+        'on': ('off', 'reload'),  # Caldera serves a plugin whose expansion hook failed
+    }
+
+    @pytest.mark.parametrize('way', sorted({way for ways in WAYS.values() for way in ways}))
+    async def test_at_any_point_nothing_is_left_or_there_twice(self, plugin_svc, start_server, shape, way):
+        demo = await start_server(**FILES)
+        assert demo.state == 'on'
+        await plugin_svc.switch(demo, False)
+        off, tried = shape(), 0
+        await plugin_svc.switch(demo, True)
+        on = shape()
+        await plugin_svc.switch(demo, False)
+        parts = sys.modules['plugins.demo.app.parts']
+        for number, step in enumerate(parts.ENABLE + parts.EXPAND, 1):
+            BaseWorld.set_config('main', 'demo.steps', number)
+            demo = await start_server()
+            if way not in self.WAYS[demo.state]:
+                await plugin_svc.switch(demo, False)
+                continue
+            assert changes(off, shape()), step.__name__
+            if way == 'on, and it fails again':
+                with pytest.raises(PluginChangeFailed) as e:
+                    await plugin_svc.switch(demo, True)
+                assert e.value.details == dict(reasons=['ValueError: stopped after %s' % step.__name__])
+                assert (demo.state, changes(off, shape()), held_code_of('demo')) == ('failed', {}, []), step.__name__
+            BaseWorld.set_config('main', 'demo.steps', 0)
+            if way == 'off':
+                assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[]), step.__name__
+                assert (demo.state, changes(off, shape()), held_code_of('demo')) == ('off', {}, []), step.__name__
+            change = plugin_svc.reload(demo) if way == 'reload' else plugin_svc.switch(demo, True)
+            assert await change == dict(saved=True, reasons=[]), step.__name__
+            assert (demo.state, changes(on, shape())) == ('on', {}), step.__name__
+            assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[]), step.__name__
+            assert (demo.state, changes(off, shape()), held_code_of('demo')) == ('off', {}, []), step.__name__
+            tried += 1
+        assert tried >= {'off': 16, 'reload': 6}.get(way, 10)
+
+    async def test_cancelled_start_is_cleaned_up_too(self, plugin_svc, start_server, shape):
+        demo = await start_server(**FILES)
+        await plugin_svc.reload(demo)
+        on = shape()
+        await plugin_svc.switch(demo, False)
+        BaseWorld.set_config('main', 'demo.steps', 3)
+        BaseWorld.set_config('main', 'demo.cancelled', True)
+        demo = await start_server()
+        assert (demo.enabled, demo.error, demo.state) == (False, None, 'needs_restart')
+        BaseWorld.set_config('main', 'demo.steps', 0)
+        assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        assert (demo.state, changes(on, shape())) == ('on', {})
+
+    async def test_what_cannot_be_cleaned_up_needs_a_restart(self, plugin_svc, start_server):
+        BaseWorld.set_config('main', 'demo.steps', 3)
+        demo = await start_server(**dict(FILES, **{'hook.py': HOOK + "    raise ValueError('no')\n"}))
+        answer = await plugin_svc.switch(demo, True)
+        assert answer == dict(saved=True, reasons=['its destroy hook failed: ValueError: no'])
+        assert (demo.state, demo.enabled, demo.live, demo.enabled_next_start) == ('needs_restart', False, [], True)
+
+    async def test_core_service_that_it_replaced_is_not_taken_away(self, plugin_svc, start_server, shape):
+        BaseWorld.set_config('main', 'demo.steps', 3)
+        enable = "async def enable(services):\n    services['learning_svc'] = parts.DemoEncoder('x', '')\n"
+        demo = await start_server(**dict(FILES, **{'hook.py': HOOK.replace('async def enable(services):\n', enable)}))
+        before = shape()
+        assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=['it replaced the core service "learning_svc"'])
+        assert (demo.state, demo.enabled, changes(before, shape())) == ('needs_restart', False, {})
+
+    async def test_refused_change_leaves_it_as_it_was(self, plugin_svc, start_server, shape, tmp_path):
+        BaseWorld.set_config('main', 'demo.steps', 3)
+        demo = await start_server(**FILES)
+        before = shape()
+        edit(tmp_path / 'plugins/demo', 'app/parts.py', 'def page', 'dfe page')
+        with pytest.raises(PluginChangeRefused, match='The new code has an error'):
+            await plugin_svc.switch(demo, True)
+        assert (demo.state, changes(before, shape())) == ('failed', {})
+
+    @pytest.mark.parametrize('line', ['', "live = ('on',)"])
+    async def test_off_is_not_called_off_when_it_cannot_be_cleaned_up(self, plugin_svc, start_server, shape, settings, line):
+        BaseWorld.set_config('main', 'demo.steps', 3)
+        demo = await start_server(**dict(FILES, **{'hook.py': HOOK.replace("live = ('on', 'off', 'reload')", line)}))
+        before = shape()
+        answer = await plugin_svc.switch(demo, False)
+        assert (answer['saved'], len(answer['reasons'])) == (True, 1)
+        assert (demo.state, demo.enabled_next_start, changes(before, shape())) == ('needs_restart', False, {})
+        assert yaml.safe_load(settings.read_text())['plugins'] == ['other']
 
 
 class TestNoLiveSupport:
@@ -572,10 +734,8 @@ STUBBORN = '''
 class TestPluginsThatMisbehave:
     HOOK = 'import asyncio\nfrom app.utility.base_world import BaseWorld\nfrom app.utility.base_service import BaseService\n' + HOOK
 
-    async def add(self, add_plugin, on=True, enable='', destroy=None, extra=''):
-        hook = self.HOOK.replace('parts.ENABLE, 1)\n', 'parts.ENABLE, 1)\n' + enable) + extra
-        if destroy is not None:
-            hook += '\n\nasync def destroy(services):\n' + destroy
+    async def add(self, add_plugin, on=True, enable='', destroy=''):
+        hook = self.HOOK.replace('parts.ENABLE, 1)\n', 'parts.ENABLE, 1)\n' + enable) + destroy  # its last function is destroy
         return await add_plugin(on=on, **dict(FILES, **{'hook.py': hook}))
 
     @pytest.mark.parametrize('enable, reason', [

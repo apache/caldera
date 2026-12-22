@@ -33,6 +33,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
     LIVE_ACTIONS = ('on', 'off', 'reload')
 
     error = None  # why the last start failed; for the log and the red user who asked, never part of a schema
+    started = False  # its enable hook was called, and what that added has not been taken away since, also when it failed
     leftovers = ()  # what a change could not undo; only a restart removes it
     changing = False  # the plugin is starting, or a change of it is running
     supports = ()  # the `live` line of its hook.py: what it can do while the server runs
@@ -49,7 +50,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             return 'on' if self.enabled else 'off'
         if self.error and not self.enabled:
             return 'failed'
-        if self.enabled != self.enabled_next_start:
+        if self.enabled != self.enabled_next_start or (self.started and not self.enabled):
             return 'needs_restart'
         return 'on' if self.enabled else 'off'
 
@@ -95,7 +96,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             return False
 
     async def enable(self, services):
-        self.error = None
+        self.error, self.started = None, True
         try:
             if os.path.exists('plugins/%s/data' % self.name.lower()):
                 self.data_dir = 'plugins/%s/data' % self.name.lower()

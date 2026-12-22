@@ -135,7 +135,7 @@ class PluginService(PluginServiceInterface, BaseService):
             self._refuse_for(self._must_stay_on(plugin), 'The plugin must stay on')
         if enabled and not plugin.enabled and 'on' in plugin.live:
             await self._turn_on(plugin)
-        elif not enabled and (plugin.enabled or plugin.error) and 'off' in plugin.live:
+        elif not enabled and (plugin.enabled or plugin.started) and 'off' in plugin.live:
             self._refuse_for(self._in_use(plugin), 'The plugin is in use')
             plugin.leftovers = await self._stop(plugin)
         plugin.error = None
@@ -171,14 +171,20 @@ class PluginService(PluginServiceInterface, BaseService):
 
     async def _turn_on(self, plugin):
         """Start the plugin. When it can be reloaded, with the code that is on disk now."""
-        if 'reload' not in plugin.live:
-            return await self._start(plugin)
-        held = self._held_by_saved_state(plugin)
+        read_again = 'reload' in plugin.live
+        held = self._held_by_saved_state(plugin) if read_again else []
         if held:
+            read_again = False
             self.log.warning('Starting plugin=%s with the code that was read before: %s' % (plugin.name, held[0]),
                              extra=dict(markup=False))
+        if read_again:
+            self._refuse_for(self._syntax_errors(plugin), 'The new code has an error')
+        if plugin.started:  # it failed while the server started, and nobody has cleaned up after it
+            plugin.leftovers = self._replaced_core_services(plugin) or await self._stop(plugin)
+            if plugin.leftovers:
+                return
+        if not read_again:
             return await self._start(plugin)
-        self._refuse_for(self._syntax_errors(plugin), 'The new code has an error')
         old_modules = self._take_modules(plugin)
         try:
             await self._start(plugin)
@@ -189,7 +195,7 @@ class PluginService(PluginServiceInterface, BaseService):
     async def _start(self, plugin):
         """Start the plugin, or raise PluginChangeFailed after undoing everything."""
         app_svc, data_svc, file_svc = (self.get_service(name) for name in ('app_svc', 'data_svc', 'file_svc'))
-        await self._detach(plugin)  # what an earlier start left behind when it failed
+        await self._detach(plugin)  # such as objects of it that the saved state has brought back
         self._remove_services(plugin)
         shared = (self.get_services(), file_svc.special_payloads, file_svc.packers)
         before = [dict(table) for table in shared]
@@ -236,7 +242,7 @@ class PluginService(PluginServiceInterface, BaseService):
         application = app_svc.plugin_routes.application(plugin.name) or web.Application()
         # No other task runs from the check "in use" until swap() has taken the pages away and starts to wait
         await self._detach(plugin)
-        plugin.enabled, plugin.error = False, None
+        plugin.enabled, plugin.started, plugin.error = False, False, None
         left = await app_svc.plugin_routes.swap(plugin.name)
         if left:
             leftovers.append('%d of its requests did not end' % left)
@@ -398,9 +404,12 @@ class PluginService(PluginServiceInterface, BaseService):
                     plugin_of(value) == name for value in list(vars(module).values())
                     if inspect.isclass(value) or inspect.isfunction(value) or inspect.ismodule(value)):
                 reasons.add('plugin "%s" uses code of it' % plugin_of(module_name))
-        reasons.update('it replaced the core service "%s"' % service for service in self._core_services
-                       if plugin_of(self.get_service(service)) == name)
+        reasons.update(self._replaced_core_services(plugin))
         return sorted(reasons)
+
+    def _replaced_core_services(self, plugin):
+        return ['it replaced the core service "%s"' % name for name in self._core_services
+                if plugin_of(self.get_service(name)) == plugin.name]
 
     def _held_by_saved_state(self, plugin):
         """Classes and functions of the plugin in the saved state. After a reload nothing could be saved any more."""

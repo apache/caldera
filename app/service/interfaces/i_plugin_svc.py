@@ -29,7 +29,8 @@ class PluginServiceInterface(abc.ABC):
         - 'on': it registers only inside enable and expansion, raises when it cannot start, and its start neither
           installs or downloads anything, nor starts a program, nor holds the server.
         - 'off': destroy undoes what core cannot see: threads, programs, open ports, files and connections, changes to
-          core classes and to other plugins, ids added to core's settings. It copes with a start that stopped half-way.
+          core classes and to other plugins, ids added to core's settings. It copes with a start that stopped half-way,
+          also when that was the start of Caldera, and is called at most once for each start.
 
         :param plugin:
         :param enabled: True or False
