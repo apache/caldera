@@ -47,6 +47,12 @@ class TestFactApiManager:
         expected = {**allowed, 'source': FACT_CONVERTED, 'target': FACT_CONVERTED}
         assert fact_api_manager.filter_relationship_updates(updates) == expected
 
+    def test_filter_updates_converts_values(self, fact_api_manager):
+        """The schemas accept a number as text, a fact and a relationship store a number."""
+        assert fact_api_manager.filter_fact_updates(dict(score='3')) == dict(score=3)
+        assert fact_api_manager.filter_relationship_updates(dict(score='3', source=dict(score='4'))) == \
+            dict(score=3, source=dict(score=4))
+
     @pytest.mark.parametrize('updates', [dict(score='high'), dict(target=dict(score='high')),
                                          dict(source=dict(value='x', score='high'))])
     def test_filter_relationship_updates_rejects_non_numeric_score(self, fact_api_manager, updates):

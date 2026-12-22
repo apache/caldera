@@ -78,8 +78,8 @@ class FactApiManager(BaseApiManager):
     def filter_relationship_updates(self, updates: dict) -> dict:
         """Keep only the fields a client may set on a relationship: those the relationship schema loads and, for
         the facts nested in it (source, target), those the fact schema loads. Read-only (dump-only) fields, internal
-        attributes and unknown names are dropped at both levels. The kept values of the nested facts are converted
-        to the types a fact stores.
+        attributes and unknown names are dropped at both levels. The kept values are converted to the types a
+        relationship and its facts store.
 
         :raises RequestValidationError: a kept value is not valid for its field, e.g. a score that is not an
             integer.
@@ -91,9 +91,11 @@ class FactApiManager(BaseApiManager):
         errors = RelationshipSchema(partial=True).validate(filtered)
         if errors:
             raise RequestValidationError(message='Invalid relationship updates: %s' % errors, errors=errors)
-        for fact_field in ('source', 'target'):
-            if isinstance(filtered.get(fact_field), dict):
-                filtered[fact_field] = self._convert_fact_values(filtered[fact_field])
+        for name, value in filtered.items():
+            if name not in ('source', 'target'):
+                filtered[name] = Relationship.schema.fields[name].deserialize(value)
+            elif isinstance(value, dict):
+                filtered[name] = self._convert_fact_values(value)
         return filtered
 
     @staticmethod
