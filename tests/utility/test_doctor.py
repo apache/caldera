@@ -82,7 +82,8 @@ class TestDoctor(unittest.TestCase):
     def test_explicit_environment_is_used(self):
         self.write('conf/exercise.yml', 'plugins: [missing_plugin]\n')
         checks = doctor.diagnose(self.root, 'exercise')
-        self.assertTrue(any(c.name == 'plugin:missing_plugin' for c in self.failures(checks)))
+        self.assertEqual([c.status for c in checks if c.name == 'plugin:missing_plugin'], ['WARN'])
+        self.assertEqual(self.failures(checks), [])
 
     def test_yaml_errors_do_not_disclose_secrets(self):
         self.write('conf/local.yml', 'api_key_red: [SECRET_MUST_NOT_APPEAR\n')
@@ -92,6 +93,12 @@ class TestDoctor(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertNotIn('SECRET_MUST_NOT_APPEAR', output)
                 self.assertIn('configuration', output)
+
+    def test_impossible_dates_and_deep_nesting_are_reported(self):
+        for value in ('review_date: 2025-02-30\n', 'custom: ' + '[' * 5000 + ']' * 5000 + '\n'):
+            with self.subTest(value=value[:30]):
+                self.write('conf/local.yml', 'plugins: [stockpile]\n' + value)
+                self.assertEqual([c.name for c in self.failures(doctor.diagnose(self.root))], ['configuration'])
 
     def test_invalid_plugin_lists_are_reported(self):
         for value in ('null', 'stockpile', '[null]', '[true]', '[../outside]', '{}'):
@@ -164,10 +171,11 @@ class TestDoctor(unittest.TestCase):
         self.assertEqual(checks[-1].status, 'FAIL')
         self.assertIn('PyYAML is not installed', checks[-1].message)
 
-    def test_enabled_plugin_requirements_are_required(self):
+    def test_enabled_plugin_requirements_are_warnings(self):
         self.write('plugins/stockpile/requirements.txt', 'plugin_dependency==2.0\n')
         checks = doctor.diagnose(self.root)
-        self.assertTrue(any(c.name.startswith('plugins/stockpile/requirements.txt') for c in self.failures(checks)))
+        self.assertEqual(self.failures(checks), [])
+        self.assertTrue(any(c.name.startswith('plugins/stockpile/requirements.txt') and c.status == 'WARN' for c in checks))
 
     def test_disabled_plugin_requirements_are_optional(self):
         self.write('plugins/custom/hook.py', '')
@@ -180,20 +188,28 @@ class TestDoctor(unittest.TestCase):
         (self.root / 'plugins/disabled').mkdir()
         self.assertTrue(any(c.name == 'plugin:disabled' for c in self.failures(doctor.diagnose(self.root))))
 
-    def test_optional_debrief_and_ldap_requirements_are_checked_when_selected(self):
-        self.write('conf/local.yml', 'plugins: [debrief]\nldap: {server: ldap.example.invalid}\n')
-        self.write('plugins/debrief/hook.py', '')
-        self.write('requirements-debrief.txt', 'svglib==2.0\n')
+    def test_stray_entries_which_stop_the_server_are_reported(self):
+        self.write('plugins/notes.txt', '')
+        (self.root / 'plugins/__pycache__').mkdir()
+        self.write('plugins/.hidden', '')
+        failed = self.failures(doctor.diagnose(self.root))
+        self.assertEqual([c.name for c in failed], ['plugin:__pycache__', 'plugin:notes.txt'])
+        for check in failed:
+            self.assertIn('Move or remove', check.remedy)
+
+    def test_ldap_requirements_are_checked_when_selected(self):
+        self.write('conf/local.yml', 'plugins: [stockpile]\nldap: {server: ldap.example.invalid}\n')
         self.write('requirements-ldap.txt', 'ldap3==2.0\n')
         checks = doctor.diagnose(self.root)
         self.assertEqual(self.failures(checks), [])
-        for filename in ('requirements-debrief.txt', 'requirements-ldap.txt'):
-            self.assertTrue(any(c.name.startswith(filename) and c.status == 'WARN' for c in checks))
+        self.assertTrue(any(c.name.startswith('requirements-ldap.txt') and c.status == 'WARN' for c in checks))
 
-    def test_missing_ui_requires_build_tools_and_returns_failure(self):
+    def test_missing_ui_checks_build_tools_and_is_a_warning(self):
         (self.root / 'plugins/magma/dist/index.html').unlink()
         checks = doctor.diagnose(self.root)
-        self.assertTrue(any(c.name == 'web-ui' for c in self.failures(checks)))
+        self.assertEqual(self.failures(checks), [])
+        self.assertEqual([c.status for c in checks if c.name == 'web-ui'], ['WARN'])
+        self.assertEqual(self.run_main()[0], 0)
         self.assertIn('Node.js', [c.name for c in checks])
         self.assertIn('npm', [c.name for c in checks])
 

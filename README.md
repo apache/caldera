@@ -151,11 +151,14 @@ checks from running. `-B` also prevents Python from writing bytecode caches.
 not been generated yet, the doctor checks `default.yml` and reports a warning.
 Credentials and YAML error excerpts are not printed.
 
-Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. The
+Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. `FAIL`
+means an unsupported or broken installation, such as a stray file in `plugins/`
+that makes the server exit. `WARN` means the server starts without a feature, for
+example when the web interface or a plugin's packages are missing. The
 exit code is **0** when no checks fail (warnings are allowed), **1** when a check
 fails, and **2** for invalid command arguments. `--json` emits the same checks and
-summary as JSON. Optional LDAP and Debrief dependencies are checked as warnings
-when their features are selected. Requirement files with pip directives, URLs,
+summary as JSON. LDAP dependencies are checked, as warnings, when LDAP is
+configured. Requirement files with pip directives, URLs,
 or extras are reported as unchecked rather than installed or followed.
 
 These are installation checks, not a server health test: they do not verify

@@ -101,8 +101,8 @@ def load_config(root, environment):
         return None, checks + [Check('configuration', 'FAIL', 'Cannot read configuration: PyYAML is not installed.', INSTALL_CORE)]
     try:
         config = yaml.safe_load(path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeError, yaml.YAMLError):
-        # YAML exception messages may contain passwords or tokens from the file.
+    except (OSError, ValueError, RecursionError, yaml.YAMLError):
+        # Impossible dates raise ValueError and deep nesting RecursionError. YAML exception messages may contain passwords or tokens from the file.
         checks.append(Check('configuration', 'FAIL', 'Cannot read the selected YAML configuration.',
                             'Check the selected conf/<environment>.yml file and its read permissions.'))
         return None, checks
@@ -133,6 +133,22 @@ def check_tool(name, command, remedy):
     return Check(name, 'PASS', f'{name} {match.group(0)} is available.')
 
 
+def check_plugin(path, enabled):
+    """Check one plugin without importing it; FAIL only for what makes the server exit."""
+    name = f'plugin:{path.name}'
+    if (path / 'hook.py').is_file():
+        return Check(name, 'PASS', 'Plugin entrypoint is present; plugin code was not executed.')
+    submodules = ('For a Git clone, run: git submodule update --init --recursive. '
+                  'For a source archive, follow the README plugin-revisions.txt instructions.')
+    if not path.exists():
+        reason = 'enabled in the configuration' if enabled else 'needed for the web interface'
+        return Check(name, 'WARN', f'Plugin is {reason} but absent; the server starts without it.', submodules)
+    if not path.is_dir() or path.name.startswith('__'):
+        return Check(name, 'FAIL', 'Not a plugin directory; the server exits when plugins/ contains it.',
+                     'Move or remove this entry from plugins/.')
+    return Check(name, 'FAIL', 'Plugin entrypoint hook.py is missing; the server exits.', submodules)
+
+
 def diagnose(root, environment='local'):
     checks = []
     supported = platform.system() in ('Linux', 'Darwin')
@@ -146,42 +162,32 @@ def diagnose(root, environment='local'):
     config, config_checks = load_config(root, environment)
     checks.extend(config_checks)
 
-    # server.py attempts to load every plugin directory by default, including
-    # plugins not enabled in the config. Check their entrypoints without imports.
+    # server.py attempts to load every entry of plugins/ whose name does not start
+    # with a dot, including files and plugins not enabled in the config.
     plugin_dir = root / 'plugins'
     try:
-        plugins = {p.name for p in plugin_dir.iterdir() if p.is_dir() and not p.name.startswith(('.', '__'))}
+        plugins = {p.name for p in plugin_dir.iterdir() if not p.name.startswith('.')}
     except OSError:
         plugins = set()
         checks.append(Check('plugins', 'FAIL', 'Cannot read the plugins directory.'))
     enabled = set(config.get('plugins', [])) if config is not None else set()
     for name in sorted(plugins | enabled | {'magma'}):
         path = plugin_dir / name
-        if not (path / 'hook.py').is_file():
-            checks.append(Check(f'plugin:{name}', 'FAIL', 'Plugin entrypoint hook.py is missing.',
-                                'For a Git clone, run: git submodule update --init --recursive. '
-                                'For a source archive, follow the README plugin-revisions.txt instructions.'))
-            continue
-        checks.append(Check(f'plugin:{name}', 'PASS', 'Plugin entrypoint is present; plugin code was not executed.'))
+        check = check_plugin(path, name in enabled)
+        checks.append(check)
         requirements = path / 'requirements.txt'
-        if requirements.exists():
-            checks.extend(check_requirements(requirements, root, required=name in enabled or name == 'magma'))
+        if check.status == 'PASS' and requirements.exists():
+            # The server logs a plugin which cannot be loaded and carries on.
+            checks.extend(check_requirements(requirements, root, required=False))
 
-    # These optional dependencies live outside core requirements in 5.4.0.
-    if config is not None:
-        optional = []
-        if 'debrief' in enabled:
-            optional.append('requirements-debrief.txt')
-        if config.get('ldap'):
-            optional.append('requirements-ldap.txt')
-        for filename in optional:
-            if (root / filename).is_file():
-                checks.extend(check_requirements(root / filename, root, required=False))
+    # LDAP dependencies live outside core requirements.
+    if config is not None and config.get('ldap') and (root / 'requirements-ldap.txt').is_file():
+        checks.extend(check_requirements(root / 'requirements-ldap.txt', root, required=False))
 
     if (plugin_dir / 'magma' / 'dist' / 'index.html').is_file():
         checks.append(Check('web-ui', 'PASS', 'Magma dist/index.html is present.'))
     else:
-        checks.append(Check('web-ui', 'FAIL', 'The built Magma web interface is missing.',
+        checks.append(Check('web-ui', 'WARN', 'The built Magma web interface is missing; the server starts without it.',
                             'After installing dependencies and plugins, run: python3 server.py --build'))
         checks.append(check_tool('Node.js', ['node', '--version'], 'Install a Node.js version supported by plugins/magma.'))
         checks.append(check_tool('npm', ['npm', '--version'], 'Install npm to build the Magma web interface.'))
