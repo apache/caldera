@@ -146,12 +146,12 @@ The archive contains only generated JSON reports:
 
 - `manifest.json`: schema version, UTC collection time and omission policy.
 - `environment.json`: OS family/architecture, Python and Caldera versions,
-  current commit SHA when available, a fixed list of public package versions,
+  current commit SHA when the Caldera folder is the root of a Git repository, a fixed list of public package versions,
   and Node/npm/Go version probe results. Custom version strings are omitted.
 - `configuration.json`: bounded numeric main settings, host-binding category,
   recognized enabled plugin names and credential-field presence booleans.
-  Quoted decimal size limits (`client_max_size_mb`, `api_upload_max_size_mb`)
-  are reported as the integers Caldera applies.
+  Quoted decimals such as `ability_refresh: "60"` are reported as the numbers
+  Caldera applies, and `session_expiration_days` may be fractional.
   Arbitrary configuration fields, values, custom plugin names and users are omitted.
 - `plugins.json`: entrypoint presence for known plugins and Magma build presence.
 - `filesystem.json`: directory presence/access checks for the current process.
@@ -165,7 +165,7 @@ instead of using a secret-pattern denylist, which could miss unlabelled tokens.
 The collector reads regular files only: at most 1 MiB of configuration and the last 1 MiB of each of
 up to five explicitly named log files. Missing or invalid inputs produce safe
 status fields without source excerpts. Version commands time out after five
-seconds; Go probing disables toolchain downloads and telemetry.
+seconds; Go probing disables toolchain downloads.
 
 Without `--output`, the command only prints a preview. With `--output`, it
 exclusively creates a new `.zip`, refuses existing files, and prints its SHA-256.

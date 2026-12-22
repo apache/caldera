@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -90,10 +91,10 @@ custom: {{unknown: '{SECRET}'}}
         self.assertEqual(len(report['invalid_numeric_fields']), 3)
         self.assertNotIn(SECRET, json.dumps(report))
 
-    def test_quoted_decimal_size_limits_are_reported_as_integers(self):
-        report = bundle.project_configuration({'client_max_size_mb': '64', 'api_upload_max_size_mb': '032', 'port': '8888'})
-        self.assertEqual(report['numeric_settings'], {'client_max_size_mb': 64, 'api_upload_max_size_mb': 32})
-        self.assertEqual(report['invalid_numeric_fields'], ['port'])
+    def test_quoted_decimals_are_reported_as_integers(self):
+        report = bundle.project_configuration({'client_max_size_mb': '64', 'api_upload_max_size_mb': '032', 'port': '8888', 'ability_refresh': '60'})
+        self.assertEqual(report['numeric_settings'], {'client_max_size_mb': 64, 'api_upload_max_size_mb': 32, 'port': 8888, 'ability_refresh': 60})
+        self.assertEqual(report['invalid_numeric_fields'], [])
         for value in report['numeric_settings'].values():
             self.assertIs(type(value), int)
 
@@ -103,6 +104,19 @@ custom: {{unknown: '{SECRET}'}}
                 report = bundle.project_configuration({'client_max_size_mb': value, 'api_upload_max_size_mb': value})
                 self.assertEqual(report['numeric_settings'], {})
                 self.assertEqual(report['invalid_numeric_fields'], ['client_max_size_mb', 'api_upload_max_size_mb'])
+                self.assertNotIn(SECRET, json.dumps(report))
+
+    def test_session_days_may_be_fractional_or_quoted(self):
+        for value, expected in ((7, 7), (0.5, 0.5), ('7', 7), ('0.5', 0.5)):
+            with self.subTest(value=value):
+                report = bundle.project_configuration({'session_expiration_days': value})
+                self.assertEqual(report['numeric_settings'], {'session_expiration_days': expected})
+                self.assertEqual(report['invalid_numeric_fields'], [])
+        for value in (0, -0.5, True, None, float('inf'), float('nan'), '0', 'nan', 'inf', '1e3', '.5', '0.5\n', SECRET):
+            with self.subTest(value=value):
+                report = bundle.project_configuration({'session_expiration_days': value})
+                self.assertEqual(report['numeric_settings'], {})
+                self.assertEqual(report['invalid_numeric_fields'], ['session_expiration_days'])
                 self.assertNotIn(SECRET, json.dumps(report))
 
     def test_recursive_or_long_plugin_lists_do_not_leak(self):
@@ -188,6 +202,29 @@ custom: {{unknown: '{SECRET}'}}
                                 capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['configuration.json']['status'], 'yaml_parser_unavailable')
+
+
+@unittest.skipUnless(shutil.which('git'), 'git is not installed')
+class TestRevision(unittest.TestCase):
+    def setUp(self):
+        self.outer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def commit(self, path):
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', *args],
+                                  cwd=path, capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+        git('init', '-q')
+        git('commit', '-q', '--allow-empty', '-m', 'test')
+        return git('rev-parse', 'HEAD')
+
+    def test_commit_is_reported_only_for_the_repository_root(self):
+        inner = self.outer / 'caldera'
+        inner.mkdir()
+        outer_commit = self.commit(self.outer)
+        self.assertEqual(bundle.environment_report(self.outer)['revision'], {'status': 'available', 'value': outer_commit})
+        self.assertEqual(bundle.environment_report(inner)['revision'], {'status': 'unavailable', 'value': None})
+        inner_commit = self.commit(inner)
+        self.assertEqual(bundle.environment_report(inner)['revision'], {'status': 'available', 'value': inner_commit})
 
 
 class TestProbes(unittest.TestCase):

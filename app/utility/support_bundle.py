@@ -24,11 +24,12 @@ PACKAGES = ('aiohttp', 'aiohttp-apispec', 'aiohttp-jinja2', 'aiohttp-session', '
             'argon2-cffi', 'cryptography', 'jinja2', 'PyYAML', 'marshmallow', 'packaging', 'websockets', 'rich',
             'dirhash', 'marshmallow-enum', 'dnspython', 'asyncssh', 'aioftp', 'croniter', 'setuptools',
             'Markdown', 'reportlab', 'lxml', 'svglib', 'Sphinx', 'sphinx-rtd-theme', 'myst-parser', 'ldap3', 'pyasn1', 'docker')
-NUMBERS = {'port': (1, 65535), 'ability_refresh': (1, 2147483647), 'session_expiration_days': (1, 2147483647),
+NUMBERS = {'port': (1, 65535), 'ability_refresh': (1, 2147483647),
            'client_max_size_mb': (1, 2147483647), 'api_upload_max_size_mb': (1, 2147483647)}
-# server.py reads these through int(), so a quoted decimal such as "64" is a limit Caldera really applies.
-DECIMAL_STRINGS = frozenset(('client_max_size_mb', 'api_upload_max_size_mb'))
+MAX_SESSION_DAYS = 2147483647
+# The server converts quoted decimals such as "64" for these settings, so they are values it really applies.
 DECIMAL = re.compile(r'[0-9]{1,10}')
+FRACTIONAL = re.compile(r'[0-9]{1,10}\.[0-9]{1,10}')
 CATEGORIES = {'missing_plugin': 'Problem locating the', 'plugin_import_error': 'Error importing plugin',
               'plugin_enable_error': 'Error enabling plugin', 'ui_missing': 'Magma plugin dist not found',
               'permission_error': 'PermissionError', 'missing_module': 'ModuleNotFoundError',
@@ -52,7 +53,7 @@ def probe(command, root, pattern):
     executable = shutil.which(command[0])
     if executable is None:
         return {'status': 'missing', 'value': None}
-    environment = dict(os.environ, GOTOOLCHAIN='local', GOTELEMETRY='off', GIT_OPTIONAL_LOCKS='0')
+    environment = dict(os.environ, GOTOOLCHAIN='local', GIT_OPTIONAL_LOCKS='0')
     for option in ('NODE_OPTIONS', 'NODE_PATH', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'):
         environment.pop(option, None)
     try:
@@ -86,10 +87,19 @@ def environment_report(root):
             'architecture': machine if machine in ('x86_64', 'AMD64', 'aarch64', 'arm64') else 'other',
             'python': safe_version(platform.python_version()), 'virtual_environment': sys.prefix != sys.base_prefix,
             'caldera_version': match.group(1) if match else None, 'python_packages': packages,
-            'revision': probe(['git', 'rev-parse', 'HEAD'], root, r'\A([a-f0-9]{40})\s*\Z'),
+            # Git also searches parent folders. The prefix line is empty only when root is the top of the
+            # repository, so the commit of an unrelated enclosing repository is never reported.
+            'revision': probe(['git', 'rev-parse', '--show-prefix', 'HEAD'], root, r'\A\n([a-f0-9]{40})\s*\Z'),
             'tools': {'node': probe(['node', '--version'], root, r'\Av?(\d+\.\d+\.\d+)(?=\s|$)'),
                       'npm': probe(['npm', '--version'], root, r'\A(\d+\.\d+\.\d+)(?=\s|$)'),
                       'go': probe(['go', 'version'], root, r'\Ago version go(\d+\.\d+(?:\.\d+)?)(?=\s|$)')}}
+
+
+def session_days(value):
+    """Return the positive, possibly fractional number of days the server applies, or None."""
+    if type(value) is str and (DECIMAL.fullmatch(value) or FRACTIONAL.fullmatch(value)):
+        value = float(value) if '.' in value else int(value)
+    return value if type(value) in (int, float) and 0 < value <= MAX_SESSION_DAYS else None
 
 
 def numeric_configuration(config):
@@ -98,12 +108,18 @@ def numeric_configuration(config):
         if name not in config:
             continue
         value = config[name]
-        if name in DECIMAL_STRINGS and type(value) is str and DECIMAL.fullmatch(value):
+        if type(value) is str and DECIMAL.fullmatch(value):
             value = int(value)
         if type(value) is int and minimum <= value <= maximum:
             report['numeric_settings'][name] = value
         else:
             report['invalid_numeric_fields'].append(name)
+    if 'session_expiration_days' in config:
+        days = session_days(config['session_expiration_days'])
+        if days is None:
+            report['invalid_numeric_fields'].append('session_expiration_days')
+        else:
+            report['numeric_settings']['session_expiration_days'] = days
     return report
 
 
