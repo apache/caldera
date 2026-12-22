@@ -8,6 +8,13 @@ from app.objects.secondclass.c_fact import Fact
 from app.utility.base_world import BaseWorld
 
 
+def restored_from_store_saved_before_status(agent):
+    restored = Agent.__new__(Agent)
+    restored.__dict__.update({name: value for name, value in vars(agent).items()
+                              if name not in ('_marked_for_stop', '_stop_delivered')})
+    return restored
+
+
 class TestAgent:
 
     def test_task_no_facts(self, event_loop, data_svc, obfuscator, init_base_world):
@@ -163,6 +170,25 @@ class TestAgent:
             assert agent.status == 'alive'
             mock_datetime.now.return_value = mock_time + timedelta(0, 39)
             assert agent.status == 'dead'
+
+    def test_status_of_agent_restored_from_older_store(self):
+        BaseWorld.set_config(name='agents', prop='untrusted_timer', value=30)
+        agent = restored_from_store_saved_before_status(
+            Agent(paw='123', sleep_min=2, sleep_max=8, watchdog=0, executors=['cmd'], platform='windows'))
+        assert agent.status == 'alive'
+        assert agent.display['status'] == 'alive'
+
+    def test_heartbeat_and_kill_of_agent_restored_from_older_store(self, event_loop):
+        BaseWorld.set_config(name='agents', prop='untrusted_timer', value=30)
+        agent = restored_from_store_saved_before_status(
+            Agent(paw='123', sleep_min=2, sleep_max=8, watchdog=0, executors=['cmd'], platform='windows'))
+        event_loop.run_until_complete(agent.heartbeat_modification(pid=4242))
+        assert agent.pid == 4242
+        assert agent.status == 'alive'
+        event_loop.run_until_complete(agent.kill())
+        assert agent.status == 'pending kill'
+        event_loop.run_until_complete(agent.heartbeat_modification())
+        assert agent.status == 'dead'
 
     def test_store_new_agent(self, data_svc):
         agent = Agent(paw='123', sleep_min=2, sleep_max=8, watchdog=0, executors=['cmd', 'test'], platform='windows')

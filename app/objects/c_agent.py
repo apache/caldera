@@ -80,6 +80,10 @@ class Agent(FirstClassObjectInterface, BaseObject):
                     exe_name='#{exe_name}', upstream_dest='#{upstream_dest}',
                     payload=re.compile('#{payload:(.*?)}', flags=re.DOTALL))
 
+    # An agent restored from a data/object_store saved before these attributes existed has neither.
+    _marked_for_stop = False
+    _stop_delivered = False
+
     @property
     def unique(self):
         return self.hash(self.paw)
