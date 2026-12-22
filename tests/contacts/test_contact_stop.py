@@ -27,6 +27,8 @@ from unittest import mock
 import pytest
 import yaml
 
+from aiohttp import web
+
 from app.utility.base_world import BaseWorld
 
 CONTACT_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'app', 'contacts')
@@ -36,22 +38,33 @@ HOST_PORT = re.compile(r'^[\w.\-]+:\d+$')
 CLIENTS = ['none', 'silent', 'left', 'late-silent', 'late-left']
 
 
-def _contacts_that_stop():
-    """The contact modules the server loads (every app/contacts/*.py, as app_svc does) whose contact has a stop step."""
-    names = sorted(os.path.basename(path)[:-3] for path in glob.glob(os.path.join(CONTACT_DIR, '*.py')))
-    modules = [importlib.import_module('app.contacts.%s' % name) for name in names]
-    return [m.__name__.rsplit('.', 1)[1] for m in modules if hasattr(getattr(m, 'Contact', None), 'stop')]
+def _names_in(*folder):
+    """The modules in a folder below app/contacts. The server loads each of them (app_svc), so each is checked here: one that
+    leaves something open when the server stops fails, whether it has a stop step or not."""
+    return sorted(os.path.basename(path)[:-3] for path in glob.glob(os.path.join(CONTACT_DIR, *folder, '*.py')))
 
 
-STOPPING = _contacts_that_stop()
-KNOWN = {  # found by this test and not changed yet; strict, so each fails once it is no longer needed
-    ('contact_ftp', 'late-silent'): pytest.mark.xfail(
-        sys.version_info >= (3, 12), strict=True,
-        reason='aioftp closes only the connections it already serves; from Python 3.12 its stop then waits for one that '
-               'arrived during the stop and stays silent, until contact_svc gives up after 5 seconds'),
+CONTACTS, TUNNELS = _names_in(), _names_in('tunnels')
+
+
+def _known(reason, condition=True):
+    """Expected to fail and not changed yet. Strict, so it fails once it is no longer needed; a contact that does not even
+    start is a failure all the same (pytest.fail raises no AssertionError)."""
+    return pytest.mark.xfail(condition, strict=True, raises=AssertionError, reason=reason)
+
+
+KNOWN = {
+    ('contact_ftp', 'late-silent'): _known(
+        'aioftp closes only the connections it already serves; from Python 3.12 its stop then waits for one that arrived '
+        'during the stop and stays silent, until contact_svc gives up after 5 seconds', sys.version_info >= (3, 12)),
+    **{('contact_websocket', client): _known(
+        'websockets gives a client 10 seconds for its first request, also during a stop; the cancelling after the stop ends '
+        'that wait, and the connection stays until the process ends') for client in ('silent', 'late-silent')},
+    **{('tunnel_ssh', client): _known(
+        'the server stops its contacts, not its tunnels: a tunnel listens until the process ends') for client in CLIENTS},
 }
 CASES = [pytest.param(name, client, marks=KNOWN.get((name, client), ()), id='%s-%s' % (name, client))
-         for name in STOPPING for client in CLIENTS]
+         for name in CONTACTS + TUNNELS for client in CLIENTS]
 
 
 def _free_port():
@@ -60,29 +73,40 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def _local_settings():
-    """The contact settings the server ships with, each place where a contact listens moved to this machine and a free port,
-    and each folder it names to one folder in the test's own temporary folder (contacts take folders relative to where the
-    server runs). Read from the file, so tests that ran before and changed the settings do not matter."""
-    with open(SHIPPED_SETTINGS) as f:
-        shipped = yaml.safe_load(f)
-    changed = {name: value for name, value in shipped.items() if name.startswith('app.contact.')}
-    for name, value in list(changed.items()):
-        if isinstance(value, str) and HOST_PORT.match(value):
-            changed[name] = '127.0.0.1:%d' % _free_port()
-        elif name.endswith('.host'):
-            changed[name] = '127.0.0.1'
-        elif name.endswith('.port'):
-            changed[name] = _free_port()
-        elif name.endswith('.dir'):
-            changed[name] = 'contact_files'
-    return changed
+class _LocalSettings(dict):
+    """The settings the server ships with, each place where a contact listens moved to this machine and a free port, and each
+    folder a contact names to one folder in the test's own temporary folder (contacts take folders relative to where the
+    server runs). Read from the file, so tests that ran before and changed the settings do not matter.
+
+    `places` are the settings that say where to listen, `read` the settings somebody asked for."""
+
+    def __init__(self):
+        with open(SHIPPED_SETTINGS) as f:
+            super().__init__(yaml.safe_load(f))
+        self.places, self.read = set(), set()
+        for name, value in [item for item in self.items() if item[0].startswith('app.contact.')]:
+            if isinstance(value, str) and HOST_PORT.match(value):
+                self[name] = '127.0.0.1:%d' % _free_port()
+            elif name.endswith('.host'):
+                self[name] = '127.0.0.1'
+            elif name.endswith('.port'):
+                self[name] = _free_port()
+            elif name.endswith('.dir'):
+                self[name] = 'contact_files'
+                continue
+            else:
+                continue
+            self.places.add(name)
+
+    def get(self, name, default=None):
+        self.read.add(name)
+        return super().get(name, default)
 
 
-class _LateProtocol(asyncio.Protocol):
-    """Gives a connection to the contact's own protocol only when `go` is set, with all that happened to it meanwhile,
-    in order. The event loop takes a connection a few turns before the contact's code first runs for it; a stop can
-    come in between."""
+class _WatchedProtocol(asyncio.Protocol):
+    """Notes each connection the contact is given in `taken`, and gives it to the contact's own protocol only when `go` is
+    set, with all that happened to it meanwhile, in order. The event loop takes a connection a few turns before the
+    contact's code first runs for it; a stop can come in between."""
 
     def __init__(self, protocol, go, taken):
         self._protocol, self._go, self._taken = protocol, go, taken
@@ -92,6 +116,10 @@ class _LateProtocol(asyncio.Protocol):
     def connection_made(self, transport):
         self._transport = transport
         self._taken.append(transport)
+        if self._go.is_set():
+            self._waiting = None
+            self._protocol.connection_made(transport)
+            return
         self._waiting.append(('connection_made', (transport,)))
         asyncio.ensure_future(self._pass_on())
 
@@ -133,23 +161,22 @@ class TestEveryContactStops:
     (contact_svc, then the cancelling of what is left), and nothing of it stays open or running."""
 
     def test_contacts_are_found(self):
-        assert len(STOPPING) >= 4, 'found only %s' % STOPPING
+        assert len(CONTACTS) >= 9, 'found only %s' % CONTACTS
+        assert len(TUNNELS) >= 1, 'found only %s' % TUNNELS
+        assert len(_LocalSettings().places) >= 7, 'found only %s' % _LocalSettings().places
 
     @pytest.mark.parametrize('name, client', CASES)
     async def test_contact_stops(self, init_base_world, app_svc, contact_svc, data_svc, file_svc, tmp_path, monkeypatch,
                                  name, client):
         servers, endpoints, taken, writers = [], [], [], []
         go = asyncio.Event()
+        if not client.startswith('late'):
+            go.set()
         create_server = asyncio.base_events.BaseEventLoop.create_server
         create_datagram_endpoint = asyncio.base_events.BaseEventLoop.create_datagram_endpoint
 
         async def recording_create_server(loop, protocol_factory, *args, **kwargs):
-            if client.startswith('late'):
-                def factory():
-                    return _LateProtocol(protocol_factory(), go, taken)
-            else:
-                factory = protocol_factory
-            server = await create_server(loop, factory, *args, **kwargs)
+            server = await create_server(loop, lambda: _WatchedProtocol(protocol_factory(), go, taken), *args, **kwargs)
             servers.append(server)
             return server
 
@@ -158,21 +185,30 @@ class TestEveryContactStops:
             endpoints.append(transport)
             return transport, protocol
 
-        main = dict(BaseWorld._app_configuration.get('main', {}), **_local_settings())
+        settings = _LocalSettings()
         before = asyncio.all_tasks()
         monkeypatch.chdir(tmp_path)
-        with mock.patch.dict(BaseWorld._app_configuration, {'main': main}), \
+        with mock.patch.dict(BaseWorld._app_configuration, {'main': settings}), \
+                mock.patch.object(app_svc, 'application', web.Application()), \
                 mock.patch.object(asyncio.base_events.BaseEventLoop, 'create_server', recording_create_server), \
                 mock.patch.object(asyncio.base_events.BaseEventLoop, 'create_datagram_endpoint',
                                   recording_create_datagram_endpoint):
-            module = importlib.import_module('app.contacts.%s' % name)
-            await contact_svc.register_contact(module.Contact(app_svc.get_services()))
-            for _ in range(500):
-                if (servers or endpoints) and all(s.is_serving() for s in servers):
+            if name in TUNNELS:
+                module = importlib.import_module('app.contacts.tunnels.%s' % name)
+                await contact_svc.register_tunnel(module.Tunnel(app_svc.get_services()))
+            else:
+                module = importlib.import_module('app.contacts.%s' % name)
+                await contact_svc.register_contact(module.Contact(app_svc.get_services()))
+            started = asyncio.all_tasks() - before
+            await asyncio.sleep(0.1)
+            for _ in range(500):  # not every contact listens; one that reads where to listen does
+                if not settings.read & settings.places or (servers or endpoints) and all(s.is_serving() for s in servers):
                     break
                 await asyncio.sleep(0.01)
             await asyncio.sleep(0.1)
-            assert servers or endpoints, 'the %s contact opened nothing to listen on' % name
+            failed = [t.exception() for t in started if t.done() and not t.cancelled() and t.exception()]
+            if failed or settings.read & settings.places and not servers and not endpoints:
+                pytest.fail('%s did not start, or opened nothing to listen on: %s' % (name, failed))
             try:
                 if client != 'none':
                     for server in servers:
@@ -183,7 +219,7 @@ class TestEveryContactStops:
                         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
                             udp.sendto(b'\x00', endpoint.get_extra_info('sockname')[:2])
                 for _ in range(500):
-                    if not client.startswith('late') or len(taken) == len(writers):
+                    if len(taken) == len(writers):
                         break
                     await asyncio.sleep(0.01)
                 if client.endswith('left'):
@@ -205,8 +241,11 @@ class TestEveryContactStops:
                 _, still_running = await asyncio.wait(left, timeout=STOP_LIMIT) if left else (set(), set())
                 still_serving = [s for s in servers if s.is_serving()]
                 still_open = [t for t in endpoints if not t.is_closing()]
+                still_connected = [t for t in taken if not t.is_closing()]
             finally:
                 go.set()
+                for listener in servers + endpoints:
+                    listener.close()
                 for transport in taken:
                     transport.abort()
                 for writer in writers:
@@ -221,5 +260,7 @@ class TestEveryContactStops:
         if still_running:
             problems.append('left running what ignores being cancelled: %s' % still_running)
         if still_serving or still_open:
-            problems.append('still listens after it stopped')
-        assert not problems, 'the %s contact %s' % (name, '; '.join(problems))
+            problems.append('still listens after the stop')
+        if still_connected:
+            problems.append('still holds %d of %d connections' % (len(still_connected), len(taken)))
+        assert not problems, '%s: %s' % (name, '; '.join(problems))
