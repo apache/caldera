@@ -102,7 +102,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
                 self.data_dir = 'plugins/%s/data' % self.name.lower()
             plugin = self._load_module().enable
             await plugin(services)
-            self.enabled = True
+            self.enabled = self.started  # false when the server gave up waiting and has undone this start
         except Exception as e:
             self.fail(e)
             self._log_error('enabling', e)

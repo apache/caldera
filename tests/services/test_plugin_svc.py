@@ -779,6 +779,7 @@ class TestPluginsThatMisbehave:
         assert (plugin.enabled, plugin.enabled_next_start, len(answer['reasons'])) == (False, True, 1)
         BaseWorld.set_config('main', 'demo.release', True)
         await asyncio.sleep(0.05)
+        assert (plugin.enabled, plugin.state) == (False, 'needs_restart')  # also when its enable hook ends after all
 
     @pytest.mark.parametrize('destroy, reason', [
         ("    raise ValueError('no')\n", 'its destroy hook failed: ValueError: no'),
