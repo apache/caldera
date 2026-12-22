@@ -295,8 +295,6 @@ class Operation(FirstClassObjectInterface, BaseObject):
         abilities_by_agent = await self._get_all_possible_abilities_by_agent(data_svc)
         skipped_abilities = []
         for agent in self.agents:
-            if agent.paw not in abilities_by_agent:
-                continue
             agent_skipped = defaultdict(dict)
             agent_executors = agent.executors
             agent_ran = set([link.ability.ability_id for link in self.chain if link.paw == agent.paw and link.finish])
