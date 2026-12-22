@@ -54,6 +54,27 @@ class AppServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def run_plugin_hook(self, hook, application):
+        """
+        Run a hook of a plugin. Until it ends, `app_svc.application` is the given application in this task
+        and in the tasks it starts, so the plugin's routes land there and not on the root application.
+        :param hook: coroutine function that takes the services
+        :param application: the web application of the plugin
+        :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def use_plugin_templates(self, name, use):
+        """
+        Start or stop using the page templates of a plugin
+        :param name: name of the plugin
+        :param use: True or False
+        :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def retrieve_compiled_file(self, name, platform, location=''):
         raise NotImplementedError
 

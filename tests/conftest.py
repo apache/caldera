@@ -1,5 +1,6 @@
 import asyncio
 import os.path
+import sys
 
 import jinja2
 import pytest
@@ -23,6 +24,7 @@ from app.api.v2.handlers.ability_api import AbilityApi
 from app.api.v2.handlers.objective_api import ObjectiveApi
 from app.api.v2.handlers.adversary_api import AdversaryApi
 from app.api.v2.handlers.operation_api import OperationApi
+from app.api.v2.handlers.config_api import ConfigApi
 from app.api.v2.handlers.contact_api import ContactApi
 from app.api.v2.handlers.obfuscator_api import ObfuscatorApi
 from app.api.v2.handlers.plugins_api import PluginApi
@@ -343,6 +345,7 @@ async def api_v2_client(aiohttp_client, contact_svc):
         AbilityApi(svcs).add_routes(app)
         OperationApi(svcs).add_routes(app)
         AdversaryApi(svcs).add_routes(app)
+        ConfigApi(svcs).add_routes(app)
         ContactApi(svcs).add_routes(app)
         ObjectiveApi(svcs).add_routes(app)
         ObfuscatorApi(svcs).add_routes(app)
@@ -411,6 +414,26 @@ def api_cookies(event_loop, api_v2_client):
         r = await api_v2_client.post('/enter', allow_redirects=False, data=dict(username='admin', password='admin'))
         return r.cookies
     return event_loop.run_until_complete(get_cookie())
+
+
+@pytest.fixture
+def plugin_on_disk(tmp_path, monkeypatch):
+    """Write a plugin to disk, in a folder that is the working directory of this test and holds no other plugin."""
+    names = []
+
+    def write(name, **files):
+        names.append(name)
+        for path, text in files.items():
+            file = tmp_path / 'plugins' / name / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+        return tmp_path / 'plugins' / name
+    (tmp_path / 'plugins').mkdir()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    yield write
+    for module in [m for m in sys.modules if m.startswith(tuple('plugins.%s' % name for name in names))]:
+        del sys.modules[module]
 
 
 @pytest.fixture

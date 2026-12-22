@@ -47,11 +47,14 @@ DEPRECATION_WARNING_LOAD = "Function deprecated and will be removed in a future 
 
 class DataService(DataServiceInterface, BaseService):
 
+    NOT_SAVED = ('plugins', 'obfuscators')  # every start fills these again
+
     def __init__(self):
         self.log = self.add_service('data_svc', self)
         self.schema = dict(agents=[], planners=[], adversaries=[], abilities=[], sources=[], operations=[],
                            schedules=[], plugins=[], obfuscators=[], objectives=[], data_encoders=[])
         self.ram = copy.deepcopy(self.schema)
+        self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
 
     @staticmethod
     def _iter_data_files():
@@ -127,6 +130,37 @@ class DataService(DataServiceInterface, BaseService):
 
     async def reload_data(self, plugins=()):
         await self._load(plugins)
+
+    async def load_plugin_data(self, plugin: Plugin) -> list:
+        async_tasks = []
+        loader = copy.copy(self)  # reads into a store of its own, so that nothing stored here is overwritten
+        loader.ram = copy.deepcopy(self.schema)
+        await loader._load_plugin(plugin, async_tasks)
+        await loader._finish_tasks(async_tasks)
+        await loader._load_data_encoders([plugin])
+        await loader._verify_abilities()
+
+        # From here on nothing waits, so no other task sees or changes a half-loaded plugin
+        taken = []
+        for ram_key, objects in loader.ram.items():
+            for obj in objects:
+                existing = obj.retrieve(self.ram[ram_key], obj.unique)
+                owner = getattr(existing, 'plugin', None)
+                if existing is None:
+                    await self.store(obj)
+                elif owner and owner != plugin.name:
+                    taken.append('%s "%s" belongs to plugin "%s"' % (type(obj).__name__.lower(), existing.name, owner))
+        for adversary in [a for a in self.ram['adversaries'] if a.plugin == plugin.name]:
+            adversary.verify(log=self.log, abilities=self.ram['abilities'], objectives=self.ram['objectives'])
+        return taken
+
+    async def remove_plugin_data(self, plugin: Plugin) -> None:
+        for ram_key in self.schema:
+            self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) != plugin.name]
+        for section, entries in self._plugin_payloads.pop(plugin.name, {}).items():
+            current = self.get_config(name='payloads').get(section) or {}
+            for name in [name for name, value in entries.items() if current.get(name) == value]:
+                del current[name]
 
     async def store(self, c_object):
         try:
@@ -308,27 +342,32 @@ class DataService(DataServiceInterface, BaseService):
             plugins.append(Plugin(data_dir='data'))
 
         for plug in plugins:
-            try:
-                await self._load_payloads(plug)
-                await self._load_abilities(plug, async_tasks)
-                await self._load_objectives(plug)
-                await self._load_adversaries(plug)
-                await self._load_planners(plug)
-                await self._load_sources(plug)
-                await self._load_packers(plug)
-            except Exception as e:
-                self.log.debug(repr(e), exc_info=True)
-
-        for task in async_tasks:
-            try:
-                await task
-            except Exception as e:
-                self.log.debug(repr(e), exc_info=True)
+            await self._load_plugin(plug, async_tasks)
+        await self._finish_tasks(async_tasks)
 
         await self._load_extensions()
         await self._load_data_encoders(plugins)
         await self.create_or_update_everything_adversary()
         await self._verify_data_sets()
+
+    async def _load_plugin(self, plug, async_tasks):
+        try:
+            await self._load_payloads(plug)
+            await self._load_abilities(plug, async_tasks)
+            await self._load_objectives(plug)
+            await self._load_adversaries(plug)
+            await self._load_planners(plug)
+            await self._load_sources(plug)
+            await self._load_packers(plug)
+        except Exception as e:
+            self.log.debug(repr(e), exc_info=True)
+
+    async def _finish_tasks(self, async_tasks):
+        for task in async_tasks:
+            try:
+                await task
+            except Exception as e:
+                self.log.debug(repr(e), exc_info=True)
 
     async def _load_adversaries(self, plugin):
         for filename in glob.iglob('%s/adversaries/**/*.yml' % plugin.data_dir, recursive=True):
@@ -380,6 +419,7 @@ class DataService(DataServiceInterface, BaseService):
             if extensions:
                 await self._apply_special_extension_hooks(extensions)
                 payload_config[PAYLOADS_CONFIG_EXTENSIONS_KEY].update(extensions)
+        self._plugin_payloads[plugin.name] = payload_config
         self._update_payload_config(payload_config, plugin.name)
 
     def _update_payload_config(self, updates, curr_plugin_name):
@@ -453,8 +493,8 @@ class DataService(DataServiceInterface, BaseService):
         return await self.store(ability)
 
     async def _prune_non_critical_data(self):
-        self.ram.pop('plugins')
-        self.ram.pop('obfuscators')
+        for ram_key in self.NOT_SAVED:
+            self.ram.pop(ram_key)
 
     async def _apply_special_extension_hooks(self, special_extensions):
         for k, v in special_extensions.items():

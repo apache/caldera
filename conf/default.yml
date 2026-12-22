@@ -42,6 +42,7 @@ plugins:
 - sandcat
 - stockpile
 - training
+plugins.live.enabled: true
 port: 8888
 reachable_host_traits:
 - remote.host.fqdn

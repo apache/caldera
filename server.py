@@ -33,6 +33,7 @@ from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.service.learning_svc import LearningService
 from app.service.planning_svc import PlanningService
+from app.service.plugin_svc import PluginService
 from app.service.rest_svc import RestService
 from app.utility.base_object import AppConfigGlobalVariableIdentifier
 from app.utility.base_world import BaseWorld
@@ -307,6 +308,7 @@ if __name__ == "__main__":
             middlewares=[pass_option_middleware, app.api.v2.request_size_middleware]
         )
     )
+    plugin_svc = PluginService(config_path=main_config_path)
     app_svc.register_subapp("/api/v2", app.api.v2.make_app(
         app_svc.get_services(),
         upload_max_size_mb=_get_size_mb('api_upload_max_size_mb', app.api.v2.DEFAULT_UPLOAD_MAX_SIZE_MB)
