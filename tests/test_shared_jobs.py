@@ -166,10 +166,15 @@ class Agents(Feed):
 
 
 class Sessions(Feed):
-    """The first agent gets a command and does not answer while the job runs."""
+    """The first agent does not answer its command until the good one had all its turns."""
+
+    held_up = False
+
+    def served(self):
+        return 0 if self.held_up else len(self.turns)
 
     async def fill(self):
-        self._add_session(await self.beacon(**_beacon('slow')), 'slow', b'')
+        self._add_session(await self.beacon(**_beacon('slow')), -100, b'')
         self.job.tcp_handler.sessions[0]._reader.read = self._read_nothing
         replies = _with_odd_values(dict(status=0, pwd='/', response='example', agent_reported_time='2026-01-01T00:00:00Z'))
         count = 0
@@ -192,7 +197,10 @@ class Sessions(Feed):
 
     async def _read_nothing(self, size):
         for _ in range(100 * TURNS):
+            if len(self.turns) >= ROUNDS:
+                return b''
             await asyncio.sleep(0)
+        self.held_up = True
         return b''
 
     def _add_session(self, agent, number, reply):
