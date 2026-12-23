@@ -25,6 +25,7 @@ import itertools
 import os
 import pickle
 import socket
+import stat
 import sys
 from unittest.mock import AsyncMock
 
@@ -244,23 +245,22 @@ def held_code_of(name):
 def open_ports():
     """How many TCP ports this process listens on, no matter who opened them."""
     found = set()
-    for number in os.listdir('/dev/fd'):
+    for number in map(int, os.listdir('/dev/fd')):
         try:
-            copy_of_it = os.dup(int(number))
+            if not stat.S_ISSOCK(os.fstat(number).st_mode):
+                continue
+            sock = socket.socket(fileno=number)
         except OSError:  # closed since it was listed
             continue
         try:
-            sock = socket.socket(fileno=copy_of_it)
-        except OSError:  # not a socket
-            os.close(copy_of_it)
-            continue
-        with sock:
             if sock.family in (socket.AF_INET, socket.AF_INET6) and sock.type == socket.SOCK_STREAM and sock.getsockname()[1]:
                 try:
                     sock.getpeername()
                 except OSError as e:  # it has a port and nobody at the other end
                     if e.errno == errno.ENOTCONN:
                         found.add(sock.getsockname())
+        finally:
+            sock.detach()  # it belongs to somebody else; macOS ends a process that copies or closes a guarded file
     assert found  # the test client's server
     return len(found)
 
