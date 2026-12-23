@@ -419,7 +419,7 @@ class TestContact:
     @pytest.mark.parametrize('fails', [1, 2], ids=['asking-for-commands', 'saving-a-result'])
     async def test_agent_is_served_again_after_an_error(self, tcp_c2, fails):
         command = Instruction(id='one', sleep=0, command=BaseWorld.encode_string('one'), executor='sh')
-        tcp_c2.tcp_handler.sessions.append(_session(_stream(_answer('first') + b' ' + _answer('second'))))
+        tcp_c2.tcp_handler.sessions.append(_session(_PieceReader([_answer('first'), _answer('second')], 10 ** 9)))
         calls = []
 
         async def heartbeat(paw, results=()):
