@@ -86,9 +86,9 @@ class SourceSchema(ma.Schema):
     def _fix_loaded_object_origins(input_data, partial=None):
         """
         Sort through input_data's facts and relationships, and patch them to include origin and references. What is not an
-        object stays as it is: its field refuses it. Only a part of a source may have facts without an id to refer to.
+        object stays as it is: its field refuses it. Facts without an id to refer to are refused, if the id is not a part that may be missing.
         :param input_data: A 'source' dictionary
-        :param partial: True if input_data is a part of a source, as PUT and PATCH take it
+        :param partial: True if input_data is a part of a source, as PUT and PATCH take it, or the names of what may be missing
         :return: input_data with updated facts/relationships (patched in place)
         """
         def get_objects(name):
@@ -97,7 +97,7 @@ class SourceSchema(ma.Schema):
 
         ends = [y.get(end) for y in get_objects('relationships') for end in ('source', 'target')]
         facts = get_objects('facts') + [fact for fact in ends if isinstance(fact, dict)]
-        if facts and 'id' not in input_data and partial is not True:
+        if facts and 'id' not in input_data and partial is not True and 'id' not in (partial or ()):
             raise ma.ValidationError('A source with facts or relationships needs an id', 'id', input_data)
         for fact in facts:
             fact['origin_type'] = OriginType.IMPORTED.name

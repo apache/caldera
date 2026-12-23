@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import Agent
@@ -105,6 +106,9 @@ class Api:
             for schema in getattr(route.handler, '__schemas__', []):
                 if schema['location'] == 'json' and route.method in SAVES + ('DELETE',):
                     yield route.method, route.resource.canonical, schema['schema']
+
+    def get_handler(self, method, path):
+        return next(route.handler for route in self.client.app.router.routes() if (route.method, route.resource.canonical) == (method, path))
 
     async def send(self, method, path, body):
         """Send a body, also `null`, to the stored object."""
@@ -193,6 +197,37 @@ class TestWrongKindsInRequests:
         assert places >= 3725, 'Fewer than on the day this test was written: %d' % places
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
         assert unnamed == UNNAMED
+
+    async def test_an_object_without_an_id_gets_one(self, api):
+        """Every kind of object that a POST can store. The answer has the new id, and what is stored has it too."""
+        kinds, faults = [], []
+        for method, path, schema in api.get_routes():
+            handler = getattr(api.get_handler(method, path), '__self__', None)
+            if method != 'POST' or not isinstance(handler, BaseObjectApi) or path.rsplit('/', 1)[1] != handler.ram_key or \
+                    handler.ram_key not in api.data_svc.ram:
+                continue
+            kinds.append(handler.ram_key)
+            await api.reset()
+            body, ids = make_example(schema), []
+            del body[handler.id_property]
+            for name in ('first', 'second'):
+                status, answer = await api.send(method, path, dict(body, name=name) if 'name' in body else body)
+                ids.append(json.loads(answer).get(handler.id_property) if status == 200 else '%s %s' % (status, answer))
+            stored = [getattr(obj, handler.id_property) for obj in api.data_svc.ram[handler.ram_key]]
+            if not all(ids) or len(set(ids)) < 2 or not set(ids) <= set(stored):
+                faults.append('%s: %s' % (path, ids))
+            elif handler.ram_key in FILES and not set(ids) <= {file.stem for file in pathlib.Path('data', handler.ram_key).rglob('*.yml')}:
+                faults.append('%s: no file has the new id' % path)
+        assert len(kinds) >= 7, 'Fewer than on the day this test was written: %s' % kinds
+        assert not faults, '\n'.join(faults)
+
+    async def test_the_facts_of_a_source_without_an_id_get_the_new_one(self, api):
+        fact = dict(trait='a', value='b')
+        status, answer = await api.send('POST', '/api/v2/sources', dict(name='new', facts=[fact], relationships=[dict(source=fact, edge='has', target=fact)]))
+        source = json.loads(answer)
+        assert status == 200 and source['id']
+        relationship = source['relationships'][0]
+        assert {f['source'] for f in (*source['facts'], relationship['source'], relationship['target'])} == {source['id']}
 
     @pytest.mark.parametrize('method', ['PUT', 'PATCH'])
     @pytest.mark.parametrize('field, value', [('facts', [dict(value='1')]), ('relationships', [dict(edge='has')]), ('rules', [{}])])

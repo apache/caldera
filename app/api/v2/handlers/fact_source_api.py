@@ -69,9 +69,9 @@ class FactSourceApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['sources'],
                           summary='Create a Fact Source.',
-                          description='Create a new Fact Source using the format provided in the SourceSchema.')
+                          description='Create a new Fact Source using the format provided in the SourceSchema. One without an id gets a new id.')
     @aiohttp_apispec.docs(tags=['sources'])
-    @aiohttp_apispec.request_schema(SourceSchema)
+    @aiohttp_apispec.request_schema(SourceSchema(partial=('id',)))
     @aiohttp_apispec.response_schema(SourceSchema, description='Returns a single Source dumped in SourceSchema format.')
     async def create_fact_source(self, request: web.Request):
         source = await self.create_on_disk_object(request)
