@@ -158,8 +158,18 @@ class BaseApiManager(BaseWorld):
 
     async def remove_object_from_disk_by_id(self, identifier: str, ram_key: str):
         _, file_path = await self._file_svc.find_file_path(f'{identifier}.yml', location=ram_key)
+        if not file_path:
+            # A disk that ignores upper and lower case opens a file by a name that is not in its folder's list. That file
+            # can belong to another object, so its content decides.
+            path = os.path.join('data', ram_key, f'{identifier}.yml')
+            if os.path.exists(path) and self._is_file_of_object(path, identifier):
+                file_path = path
         if file_path:
             os.remove(file_path)
+
+    def _is_file_of_object(self, file_path: str, identifier: str) -> bool:
+        return any(isinstance(content, dict) and identifier in [v for k, v in content.items() if k == 'id' or k.endswith('_id')]
+                   for content in self.strip_yml(file_path))
 
     @staticmethod
     def _sanitize_id(obj_id) -> str:

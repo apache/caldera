@@ -113,7 +113,7 @@ WAYS.update({name: _plural(name.split('_', 1)[1]) for name, _ in inspect.getmemb
 WAYS = {way: kind for way, kind in WAYS.items() if kind in KINDS}
 
 OF_THE_OTHER_TEAM = 'one'
-NEW_IDS = ('one-2', 'o_ne')
+NEW_IDS = ('one-2', 'o_ne', 'o-ne', 'o')  # also what is left of an old id when its sign is replaced or cut at
 OLD_IDS = tuple('o%sne' % sign for sign in string.punctuation + ' \u00e9' if not _is_new_id('o%sne' % sign))
 NOT_IN_A_ROUTE = {'{', '}'}  # aiohttp finds no route for a path with such a sign
 
