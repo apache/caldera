@@ -280,7 +280,8 @@ class AppService(AppServiceInterface, BaseService):
         try:
             if not self._commands_given:
                 open(COMMANDS_GIVEN, 'w').close()
-            if self._served or not self._commands_given:  # the first record may name no agent, so a file without any was not written
+                self._write_served_agents()  # even if it names no agent: a file without a record is one that could not be written
+            while self._served:
                 self._write_served_agents()
             self._commands_given, self._note_failed = True, False
         except OSError as e:
@@ -290,8 +291,8 @@ class AppService(AppServiceInterface, BaseService):
         return True
 
     def _write_served_agents(self):
-        """A record has agents and the commands that they got. If it cannot be written, the next one has its agents as well, but
-        not more than SERVED_AT_ONCE: any agent may be the one that makes the server write it."""
+        """A record has agents and the commands that they got, not more than SERVED_AT_ONCE: as long as none can be written, each
+        agent that comes makes the server try it with the newest ones."""
         agents = list(islice(reversed(self._served), SERVED_AT_ONCE))
         self.get_service('file_svc').append_record(SERVED_AGENTS, [agents, [link_id for agent in agents for link_id in self._served[agent]]])
         for agent in agents:

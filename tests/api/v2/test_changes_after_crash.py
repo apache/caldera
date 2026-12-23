@@ -456,8 +456,8 @@ class TestFirstCommands:
 
     @pytest.mark.parametrize('path, mode', [('data', 0o555), (SERVED_AGENTS, 0o444), (COMMANDS_GIVEN, 0o444)])
     async def test_a_file_that_cannot_be_written(self, server, beacon, caplog, path, mode):
-        """The agents get their commands, the log says it once, and when the file can be written again it gets all of them, though
-        not all at once."""
+        """The agents get their commands, the log says it once, and when the file can be written again it gets all of them, but
+        not in one record."""
         if path != 'data':
             Path(path).write_text('')
         os.chmod(path, mode)
@@ -467,12 +467,12 @@ class TestFirstCommands:
         assert await beacon(*paws) == paws
         assert len(self._logged(caplog, logging.ERROR)) == 1
         os.chmod(path, 0o755)
-        assert await beacon('one', 'two', 'three') == ['one', 'two', 'three']
+        assert await beacon('one') == ['one']
         assert len(self._logged(caplog, logging.ERROR)) == 1
         records, unreadable = server.services['file_svc'].read_records(SERVED_AGENTS)
-        assert [len(agents) for agents, _ in records] == [100, 100, 53] and not unreadable
+        assert [len(agents) for agents, _ in records] == [100, 100, 51] and not unreadable
         await self._kill(server)
-        assert await beacon(*paws, 'one', 'two', 'three', 'new') == ['new']
+        assert await beacon(*paws, 'one', 'new') == ['new']
 
     @pytest.mark.parametrize('encrypted', [True, False])
     async def test_encrypted_as_the_other_files(self, server, beacon, encrypted):
