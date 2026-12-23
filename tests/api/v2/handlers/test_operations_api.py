@@ -107,7 +107,7 @@ class TestOperationsApi:
             await data_svc.store(operation)
         resp = await api_v2_client.get('/api/v2/operations/summary', headers=dict(KEY=key))
         hosts = {operation['id']: operation['hosts'] for operation in await resp.json()}
-        assert hosts['of %s' % team.name]['host']['platform'] == 'platform of %s' % team.name
+        assert hosts['of %s' % team.name]['host']['platform'] == 'platform of %s' % team.name.lower()
 
     async def test_unauthorized_get_operations_summary(self, api_v2_client):
         resp = await api_v2_client.get('/api/v2/operations/summary')

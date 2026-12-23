@@ -31,6 +31,7 @@ import pytest
 
 import app.objects
 from app.api.v2 import make_app
+from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.secondclass.c_executor import Executor
@@ -53,7 +54,8 @@ def _store(ram, owner):
         import_module('app.objects.%s' % module.name)
     object_id, text = 'id-of-%s' % owner.name, 'text of %s' % owner.name
     executor = Executor('sh', 'linux', command=text, variations=[Variation(text, text)])
-    link = Link(command=base64.b64encode(text.encode()).decode(), paw=object_id, id=object_id, executor=executor)
+    link = Link(command=base64.b64encode(text.encode()).decode(), paw=object_id, id=object_id, executor=executor,
+                ability=Ability(ability_id=object_id, name=text))
     for cls in FirstClassObjectInterface.__subclasses__():
         if not cls.__module__.startswith('app.objects.'):
             continue
