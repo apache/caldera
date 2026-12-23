@@ -99,6 +99,12 @@ We use the basic feature branch GIT flow. Fork this repository and create a feat
 * [Run tests](#run-the-tests)
 
 # Opening a pull request
+If you have not used Git on this computer before, first set the name and email address that your commits will show:
+```
+git config --global user.name "Your Name"
+git config --global user.email "you@example.org"
+```
+
 1. Create a branch, make your change and commit it. Add only the files that you meant to change; `git status` also lists files that the server or the tests left behind. The pre-commit hooks check the style and security of the files you commit; if they stop the commit, fix what they report, then add and commit the files again:
 ```
 git checkout -b my-change
