@@ -23,6 +23,8 @@ import json
 import os
 import re
 import subprocess
+from datetime import datetime, timezone
+from typing import Optional
 
 from aiohttp import web
 from multidict import CIMultiDict
@@ -119,13 +121,32 @@ class FileSvc(FileServiceInterface, BaseService):
             os.makedirs(path)
         return path
 
+    def find_uploading_agent(self, sender: str) -> Optional[str]:
+        """
+        Find the known agent that sends a file. A host name and a paw may both hold a '-', so the text is not split.
+        :param sender: how the agent names itself: '<host>-<paw>', or only its paw
+        :return: the paw, or None if no agent of the server or of an operation fits
+        """
+        ram = self.data_svc.ram
+        known = {(a.host, a.paw) for agents in (ram['agents'], *(op.agents for op in ram['operations'])) for a in agents}
+        fitting = [(sender in (paw, '%s-%s' % (host, paw)), len(paw), paw) for host, paw in known
+                   if sender == paw or sender.endswith('-%s' % paw)]
+        return max(fitting)[-1] if fitting else None
+
     async def create_exfil_operation_directory(self, dir_name, agent_name):
+        """
+        Create the folder for a file of an agent: '<name>_<start>' of the running operation that holds the agent, or
+        'no_running_operation_<now>', so that a later file with the same name does not replace this one.
+        :param dir_name: the folder of the agent
+        :param agent_name: the paw of the agent
+        :return: the path of the folder
+        """
         op_list = self.data_svc.ram['operations']
         op_list_filtered = [x for x in op_list if x.state not in x.get_finished_states()]
         special_chars = {ord(c): '_' for c in r':<>"/\|?*'}
-        agent_opid = [(x.name.translate(special_chars), '_', x.start.strftime("%Y-%m-%d_%H%M%SZ"))
-                      for x in op_list_filtered if agent_name in [y.paw for y in x.agents]]
-        path = os.path.join((dir_name), ''.join(agent_opid[0]))
+        name, start = next(((x.name.translate(special_chars), x.start) for x in op_list_filtered if agent_name in [y.paw for y in x.agents]),
+                           ('no_running_operation', datetime.now(timezone.utc)))
+        path = os.path.join(dir_name, '%s_%s' % (name, start.strftime('%Y-%m-%d_%H%M%SZ')))
         if not os.path.exists(path):
             os.makedirs(path)
         return path

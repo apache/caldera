@@ -16,6 +16,7 @@
 # under the License.
 
 import abc
+from typing import Optional
 
 
 class FileServiceInterface(abc.ABC):
@@ -37,6 +38,15 @@ class FileServiceInterface(abc.ABC):
 
     @abc.abstractmethod
     def create_exfil_sub_directory(self, dir_name):
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def find_uploading_agent(self, sender: str) -> Optional[str]:
+        """
+        Find the known agent that sends a file
+        :param sender: how the agent names itself: '<host>-<paw>', or only its paw
+        :return: the paw, or None if no agent of the server or of an operation fits
+        """
         raise NotImplementedError
 
     @abc.abstractmethod

@@ -18,7 +18,6 @@
 import json
 import logging
 import os
-import uuid
 import base64
 
 import marshmallow as ma
@@ -176,10 +175,14 @@ class RestApi(BaseWorld):
             # route in this class enforces.
             await self.auth_svc.check_permissions('app', request)
             return await self.file_svc.save_multipart_file_upload(request, 'data/payloads/')
-        agent = request.headers.get('X-Request-ID', str(uuid.uuid4()))
-        created_dir = os.path.normpath('/' + agent).lstrip('/')
+        sender = request.headers.get('X-Request-ID', '')
+        paw = self.file_svc.find_uploading_agent(sender)
+        if not paw:
+            self.log.warning('Refused a file from a sender that is no known agent: %.100r', sender)
+            raise web.HTTPBadRequest(text='The header X-Request-Id has to name a known agent: <host>-<paw>')
+        created_dir = os.path.normpath('/' + sender).lstrip('/')
         saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
-        operation_dir = await self.file_svc.create_exfil_operation_directory(dir_name=saveto_dir, agent_name=agent[-6:])
+        operation_dir = await self.file_svc.create_exfil_operation_directory(dir_name=saveto_dir, agent_name=paw)
         return await self.file_svc.save_multipart_file_upload(request, operation_dir)
 
     async def download_file(self, request):

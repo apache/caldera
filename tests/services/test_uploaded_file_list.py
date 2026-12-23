@@ -14,12 +14,16 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""The files that agents upload during an operation are in the list of the old API for this operation, and not in the list for
-an operation with other agents.
+"""A file that a known agent uploads is kept, whatever the agent is called and whether an operation holds it. The files that
+agents upload during an operation are in the list of the old API for this operation, and not in the list for an operation with
+other agents.
 
-The functions of app/ that keep an uploaded file are found in the code. A new one needs a line in UPLOADS."""
+The functions of app/ that keep an uploaded file are found in the code. A new one needs a line in UPLOADS. The states of an
+operation come from Operation."""
 
 import ast
+import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -37,6 +41,8 @@ from app.utility.base_world import BaseWorld
 
 APP = Path(app.__file__).parent
 HOST = 'a-host'
+STATES = [state.value for state in Operation.States]
+PAWS = ['abcdef', 'abc', 'abcdefg', 'web-server-01', 'server-01', '01', 'name.with_dots', 'x' * 60]
 OLD = 'the list has no place for a file that is not in the folder of an operation, as in 5.3.0'
 
 
@@ -110,6 +116,83 @@ async def test_uploaded_file_is_listed_for_its_operation(client, function, folde
         files[operation.id] = {str(path)}
     assert await _listed(client) == set.union(*files.values())
     assert {operation: await _listed(client, operation_id=operation) for operation in files} == files
+
+
+async def _store(agent, state='running', name='op', deleted=False):
+    """Keep an agent on the server, unless it was deleted, and in an operation, unless the state is None."""
+    data_svc = BaseService.get_service('data_svc')
+    objects = [] if deleted else [agent]
+    if state:
+        objects.append(Operation(id=name, name=name, agents=[agent], adversary=Adversary(adversary_id='x', name='x'), state=state))
+        objects[-1].set_start_details()
+    for obj in objects:
+        obj.access = BaseWorld.Access.RED
+        await data_svc.store(obj)
+
+
+def _kept():
+    """{path: content} of the files on the disk"""
+    file_svc = BaseService.get_service('file_svc')
+    return {str(path): file_svc._read(path) for path in Path(BaseWorld.get_config('exfil_dir')).rglob('*') if path.is_file()}
+
+
+@pytest.mark.parametrize('state', [None, *STATES])
+@pytest.mark.parametrize('function', UPLOADS)
+async def test_file_of_every_known_agent_is_kept(web_client, function, state):
+    upload, only_paw = UPLOADS[function]
+    for paw in PAWS:
+        await _store(Agent(paw=paw, host=HOST), state, name='op-' + paw)
+    for paw in PAWS:
+        before = set(_kept())
+        await upload(web_client, paw if only_paw else '%s-%s' % (HOST, paw))
+        [new] = set(_kept()) - before
+        assert _kept()[new] == b'content'
+        if upload is _by_route:  # the others: see OLD
+            assert new in await _listed(web_client)
+            assert not state or new in await _listed(web_client, operation_id='op-' + paw)
+            of_operation = state and state not in Operation.get_finished_states()
+            assert Path(new).parent.name.startswith('op-%s_' % paw if of_operation else 'no_running_operation_')
+    assert len(STATES) >= 6
+
+
+@pytest.mark.parametrize('state', STATES)
+async def test_file_of_a_deleted_agent_of_an_operation_is_kept(web_client, state):
+    await _store(Agent(paw='abcdef', host=HOST), state, deleted=True)
+    await _by_route(web_client, HOST + '-abcdef')
+    assert list(_kept().values()) == [b'content']
+
+
+async def test_later_file_with_the_same_name_does_not_replace_the_first(web_client, monkeypatch):
+    await _store(Agent(paw='abcdef', host=HOST), None)
+    for second in range(2):
+        now = datetime(2030, 1, 1, second=second, tzinfo=timezone.utc)
+        monkeypatch.setattr('app.service.file_svc.datetime', mock.Mock(now=mock.Mock(return_value=now)))
+        await _by_route(web_client, HOST + '-abcdef')
+    assert len(_kept()) == 2
+
+
+@pytest.mark.parametrize('sender, paw', [
+    ('a-host-abcdef', 'abcdef'), ('abcdef', 'abcdef'), ('renamed-host-abcdef', 'abcdef'),
+    ('host-web-01', 'web-01'), ('other-web-01', '01'), ('unknown-web-01', 'web-01'),  # the host decides, then the longer name
+    ('a-host-01', '01'), ('', None), ('-', None), ('a-host', None), ('a-host-', None), ('a-host-unknown', None),
+    ('a-host-xabcdef', None), ('a-host-ABCDEF', None), ('a-host-abcdef-1', None)])
+async def test_agent_is_found_by_its_whole_name(web_client, sender, paw):
+    for agent in (Agent(paw='abcdef', host='a-host'), Agent(paw='web-01', host='host'), Agent(paw='01', host='other-web')):
+        await _store(agent, None)
+    assert BaseService.get_service('file_svc').find_uploading_agent(sender) == paw
+
+
+@pytest.mark.parametrize('headers', [{}, {'X-Request-ID': ''}, {'X-Request-ID': 'a-host-unknown'}])
+async def test_file_without_a_known_sender_is_refused_with_a_reason(web_client, caplog, headers):
+    await _store(Agent(paw='abcdef', host=HOST))
+    form = aiohttp.FormData()
+    form.add_field('file', b'content', filename='file')
+    with caplog.at_level(logging.WARNING, logger='rest_api'):
+        async with web_client.post('/file/upload', data=form, headers=headers) as answer:
+            assert answer.status == 400
+            assert 'X-Request-Id' in await answer.text()
+    assert not Path(BaseWorld.get_config('exfil_dir')).exists()
+    assert repr(headers.get('X-Request-ID', '')) in caplog.text
 
 
 def test_uploads_match_the_app():
