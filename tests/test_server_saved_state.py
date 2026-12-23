@@ -32,6 +32,7 @@ import gc
 import inspect
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -79,6 +80,7 @@ SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SETTINGS = dict(main='default', agents='agents', payloads='payloads')
 NAMES = ('one', 'two', 'three')
 NEW = ('new', 'newest')  # the names of the objects that a running server gets
+COMPREHENSION = re.compile(r'(\.<locals>)?\.<(list|dict|set)comp>')  # before Python 3.12 one has a name of its own
 PATIENCE = 20  # seconds, after which a test goes on that would have to wait forever
 MADE_AT_EACH_START = {'plugins', 'obfuscators', 'data_encoders'}  # kinds of objects that need not be saved
 
@@ -266,7 +268,8 @@ class SavedServer:
         """Meanwhile, watch is told each call of the app, with everywhere also the calls of the libraries."""
         def tell(frame, event, called):
             if event != 'return' and frame.f_code.co_filename != __file__ and (everywhere or frame.f_code.co_filename.startswith(str(ROOT))):
-                watch('%s %s' % (frame.f_code.co_qualname, getattr(called, '__qualname__', '')))
+                name = COMPREHENSION.sub('', frame.f_code.co_qualname)
+                watch('%s %s' % (name, getattr(called, '__qualname__', '')))
 
         sys.setprofile(watch and tell)
         try:
