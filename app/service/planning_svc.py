@@ -44,6 +44,9 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
             if len(links) == 0:
                 break
             for s_link in links:
+                # the agent can leave while an earlier link of this round runs
+                if not any(member.paw == s_link.paw for member in operation.agents):
+                    continue
                 l_id = await operation.apply(s_link)
                 if batch:
                     l_ids.append(l_id)

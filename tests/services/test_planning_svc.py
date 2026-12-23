@@ -203,6 +203,25 @@ class TestPlanningService:
             await planning_svc.exhaust_bucket(PlannerFake(operation), 'test', operation, agent, batch=batch)
         assert len(operation.chain) == int(deleted_while_waiting)
 
+    @pytest.mark.parametrize('for_one_agent', [False, True])
+    async def test_exhaust_bucket_skips_remaining_links_of_deleted_agent(self, for_one_agent, setup_planning_test, planning_svc, mocker):
+        """Links not yet applied when their agent leaves the operation must not be added."""
+        ability, agent, operation, _ = setup_planning_test
+        links = [Link.load(dict(command='', paw=agent.paw, ability=ability, executor=next(ability.executors), status=0))
+                 for _ in range(3)]
+
+        async def get_links(*_):
+            return links if operation.agents else []
+
+        async def delete_agent(*_):
+            operation.agents = []
+            return False
+
+        with mocker.patch.object(planning_svc, 'get_links', side_effect=get_links), \
+                mocker.patch.object(planning_svc, 'wait_for_links_and_monitor', side_effect=delete_agent):
+            await planning_svc.exhaust_bucket(PlannerFake(operation), 'test', operation, agent if for_one_agent else None)
+        assert operation.chain == links[:1]
+
     async def test_add_ability_to_bucket(self, setup_planning_test, planning_svc):
         b1 = 'salvador'
         b2 = 'hardin'
