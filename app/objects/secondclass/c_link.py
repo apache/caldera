@@ -292,6 +292,8 @@ class Link(BaseObject):
         the link keep it, also when the operation or agent is deleted."""
         if operation:
             return operation.access
+        if self.access != self.Access.APP:
+            return self.access  # of its agent, which was removed; a new agent can have the same paw
         agents = await BaseService.get_service('data_svc').locate('agents', match=dict(paw=self.paw))
         return agents[0].access if agents else self.access
 

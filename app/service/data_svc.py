@@ -229,6 +229,8 @@ class DataService(DataServiceInterface, BaseService):
     async def _keep_access_of_facts(self, object_name, removed):
         """The facts and relationships that belong to a removed object stay with its team."""
         if object_name == 'agents':
+            for link in removed.links:
+                link.access = removed.access  # what it still finds stays with the team too
             await self._record_access_of_facts({removed.paw, *(link.id for link in removed.links)}, removed.access)
         elif object_name == 'operations':
             # it has a copy of its fact source, which may be deleted

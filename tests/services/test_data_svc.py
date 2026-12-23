@@ -35,6 +35,7 @@ from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_relationship import Relationship
 from app.service.data_svc import DataService
 from app.utility.base_world import BaseWorld
 
@@ -421,7 +422,8 @@ class TestDataService:
         """The other team has an object whose id is that of a link that the agent got."""
         owner = await self._store_with_id(data_svc, 'agents', 'paw', BaseWorld.Access.RED)
         executor = Executor('sh', 'linux')
-        owner.links.append(Link(id='link', paw='paw', command='', executor=executor, ability=Ability(ability_id='ability', executors=[executor])))
+        ability = Ability(ability_id='ability', executors=[executor])
+        owner.links.extend(Link(id=link_id, paw='paw', command='', executor=executor, ability=ability) for link_id in ('first', 'link'))
         await self._store_with_id(data_svc, kind, 'link', BaseWorld.Access.BLUE)
         fact = Fact('trait', '%s %s' % (kind, first), source='link')
         await knowledge_svc.add_fact(fact)
@@ -432,6 +434,23 @@ class TestDataService:
         for removal in removals.values():
             await data_svc.remove(*removal)
         assert fact.access == BaseWorld.Access.RED
+
+    @pytest.mark.parametrize('new_agent', [False, True])
+    async def test_what_a_link_finds_after_its_agent_was_removed(self, data_svc, knowledge_svc, fire_event_mock, new_agent):
+        """The results of a link may still be read when its agent is removed. They stay with its team, also when a new agent
+        of the other team has the same paw."""
+        agent = await self._store_with_id(data_svc, 'agents', 'late paw', BaseWorld.Access.BLUE)
+        executor = Executor('sh', 'linux')
+        link = Link(id='late link', paw=agent.paw, command='', executor=executor, ability=Ability(ability_id='ability', executors=[executor]))
+        agent.links.append(link)
+        await data_svc.remove('agents', dict(paw=agent.paw))
+        if new_agent:
+            await self._store_with_id(data_svc, 'agents', 'late paw', BaseWorld.Access.RED)
+        await link.create_relationships([Relationship(Fact('one', '1'), 'has', Fact('two', '2'))], None)
+        await data_svc.remove('agents', dict(paw=agent.paw))
+        facts = await knowledge_svc.get_facts(dict(source=link.id))  # also finds what was added without a source
+        assert [fact.access.name for fact in facts if fact.source == link.id] == ['BLUE', 'BLUE']
+        assert [item.access.name for item in await knowledge_svc.get_relationships(dict(origin=link.id))] == ['BLUE']
 
     @pytest.mark.parametrize('used_by', ['stored source', 'copy in another operation', 'operation'])
     async def test_remove_records_nothing_on_facts_in_use(self, data_svc, knowledge_svc, fire_event_mock, used_by):
