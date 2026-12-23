@@ -287,12 +287,10 @@ class Agent(FirstClassObjectInterface, BaseObject):
         return False
 
     async def bootstrap(self, data_svc):
-        abilities = await self._get_configured_abilities(data_svc, 'bootstrap_abilities')
-        await self.task(abilities, obfuscator='plain-text')
+        await self._task_configured_abilities(data_svc, 'bootstrap_abilities')
 
     async def deadman(self, data_svc):
-        abilities = await self._get_configured_abilities(data_svc, 'deadman_abilities')
-        await self.task(abilities, obfuscator='plain-text', deadman=True)
+        await self._task_configured_abilities(data_svc, 'deadman_abilities', deadman=True)
 
     async def task(self, abilities, obfuscator, facts=(), deadman=False):
         if not self.executors:
@@ -303,7 +301,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
 
         links = []
         for ability in await self.capabilities(abilities):
-            executors = ability.find_executors(self.executors, self.platform)
+            executors = [ex for ex in ability.find_executors(self.executors, self.platform) if ex.command]
             executors = sorted(executors, key=lambda ex: ex.name == preferred_executor_name, reverse=True)
 
             for executor in executors:
@@ -369,6 +367,16 @@ class Agent(FirstClassObjectInterface, BaseObject):
         executor_change = self.executor_change_to_assign
         self._executor_change_to_assign = None
         return executor_change
+
+    async def _task_configured_abilities(self, data_svc, prop, deadman=False):
+        """Task the agent with the abilities of a setting. One that cannot be used is logged and left out, because the agent
+        checks in meanwhile."""
+        for ability in await self._get_configured_abilities(data_svc, prop):
+            try:
+                if not await self.task([ability], obfuscator='plain-text', deadman=deadman):
+                    self.log.debug('Paw %s: nothing to run in ability %s of %s', self.paw, ability.ability_id, prop)
+            except Exception as e:
+                self.log.error('Paw %s: ability %s of %s left out: %r', self.paw, ability.ability_id, prop, e)
 
     async def _get_configured_abilities(self, data_svc, prop):
         """Get the abilities named by a setting that all teams share: those of this agent's team and the shared ones."""
