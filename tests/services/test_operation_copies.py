@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """An operation works on its own copies. What the user stored (a fact source, an adversary, a planner, ...) stays as it is,
-whatever changes in an operation, and a change of it does not reach an operation that runs already.
+whatever changes in an operation.
 
 The places in app/ that start an operation are found in the code. A new one needs a line in STARTS."""
 
@@ -111,8 +111,9 @@ def _functions_that_start_operations():
     for path in APP.rglob('*.py'):
         for cls in (node for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.ClassDef)):
             for function in (node for node in cls.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
-                if any(isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'run' and len(node.args) == 1 and
-                       ast.unparse(node.args[0]) in ('services', 'self.services', 'self.get_services()')
+                if any(isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'run' and
+                       [ast.unparse(arg) for arg in (*node.args, *(keyword.value for keyword in node.keywords))] in
+                       (['services'], ['self.services'], ['self.get_services()'])
                        for node in ast.walk(function)):
                     found.add('%s.%s' % (cls.name, function.name))
     return found

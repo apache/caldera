@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """The files that agents upload during an operation are in the list of the old API for this operation, and not in the list for
-another one.
+an operation with other agents.
 
 The functions of app/ that keep an uploaded file are found in the code. A new one needs a line in UPLOADS."""
 
@@ -82,9 +82,9 @@ CASES = [pytest.param(function, folder, id='%s-%s' % (function.split('.')[0], fo
 
 @pytest.fixture
 async def client(web_client):
-    """Two operations run, each with an agent of its own on the same host."""
-    for name in ('first', 'second'):
-        agent = Agent(paw=name.ljust(6, '1'), host=HOST)
+    """Two operations run, each with an agent of its own. The host of the second has the name of the first agent."""
+    for name, host in (('first', HOST), ('second', 'first1')):
+        agent = Agent(paw=name.ljust(6, '1'), host=host)
         operation = Operation(id=name, name=name, agents=[agent], adversary=Adversary(adversary_id='x', name='x'), state='running')
         operation.set_start_details()
         for obj in (agent, operation):
@@ -105,7 +105,7 @@ async def test_uploaded_file_is_listed_for_its_operation(client, function, folde
     files = {}
     for operation in await BaseService.get_service('data_svc').locate('operations'):
         before = set(Path(BaseWorld.get_config('exfil_dir')).rglob('file*'))
-        await UPLOADS[function][0](client, folder % dict(host=HOST, paw=operation.agents[0].paw))
+        await UPLOADS[function][0](client, folder % dict(host=operation.agents[0].host, paw=operation.agents[0].paw))
         [path] = set(Path(BaseWorld.get_config('exfil_dir')).rglob('file*')) - before
         files[operation.id] = {str(path)}
     assert await _listed(client) == set.union(*files.values())
