@@ -50,6 +50,7 @@ DATA_FILE_GLOBS = (
     'data/facts/*',
     'data/objectives/*',
     'data/payloads/*',
+    'data/payloads/.upload-*',  # left when the server ends while it receives a payload
     'data/results/*',
     'data/sources/*',
     'data/object_store',
@@ -82,7 +83,7 @@ class DataService(DataServiceInterface, BaseService):
         will begin with "data/".
 
         Note:
-            This will skip any files starting with '.' (e.g., '.gitkeep').
+            This will skip other files starting with '.' (e.g., '.gitkeep').
         """
         for data_glob in DATA_FILE_GLOBS:
             for f in glob.glob(data_glob):

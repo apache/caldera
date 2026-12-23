@@ -15,16 +15,19 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import io
 import os
 import pathlib
 import tempfile
+import threading
 from aiohttp import FormData
 from http import HTTPStatus
 from unittest import mock
 from urllib.parse import quote
 
 from app.api.v2.handlers.payload_api import PayloadApi
+from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
 
 import pytest
@@ -131,10 +134,62 @@ class TestPayloadsApi:
             assert resp.status == HTTPStatus.OK
             assert await resp.json() == dict(payloads=['testpostpayload'])
             mock_rename.assert_called_with('data/payloads/testpostpayload')
-            m.assert_called_with('data/payloads/temp_testpostpayload', 'wb')
+            (temp_path, mode), _ = m.call_args
+            assert (os.path.dirname(temp_path), mode) == ('data/payloads', 'wb')
             m().write.assert_any_call(header_data)
             m().write.assert_any_call(ciphertext)
             m().write.assert_called_with(b'')
+
+    async def test_uploads_at_the_same_time_are_all_kept(self, api_v2_client, api_cookies, tmp_path, monkeypatch):
+        """All have the same name, and the server has written each of them before it answers the first."""
+        def save_file(path, file):
+            save(path, file)
+            all_written.wait(timeout=30)
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / 'data/payloads').mkdir(parents=True)
+        save, all_written = PayloadApi._save_file, threading.Barrier(3)
+        contents = [b'one', b'two', b'three']
+        with mock.patch.object(PayloadApi, '_save_file', staticmethod(save_file)):
+            responses = await asyncio.gather(*(self._upload(api_v2_client, 'tool', content) for content in contents))
+        names = [(await response.json())['payloads'][0] for response in responses]
+        assert {name: self._content(tmp_path, name) for name in names} == dict(zip(names, contents))
+        assert set(names) == {'tool', 'tool_1', 'tool_2'} == {path.name for path in (tmp_path / 'data/payloads').iterdir()}
+
+    async def test_an_upload_that_is_cut_off_changes_nothing(self, api_v2_client, api_cookies, tmp_path, monkeypatch):
+        """Meanwhile, the payloads and their list are as before."""
+        def save_half(path, file):
+            save(path, io.BytesIO(file.read()[:2]))
+            files.update({path.name: path.read_bytes() for path in folder.iterdir()})
+            raise OSError('mock error')
+
+        monkeypatch.chdir(tmp_path)
+        folder, files, save = tmp_path / 'data/payloads', {}, PayloadApi._save_file
+        folder.mkdir(parents=True)
+        before = {name: name.encode() for name in ('tool', 'temp_tool', 'temp_tool_1')}
+        for name, content in before.items():
+            (folder / name).write_bytes(content)
+        with mock.patch.object(PayloadApi, '_save_file', staticmethod(save_half)):
+            assert (await self._upload(api_v2_client, 'tool', b'new')).status == 500
+        assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+
+        assert before.items() < files.items()
+        for name, content in files.items():  # the server ends at this moment and starts again
+            (folder / name).write_bytes(content)
+        resp = await api_v2_client.get('/api/v2/payloads?exclude_plugins=true')
+        assert set(await resp.json()) == set(before)
+        await DataService.destroy()
+        assert not list(folder.iterdir())
+
+    @staticmethod
+    async def _upload(client, name, content):
+        data = FormData()
+        data.add_field('file', content, filename=name)
+        return await client.post('/api/v2/payloads', data=data)
+
+    @staticmethod
+    def _content(folder, name):
+        return BaseService.get_service('file_svc')._read(folder / 'data/payloads' / name)
 
     def test_save_file(self):
         original_data = os.urandom(24*1024)

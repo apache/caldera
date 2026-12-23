@@ -21,6 +21,7 @@ import logging
 import os
 import pathlib
 import re
+import uuid
 from io import IOBase
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from typing import Optional
@@ -103,21 +104,21 @@ class PayloadApi(BaseApi):
         # Sanitize the file name to prevent directory traversal
         sanitized_filename = self.sanitize_filename(file_field.filename)
 
-        # Generate the file name and path
-        file_name, file_path = await self.__generate_file_name_and_path(sanitized_filename)
-
-        # Save the file to a temporary location first
-        temp_file_path = pathlib.Path(file_path).parent / f"temp_{file_name}"
+        # Save the file to a temporary location first, with a name that no payload and no other upload has
+        temp_file_path = pathlib.Path('data/payloads') / f".upload-{uuid.uuid4()}"
         loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, self._save_file, str(temp_file_path), file_field.file)
+        try:
+            await loop.run_in_executor(None, self._save_file, str(temp_file_path), file_field.file)
 
-        # Validate the saved file to ensure it is not a symbolic link
-        if temp_file_path.is_symlink():
-            temp_file_path.unlink()
-            raise web.HTTPBadRequest(reason="Uploaded file is a symbolic link and is not allowed.")
+            # Validate the saved file to ensure it is not a symbolic link
+            if temp_file_path.is_symlink():
+                raise web.HTTPBadRequest(reason="Uploaded file is a symbolic link and is not allowed.")
 
-        # Move the validated file to the final destination
-        temp_file_path.rename(file_path)
+            # Move the validated file to the final destination. The name is chosen only now, so that no other upload gets it too.
+            file_name, file_path = await self.__generate_file_name_and_path(sanitized_filename)
+            temp_file_path.rename(file_path)
+        finally:
+            temp_file_path.unlink(missing_ok=True)
 
         body: dict[list[str]] = {"payloads": [file_name]}
         return web.json_response(body)
