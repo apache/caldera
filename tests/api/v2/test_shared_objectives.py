@@ -29,8 +29,11 @@ import yaml
 
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import LimitsSchema, Objective, ObjectiveSchema
-from app.objects.c_operation import Operation
+from app.objects.c_operation import Operation, OperationSchema
+from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
+from app.objects.c_schedule import Schedule
+from app.objects.c_source import Source
 from app.objects.secondclass.c_goal import Goal, GoalSchema
 from app.service.auth_svc import HEADER_API_KEY
 from app.utility.base_service import BaseService
@@ -61,6 +64,15 @@ def routes_that_take(client, kind):
              if entry['location'] == 'json' and isinstance(entry['schema'], ObjectiveSchema) and holds(entry['schema'], kind)}
     assert len(found) >= 3
     return [*sorted(found), OLD_ADDRESS]
+
+
+def routes_that_change_an_operation(client):
+    """The v2 routes that take a part of an operation, or of a schedule with an operation in it, that is there already."""
+    found = {(route.method, route.resource.canonical): entry['schema'] for route in client.app.router.routes()
+             for entry in getattr(route.handler, '__schemas__', []) if entry['location'] == 'json' and '{id}' in route.resource.canonical and
+             (isinstance(entry['schema'], OperationSchema) or holds(entry['schema'], OperationSchema))}
+    assert len(found) >= 3
+    return sorted(found.items(), key=lambda item: item[0])
 
 
 async def send(client, team, route, objective_id, **data):
@@ -145,6 +157,31 @@ class TestNoLimitsForAllTeams:
                 await send(api_v2_client, team, OLD_ADDRESS, own)
             status, text = await send(api_v2_client, team, route, own, limits=LIMITS)
             assert (status, stored(data_svc, own).limits, stored(data_svc, own).access) == (200, LIMITS, team), text
+
+    @pytest.mark.parametrize('team', KEYS)
+    async def test_operation_with_the_stored_objective(self, api_v2_client, data_svc, team):
+        """An operation can have the stored objective itself, as the gameboard plugin does. What is sent with the operation
+        changes only its own objective."""
+        await data_svc._verify_default_objective_exists()
+        before, with_limits = stored(data_svc).display, set()
+        sent = dict(objective=dict(id='sent', name='sent', description='sent', goals=[dict(target='sent')], limits=LIMITS))
+        for (method, path), schema in routes_that_change_an_operation(api_v2_client):
+            operation = Operation(id='running', name='running', group='red', adversary=Adversary(name='test'), access=team,
+                                  source=Source(name='test'), planner=Planner(name='test', module='test', description='test'))
+            operation.objective = stored(data_svc)
+            schedule = Schedule(id='running', schedule='0 3 * * *', task=operation)
+            schedule.access = team
+            data_svc.ram.update(operations=[operation], schedules=[schedule])
+            body = {**sent, **{name: sent for name, field in schema.fields.items() if isinstance(getattr(field, 'schema', None), OperationSchema)}}
+            async with api_v2_client.request(method, path.replace('{id}', 'running'), headers=KEYS[team], json=body) as resp:
+                status, text = resp.status, await resp.text()
+            assert status in (200, 400, 422), (method, path, text)
+            assert stored(data_svc).display == before, (method, path)
+            if operation.objective.limits == LIMITS:
+                assert status == 200, text
+                with_limits.add((method, path))
+            assert await Operation(name='next', adversary=Adversary(name='test')).get_start_error(data_svc) == ''
+        assert ('PATCH', '/api/v2/operations/{id}') in with_limits
 
     @pytest.mark.parametrize('way', [from_a_plugin, from_the_saved_state, from_a_file, from_a_file_over_a_stored_one,
                                      from_a_plugin_that_is_turned_on])

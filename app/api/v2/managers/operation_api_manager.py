@@ -16,6 +16,7 @@
 # under the License.
 
 import asyncio
+import copy
 import uuid
 
 from marshmallow.schema import SchemaMeta
@@ -105,6 +106,7 @@ class OperationApiManager(BaseApiManager):
         raised = [name for name, value in limits.items() if value > current.get(name, value)]
         if raised:
             raise JsonHttpForbidden('Limits of a started operation cannot be raised: %s.' % ', '.join(raised))
+        operation.objective = copy.copy(operation.objective)  # A plugin may have given it the stored one.
         operation.objective.limits = {**current, **limits}
 
     async def get_operation_links(self, operation_id: str, access: dict):
