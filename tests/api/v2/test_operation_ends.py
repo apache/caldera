@@ -174,6 +174,10 @@ def running_operations():
     return [task for task in asyncio.all_tasks() if getattr(task.get_coro(), '__qualname__', '') == 'Operation.run']
 
 
+def running_planners():
+    return [task for task in asyncio.all_tasks() if getattr(task.get_coro(), '__qualname__', '') == 'LogicalPlanner.execute']
+
+
 class User:
     """A signed-in user with a browser."""
 
@@ -212,9 +216,10 @@ class User:
         return stored
 
     async def has_ended(self, operation):
-        """It has an end time, and nothing of it runs any more."""
-        return bool((await self.find(operation)).finish) and not any(
-            task.get_coro().cr_frame.f_locals['self'].id == operation for task in running_operations())
+        """It has an end time, and nothing of it runs any more, its planner neither."""
+        running = [task.get_coro().cr_frame.f_locals['self'] for task in running_operations()]
+        running += [task.get_coro().cr_frame.f_locals['self'].operation for task in running_planners()]
+        return bool((await self.find(operation)).finish) and operation not in [found.id for found in running]
 
     async def look(self, operation):
         """The state that the user sees, and if the operation has an end time."""
@@ -480,9 +485,12 @@ class TestStop:
         await user.stop(operation)
         assert (await agent.call())[1] == []
         await user.wait_for_end(operation, 5 * MINUTE)
-        [run] = [run for step in (await (await user.find(operation)).steps_report(BaseService.get_service('data_svc')))['steps']
-                 for run in step['runs']]
+        stored, data_svc = await user.find(operation), BaseService.get_service('data_svc')
+        [run] = [run for step in (await stored.steps_report(data_svc))['steps'] for run in step['runs']]
         assert (run['result']['state'], run['result']['reason']) == ('skipped', 'stopped_early')
+        for skipped in (await stored.get_skipped_abilities_by_agent(data_svc), await stored.get_skipped_steps_by_agent(data_svc)):
+            [entry] = [entry for entry in skipped[0]['one'] if entry['ability_id'] == 'a0']
+            assert entry['reason_id'] == stored.Reason.LINK_IGNORED.value and 'stopped' in entry['reason']
 
 
 class TestRunningCommand:
