@@ -91,7 +91,7 @@ class AppServiceInterface(abc.ABC):
     def note_commands_given(self):
         """
         Note that an agent gets a command that the saved state does not know of
-        :return: None
+        :return: False if the agent must not get it, because the server is stopping
         """
         raise NotImplementedError
 

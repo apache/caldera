@@ -87,11 +87,12 @@ def _ability(name, cleanup=None):
 class Run:
     """What happened in one run of the server: the commands that each agent got, the moments of the run, what was logged, and
     the services at its end. A moment is the commands until then, the operations that had ended and the files in data/.
-    given_alone and paused_alone are the commands and the paused operations at the time when nothing went on by itself any more."""
+    given_alone and paused_alone are the commands and the paused operations at the time when nothing went on by itself any more.
+    late are the agents that came while the server stopped, and got commands."""
 
     def __init__(self):
         self.given, self.moments, self.log, self.services = [], [], [], {}
-        self.given_alone, self.paused_alone = None, None
+        self.given_alone, self.paused_alone, self.late = None, None, set()
 
     def nothing_goes_on(self):
         if self.given_alone is None:
@@ -204,7 +205,7 @@ class CrashingServer:
         operation 'first', which saves the state. -> The Run"""
         self.write_files(files)
         self.port_is_open = False
-        result, real_sleep, real_save = Run(), asyncio.sleep, FileSvc.save_file
+        result, real_sleep, real_save, late = Run(), asyncio.sleep, FileSvc.save_file, []
         result.services = services = self._start_services()
         add_moment = mock.Mock() if user or stop_after else result.add_moment  # it takes most of the time
 
@@ -259,6 +260,26 @@ class CrashingServer:
         def start_the_agents():
             self.agents_task = asyncio.get_event_loop().create_task(be_the_agents())
             self.agents_task.add_done_callback(lambda _: asyncio.get_running_loop().call_soon(signal.raise_signal, signal.SIGTERM))
+            if stop_after:
+                late.append(asyncio.get_event_loop().create_task(end_late()))
+                self.agents_task.add_done_callback(lambda _: come(itertools.count()))
+
+        async def end_late():
+            """Something that takes its time to end, so the server still runs for a while when its state is saved."""
+            try:
+                await asyncio.Event().wait()
+            finally:
+                for _ in range(50):
+                    await real_sleep(0)
+
+        def come(numbers):
+            """New agents come while the server stops, until its end."""
+            late.append(asyncio.get_running_loop().create_task(late_beacon('late-%d' % next(numbers))))
+            asyncio.get_running_loop().call_soon(come, numbers)
+
+        async def late_beacon(paw):
+            if (await services['contact_svc'].handle_heartbeat(paw=paw, group='new', platform='linux', executors=['sh']))[1]:
+                result.late.add(paw)
 
         log = _KeepLog(result.log)
         logging.getLogger().addHandler(log)
@@ -279,6 +300,7 @@ class CrashingServer:
             try:
                 server.run_tasks(services)
                 self.agents_task.result()  # raises what went wrong in a request of an agent
+                late.clear()
                 gc.collect()  # a task that failed without anybody looking at it is logged when it goes
             finally:
                 logging.getLogger().removeHandler(log)
@@ -345,14 +367,18 @@ class TestNoCommandTwice:
         assert asked == set(FIRST_COMMANDS)
 
     def test_stopped_after_any_command(self, crashing_server):
-        """The server goes on where it was, and all operations end."""
-        problems = {}
+        """The server goes on where it was, and all operations end. It knows each agent that got a command, also while it stopped."""
+        problems, late = {}, set()
         for number in range(1, len(COMMANDS)):
             first = crashing_server.run(crashing_server.files, stop_after=number)
             second = crashing_server.run(crashing_server.read_files())
             not_ended = {name for name, op in second.operations().items() if not op.finish}
-            if Counter(first.given + second.given) != Counter(COMMANDS) or not_ended or second.messages('ERROR'):
-                problems[number] = first.given, second.given, not_ended, second.messages('ERROR')
+            late |= first.late
+            unknown = first.late - {agent.paw for agent in second.services['data_svc'].ram['agents']}
+            wrong = second.messages('ERROR') + second.messages('WARNING', 'without saving') + sorted(unknown)
+            if Counter(first.given + second.given) != Counter(COMMANDS) or not_ended or wrong:
+                problems[number] = first.given, second.given, not_ended, wrong
+        assert late, "No agent got a command while the server stopped."
         assert problems == {}
 
     def test_killed_at_any_moment(self, killed_runs):

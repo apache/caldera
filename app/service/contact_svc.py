@@ -257,8 +257,8 @@ class ContactService(ContactServiceInterface, BaseService):
         if links and await self.get_service('app_svc').save_new_agent(agent):
             for link in links:
                 instructions.append(self._convert_link_to_instruction(link))
-        if instructions:
-            self.get_service('app_svc').note_commands_given()
+        if instructions and not self.get_service('app_svc').note_commands_given():
+            return []
         return instructions
 
     @staticmethod

@@ -79,6 +79,7 @@ class AppService(AppServiceInterface, BaseService):
         self._plugin_templates = []  # names of the plugins whose templates folder is in use
         self._expansions_loaded = False
         self._keeps_state = False  # not before the saved state is loaded: saving would lose the rest of it
+        self._gives_commands = True  # until the state is saved for the last time: the next start would not know of a later command
         self._commands_given = False  # since the state was saved
         self._saved_agents = set()  # the paws of the agents in the saved state
         self._save_failed = False  # the last one
@@ -281,14 +282,18 @@ class AppService(AppServiceInterface, BaseService):
         self._next_agent_save = end + SAVE_PAUSE * (end - start)
         return True
 
-    def note_commands_given(self):
-        """Call it before an agent gets a command."""
-        if self._keeps_state and not self._commands_given:
+    def note_commands_given(self) -> bool:
+        """Call it before an agent gets a command.
+
+        :return: False if it must not get it, because the server is stopping
+        """
+        if self._gives_commands and self._keeps_state and not self._commands_given:
             try:
                 open(COMMANDS_GIVEN, 'w').close()
                 self._commands_given = True
             except OSError as e:
                 self.log.error('Failed to note that agents have new commands: %s' % e)
+        return self._gives_commands
 
     async def _save_objects(self):
         await self.get_service('data_svc').save_state()
@@ -367,6 +372,7 @@ class AppService(AppServiceInterface, BaseService):
             await self._destroy_plugins()
         with self._log_failure('stop the contacts'):
             await self._deregister_contacts()
+        self._gives_commands = False
         with self._log_failure('save the settings'):
             await self._save_configurations(main_config_file=main_config_file)
         with self._log_failure('save the objects'):
