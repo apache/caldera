@@ -31,8 +31,10 @@ from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
+from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
+from app.objects.secondclass.c_link import Link
 from app.service.data_svc import DataService
 from app.utility.base_world import BaseWorld
 
@@ -404,6 +406,51 @@ class TestDataService:
         await knowledge_svc.add_fact(fact)
         await data_svc.remove('agents', dict(paw=WILDCARD_STRING))
         assert await data_svc.locate('agents', dict(paw=WILDCARD_STRING)) == []
+        assert fact.access == BaseWorld.Access.APP
+
+    @staticmethod
+    async def _store_with_id(data_svc, kind, object_id, access, source=None):
+        obj = {'agents': lambda: Agent(paw=object_id, sleep_min=1, sleep_max=2, watchdog=0),
+               'operations': lambda: Operation(id=object_id, name=object_id, source=source),
+               'sources': lambda: Source(id=object_id, name=object_id, facts=[])}[kind]()
+        obj.access = access
+        return await data_svc.store(obj)
+
+    @pytest.mark.parametrize('kind, first', [('agents', 'owner'), ('agents', 'other'), ('operations', 'other'), ('sources', 'other')])
+    async def test_remove_keeps_the_facts_of_a_link_with_its_agent(self, data_svc, knowledge_svc, fire_event_mock, kind, first):
+        """The other team has an object whose id is that of a link that the agent got."""
+        owner = await self._store_with_id(data_svc, 'agents', 'paw', BaseWorld.Access.RED)
+        executor = Executor('sh', 'linux')
+        owner.links.append(Link(id='link', paw='paw', command='', executor=executor, ability=Ability(ability_id='ability', executors=[executor])))
+        await self._store_with_id(data_svc, kind, 'link', BaseWorld.Access.BLUE)
+        fact = Fact('trait', '%s %s' % (kind, first), source='link')
+        await knowledge_svc.add_fact(fact)
+
+        removals = {'owner': ('agents', dict(paw='paw')), 'other': (kind, dict(paw='link') if kind == 'agents' else dict(id='link'))}
+        await data_svc.remove(*removals.pop(first))
+        assert fact.access == (BaseWorld.Access.RED if first == 'owner' else BaseWorld.Access.APP)
+        for removal in removals.values():
+            await data_svc.remove(*removal)
+        assert fact.access == BaseWorld.Access.RED
+
+    @pytest.mark.parametrize('used_by', ['stored source', 'copy in another operation', 'operation'])
+    async def test_remove_records_nothing_on_facts_in_use(self, data_svc, knowledge_svc, fire_event_mock, used_by):
+        """The facts of a fact source or operation that is still there stay as they are when another object goes."""
+        red, blue, used = BaseWorld.Access.RED, BaseWorld.Access.BLUE, 'used by ' + used_by
+        fact = Fact('trait', 'value', source=used)
+        await knowledge_svc.add_fact(fact)
+        if used_by == 'operation':
+            await self._store_with_id(data_svc, 'operations', used, red)
+            await self._store_with_id(data_svc, 'agents', used, blue)
+            await data_svc.remove('agents', dict(paw=used))
+        else:
+            source = Source(id=used, name='used', facts=[])
+            if used_by == 'stored source':
+                await data_svc.store(source)
+            else:
+                await self._store_with_id(data_svc, 'operations', 'other', blue, source)
+            await self._store_with_id(data_svc, 'operations', 'removed', red, source)
+            await data_svc.remove('operations', dict(id='removed'))
         assert fact.access == BaseWorld.Access.APP
 
     def test_get_plugin_name(self, data_svc):

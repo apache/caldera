@@ -238,12 +238,14 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _record_access_of_facts(self, source_ids, access):
         """Record the access on the facts and relationships of these sources, except of those that still belong to an
-        operation or fact source, and of what belongs to no operation."""
+        operation, a fact source or a link that an agent got, and of what belongs to no operation."""
         knowledge_svc = self.get_service('knowledge_svc')
         if knowledge_svc:
             operations = await self.locate('operations')
             in_use = {obj.id for obj in (*operations, *await self.locate('sources'))}
             in_use.update(operation.source.id for operation in operations if operation.source)
+            # not the paws: an agent chooses its paw, which may be the id of another object
+            in_use.update(link.id for agent in await self.locate('agents') for link in agent.links)
             await knowledge_svc.record_access(source_ids - in_use - {WILDCARD_STRING}, access)
 
     async def load_ability_file(self, filename, access):

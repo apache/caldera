@@ -77,7 +77,8 @@ HANDLERS = {'%s %s' % (route.method, route.resource.canonical): getattr(route.ha
             for route in make_app(mock.MagicMock()).router.routes() if route.method != 'HEAD'}
 READ = [route for route, api in HANDLERS.items() if isinstance(api, FactApi) and re.fullmatch(r'GET /\w+', route)]
 KINDS = {api.ram_key: api.id_property for api in HANDLERS.values() if isinstance(api, BaseObjectApi)}
-WHILE_RUNNING = ('restart', 'run the schedules', 'go on with the operations', 'let the other team take the free ids')
+WHILE_RUNNING = ('restart', 'run the schedules', 'go on with the operations', 'let the other team take the free ids',
+                 'let agents of the other team come and go')
 
 
 def _routes_for_objects():
@@ -287,9 +288,23 @@ class World:
     async def _let_the_other_team_take_the_free_ids(self, team):
         """It makes fact sources with the ids that nothing stored has, as far as the app lets it."""
         [other] = set(TEAMS) - {team}
-        ids = {object_id for objects in self.kept.values() for obj in objects if obj.access == team for object_id in self._ids(obj)}
-        answers = [await self.request(other, 'POST /sources', dict(id=object_id, name='taken')) for object_id in sorted(ids)]
+        answers = [await self.request(other, 'POST /sources', dict(id=object_id, name='taken')) for object_id in self._all_ids(team)]
         return sum(status < 400 for status, _ in answers)
+
+    async def _let_agents_of_the_other_team_come_and_go(self, team):
+        """An agent chooses its paw: any id that no other agent has as its paw."""
+        [other] = set(TEAMS) - {team}
+        done = 0
+        for paw in self._all_ids(team):
+            if not await self.data_svc.locate('agents', dict(paw=paw)):
+                await self._store(Agent(paw=paw, group=other.name.lower(), sleep_min=1, sleep_max=2, watchdog=0), other)
+                status, answer = await self.request(other, 'DELETE /agents/{paw}', paw=paw)
+                assert status < 400, answer
+                done += 1
+        return done
+
+    def _all_ids(self, team):
+        return sorted({object_id for objects in self.kept.values() for obj in objects if obj.access == team for object_id in self._ids(obj)})
 
 
 ROUTES, METHODS = _routes_for_objects(), _methods_for_objects()
