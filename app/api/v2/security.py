@@ -90,7 +90,9 @@ def require_same_site(request: web.Request) -> None:
             host = ''
         same_site = bool(host) and host == request.host.lower()
     if not same_site or request.content_type != 'application/json':
-        raise JsonHttpForbidden('The request does not come from a page of this server')
+        # Only a text: a header that names the address before a proxy is not used
+        raise JsonHttpForbidden('The request does not come from a page of this server', dict(reasons=[
+            'When Caldera is behind a proxy, set the proxy to pass on the `Host` header of the browser unchanged, port included']))
 
 
 @web.middleware

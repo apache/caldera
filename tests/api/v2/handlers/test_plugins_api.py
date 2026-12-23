@@ -97,6 +97,8 @@ class TestWhoMayChangePlugins:
                   dict(user='red', Origin=None, Referer=good), dict(user='red', Origin='http://other.example', Host='caldera.example'),
                   dict(user='red', Content_Type='text/plain'), dict(user='red', Content_Type=None),
                   dict(user='red', Content_Type='application/x-www-form-urlencoded'), dict(key=RED_KEY, Origin='http://other.example'),
+                  dict(user='red', Origin='http://other.example', X_Forwarded_Host='other.example', Forwarded='host=other.example'),
+                  dict(user='red', Origin='http://other.example', X_Original_Host='other.example', X_Host='other.example'),
                   dict(key=RED_KEY, Origin='null'), dict(key=RED_KEY, Content_Type='text/plain')],
         }
         for method, path, body in change_routes():
@@ -108,6 +110,13 @@ class TestWhoMayChangePlugins:
                 answer, _ = await send(method, path, body, **caller)
                 assert (answer, len(plugin_svc.asked)) == (200, 1), (method, path, caller)
                 plugin_svc.asked.clear()
+
+    async def test_behind_a_proxy(self, plugin_svc, send):
+        """A proxy that passes the Host header on needs nothing else. The answer to all others says what to set."""
+        for host in ('caldera.example', 'caldera.example:8443'):
+            assert (await send(*SWITCH, '{"enabled": false}', user='red', Origin='https://' + host, Host=host))[0] == 200
+        status, answer = await send(*SWITCH, '{"enabled": false}', user='red', Origin='https://caldera.example', Host='127.0.0.1:8888')
+        assert status == 403 and 'proxy' in answer['details']['reasons'][0] and '`Host`' in answer['details']['reasons'][0]
 
     async def test_no_header_ends_in_a_server_error(self, api_v2_client, api_cookies, plugin_svc):
         """Whatever a header holds, the answer is a yes or a refusal, and a refused request asks for nothing."""
