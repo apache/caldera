@@ -83,6 +83,8 @@ def setup_logger(level=logging.DEBUG):
             continue
         else:
             logging.getLogger(logger_name).setLevel(100)
+    # Its errors are the only trace of a request that failed. Without a level of its own it has the one of "aiohttp".
+    logging.getLogger("aiohttp.server").setLevel(level)
     logging.getLogger("markdown_it").setLevel(logging.WARNING)
     logging.captureWarnings(True)
 
