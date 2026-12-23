@@ -16,9 +16,18 @@
 # under the License.
 
 import asyncio
+from functools import partial
+from pathlib import Path
+from unittest import mock
 
 import pytest
+import yaml
+from aiohttp import web
+from argon2 import PasswordHasher
 
+import server
+from app.api.rest_api import RestApi
+from app.api.v2 import make_app
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
@@ -30,6 +39,13 @@ from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_goal import Goal
 from app.service.app_svc import AppService
+from app.service.auth_svc import AuthService
+from app.service.contact_svc import ContactService
+from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
+from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 
@@ -105,3 +121,28 @@ def build_app_svc_before_loop():
             asyncio.set_event_loop(running_loop)
         return svc, construction_loop
     return _build_app_svc_before_loop
+
+
+@pytest.fixture
+async def web_client(monkeypatch, tmp_path, aiohttp_client):
+    """A user of the red team who asks a server with the shipped settings, in an empty folder and without contacts."""
+    settings = Path(server.__file__).parent / 'conf'
+    monkeypatch.chdir(tmp_path)
+    for folder in ('data', 'static'):
+        Path(folder).mkdir()
+    monkeypatch.setattr(BaseService, '_services', dict(event_svc=mock.Mock(fire_event=mock.AsyncMock())))
+    monkeypatch.setattr(BaseWorld, '_app_configuration', {})
+    monkeypatch.setattr('app.utility.config_util.PasswordHasher', partial(PasswordHasher, time_cost=1, memory_cost=8, parallelism=1))
+    for name, file in dict(main='default', agents='agents', payloads='payloads').items():
+        BaseWorld.apply_config(name, yaml.safe_load((settings / (file + '.yml')).read_text()), apply_hash=name == 'main')
+    BaseWorld.set_config('main', 'exfil_dir', str(tmp_path / 'exfil'))
+    app_svc, auth_svc = AppService(web.Application()), AuthService()
+    for service in (DataService, KnowledgeService, ContactService, FileSvc, RestService):
+        service()
+    services = app_svc.get_services()
+    app_svc.register_subapp('/api/v2', make_app(services))
+    server.init_swagger_documentation(app_svc.application)
+    await RestApi(services).enable()
+    await auth_svc.apply(app_svc.application, BaseWorld.get_config('users'))
+    await auth_svc.set_login_handlers(services)
+    return await aiohttp_client(app_svc.application, headers=dict(KEY='ADMIN123'))

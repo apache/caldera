@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from app.service.interfaces.i_file_svc import FileServiceInterface
 from app.utility.base_service import BaseService
-from app.utility.payload_encoder import xor_file, xor_bytes
+from app.utility.payload_encoder import xor_bytes
 
 _SAFE_FILENAME_RE = re.compile(r'^[a-zA-Z0-9._\-]+$')
 FILE_ENCRYPTION_FLAG = '%encrypted%'
@@ -181,7 +181,7 @@ class FileSvc(FileServiceInterface, BaseService):
         _, file_name = await self.find_file_path(name, location=location)
         if file_name:
             if self.is_extension_xored(file_name):
-                return name, xor_file(file_name)
+                return name, xor_bytes(self._read(file_name))
             return name, self._read(file_name)
         raise FileNotFoundError
 
