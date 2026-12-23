@@ -231,7 +231,9 @@ class TcpSessionHandler(BaseWorld):
                 msg = f'Failed to read data from session {session.id}: {e}'
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
-        last = answers[-1]
+        # the status of the command is that of its last line that is not empty
+        lines = command.split(b'\n')[:-1]
+        last = next((answer for line, answer in zip(reversed(lines), reversed(answers)) if line.strip()), answers[-1])
         return (last.get('status', 1), last.get('pwd', '~$ '),
                 ''.join(str(answer.get('response', 'No response provided')) for answer in answers),
                 answers[0].get('agent_reported_time', ''))

@@ -78,6 +78,7 @@ COMMANDS = {
     'like an answer': 'echo \'{"status":0,"response":"}\'; echo \'"}\'',
     'other letters': "printf '\\303\\251\\342\\202\\254\\n'",
     'several lines': 'echo first\necho second\n\necho last',
+    'empty lines at the end': 'exit 3\n\n',
     'some packets': 'seq 1 5000',
     'long': 'seq 1 60000',
     **{'an answer of about %d bytes' % size: "printf '%%0%dd' 7" % (size - 200) for size in (4096, 65536)},
@@ -241,12 +242,13 @@ class _Server:
 
 
 def _expected(command):
-    """The status and output of a command, of which an agent runs each line on its own"""
-    outputs = []
+    """The status and output of a command, of which an agent runs each line on its own. Empty lines have no status."""
+    status, outputs = 0, []
     for line in command.split('\n'):
         done = subprocess.run(['sh', '-c', line], stdout=subprocess.PIPE)
         outputs.append(('exit status %d' % done.returncode if done.returncode else done.stdout.decode()) + '\n')
-    return int(done.returncode > 0), ''.join(outputs).strip()
+        status = int(done.returncode > 0) if line.strip() else status
+    return status, ''.join(outputs).strip()
 
 
 @pytest.fixture
@@ -280,7 +282,7 @@ async def test_each_output_stands_beside_its_command(server, program, way):
     """Commands of all kinds come from the start of the agent, an operation and two terminal windows, all at the same time."""
     await server.data_svc.store(Ability(ability_id='first', executors=[Executor('sh', sys.platform, command='echo hello')]))
     expected = {name: _expected(command) for name, command in COMMANDS.items()}
-    assert len(expected) >= 11
+    assert len(expected) >= 12
 
     session = await server.agent(program, server.line(slow=True) if way == 'slow-line' else None, way == 'slow-shell')
     steps = [name for name, command in COMMANDS.items() if '\n' not in command]  # a step is always one line

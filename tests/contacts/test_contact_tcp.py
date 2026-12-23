@@ -293,6 +293,18 @@ class TestTcpSessionHandler:
         assert await tcp_c2.tcp_handler.send(123456, 'a\nb\nc') == (0, '/', 'one\ntwo\nthree\n', 'first')
         assert (await tcp_c2.tcp_handler.send(123456, 'd'))[2] == 'next'
 
+    @pytest.mark.parametrize('command, statuses, status', [
+        ('a\n', [1, 0], 1), ('a\n\n \t\n', [1, 0, 0, 0], 1), ('a\r\n\r', [1, 0], 1), ('a\n\nb', [1, 0, 0], 0),
+        ('\na', [0, 1], 1), ('', [0], 0), ('\n', [0, 0], 0), ('a\rb\n', [1, 0], 1)])
+    async def test_status_is_that_of_the_last_line_that_is_not_empty(self, tcp_c2, command, statuses, status):
+        answers = [_answer('%d\n' % number, status=value) for number, value in enumerate(statuses)]
+        tcp_c2.tcp_handler.sessions.append(_session(_stream(b''.join(answers))))
+
+        shown = await asyncio.wait_for(tcp_c2.tcp_handler.send(123456, command), 5)
+
+        assert shown[0] == status
+        assert shown[2] == ''.join('%d\n' % number for number in range(len(statuses)))
+
     async def test_commands_sent_at_the_same_time_get_their_own_output(self, tcp_c2):
         """A caller that stops waiting, before or after its command was sent, changes nothing for the others."""
         reader, writer = asyncio.StreamReader(), _MockWriter()
