@@ -51,6 +51,7 @@ NEW_VALUES = dict(
     allow_repeatable_abilities=True, ignore_enforcement_modules=['new'], rules=[dict(action='DENY', trait='new', match='.*')],
     facts=[dict(trait='new', value='new')], relationships=[dict(source=dict(trait='a', value='b'), edge='new')],
     adjustments=dict(ordinary=dict(a=[dict(value='b', offset=1)])),
+    supports_steps=True,
 )
 NOT_CHANGED = {'id': 'known from the name of the file', 'plugin': 'known from the folder of the file',
                'module': 'the code of a planner', 'stopping_conditions': 'a planner that has them cannot be loaded'}
