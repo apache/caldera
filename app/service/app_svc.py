@@ -211,13 +211,19 @@ class AppService(AppServiceInterface, BaseService):
         approval, and the open commands that an agent got without an operation are dropped."""
         if os.path.exists(COMMANDS_GIVEN):
             for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None)):
-                self.log.warning('The server ended without saving its state. The operation %s (%s) waits, because it would run '
-                                 'commands again that agents got since then. Check it, then let it go on.' % (op.name, op.id))
+                steps = 'Check it, then let it go on.'
                 try:
                     await op.hold()
+                    waiting = sum(link.status == link.states['PAUSE'] for link in op.chain)
+                    if op.state != op.states['PAUSED']:
+                        steps = 'Only its cleanup is left: approve each of its cleanup commands, also those that are still to come.'
+                    elif waiting:
+                        steps += ' Its commands that wait (%d now) need your approval as well: it does not go on without both.' % waiting
                 except Exception as e:
                     self.log.error('The operation %s is paused, its other values cannot be read: %r' % (op.id, e))
                     op.state = op.states['PAUSED']
+                self.log.warning('The server ended without saving its state. The operation %s (%s) waits, because it would run '
+                                 'commands again that agents got since then. %s' % (op.name, op.id, steps))
             for agent in await self.get_service('data_svc').locate('agents'):
                 for link in agent.links:
                     if link.is_open():
