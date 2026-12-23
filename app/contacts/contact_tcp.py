@@ -158,8 +158,12 @@ class TcpSessionHandler(BaseWorld):
             self.log.error('Checking in a new client failed: %r', e)
             return
         new_session = TCPSession(id=secrets.randbelow(SESSION_ID_LIMIT), paw=agent.paw, reader=reader, writer=writer)
+        try:
+            await self._greet(new_session)
+        except Exception as e:
+            self.log.debug('Agent %s did not confirm its name: %s', agent.paw, e)
+            return
         self.sessions.append(new_session)
-        await self.send(new_session.id, agent.paw, timeout=5)
 
     async def send(self, session_id: int, cmd: str, timeout: int = 60) -> Tuple[int, str, str, str]:
         try:
@@ -170,8 +174,6 @@ class TcpSessionHandler(BaseWorld):
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
 
-            session.write_bytes(str.encode(' '))
-            time.sleep(0.01)
             session.write_bytes(str.encode('%s\n' % cmd))
             response = await self._attempt_connection(session, timeout=timeout)
             if response:
@@ -189,6 +191,14 @@ class TcpSessionHandler(BaseWorld):
     async def _handshake(reader):
         profile_bites = (await reader.readline()).strip()
         return json.loads(profile_bites)
+
+    @staticmethod
+    async def _greet(session):
+        """Tell an agent its name. The agent takes what its first read brings as its name and confirms it with an empty
+        line. So the name goes out in one piece, and nothing else may be sent before that line is there."""
+        session.write_bytes(str.encode('%s\n' % session.paw))
+        if not (await session.read_line()).endswith(b'\n'):
+            raise ConnectionError('the connection has ended')
 
     async def _attempt_connection(self, session, timeout):
         """Receive the agent's reply to a command.

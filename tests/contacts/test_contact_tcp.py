@@ -49,10 +49,16 @@ class _MockReader:
     async def read(self, n=-1):
         return b'MockContent'
 
+    async def readline(self):
+        return b'\n'
+
 
 class _MockWriter:
+    def __init__(self):
+        self.written = []
+
     def write(self, data):
-        pass
+        self.written.append(data)
 
 
 class _PieceReader:
@@ -138,7 +144,6 @@ class TestTcpSessionHandler:
         profile = dict(executors='sh', platform='linux', host='Caldera')
         with mock.patch.object(TcpSessionHandler, '_handshake', side_effect=lambda reader: dict(profile)), \
                 mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(paw='testpaw'), [])), \
-                mock.patch.object(TcpSessionHandler, 'send'), \
                 mock.patch.object(secrets, 'randbelow', wraps=secrets.randbelow) as randbelow:
             for _ in range(50):
                 await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=_MockWriter())
@@ -159,6 +164,33 @@ class TestTcpSessionHandler:
                                                       reader=_stream(json.dumps(answer).encode())))
 
         assert await tcp_c2.tcp_handler.send(str(number), 'whoami') == (0, '/tmp', 'done', '')
+
+    @pytest.mark.parametrize('confirms', [True, False], ids=['confirms', 'leaves'])
+    async def test_agent_is_listed_once_it_has_confirmed_its_name(self, tcp_c2, confirms):
+        reader, writer = asyncio.StreamReader(), _MockWriter()
+        reader.feed_data(json.dumps(dict(executors='sh', platform='linux', host='Caldera')).encode() + b'\n')
+        with mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(paw='testpaw'), [])):
+            accepting = asyncio.ensure_future(tcp_c2.tcp_handler.accept(reader, writer))
+            await asyncio.sleep(0.2)
+            assert writer.written == [b'testpaw\n']
+            assert tcp_c2.tcp_handler.sessions == []
+
+            if confirms:
+                reader.feed_data(b'\n')
+            else:
+                reader.feed_eof()
+            await accepting
+
+        assert [session.paw for session in tcp_c2.tcp_handler.sessions] == (['testpaw'] if confirms else [])
+        assert writer.written == [b'testpaw\n']
+
+    async def test_command_is_sent_in_one_piece(self, tcp_c2):
+        session = _session(_stream(b'{"status": 0}', closed=True))
+        tcp_c2.tcp_handler.sessions.append(session)
+
+        await tcp_c2.tcp_handler.send(session.id, 'whoami')
+
+        assert session._writer.written == [b'whoami\n']
 
     async def test_accept_err(self, tcp_c2):
         with mock.patch.object(TcpSessionHandler, '_handshake', side_effect=Exception('mock exception')):
@@ -291,7 +323,7 @@ class TestContactStop:
     """Stopping the contact ends every connection, whatever its client did: Python 3.12 waits for the open ones."""
 
     AGENT = json.dumps(dict(executors='sh', platform='linux', host='Caldera')).encode() + b'\n'
-    REPLY = json.dumps(dict(status=0, pwd='/', response='')).encode()
+    CONFIRMED = b'\n'  # the agent has read its name
 
     @pytest.fixture
     async def started(self, init_base_world, tcp_c2):
@@ -322,8 +354,8 @@ class TestContactStop:
         raise AssertionError('the contact did not get ready')
 
     @pytest.mark.parametrize('sent, hangs_up, sessions', [
-        ([AGENT, REPLY], False, 1),
-        ([AGENT, REPLY], True, 1),
+        ([AGENT, CONFIRMED], False, 1),
+        ([AGENT, CONFIRMED], True, 1),
         ([], False, 0),
         ([], True, 0),
         ([b'GET / HTTP/1.0\r\n'], False, 0),

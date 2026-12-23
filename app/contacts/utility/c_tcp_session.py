@@ -47,3 +47,8 @@ class TCPSession(BaseObject):
         """Wrapper for self._reader.read"""
 
         return self._reader.read(buffer)
+
+    def read_line(self):
+        """Wrapper for self._reader.readline"""
+
+        return self._reader.readline()
