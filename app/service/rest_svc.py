@@ -198,18 +198,12 @@ class RestService(RestServiceInterface, BaseService):
         for operation in operations:
             op_id = str(operation.id)
             link_ids = {str(link.id) for link in operation.chain}
+            self._remove_operation_files(op_id, link_ids)  # first: if it fails, the operation can be deleted again
             await data_svc.remove('operations', dict(id=op_id))
             await self._delete_facts_of_operation(operation)
             # a source with the operation's id belongs to it only when it has the operation's access
             if any(s.access == operation.access for s in await data_svc.locate('sources', match=dict(id=op_id))):
                 await data_svc.remove('sources', dict(id=op_id))
-            # results are named by link id: remove only those of the operation's own links
-            for f in glob.glob('data/results/*'):
-                if os.path.basename(f) in link_ids:
-                    os.remove(f)
-            for f in glob.glob('data/facts/*.yml'):
-                if os.path.basename(f) == '%s.yml' % op_id:
-                    os.remove(f)
         return 'Delete action completed'
 
     async def _delete_facts_of_operation(self, operation):
@@ -683,7 +677,6 @@ class RestService(RestServiceInterface, BaseService):
         search = data if access is None else await self._search_for_named_objects(ram_key, identifier, data, access)
         if search is None or not await data_svc.locate(ram_key, match=search):
             return 'Delete action completed'
-        await data_svc.remove(ram_key, search)
         # look only in this type's folders (data/<ram_key>, plugins/*/data/<ram_key>): another type may use the id
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
                                                                          location=ram_key)
@@ -691,7 +684,18 @@ class RestService(RestServiceInterface, BaseService):
             file_path = 'data/%s/%s.yml' % (ram_key, data.get(identifier))
         if file_path and os.path.exists(file_path):
             os.remove(file_path)
+        await data_svc.remove(ram_key, search)  # last: if the file cannot be removed, the object can be deleted again
         return 'Delete action completed'
+
+    @staticmethod
+    def _remove_operation_files(op_id, link_ids):
+        # results are named by link id: remove only those of the operation's own links
+        for f in glob.glob('data/results/*'):
+            if os.path.basename(f) in link_ids:
+                os.remove(f)
+        for f in glob.glob('data/facts/*.yml'):
+            if os.path.basename(f) == '%s.yml' % op_id:
+                os.remove(f)
 
     async def _persist_adversary(self, access, adv):
         """Persist adversary.
@@ -865,4 +869,5 @@ class RestService(RestServiceInterface, BaseService):
 
     async def _get_operation_exfil_folders(self, operation_id):
         op = (await self.get_service('data_svc').locate('operations', match=dict(id=operation_id)))[0]
-        return [a.paw for a in op.agents]
+        # an agent names the folder of its files host-paw, or only paw
+        return [name for a in op.agents for name in ('%s-%s' % (a.host, a.paw), a.paw)]
