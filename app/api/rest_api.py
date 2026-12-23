@@ -79,10 +79,7 @@ class RestApi(BaseWorld):
     async def rest_core(self, request):
         try:
             access = dict(access=tuple(await self.auth_svc.get_permissions(request)))
-            try:
-                data = dict(await request.json())
-            except RecursionError:
-                raise ma.ValidationError('The body has too many levels of lists and objects.')
+            data = await self._read_body(request)
             index = data.pop('index')
             options = dict(
                 DELETE=dict(
@@ -147,6 +144,19 @@ class RestApi(BaseWorld):
             raise web.HTTPBadRequest(content_type='application/json', text=json.dumps(e.messages))
         except Exception as e:
             self.log.error(repr(e), exc_info=True)
+
+    @staticmethod
+    async def _read_body(request):
+        """Get the object in a request. Raises ValidationError if it is no JSON object or does not say which kind it is about."""
+        try:
+            data = await request.json()
+        except RecursionError as e:
+            raise ma.ValidationError('The body has too many levels of lists and objects.') from e
+        except ValueError as e:
+            raise ma.ValidationError('The body is not valid JSON.') from e
+        if not isinstance(data, dict) or not isinstance(data.get('index'), str):
+            raise ma.ValidationError('The body has to be an object with a text in this field: the kind of object it is about.', 'index')
+        return data
 
     async def _update_chain_data(self, request, data, access):
         return await self.rest_svc.update_chain_data(data, access, await self.auth_svc.get_requester(request))

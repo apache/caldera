@@ -35,8 +35,10 @@ from app.objects.c_agent import Agent
 from app.objects.c_objective import Objective
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
+from app.service.app_svc import AppService
 from app.service.file_svc import FileSvc
 from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.wrong_kinds import KINDS
 
@@ -97,13 +99,19 @@ class LegacyApi:
         self.api = RestApi.__new__(RestApi)
         self.api.log, self.api.rest_svc = data_svc.log, RestService()
         self.api.auth_svc = AsyncMock(get_permissions=AsyncMock(return_value=[BaseWorld.Access.RED]))
+        self.api.app_svc = AppService(None)
+        self.api.app_svc.save_state = AsyncMock()  # The state is none of the files that these tests look at.
+
+    @staticmethod
+    def get_actions(method):
+        """What a request to the old API can be about, read from its code."""
+        tree = ast.parse(textwrap.dedent(inspect.getsource(RestApi)))
+        return [entry.arg for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == method for entry in node.value.keywords]
 
     @property
     def saved_kinds(self):
-        """The kinds of objects that a PUT to the old API takes, read from its code."""
-        tree = ast.parse(textwrap.dedent(inspect.getsource(RestApi)))
-        put = next(node.value for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == 'PUT')
-        return [kind for kind in self.data_svc.ram if kind in {entry.arg for entry in put.keywords}]
+        """The kinds of objects that a PUT to the old API takes."""
+        return [kind for kind in self.data_svc.ram if kind in self.get_actions('PUT')]
 
     async def reset(self):
         for objects in self.data_svc.ram.values():
@@ -136,9 +144,11 @@ class LegacyApi:
 
     async def send(self, method, kind, data):
         """Returns the status and the answer."""
-        body = json.loads(json.dumps(dict(data, index=kind)))
+        return await self.send_text(method, json.dumps(dict(data, index=kind)))
+
+    async def send_text(self, method, text):
         try:
-            response = await self.api.rest_core(SimpleNamespace(method=method, json=AsyncMock(return_value=body)))
+            response = await self.api.rest_core(SimpleNamespace(method=method, json=AsyncMock(side_effect=lambda: json.loads(text))))
         except web.HTTPException as e:
             response = e
         return response.status, json.loads(response.text) if response.content_type == 'application/json' else response.text
@@ -161,6 +171,7 @@ async def legacy_api(data_svc, monkeypatch, tmp_path):
     for name, file_name in (('main', 'default'), ('agents', 'agents')):
         BaseWorld.apply_config(name, BaseWorld.strip_yml('conf/%s.yml' % file_name)[0])
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(BaseService, '_services', dict(BaseService._services))
     FileSvc()  # It registers itself, and reads the configuration when it is made.
     api = LegacyApi(data_svc)
     await api.reset()
@@ -281,6 +292,31 @@ class TestLegacyApiRoundTrip:
         assert places >= 919, 'Fewer than on the day this test was written.'
         assert set(faults) == self.WRITES_BEFORE_IT_CHECKS, '\n'.join(
             'PUT %s %s' % (kind, fault) for kind, found in faults.items() if kind not in self.WRITES_BEFORE_IT_CHECKS for fault in found)
+
+    @pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+    async def test_a_body_that_is_no_request_is_refused(self, legacy_api, method):
+        """Any JSON that does not say what it is about, and a text that is no JSON."""
+        before = await legacy_api.get_state()
+        bodies = [*KINDS.values(), [], {}, *(dict(index=value) for kind, value in KINDS.items() if kind != 'text')]
+        for text in ('', '{', *map(json.dumps, bodies)):
+            status, answer = await legacy_api.send_text(method, text)
+            assert status == 400 and answer, text
+        assert await legacy_api.get_state() == before
+
+    async def test_a_request_without_its_fields_is_refused(self, legacy_api):
+        """Everything that a PUT can be about, with no field and with one that nobody knows."""
+        actions, faults = legacy_api.get_actions('PUT'), []
+        for action in actions:
+            for data in ({}, dict(wrong='text'), dict(bulk=[5])):
+                before = await legacy_api.get_state()
+                status, answer = await legacy_api.send('PUT', action, data)
+                changed = await legacy_api.get_state() != before
+                if status >= 500 or status >= 400 and changed:
+                    faults.append('%s %s: %s %s%s' % (action, data, status, answer, ', and it changed something' if changed else ''))
+                if changed:
+                    await legacy_api.reset()
+        assert len(actions) >= 11, 'Fewer than on the day this test was written.'
+        assert not faults, '\n'.join(faults)
 
     @pytest.mark.parametrize('kind', sorted(set(FILES) - {'planners'}))  # The old API takes one planner at a time.
     async def test_a_bulk_save_takes_only_a_list_of_objects(self, legacy_api, kind):

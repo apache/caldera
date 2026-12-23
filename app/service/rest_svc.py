@@ -70,6 +70,13 @@ class RestService(RestServiceInterface, BaseService):
         return isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', value) is not None
 
     @staticmethod
+    def _check_required(data, *names):
+        """Raises ValidationError if a request does not have one of these fields."""
+        missing = {name: ['Missing data for required field.'] for name in names if name not in data}
+        if missing:
+            raise ma.ValidationError(missing)
+
+    @staticmethod
     def _get_items(data):
         """Takes the data of a legacy save -> the list of its items. Raises ValidationError, before anything is written, if
         'bulk' is not a list or an item is not an object."""
@@ -124,7 +131,10 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def update_planner(self, data):
-        planner = (await self.get_service('data_svc').locate('planners', dict(name=data['name'])))[0]
+        found = await self.get_service('data_svc').locate('planners', dict(name=data.get('name')))
+        if not found:
+            raise web.HTTPBadRequest(body='Choose a planner: there is none with the given name')
+        planner = found[0]
         planner_id = planner.planner_id
         file_path = await self._get_file_path(planner_id)
         planner_dict = await self._read_from_yaml(file_path)
@@ -325,6 +335,7 @@ class RestService(RestServiceInterface, BaseService):
     async def update_chain_data(self, data, access=None, requester=(None, None)):
         """Takes {'link_id', 'status', 'command'?}, the caller's access and who asks (name, type) -> sets them; 404 unknown,
         403 not owner."""
+        self._check_required(data, 'link_id')
         link = await self._get_authorized_link(data.pop('link_id'), access,
                                                'Cannot modify link due to insufficient permissions')
         link.change_status(data.get('status'), requester)
@@ -350,6 +361,8 @@ class RestService(RestServiceInterface, BaseService):
         /api/v2/schedules use). 400 unless hour is an int 0-23 and minute an int 0-59.
         """
         cron = self._daily_cron(data.get('schedule'))
+        if not isinstance(data.get('operation'), dict):
+            raise ma.ValidationError(dict(operation=['A schedule needs the operation that it starts, as an object.']))
         operation = await self._build_operation_object(access, data['operation'])
         schedule_id = str(uuid.uuid4())
         schedules = await self.get_service('data_svc').locate('schedules', match=dict(id=schedule_id))
@@ -569,6 +582,7 @@ class RestService(RestServiceInterface, BaseService):
         return await self.get_service('planning_svc').sort_links(potential_links)
 
     async def _build_operation_object(self, access, data):
+        self._check_required(data, 'name')
         name = data.pop('name')
         group = data.pop('group', '')
         allowed = self._get_allowed_from_access(access)
