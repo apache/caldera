@@ -30,7 +30,7 @@ from unittest import mock
 
 import pytest
 from aiohttp import web
-from argon2 import PasswordHasher
+from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import VerifyMismatchError
 
 from app.service.auth_svc import AuthService, CONFIG_API_KEY_BLUE, CONFIG_API_KEY_RED, COOKIE_SESSION, HEADER_API_KEY
@@ -61,6 +61,7 @@ def compared():
     texts, verify = [], PasswordHasher.verify
 
     def _verify(self, hash_val, text):
+        extract_parameters(hash_val)  # a text that is no hash is refused at once, without a comparison
         texts.append(text)
         return verify(self, hash_val, text)
 
