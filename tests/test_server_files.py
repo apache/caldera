@@ -200,12 +200,18 @@ class TestDockerImage:
 
     def test_the_files_that_the_server_makes_stay_out(self, installation):
         """The second start also makes a backup."""
-        shipped, made = installation.files().keys(), set()
+        def swap(source, target):
+            made.add(os.path.relpath(source))  # it stays if the server is killed now
+            replace(source, target)
+
+        shipped, made, replace = installation.files().keys(), set(), os.replace
         for options in ((), ('--fresh',)):
-            installation.run(*options)
+            with mock.patch.object(os, 'replace', swap):
+                installation.run(*options)
             made |= (installation.at_start.keys() | installation.files().keys()) - shipped
         assert {'conf/local.yml', 'data/cookie_storage', 'data/object_store', 'data/fact_store'} <= made
         assert [name for name in made if name.startswith('data/backup/')]
+        assert {'conf/.new_local.yml', 'data/new_object_store', 'data/new_fact_store'} <= made
         assert {name for name in made if _in_docker_image(name)} == set()
 
     def test_the_data_that_a_fresh_start_removes_stays_out(self):

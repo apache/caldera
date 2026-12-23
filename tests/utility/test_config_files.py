@@ -94,8 +94,8 @@ class Settings:
 
     @staticmethod
     def read():
-        """{name: text} of the settings files. A file new_* is one that is not finished."""
-        return {path.name: path.read_text() for path in Path('conf').iterdir() if not path.name.startswith('new_')}
+        """{name: text} of the settings files. A file .new_* is one that is not finished."""
+        return {path.name: path.read_text() for path in Path('conf').iterdir() if not path.name.startswith('.new_')}
 
     def changed(self):
         """The files that the writing makes or changes -> their new text."""
@@ -156,7 +156,7 @@ def test_a_full_disk_changes_nothing(settings, size):
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, limits)
     assert settings.read() == {**before, **{name: text for name, text in new.items() if len(text) <= size}}
-    assert not list(Path('conf').glob('new_*'))
+    assert not list(Path('conf').glob('.new_*'))
 
 
 @pytest.mark.parametrize('rights', [0o600, 0o640])
@@ -234,7 +234,7 @@ def test_a_file_that_cannot_be_replaced_is_written_in_place(settings, error):
     with mock.patch.object(os, 'replace', side_effect=OSError(error, 'mock error')):
         settings.write()
     assert settings.read().items() >= new.items()
-    assert not list(Path('conf').glob('new_*'))
+    assert not list(Path('conf').glob('.new_*'))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason='root may write everywhere')
@@ -273,3 +273,12 @@ class TestWithoutTheRight:
             write_config_file(path, 'new')
         assert (path.read_text(), path.stat().st_ino) == ('new', number)
         assert [path.name for path in tmp_path.iterdir()] == ['local.yml']
+
+
+def test_other_settings_files_of_the_user_stay(settings):
+    settings.make()
+    others = {'new_%s.yml' % name: 'mine' for name in settings.names} | {'new_local.yml': 'mine'}
+    for name, text in others.items():
+        Path('conf', name).write_text(text)
+    settings.write()
+    assert {name: settings.read().get(name) for name in others} == others

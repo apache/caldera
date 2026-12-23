@@ -196,7 +196,7 @@ def write_config_file(path: Union[str, os.PathLike], content: str) -> None:
     that cannot be replaced is written in place.
     """
     path = os.path.realpath(path)
-    new_path = os.path.join(os.path.dirname(path), 'new_' + os.path.basename(path))
+    new_path = os.path.join(os.path.dirname(path), '.new_' + os.path.basename(path))
     try:
         _write_beside(path, new_path, content)
         os.replace(new_path, path)
