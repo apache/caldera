@@ -16,6 +16,7 @@
 # under the License.
 
 import asyncio
+import itertools
 import math
 import pickle
 from datetime import datetime, timedelta, timezone
@@ -412,6 +413,21 @@ class TestGate:
         given = {instruction.id for instruction in await services['contact_svc']._get_instructions(agent)}
         assert given
         assert not given & ignored
+
+    @pytest.mark.parametrize('by_itself', [False, True])
+    @pytest.mark.parametrize('state', Operation.get_finished_states())
+    async def test_after_a_stop_only_clean_up_is_handed_out(self, services, make_operation, state, by_itself):
+        """An operation that ends by itself still hands out what was added before."""
+        operation = await make_operation()
+        await operation._load_objective(services['data_svc'])
+        operation.state, operation.is_closing = state, by_itself
+        for cleanup, status in itertools.product((0, 1), Link.states.fget(Link).values()):
+            operation.add_link(make_link(operation, cleanup=cleanup, status=status))
+        given = {i.id for i in await services['contact_svc']._get_instructions(operation.agents[0])}
+        wanted = {link.unique for link in operation.chain if link.collect and (link.cleanup or by_itself)}
+        assert given == wanted and len(wanted) == 1 + by_itself
+        refused = [link for link in operation.chain if link.refused]
+        assert len(refused) == (not by_itself) and all(link.can_ignore() and not link.cleanup for link in refused)
 
     async def test_without_readable_limits_only_clean_up_passes(self, services, make_operation):
         """Plugins add steps to operations that nobody started, so the check at the start is not enough."""

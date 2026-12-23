@@ -150,6 +150,7 @@ class Link(BaseObject):
     # Read-only here; the planner gives each link of a step its own dict.
     step_facts = MappingProxyType({})
     refused = ''  # Why the operation did not hand this step to an agent. Class default, for links restored from older versions.
+    may_have_run = False  # True if an agent may have got it before a kill of the server, after its last save.
 
     EVENT_EXCHANGE = 'link'
     EVENT_QUEUE_STATUS_CHANGED = 'status_changed'

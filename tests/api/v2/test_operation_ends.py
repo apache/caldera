@@ -438,6 +438,20 @@ class TestStop:
         await user.clock.pass_time(10 * MINUTE)
         assert await user.links(operation) == []
 
+    async def test_command_that_nobody_fetched_before_the_stop_is_not_handed_out(self, user, deploy):
+        agent = await deploy()
+        agent.on = False
+        await user.clock.pass_time(31)
+        operation = await user.start()
+        await user.clock.pass_time(10)
+        assert len(await user.links(operation)) == 1
+        await user.stop(operation)
+        assert (await agent.call())[1] == []
+        await user.wait_for_end(operation, 5 * MINUTE)
+        [run] = [run for step in (await (await user.find(operation)).steps_report(BaseService.get_service('data_svc')))['steps']
+                 for run in step['runs']]
+        assert (run['result']['state'], run['result']['reason']) == ('skipped', 'stopped_early')
+
 
 class TestAddedCommand:
     """A command cannot be added to an operation that was stopped or has ended, and the user hears it at once."""

@@ -444,12 +444,13 @@ class TestNoCommandTwice:
             operation, other = again.operations()['first'], again.operations()['second']
             ended = 'Only its cleanup is left' in again.warning(operation)
             again_given = Counter((paw, command) for paw, command in given + again.given if command.startswith('first '))
-            to_undo = {link.paw for link in operation.chain if link.ability.name == 'first 0'}
+            refused = {(link.paw, link.ability.name) for link in operation.chain if link.refused}  # what no agent got before the end
+            to_undo = {link.paw for link in operation.chain if link.ability.name == 'first 0' and not link.refused}
             cleaned_up = {link.paw for link in operation.chain if link.cleanup and link.finish}
-            discarded = sum(link.status == link.states['DISCARD'] for link in operation.chain)
+            discarded = sum(link.status == link.states['DISCARD'] and not link.refused for link in operation.chain)
             told = ('other open commands (%d) are discarded' % discarded in again.warning(operation)) == bool(discarded)
             all_ended = operation.state == other.state == 'finished' and cleaned_up == to_undo
-            if not all_ended or not told or ended and max(again_given.values(), default=0) > 1:
+            if not all_ended or not told or refused.intersection(given + again.given) or ended and max(again_given.values(), default=0) > 1:
                 problems.append(dict(before=given, after=again.given, states=(operation.state, other.state), cleaned_up=cleaned_up,
                                      discarded=discarded, log=again.warning(operation)))
             with_cleanup += ended and bool(cleaned_up)

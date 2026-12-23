@@ -44,6 +44,7 @@ from app.utility.base_planning_svc import BasePlanningService
 from app.utility.base_service import BaseService
 
 NO_PREVIOUS_STATE = object()
+STOPPED = 'The operation was stopped before an agent got this command.'
 RESULT_DELAY = 60  # seconds that the result of a command may take after the timeout of the command, when a restart may have lost it
 
 
@@ -130,6 +131,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     steps_at_start = None  # the steps of the profile as they were when the operation started
     step_notes = None  # why a step gave an agent no command: {step key: {paw: {code, text, first_at, last_at}}}
     stopped_because = ''  # The limit or the error that ended the operation. Class default, for restored operations.
+    is_closing = False  # True once close() has begun. Class default, for restored operations.
 
     @property
     def unique(self):
@@ -346,10 +348,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     def allows_link(self, link: Link) -> bool:
         """Decide if a link may be handed to its agent now, whoever added it. Clean-up may always run; a step beyond a
-        limit is discarded with the reason."""
-        reason = '' if link.cleanup else self.limit_reached()
+        limit, or one that no agent got before the operation was stopped, is discarded with the reason."""
+        stopped = STOPPED if self.state in self.get_finished_states() and not self.is_closing else ''
+        reason = '' if link.cleanup else stopped or self.limit_reached()
         if reason:
-            link.refused = reason
+            link.refused = '' if link.may_have_run else reason  # Without a reason it still gets its clean-up.
             link.status = link.states['DISCARD']
             self.add_ignored_link(link.id)
         return not reason
@@ -381,6 +384,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         for link in self.chain:
             if not link.collect and link.status in (link.states['EXECUTE'], link.states['PAUSE']):
                 self.allows_link(link)
+        self.is_closing = True
         await self._cleanup_operation(services)
         await self._is_objective_completed()  # Facts of the last steps may have come in since.
         await self._save_new_source(services)
@@ -618,7 +622,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """
         for link in self.chain:
             if link.is_open():
-                link.status = link.states['PAUSE']
+                link.status, link.may_have_run = link.states['PAUSE'], True
         if self.is_ended_by_limit() and not await self._has_only_cleanup_left():
             self.stopped_because, self.state = self.limit_reached(), self.states['CLEANUP']
         if not await self.is_finished():
@@ -719,7 +723,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def _describe_run(self, link, places, given):
         """One command on one agent, as the steps report shows it."""
         state = link.result_state(self._has_ended())
-        why_skipped = 'outside_limits' if link.refused else 'stopped_early'
+        why_skipped = 'outside_limits' if link.refused not in ('', STOPPED) else 'stopped_early'
         return dict(link_id=link.id, paw=link.paw, host=link.host,
                     result=dict(state=state, status=link.status, exit_code=link.exit_code,
                                 reason=link.fail_reason or (why_skipped if state == 'skipped' else None)),
@@ -1094,7 +1098,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         elif not set(associated_links).isdisjoint(self.ignored_links):
             refused = next((link.refused for link in self.chain if link.id in associated_links and link.refused), '')
             return dict(reason=refused or 'Link ignored - highly visible or discarded link',
-                        reason_id=(self.Reason.OUTSIDE_LIMITS if refused else self.Reason.LINK_IGNORED).value,
+                        reason_id=(self.Reason.OUTSIDE_LIMITS if refused not in ('', STOPPED) else self.Reason.LINK_IGNORED).value,
                         ability_id=ability.ability_id, ability_name=ability.name)
         elif not agent.trusted:
             return dict(reason='Agent not trusted', reason_id=self.Reason.UNTRUSTED.value,
