@@ -111,11 +111,12 @@ DAMAGES = {'empty': _cut(0), 'cut-at-5': _cut(5), 'cut-at-32': _cut(32), 'cut-at
 
 
 async def test_a_login_outlasts_a_restart(start, config):
-    """The settings are the same, also if they were sorted when they were saved."""
+    """The settings are the same, also if they were saved in another order."""
     server = await start(config)
     cookies = [await server.login(name) for _, name in USERS]
-    for restart in range(2):
-        config = yaml.safe_load(yaml.safe_dump(config, sort_keys=restart == 0))
+    for _ in range(2):
+        config['users'] = {group: dict(reversed(members.items())) for group, members in reversed(config['users'].items())}
+        config = yaml.safe_load(yaml.safe_dump(config, sort_keys=False))
         server = await start(config)
         assert [await server.accepts(cookie) for cookie in cookies] == [True] * len(USERS)
     assert len(USERS) >= 3
@@ -125,14 +126,15 @@ async def test_a_login_outlasts_a_restart(start, config):
 async def test_a_file_that_cannot_be_read_stops_no_start(start, config, damage):
     """Each file in data/ that a start leaves is damaged in turn. It is made anew, so that later restarts end no login."""
     await start(config)
-    names = [path.name for path in Path('data').iterdir()]
-    assert names
-    for name in names:
+    sizes = {path.name: path.stat().st_size for path in Path('data').iterdir()}
+    assert sizes
+    for name, size in sizes.items():
         damage(Path('data') / name)
         server = await start(config)
         cookie = await server.login('red')
         assert await server.accepts(cookie)
         Path('data', name).chmod(0o600)
+        assert Path('data', name).stat().st_size == size
         assert await (await start(config)).accepts(cookie)
 
 
