@@ -51,6 +51,7 @@ import server
 from app.api.v2 import make_app, request_size_middleware
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.security import pass_option_middleware
+from app.objects.c_adversary import StepField
 from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
@@ -84,6 +85,7 @@ EXEMPT_ROUTES = {
 }
 
 EXAMPLES = {
+    'Link.cleanup': [0],  # an operation with limits refuses clean-up steps that somebody adds
     'Link.status': list(Link.states.fget(Link).values()),
     'Obfuscator.module': ['app.obfuscators.plain_text', 'app.obfuscators.base64_basic'],
     'Operation.jitter': ['2/8', '3/9'],
@@ -326,7 +328,8 @@ class Api:
             return datetime(2021, 1, n).strftime(field.format)
         if self.referred_collection(field):
             return '%s-%d' % (self.referred_collection(field), min(n, SEEDED))
-        if isinstance(field, (ma.fields.String, ma.fields.Function)):
+        # a profile step (StepField) is an ability id or an object with one: its example is the text form
+        if isinstance(field, (ma.fields.String, ma.fields.Function, StepField)):
             owner = self.owner(field.parent)
             return '%s-%d' % (_plural(owner.__name__) if owner and field.name in ('id', 'name') else field.name, n)
         raise NotImplementedError('%s: %s has no example yet' % (field.name, type(field).__name__))

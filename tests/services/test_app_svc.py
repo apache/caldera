@@ -187,19 +187,6 @@ def _started_by_resume(running_loop, svc, during_wait):
     return started
 
 
-def _started_by_resume(running_loop, svc, during_wait):
-    started = []
-
-    async def fake_run(op, services):
-        started.append(op.id)
-
-    with mock.patch.object(Operation, 'run', fake_run):
-        with mock.patch('app.service.app_svc.asyncio.sleep', new=during_wait):
-            running_loop.run_until_complete(svc.resume_operations())
-        running_loop.run_until_complete(asyncio.sleep(0))
-    return started
-
-
 class TestOperationStartup:
     def test_resume_operations_starts_on_running_loop(self, event_loop, data_svc, build_app_svc_before_loop):
         svc, construction_loop = build_app_svc_before_loop(event_loop)
