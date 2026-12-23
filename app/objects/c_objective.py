@@ -74,6 +74,7 @@ class Objective(FirstClassObjectInterface, BaseObject):
     # operation starts with it or takes new steps.
     limits = MappingProxyType({})
     why_blocked = 'cannot be read'
+    plugin = ''  # The plugin whose file it comes from, known from the folder of the file.
 
     @property
     def unique(self):
@@ -118,6 +119,7 @@ class Objective(FirstClassObjectInterface, BaseObject):
         existing.update('description', self.description)
         existing.update('goals', self.goals)
         existing.update('limits', self.limits)
+        existing.update('plugin', self.plugin)
         existing._block_shared_limits()
         return existing
 

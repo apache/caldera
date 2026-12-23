@@ -39,6 +39,7 @@ from app.api.v2.responses import apispec_request_validation_middleware
 from app.api.v2.security import pass_option_middleware
 from app.objects.c_agent import Agent
 from app.objects.c_obfuscator import Obfuscator
+from app.objects.c_plugin import Plugin
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
@@ -164,6 +165,9 @@ def run_tasks(services, run_vue_server=False):
         # the facts first: restoring the objects records on them which team they belong to
         loop.run_until_complete(knowledge_svc.restore_state())
         loop.run_until_complete(data_svc.restore_state())
+        loop.run_until_complete(
+            data_svc.remove_data_of_other_plugins([name for name in args.plugins if Plugin(name=name).enabled_next_start])
+        )
         loop.run_until_complete(app_svc.keep_state())
         restored = True
         # before the contacts and the jobs: a new agent, or an operation that starts at once, needs them

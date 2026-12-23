@@ -16,6 +16,8 @@
 # under the License.
 
 import abc
+from typing import Iterable
+
 from app.service.interfaces.i_object_svc import ObjectServiceInterface
 from app.utility.base_world import BaseWorld
 
@@ -69,6 +71,26 @@ class DataServiceInterface(ObjectServiceInterface):
 
         :param plugin:
         :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def remove_data_of_other_plugins(self, names: Iterable[str]) -> None:
+        """
+        Take away what the saved state has brought back of plugins that do not start this time. An object that has a file in
+        data/ belongs to a user, who made or changed it, and stays. Call it after restore_state, before the data files are read.
+
+        :param names: the plugins that start
+        :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_payloads_config_to_save(self) -> dict:
+        """
+        Get the payload settings without the entries from the data files of plugins, which every start reads again
+
+        :return: a copy
         """
         raise NotImplementedError
 

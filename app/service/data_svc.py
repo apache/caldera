@@ -19,6 +19,7 @@ import asyncio
 import copy
 import datetime
 import glob
+import io
 import json
 import os
 import pickle
@@ -27,6 +28,7 @@ import shutil
 import warnings
 import pathlib
 from importlib import import_module
+from typing import Iterable
 
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
@@ -40,6 +42,7 @@ from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_parser import Parser
 from app.objects.secondclass.c_requirement import Requirement, RequirementSchema
 from app.service.interfaces.i_data_svc import DataServiceInterface
+from app.service.plugin_svc import plugin_of
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -76,7 +79,34 @@ PAYLOADS_CONFIG_STANDARD_KEY = 'standard_payloads'
 PAYLOADS_CONFIG_SPECIAL_KEY = 'special_payloads'
 PAYLOADS_CONFIG_EXTENSIONS_KEY = 'extensions'
 
+OBJECT_IDS = ('ability_id', 'adversary_id', 'planner_id', 'id')  # each object in a file has one of them
+
 DEPRECATION_WARNING_LOAD = "Function deprecated and will be removed in a future update. Use load_yaml_file"
+
+
+class _WithoutCode:
+    """An object of the saved state that cannot be loaded, because the code of its plugin is gone."""
+
+    def __new__(cls, *args, **kwargs):
+        return super().__new__(cls)
+
+
+class _StateUnpickler(pickle.Unpickler):
+    """Reads the saved state also when a plugin that does not start any more has left objects of its own classes in it."""
+
+    def __init__(self, state: bytes):
+        super().__init__(io.BytesIO(state))
+        self.error = None  # the first import that failed
+
+    def find_class(self, module, name):
+        try:
+            return super().find_class(module, name)
+        except Exception as e:
+            plugin = plugin_of(module)
+            if not plugin or (Plugin(name=plugin).enabled_next_start and os.path.isdir('plugins/%s' % plugin)):
+                raise
+            self.error = self.error or e
+            return type(name, (_WithoutCode,), {'__module__': module})
 
 
 class DataService(DataServiceInterface, BaseService):
@@ -132,6 +162,13 @@ class DataService(DataServiceInterface, BaseService):
         file_paths = list(file_paths)
         if not file_paths:
             return
+        DataService._back_up(file_paths)
+        for file_path in file_paths:
+            DataService._delete_file(file_path)
+
+    @staticmethod
+    def _back_up(file_paths):
+        """Copy files to a new backup. Returns its path."""
         os.makedirs(DATA_BACKUP_DIR, exist_ok=True)
         name = datetime.datetime.utcnow().strftime('backup-%Y%m%d%H%M%S')
         tarball_path = os.path.join(DATA_BACKUP_DIR, f'{name}.tar.gz')
@@ -148,8 +185,7 @@ class DataService(DataServiceInterface, BaseService):
         except BaseException:
             DataService._delete_file(tarball_path)
             raise
-        for file_path in file_paths:
-            DataService._delete_file(file_path)
+        return tarball_path
 
     async def save_state(self):
         # The kinds that each start makes again are left out
@@ -168,9 +204,7 @@ class DataService(DataServiceInterface, BaseService):
         """
         if os.path.exists('data/object_store'):
             _, store = await self.get_service('file_svc').read_file('object_store', 'data')
-            # Pickle is only used to load a local file that caldera creates. Pickled data is not
-            # received over the network.
-            ram = pickle.loads(store)  # nosec
+            ram = self._read_state(store)
             for key in ram.keys():
                 self.ram[key] = []
                 for c_object in ram[key]:
@@ -179,6 +213,26 @@ class DataService(DataServiceInterface, BaseService):
             await self._keep_own_team_sources_of_restored_operations()
             self.log.debug('Restored data from persistent storage')
         self.log.debug('There are %s jobs in the scheduler' % len(self.ram['schedules']))
+
+    def _read_state(self, store):
+        # Pickle is only used to load a local file that caldera creates. Pickled data is not
+        # received over the network.
+        unpickler = _StateUnpickler(store)
+        ram = unpickler.load()  # nosec
+        if unpickler.error:
+            left_out = {kind: [obj for obj in objects if isinstance(obj, _WithoutCode)] for kind, objects in ram.items()}
+            for kind in ram:
+                ram[kind] = [obj for obj in ram[kind] if not isinstance(obj, _WithoutCode)]
+            try:
+                pickle.dumps(ram)
+            except Exception:  # something else holds such an object, and the state could not be saved again
+                raise unpickler.error
+            if any(objects for kind, objects in left_out.items() if kind not in self.schema):
+                # A plugin can keep things in a collection of its own that no file has, such as what a user made there
+                self.log.warning('Left out of the saved state, because the code of their plugin is gone: %s. The state as it was is in %s.' % (
+                    ', '.join(sorted({'%s of %s' % (kind, plugin_of(obj)) for kind, objects in left_out.items() for obj in objects})),
+                    self._back_up(['data/object_store'])))
+        return ram
 
     async def _keep_own_team_agents_of_restored_operations(self):
         """An unfinished restored operation owned by a team (RED or BLUE) keeps only the agents of that team. Agents
@@ -242,13 +296,58 @@ class DataService(DataServiceInterface, BaseService):
 
     async def remove_plugin_data(self, plugin: Plugin) -> None:
         for ram_key in self.schema:
-            removed = [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name]
-            self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) != plugin.name]
-            for obj in removed:
-                await self._keep_access_of_facts(ram_key, obj)
-        for section, entries in self._plugin_payloads.pop(plugin.name, {}).items():
-            current = self.get_config(name='payloads').get(section) or {}
-            for name in [name for name, value in entries.items() if current.get(name) == value]:
+            await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name])
+        self._remove_payload_entries(self.get_config(name='payloads'), self._plugin_payloads.pop(plugin.name, {}))
+
+    async def remove_data_of_other_plugins(self, names: Iterable[str]) -> None:
+        names, any_removed = {name.lower() for name in names}, False
+        others = [folder for folder in glob.glob('plugins/*/data') if pathlib.PurePath(folder).parts[1].lower() not in names]
+        for ram_key in [key for key in self.schema if key not in self.NOT_SAVED]:
+            in_data, in_others = self._ids_in_files(['data'], ram_key), self._ids_in_files(others, ram_key)
+            removed = []
+            for obj in self.ram[ram_key]:
+                owner = getattr(obj, 'plugin', None) or plugin_of(obj) or plugin_of(getattr(obj, 'module', None))
+                object_id = next((getattr(obj, field) for field in OBJECT_IDS if hasattr(obj, field)), None)
+                if owner and owner.lower() in names:
+                    continue
+                if object_id in in_data and not (owner and ram_key == 'planners'):  # a user's copy is another one if it has another name
+                    obj.plugin = ''  # a user has made or changed it; older versions did not note that of an objective
+                elif owner or object_id in in_others:  # nor did they note the plugin of every object
+                    removed.append(obj)
+            await self._remove_objects(ram_key, removed)
+            any_removed = any_removed or bool(removed)
+        for filename in [filename for folder in others for filename in glob.glob('%s/payloads/*.yml' % folder)]:
+            try:
+                self._remove_payload_entries(self.get_config(name='payloads'), self.strip_yml(filename)[0])
+            except Exception as e:
+                self.log.warning('Cannot tell which payload settings are from %s: %s: %s', filename, type(e).__name__, e)
+        if any_removed:
+            await self._verify_default_objective_exists()
+            await self.create_or_update_everything_adversary()
+
+    def get_payloads_config_to_save(self) -> dict:
+        config = copy.deepcopy(self.get_config(name='payloads'))
+        for sections in self._plugin_payloads.values():
+            self._remove_payload_entries(config, sections)
+        return config
+
+    async def _remove_objects(self, ram_key, removed):
+        ids = set(map(id, removed))
+        self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if id(obj) not in ids]
+        for obj in removed:
+            await self._keep_access_of_facts(ram_key, obj)
+
+    @staticmethod
+    def _ids_in_files(folders, ram_key):
+        """The ids of the objects of this kind that have a file in one of the folders: a file is named after the id."""
+        return {pathlib.PurePath(path).stem for folder in folders for path in glob.iglob('%s/%s/**/*.yml' % (folder, ram_key), recursive=True)}
+
+    @staticmethod
+    def _remove_payload_entries(config, sections):
+        """Take the entries of these sections out of the payload settings, except those that have another value there."""
+        for section, entries in sections.items():
+            current = config.get(section) or {}
+            for name in [name for name, value in (entries or {}).items() if current.get(name) == value]:
                 del current[name]
 
     async def store(self, c_object):

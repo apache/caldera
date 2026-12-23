@@ -529,7 +529,8 @@ class AppService(AppServiceInterface, BaseService):
     async def _save_configurations(self, main_config_file='default'):
         for cfg_name, cfg_file in [('main', main_config_file), ('agents', 'agents'), ('payloads', 'payloads')]:
             with self._log_failure('save conf/%s.yml' % cfg_file, saves=True):
-                write_config_file('conf/%s.yml' % cfg_file, yaml.dump(self.get_config(name=cfg_name)))
+                config = self.get_service('data_svc').get_payloads_config_to_save() if cfg_name == 'payloads' else self.get_config(name=cfg_name)
+                write_config_file('conf/%s.yml' % cfg_file, yaml.dump(config))
 
     async def _destroy_plugins(self):
         for plugin in await self._services.get('data_svc').locate('plugins', dict(enabled=True)):

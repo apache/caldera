@@ -21,10 +21,13 @@ server.py runs here from its first line until it has stopped again, in a new fol
 right after the answer, and started again. It then has to be the same as a new server with that choice in its settings file.
 The addresses that change a plugin come from the running server, the `live` lines from the plugin class, the ways to name a
 settings file from the parser of server.py, and the kinds of objects from the store.
+
+What users made or changed stays through all of that, also when it names something of the plugin.
 """
 
 import asyncio
 import contextlib
+import copy
 import itertools
 import logging
 import re
@@ -32,6 +35,7 @@ import runpy
 import shutil
 import signal
 import sys
+import tarfile
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -61,6 +65,7 @@ HOOK = '''
 from aiohttp import web
 
 from app.objects.c_obfuscator import Obfuscator
+from app.planners.atomic import LogicalPlanner  # noqa: F401
 
 description = 'A test plugin'
 address = '/plugin/demo/gui'
@@ -86,9 +91,7 @@ FILES = {
     'data/sources/demo.yml': '{id: demo, name: demo, facts: [{trait: a.b, value: c}]}',
     'data/payloads/demo.yml': 'standard_payloads: {demo.txt: {id: b0000000-0000-4000-8000-000000000001}}',
 }
-# Older than this test: a start brings back all that was saved, also what came from the files of a plugin that is off now. The
-# test fails once that is different, so that this goes away.
-STAY_AFTER_A_RESTART = {'objects', 'payloads'}
+FROM_FILES = {'abilities': 'ability_id', 'adversaries': 'adversary_id', 'objectives': 'id', 'planners': 'planner_id', 'sources': 'id'}
 MADE_BY_USERS = {'agents', 'operations', 'schedules'}  # kinds of objects that no file of a plugin holds
 
 
@@ -108,7 +111,7 @@ class Installation:
 
     def __init__(self, folder, monkeypatch, live=ALL_LIVE, chosen=False, options=()):
         self.folder, self.monkeypatch, self.options, self.path = folder, monkeypatch, options, _starts()[options]
-        for name in ('conf', 'data', 'static'):
+        for name in ('conf', 'static', *('data/' + kind for kind in FROM_FILES)):
             (folder / name).mkdir(parents=True)
         for name in ('default', 'agents', 'payloads'):
             shutil.copy(ROOT / 'conf' / (name + '.yml'), folder / 'conf')
@@ -124,13 +127,18 @@ class Installation:
     def _look():
         """What the server holds and serves."""
         app_svc, ram = BaseService.get_service('app_svc'), BaseService.get_service('data_svc').ram
-        plugin, = [plugin for plugin in ram['plugins'] if plugin.name == 'demo']
         return dict(
-            plugin=(plugin.enabled, plugin.state, plugin.enabled_next_start),
-            objects={kind: sorted('%s %s' % (type(obj).__name__, obj.display.get('name')) for obj in objects) for kind, objects in ram.items()},
+            plugin=[(plugin.enabled, plugin.state, plugin.enabled_next_start) for plugin in ram['plugins'] if plugin.name == 'demo'],
+            objects={kind: sorted('%s %s' % (type(obj).__name__, obj.display.get('name')) for obj in objects)
+                     for kind, objects in ram.items() if kind != 'plugins'},
             pages=sorted(route.resource.canonical for route in app_svc.plugin_routes),
             payloads={section: sorted(entries or ()) for section, entries in BaseWorld.get_config(name='payloads').items()},
         )
+
+    def set_choice(self, chosen):
+        """Write the choice into the settings file by hand."""
+        config = yaml.safe_load((self.folder / self.path).read_text())
+        (self.folder / self.path).write_text(yaml.safe_dump(dict(config, plugins=['demo'] if chosen else [])))
 
     def run(self, use=None, killed=False):
         """Starts the server, calls `use` with a client session and stops it. A server that is killed saves nothing more. Returns
@@ -179,10 +187,11 @@ class Installation:
             with contextlib.suppress(KeyboardInterrupt):
                 runpy.run_path(str(ROOT / 'server.py'), run_name='__main__')
         assert tasks, 'the server was not ready'
+        found = tasks[0].result()
         if killed:
             shutil.rmtree(self.folder)
             files.rename(self.folder)
-        return tasks[0].result()
+        return found
 
 
 @pytest.fixture(scope='module')
@@ -223,9 +232,9 @@ def _changes():
 def test_the_subjects_are_found(new_server):
     assert len(_starts()) >= 3 and len(LIVE_LINES) >= 8
     off, on = new_server[False], new_server[True]
-    assert (off['plugin'], on['plugin']) == ((False, 'off', False), (True, 'on', True))
+    assert (off['plugin'], on['plugin']) == ([(False, 'off', False)], [(True, 'on', True)])
     kinds = {kind for kind in on['objects'] if on['objects'][kind] != off['objects'][kind]}
-    assert kinds == set(on['objects']) - MADE_BY_USERS - {'plugins'}, 'Give the plugin of this test an object of each kind.'
+    assert kinds == set(on['objects']) - MADE_BY_USERS, 'Give the plugin of this test an object of each kind.'
     assert off['pages'] == [] != on['pages'] and off['payloads'] != on['payloads']
 
 
@@ -256,9 +265,7 @@ def test_the_next_start_does_what_was_chosen(install, new_server, live, options,
         request, expected, tried = installation.run(partial(_make_change, number=number, was=chosen), killed)
         seen = installation.run()
         different = {part: (seen[part], new_server[expected][part]) for part in seen if seen[part] != new_server[expected][part]}
-        # The server could not take the plugin away itself before it saved its state
-        known = chosen and not expected and not killed and 'off' not in Plugin.read_live(live)
-        if set(different) != (STAY_AFTER_A_RESTART if known else set()):
+        if different:
             wrong[request] = different
         number += 1
     assert wrong == {}
@@ -284,3 +291,279 @@ def test_every_service_of_core_is_known_as_one(install):
     install(chosen=True).run(replace)
     assert len(found) >= 11, found
     assert unknown == []
+
+
+MINE = 'Mine'  # what users have, by name
+LEFT_OUT = ('-P', '.')  # a start with other plugins only
+
+
+def _of_users():
+    """What users have in the store: {(kind, id): what a client sees of it, and its team}. The state of an operation goes on by itself."""
+    ram = BaseService.get_service('data_svc').ram
+    found = {(kind, obj.display.get('id', obj.unique)): dict(obj.display, team=obj.access.name) for kind, objects in ram.items() for obj in objects
+             if kind in MADE_BY_USERS or str(obj.display.get('name', '')).startswith(MINE)}
+    for display in found.values():
+        display.pop('state', None)
+    return found
+
+
+def _different(before, after):
+    """{place: (before, after)} for each value that is not the same."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        return {(key, *place): values for key in {**before, **after}
+                for place, values in _different(before.get(key), after.get(key)).items()}
+    return {} if before == after else {(): (before, after)}
+
+
+def _without_users(look):
+    """What the server holds apart from that."""
+    return dict(look, objects={kind: [text for text in texts if kind not in MADE_BY_USERS and ' %s ' % MINE not in text] for kind, texts in look['objects'].items()})
+
+
+def _copy(installation):
+    """A user has a file with the same id as each object of the plugin, and has changed the name."""
+    for kind in FROM_FILES:
+        for file in (installation.folder / 'plugins/demo/data' / kind).rglob('*.yml'):
+            content = yaml.safe_load(file.read_text())
+            for entry in content if isinstance(content, list) else [content]:
+                entry['name'] = '%s of %s' % (MINE, kind)
+            path = installation.folder / file.relative_to(installation.folder / 'plugins/demo')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(yaml.safe_dump(content))
+
+
+async def _use_the_plugin(session):
+    """A user makes one object of each kind, each with everything of the plugin that it can name."""
+    steps = [ABILITY, dict(ability_id=ABILITY, metadata=dict(step_id='one', executor_facts=dict(linux=[dict(trait='a.b', value='x')])))]
+    task = dict(adversary=dict(adversary_id='demo'), planner=dict(id='demo'), source=dict(id='demo'), auto_close=False)
+    for path, body in [
+        ('abilities', dict(description='x', tactic='discovery', technique_id='T1', technique_name='x', executors=[dict(name='sh', platform='linux', command='id')])),
+        ('adversaries', dict(atomic_ordering=steps, objective='demo')),
+        ('objectives', dict(goals=[dict(target='a.b', value='c', count=1)])),
+        ('sources', dict(facts=[dict(trait='a.b', value='c')], adjustments={ABILITY: {'a.b': [dict(value='c', offset=1)]}})),
+        ('operations', task),
+        ('schedules', dict(schedule='0 0 1 1 *', task=dict(task, name=MINE + ' task'))),
+    ]:
+        own_id = dict(id='mine') if path in FROM_FILES else {}
+        async with session.post('/api/v2/' + path, json=dict(body, name=MINE + ' of ' + path, **own_id)) as answer:
+            assert answer.status == 200, (path, await answer.text())
+    async with session.post('/api/v2/facts', json=dict(trait='learned', value=MINE)) as answer:
+        assert answer.status == 200, await answer.text()
+    assert {kind for kind, _ in _of_users()} >= {*FROM_FILES, 'operations', 'schedules'} - {'planners'}
+    return _of_users()
+
+
+async def _facts():
+    return sorted((fact.trait, fact.value) for fact in await BaseService.get_service('knowledge_svc').get_facts(dict(trait='learned')))
+
+
+async def _look_at_both(session):
+    return _without_users(Installation._look()), _of_users(), await _facts()
+
+
+def _turn_off(installation, how, killed, with_notes=True):
+    """The server runs with the plugin and saves its state, also when it is killed after that. The next start is without it.
+    Older versions did not note the plugin of every object, and kept its payload settings in the file for those of users."""
+    payloads = {}
+
+    async def before_the_end(session):
+        if how == 'address':
+            async with session.patch('/api/v2/plugins/demo', json=dict(enabled=False)) as answer:
+                assert (await answer.json())['state'] == 'needs_restart'
+        if not with_notes:
+            for objects in BaseService.get_service('data_svc').ram.values():
+                for obj in objects:
+                    vars(obj).pop('plugin', None)
+            payloads.update(copy.deepcopy(BaseWorld.get_config(name='payloads')))
+        await BaseService.get_service('app_svc').save_state()
+    installation.run(before_the_end, killed)
+    if payloads:
+        assert payloads['standard_payloads']
+        (installation.folder / 'conf' / 'payloads.yml').write_text(yaml.safe_dump(payloads))
+    if how == 'settings file':
+        installation.set_choice(False)
+    elif how == 'folder':
+        shutil.move(installation.folder / 'plugins' / 'demo', installation.folder.parent)
+    elif how == 'left out':
+        installation.options = LEFT_OUT
+
+
+def _turn_on(installation, how):
+    if how == 'folder':
+        shutil.move(installation.folder.parent / 'demo', installation.folder / 'plugins')
+    installation.options = ()
+    installation.set_choice(True)
+
+
+@pytest.mark.parametrize('killed', [False, True], ids=['stopped', 'killed'])
+@pytest.mark.parametrize('how', ['address', 'settings file', 'folder', 'left out'])
+class TestWhatUsersHave:
+    """However the plugin came to be off: nothing of it is there after the start, all that users have is, and the plugin is
+    whole again when it is on."""
+
+    def check(self, installation, new_server, how, mine, known=True):
+        seen, of_users, facts = installation.run(_look_at_both)
+        if known:
+            assert _different(dict(new_server[False], plugin=[] if how in ('folder', 'left out') else new_server[False]['plugin']), seen) == {}
+        assert _different(mine, of_users) == {}
+        assert facts == [('learned', MINE)]
+        _turn_on(installation, how)
+        seen, of_users, facts = installation.run(_look_at_both)
+        assert _different(new_server[True], seen) == {}
+        assert _different(mine, of_users) == {}
+        assert facts == [('learned', MINE)]
+
+    @pytest.mark.parametrize('with_notes', [True, False], ids=['', 'older state'])
+    def test_what_they_made_with_it_stays(self, install, new_server, how, killed, with_notes):
+        installation = install(live=(), chosen=True)
+        mine = installation.run(_use_the_plugin)
+        _turn_off(installation, how, killed, with_notes)
+        # With neither a note nor the folder nothing tells any more what is from the plugin, so it stays
+        self.check(installation, new_server, how, mine, known=with_notes or how != 'folder')
+
+    @pytest.mark.parametrize('older', [False, True], ids=['', 'older state'])
+    def test_their_changed_copies_stay(self, install, new_server, how, killed, older):
+        installation, mine = install(live=(), chosen=True), {}
+        _copy(installation)
+
+        async def make_mine(session):
+            for kind, objects in BaseService.get_service('data_svc').ram.items():
+                for obj in objects:
+                    if obj.display.get('name', '').startswith(MINE):
+                        if older and kind == 'objectives':  # an older version kept the first note
+                            obj.plugin = 'demo'
+                        obj.access = BaseWorld.Access.RED if older and kind != 'planners' else obj.access  # known from the saved state only
+            mine.update(_of_users())
+        installation.run(make_mine)
+        assert {kind for kind, _ in mine} == set(FROM_FILES)
+        _turn_off(installation, how, killed)
+        seen, of_users, _ = installation.run(_look_at_both)
+        assert _different(new_server[False]['objects'], seen['objects']) == {}
+        assert _different(mine, of_users) == {}
+        _turn_on(installation, how)
+        assert _different(mine, installation.run(_look_at_both)[1]) == {}
+
+
+@pytest.mark.parametrize('change', [False, True])
+def test_a_changed_copy_stays_while_the_server_runs(install, change):
+    installation = install(chosen=not change)
+    _copy(installation)
+
+    async def switch(session):
+        before = _of_users()
+        async with session.patch('/api/v2/plugins/demo', json=dict(enabled=change)) as answer:
+            assert (await answer.json())['state'] == ('on' if change else 'off')
+        return before, _of_users()
+    before, after = installation.run(switch)
+    assert {kind for kind, _ in before} == set(FROM_FILES)
+    assert _different(before, after) == {}
+
+
+@pytest.mark.parametrize('how', ['address', 'folder'])
+def test_an_operation_that_used_the_plugin_can_end(install, how):
+    installation = install(live=(), chosen=True)
+    installation.run(_use_the_plugin)
+    _turn_off(installation, how, killed=False)
+
+    async def end(session):
+        operation, = BaseService.get_service('data_svc').ram['operations']
+        if how == 'folder':  # its planner is gone, so a user ends it
+            async with session.patch('/api/v2/operations/' + operation.id, json=dict(state='finished')) as answer:
+                assert answer.status == 200, await answer.text()
+        else:
+            operation.auto_close = True
+            await asyncio.wait_for(operation.run(BaseService.get_services()), 10)
+        return operation.state, operation.stopped_because
+    assert installation.run(end) == ('finished', '')
+
+
+def test_a_fresh_start_has_nothing_of_the_plugin(install, new_server):
+    installation = install(live=(), chosen=True)
+    installation.run()
+    _turn_off(installation, 'address', killed=False, with_notes=False)
+    installation.options = ('--fresh',)
+    assert _different(new_server[False], installation.run()) == {}
+
+
+OWN_COLLECTION = '''
+
+from app.objects.interfaces.i_object import FirstClassObjectInterface
+from app.utility.base_object import BaseObject
+
+
+class Own(FirstClassObjectInterface, BaseObject):
+    unique = 'own'
+    display = dict(name='own')
+
+    def store(self, ram):
+        ram['own'].append(self)
+
+
+async def expansion(services):
+    await services.get('data_svc').apply('own')
+'''
+
+
+class TestCodeThatIsGone:
+    """The saved state can hold objects of the plugin's own classes."""
+
+    def make(self, install, held_by=None):
+        installation = install(live=(), chosen=True)
+        hook = installation.folder / 'plugins/demo/hook.py'
+        hook.write_text(hook.read_text() + OWN_COLLECTION)
+
+        async def store(session):
+            data_svc, own = BaseService.get_service('data_svc'), sys.modules['plugins.demo.hook'].Own()
+            await data_svc.store(own)
+            if held_by:
+                data_svc.ram[held_by][0].held = own
+        installation.run(store)
+        return installation, hook
+
+    @staticmethod
+    async def count(session):
+        return len(BaseService.get_service('data_svc').ram.get('own', ()))
+
+    @pytest.mark.parametrize('how', ['address', 'settings file', 'left out'])
+    def test_they_stay_as_long_as_there_is_code(self, install, how):
+        installation, _ = self.make(install)
+        _turn_off(installation, how, killed=False)
+        assert installation.run(self.count) == 1
+        _turn_on(installation, how)
+        assert installation.run(self.count) == 1
+
+    @pytest.mark.parametrize('how', ['folder', 'settings file'])
+    def test_the_server_starts_without_them(self, install, how, caplog):
+        """They are left out, the log says so, and nothing is lost: the state as it was can be put back."""
+        installation, hook = self.make(install)
+        saved = installation.folder / 'data' / 'object_store'
+        _turn_off(installation, how, killed=False)
+        before, code = saved.read_bytes(), hook.parent if hook.exists() else installation.folder.parent / 'demo'
+        if how == 'settings file':  # its code cannot be loaded, and nobody asks for the plugin
+            code = hook.read_text()
+            hook.write_text('import missing_package\n' + code)
+        assert installation.run(self.count) == 0
+        line, = [record.getMessage() for record in caplog.records if 'own of demo' in record.getMessage()]
+        backup, = (installation.folder / 'data' / 'backup').iterdir()
+        assert backup.name in line
+        with tarfile.open(backup) as tarball:
+            assert tarball.extractfile('data/object_store').read() == before
+        installation.run()
+        assert len(list(backup.parent.iterdir())) == 1
+        if how == 'settings file':
+            hook.write_text(code)
+        _turn_on(installation, how)
+        saved.write_bytes(before)
+        assert installation.run(self.count) == 1
+
+    @pytest.mark.parametrize('chosen, held_by', [(True, None), (False, 'planners')], ids=['chosen plugin', 'held by something else'])
+    def test_the_state_stays_as_it_is(self, install, chosen, held_by):
+        """The server does not start, as nobody has decided to go on without the objects or they cannot be left out."""
+        installation, hook = self.make(install, held_by)
+        installation.set_choice(chosen)
+        saved = installation.folder / 'data' / 'object_store'
+        before = saved.read_bytes()
+        hook.write_text('import missing_package\n' + hook.read_text())
+        with pytest.raises(ModuleNotFoundError, match='missing_package'):
+            installation.run()
+        assert saved.read_bytes() == before
