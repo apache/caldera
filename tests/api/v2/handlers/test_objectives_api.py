@@ -15,10 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pathlib
+
 import pytest
+import yaml
 
 from http import HTTPStatus
 
+from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective, ObjectiveSchema
 from app.objects.secondclass.c_goal import Goal
 from app.utility.base_service import BaseService
@@ -161,3 +165,76 @@ class TestObjectivesApi:
         assert objective == expected_new_objective_dump
         stored_objective = (await BaseService.get_service('data_svc').locate('objectives', {'id': '456'}))[0]
         assert stored_objective.schema.dump(stored_objective) == expected_new_objective_dump
+
+    @pytest.mark.parametrize('method, url', [('post', '/api/v2/objectives'), ('put', '/api/v2/objectives/limited'),
+                                             ('patch', '/api/v2/objectives/123')])
+    @pytest.mark.parametrize('limits', [dict(max_steps=0), dict(max_minutes='ten'), dict(max_hosts=2), None])
+    async def test_limits_that_cannot_be_read_are_refused(self, api_v2_client, api_cookies, test_objective, method, url,
+                                                          limits):
+        resp = await api_v2_client.request(method, url, cookies=api_cookies, json=dict(name='limited', limits=limits))
+        assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert [o.limits for o in await BaseService.get_service('data_svc').locate('objectives')] == [{}]
+
+    @pytest.mark.parametrize('method, url', [('post', '/api/v2/objectives'), ('put', '/api/v2/objectives/456'),
+                                             ('patch', '/api/v2/objectives/123')])
+    async def test_unknown_operator_is_refused(self, api_v2_client, api_cookies, test_objective, new_objective_payload, method, url):
+        before = [o.display for o in await BaseService.get_service('data_svc').locate('objectives')]
+        for operator in ('=>', '', 'IN', '===', ' =='):
+            new_objective_payload['goals'][0]['operator'] = operator
+            resp = await api_v2_client.request(method, url, cookies=api_cookies, json=new_objective_payload)
+            assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+            assert f'Unknown operator "{operator}". Use one of these' in (await resp.json())['json']['goals']['0']['operator'][0]
+        assert [o.display for o in await BaseService.get_service('data_svc').locate('objectives')] == before
+
+    async def test_only_put_removes_limits(self, api_v2_client, api_cookies, new_objective_payload):
+        for method, limits, expected in (
+                ('put', dict(max_steps=5, max_minutes=60), dict(max_steps=5, max_minutes=60)),
+                ('patch', dict(max_steps=3), dict(max_steps=3, max_minutes=60)),
+                ('patch', dict(max_minutes=90), dict(max_steps=3, max_minutes=90)),
+                ('patch', {}, dict(max_steps=3, max_minutes=90)),
+                ('patch', None, dict(max_steps=3, max_minutes=90)),
+                ('put', dict(max_steps=2), dict(max_steps=2)),
+                ('put', None, {})):
+            payload = dict(new_objective_payload, **({} if limits is None else dict(limits=limits)))
+            resp = await api_v2_client.request(method, '/api/v2/objectives/456', cookies=api_cookies, json=payload)
+            assert resp.status == HTTPStatus.OK
+            assert (await resp.json())['limits'] == expected
+
+    async def test_objective_without_a_file_can_be_changed(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
+        """The default objective is made by the server, so it has no file at first."""
+        monkeypatch.chdir(tmp_path)
+        pathlib.Path('data/objectives').mkdir(parents=True)
+        data_svc = BaseService.get_service('data_svc')
+        await data_svc._verify_default_objective_exists()
+        objective = (await data_svc.locate('objectives'))[0]
+        objective.access, objective.limits = data_svc.Access.RED, dict(max_minutes=90)
+        url = '/api/v2/objectives/' + DEFAULT_OBJECTIVE_ID
+        expected = await (await api_v2_client.get(url, cookies=api_cookies)).json()
+        for change in (dict(limits=dict(max_steps=3)), dict(description='changed'), dict(limits=dict(max_minutes=60))):
+            resp = await api_v2_client.patch(url, cookies=api_cookies, json=change)
+            assert resp.status == HTTPStatus.OK
+            expected.update({**change, 'limits': {**expected['limits'], **change.get('limits', {})}})
+            assert await resp.json() == expected
+        stored = yaml.safe_load(pathlib.Path('data/objectives', DEFAULT_OBJECTIVE_ID + '.yml').read_text())
+        assert stored['limits'] == dict(max_steps=3, max_minutes=60)
+        assert not {'percentage', 'run_every_step'} & set(stored)
+        assert [objective.run_every_step for objective in await data_svc.locate('objectives')] == [True]
+
+    @pytest.mark.parametrize('content', ['id: "123"\nname: [\n', '', 'text', 'id: "123"\nlimits: {max_steps: ten, max_minutes: 5}\n', None])
+    async def test_objective_with_an_unreadable_file(self, api_v2_client, api_cookies, test_objective, monkeypatch, tmp_path, content):
+        """PATCH is refused and leaves the file alone, as long as the result could not be read. PUT repairs it."""
+        monkeypatch.chdir(tmp_path)
+        path = pathlib.Path('data/objectives/123.yml')
+        path.parent.mkdir(parents=True)
+        if content is not None:
+            path.write_text(content)
+        test_objective.access, test_objective.limits = BaseService.Access.RED, None
+        for change in (dict(name='new'), dict(limits=dict(max_minutes=9))):
+            resp = await api_v2_client.patch('/api/v2/objectives/123', cookies=api_cookies, json=change)
+            assert resp.status == HTTPStatus.BAD_REQUEST
+            assert 'PUT' in (await resp.json())['error']
+            assert (path.read_text() if path.exists() else None) == content
+            assert test_objective.limits is None
+        resp = await api_v2_client.put('/api/v2/objectives/123', cookies=api_cookies, json=dict(name='new', limits=dict(max_steps=3)))
+        assert resp.status == HTTPStatus.OK
+        assert test_objective.limits == yaml.safe_load(path.read_text())['limits'] == dict(max_steps=3)

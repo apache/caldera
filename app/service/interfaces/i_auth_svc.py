@@ -17,6 +17,8 @@
 
 import abc
 
+from aiohttp import web
+
 
 class AuthServiceInterface(abc.ABC):
 
@@ -68,5 +70,14 @@ class AuthServiceInterface(abc.ABC):
         :param request:
         :return: its access values, none for an unknown caller
         :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
+        """
+        Tell who sends a request
+        :param request:
+        :return: (name, type); type is 'account' or 'api_key', the name of a key is its group
         """
         raise NotImplementedError

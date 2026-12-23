@@ -85,7 +85,7 @@ class RestServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def update_chain_data(self, data, access=None):
+    def update_chain_data(self, data, access=None, requester=(None, None)):
         raise NotImplementedError
 
     @abc.abstractmethod

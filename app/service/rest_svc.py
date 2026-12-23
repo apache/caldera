@@ -25,13 +25,14 @@ import uuid
 import re
 import logging
 
+import marshmallow as ma
 import yaml
 from aiohttp import web
 
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
-from app.objects.c_ability import Ability
+from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_source import Source
 from app.objects.c_schedule import Schedule
 from app.objects.secondclass.c_executor import Executor
@@ -100,6 +101,11 @@ class RestService(RestServiceInterface, BaseService):
             data = [data]
         self._check_file_ids(data)
         await self._check_stored_access('adversaries', 'adversary_id', data, access)
+        for adv in data:
+            adv['atomic_ordering'] = [self._entry_to_step(entry) for entry in adv['atomic_ordering']]
+            if 'objective' in adv:
+                adv['objective'] = self._entry_to_objective(adv['objective'])
+        self._check_items(Adversary, data)
         r = []
         for adv in data:
             r.extend(await self._persist_adversary(access, adv))
@@ -148,6 +154,7 @@ class RestService(RestServiceInterface, BaseService):
             if source_id and not await data_svc.locate('sources', match=dict(id=source_id)) and \
                     await data_svc.is_fact_source_id(source_id, self._get_allowed_from_access(access)):
                 raise web.HTTPBadRequest(body='The id is in use already, choose another one for the fact source')
+        self._check_items(Source, data)
         r = []
         for source in data:
             r.extend(await self._persist_source(access, source))
@@ -163,6 +170,9 @@ class RestService(RestServiceInterface, BaseService):
             data = [data]
         self._check_file_ids(data)
         await self._check_stored_access('objectives', 'id', data, access)
+        for obj in data:
+            await self._keep_limits(obj)
+        self._check_items(Objective, data)
         r = []
         for obj in data:
             r.extend(await self._persist_objective(access, obj))
@@ -306,17 +316,21 @@ class RestService(RestServiceInterface, BaseService):
             await agent.gui_modification(**data)
             return agent.display
 
-    async def update_chain_data(self, data, access=None):
-        """Takes {'link_id', 'status', 'command'?} and the caller's access -> sets them; 404 unknown, 403 not owner."""
+    async def update_chain_data(self, data, access=None, requester=(None, None)):
+        """Takes {'link_id', 'status', 'command'?}, the caller's access and who asks (name, type) -> sets them; 404 unknown,
+        403 not owner."""
         link = await self._get_authorized_link(data.pop('link_id'), access,
                                                'Cannot modify link due to insufficient permissions')
-        link.status = data.get('status')
+        link.change_status(data.get('status'), requester)
         if data.get('command'):
             link.command = data.get('command')
         return ''
 
     async def create_operation(self, access, data):
         operation = await self._build_operation_object(access, data)
+        start_error = await operation.get_start_error(self.get_service('data_svc'))
+        if start_error:
+            raise ma.ValidationError(start_error)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
         asyncio.create_task(operation.run(self.get_services()))
@@ -394,6 +408,9 @@ class RestService(RestServiceInterface, BaseService):
             if not access.get('access') or not operation.match(access) or not targets or \
                     not all(agent.match(access) for agent in targets):
                 raise web.HTTPForbidden(body='Cannot apply link due to insufficient permissions')
+        refusal = operation.get_refusal(link)
+        if refusal:
+            raise ma.ValidationError(refusal)
         return await operation.apply(link)
 
     async def add_manual_command(self, access, data):
@@ -424,6 +441,9 @@ class RestService(RestServiceInterface, BaseService):
         link = Link.load(dict(command=encoded_command, paw=agent.paw, cleanup=0, ability=ability, score=0, jitter=2,
                               executor=executor, status=operation.link_status()))
         link.apply_id(agent.host)
+        refusal = operation.get_refusal(link)
+        if refusal:
+            return dict(error=refusal)
         operation.add_link(link)
 
         return dict(link=link.unique)
@@ -540,6 +560,9 @@ class RestService(RestServiceInterface, BaseService):
         group = data.pop('group', '')
         planner = await self.get_service('data_svc').locate('planners', match=dict(name=data.get('planner', 'atomic')))
         adversary = await self._construct_adversary_for_op(data.pop('adversary_id', ''))
+        start_error = adversary.start_error(planner[0])
+        if start_error:
+            raise ma.ValidationError(start_error)
         allowed = self._get_allowed_from_access(access)
         agents = await self.construct_agents_for_group(group, access=allowed)
         sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic'),
@@ -647,15 +670,46 @@ class RestService(RestServiceInterface, BaseService):
     async def _explode_display_results(self, object_name, results):
         if object_name == 'adversaries':
             for adv in results:
-                adv['atomic_ordering'] = [ab.display for ab_id in adv['atomic_ordering'] for ab in
-                                          await self.get_service('data_svc').locate('abilities',
-                                                                                    match=dict(ability_id=ab_id))]
+                adv['atomic_ordering'] = [entry for step in adv['atomic_ordering'] for entry in
+                                          await self._step_to_entries(step)]
                 if adv['objective']:
                     objectives = await self.get_service('data_svc').locate('objectives',
                                                                            match=dict(id=adv['objective']))
                     if objectives:
                         adv['objective'] = objectives[0].display
         return results
+
+    async def _step_to_entries(self, step):
+        """Show a profile step as the ability it uses. A step object is added as it is, so that it can be saved again."""
+        ability_id = step['ability_id'] if isinstance(step, dict) else step
+        abilities = await self.get_service('data_svc').locate('abilities', match=dict(ability_id=ability_id))
+        if isinstance(step, dict):
+            return [dict(ab.display, step=step) for ab in abilities or [Ability(ability_id=ability_id)]]
+        return [ab.display for ab in abilities]
+
+    @staticmethod
+    def _entry_to_step(entry):
+        """Read a profile step from what _step_to_entries() shows, a step object, or a dictionary with nothing but an id.
+
+        Any other dictionary stays whole, so that no field gets lost: AdversarySchema refuses it if it has no ability id,
+        and Adversary.start_error() names the fields that this version does not know.
+        """
+        if not entry or not isinstance(entry, dict):
+            return entry
+        if len(entry) == 1 and 'metadata' not in entry:
+            return list(entry.values())[0]
+        shown, step = set(AbilitySchema().fields), entry.get('step')
+        if set(entry) == shown:
+            return entry['ability_id']
+        if set(entry) == shown | {'step'} and isinstance(step, dict) and step.get('ability_id') == entry['ability_id']:
+            return step
+        return entry
+
+    @staticmethod
+    def _entry_to_objective(entry):
+        """Read the id of an objective from what _explode_display_results() shows: the whole objective, or only its id. Empty
+        stands for the default objective."""
+        return (entry.get('id', entry) if isinstance(entry, dict) else entry) or ''
 
     async def _search_for_named_objects(self, ram_key, identifier, data, access):
         """Takes a store key, its id field, a legacy delete's data and the caller's (non-None) access -> the search
@@ -708,8 +762,6 @@ class RestService(RestServiceInterface, BaseService):
         """
         if not adv.get('id') or not adv['id']:
             adv['id'] = str(uuid.uuid4())
-        obj_default = (await self._services.get('data_svc').locate('objectives', match=dict(name='default')))[0]
-        adv['atomic_ordering'] = [list(ab_dict.values())[0] for ab_dict in adv['atomic_ordering']]
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='adversaries')
         if file_path:
             # exists
@@ -721,11 +773,9 @@ class RestService(RestServiceInterface, BaseService):
             # new
             file_path = 'data/adversaries/%s.yml' % adv['id']
             allowed = self._get_allowed_from_access(access)
-            adv['objective'] = adv.get('objective', obj_default)
             final = adv
-        # verfiy objective is valid
-        if len(await self.get_service('data_svc').locate('objectives', match=dict(id=final['objective']))) == 0:
-            final['objective'] = obj_default.id
+        if not final.get('objective'):
+            final['objective'] = DEFAULT_OBJECTIVE_ID
         await self._save_and_refresh_item(file_path, Adversary, final, allowed)
         stored_adv = await self._services.get('data_svc').locate('adversaries', dict(adversary_id=final["id"]))
         for a in stored_adv:
@@ -818,6 +868,14 @@ class RestService(RestServiceInterface, BaseService):
     async def _persist_objective(self, access, objective):
         return await self._persist_item(access, 'objectives', Objective, objective)
 
+    async def _keep_limits(self, objective):
+        """Add the stored limits to an objective that is sent without limits, so that nobody removes them unseen."""
+        current = await self.get_service('data_svc').locate('objectives', match=dict(id=objective.get('id')))
+        if current and current[0].limits != {} and 'limits' not in objective:
+            if current[0].limits is None:
+                raise ma.ValidationError('The limits of the stored objective cannot be read. Send the limits it should have.')
+            objective['limits'] = dict(current[0].limits)
+
     async def _persist_item(self, access, object_class_name, object_class, item):
         if not item.get('id') or not item['id']:
             item['id'] = str(uuid.uuid4())
@@ -835,9 +893,23 @@ class RestService(RestServiceInterface, BaseService):
         return [i.display for i in await self.get_service('data_svc').locate(object_class_name, dict(id=final['id']))]
 
     async def _save_and_refresh_item(self, file_path, object_class, final, allowed):
-        await self.get_service('file_svc').save_file(file_path, yaml.dump(final, encoding='utf-8', sort_keys=False),
-                                                     '', encrypt=False)
+        await self.get_service('file_svc').save_file(file_path, self._to_yaml(object_class, final), '', encrypt=False)
         await self.get_service('data_svc').load_yaml_file(object_class, file_path, allowed)
+
+    def _check_items(self, object_class, items):
+        """Check all items of a request before the first one is written, so that a refused request changes nothing."""
+        for item in items:
+            item['id'] = item.get('id') or str(uuid.uuid4())
+            self._to_yaml(object_class, item)
+
+    @staticmethod
+    def _to_yaml(object_class, item):
+        """Get the content of the file of an item. An item that could not be loaded again from that content is refused."""
+        content = yaml.dump(item, encoding='utf-8', sort_keys=False)
+        errors = (object_class.load_schema or object_class.schema).validate(yaml.load(content, Loader=yaml.FullLoader))
+        if errors:
+            raise ma.ValidationError(errors)
+        return content
 
     async def _strip_parsers_from_ability(self, ability):
         """Remove the parsers sub-dict from the executors of an ability

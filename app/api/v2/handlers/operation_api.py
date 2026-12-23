@@ -26,8 +26,9 @@ from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.api.v2.responses import JsonHttpNotFound
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.api.v2.schemas.link_result_schema import LinkResultSchema
+from app.api.v2.schemas.operation_steps_schemas import OperationStepsSchema
 from app.objects.c_operation import Operation, OperationSchema, OperationSchemaAlt, OperationOutputRequestSchema
-from app.objects.secondclass.c_link import LinkSchema
+from app.objects.secondclass.c_link import DetectionSchema, LinkSchema
 
 
 class OperationApi(BaseObjectApi):
@@ -48,10 +49,12 @@ class OperationApi(BaseObjectApi):
         router.add_delete('/operations/{id}', self.delete_operation)
         router.add_post('/operations/{id}/report', self.get_operation_report)
         router.add_post('/operations/{id}/event-logs', self.get_operation_event_logs)
+        router.add_get('/operations/{id}/steps', self.get_operation_steps)
         router.add_get('/operations/{id}/links', self.get_operation_links)
         router.add_get('/operations/{id}/links/{link_id}', self.get_operation_link)
         router.add_get('/operations/{id}/links/{link_id}/result', self.get_operation_link_result)
         router.add_patch('/operations/{id}/links/{link_id}', self.update_operation_link)
+        router.add_put('/operations/{id}/links/{link_id}/detection', self.set_operation_link_detection)
         router.add_post('/operations/{id}/potential-links', self.create_potential_link)
         router.add_get('/operations/{id}/potential-links', self.get_potential_links)
         router.add_get('/operations/{id}/potential-links/{paw}', self.get_potential_links_by_paw)
@@ -110,7 +113,8 @@ class OperationApi(BaseObjectApi):
                           summary='Create a new Caldera operation record',
                           description='Create a new Caldera operation using the format provided in the '
                                       '`OperationSchema`. Required schema fields are as follows: "name", '
-                                      '"adversary.adversary_id", "planner.id", and "source.id"')
+                                      '"adversary.adversary_id", "planner.id", and "source.id". An operation is '
+                                      'refused if the objective of its adversary does not exist or cannot be read.')
     @aiohttp_apispec.request_schema(OperationSchema)
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='The response is the newly-created operation report.')
@@ -122,7 +126,8 @@ class OperationApi(BaseObjectApi):
                           summary='Update fields within an operation',
                           description='Update one Caldera operation in memory based on the operation id (String '
                                       'UUID). The `state`, `autonomous` and `obfuscator` fields in the operation '
-                                      'object may be edited in the request body using the `OperationSchema`.',
+                                      'object may be edited in the request body using the `OperationSchema`. The '
+                                      '`limits` in the `objective` may be added or lowered, never raised.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',
@@ -200,6 +205,27 @@ class OperationApi(BaseObjectApi):
         output = await self._read_output_parameter_(request)
         report = await self._api_manager.get_operation_event_logs(operation_id, access, output)
         return web.json_response(report)
+
+    @aiohttp_apispec.docs(tags=['operations'],
+                          summary='Retrieve the results of an operation, step by step',
+                          description='Retrieve the steps of the adversary profile as they were when the operation '
+                                      'started, each with the commands it led to on every agent, and why the other '
+                                      'agents got no command. Commands that belong to no step are in `other_runs`. '
+                                      'Works during and after the operation. Uses the same access rule as '
+                                      '`/operations/{id}`.',
+                          parameters=[{
+                              'in': 'path',
+                              'name': 'id',
+                              'schema': {'type': 'string'},
+                              'required': 'true',
+                              'description': 'UUID of the operation object to retrieve the steps of.'
+                          }])
+    @aiohttp_apispec.response_schema(OperationStepsSchema, description='The steps of the operation with their results.')
+    async def get_operation_steps(self, request: web.Request):
+        operation_id = request.match_info.get('id')
+        access = await self.get_request_permissions(request)
+        steps = await self._api_manager.get_operation_steps(operation_id, access)
+        return web.json_response(steps)
 
     @aiohttp_apispec.docs(tags=['operations'],
                           summary='Get Links from Operation',
@@ -306,7 +332,39 @@ class OperationApi(BaseObjectApi):
         link_id = request.match_info.get('link_id')
         access = await self.get_request_permissions(request)
         data = await request.json()
-        link = await self._api_manager.update_operation_link(operation_id, link_id, data, access)
+        link = await self._api_manager.update_operation_link(operation_id, link_id, data, access,
+                                                             await self._auth_svc.get_requester(request))
+        return web.json_response(link)
+
+    @aiohttp_apispec.docs(tags=['operations'],
+                          summary='Record whether defenders saw a link',
+                          description='Sets whether the command of the link was seen by defenders: `state` is '
+                                      '`detected`, `not_detected` or `unknown`, with an optional `note` (String) and '
+                                      '`evidence` (list of Strings). The server records who set it and when. The last '
+                                      'mark counts; to undo a mark, set `unknown`. Allowed once an agent has collected '
+                                      'the command, also in finished operations.',
+                          parameters=[{
+                              'in': 'path',
+                              'name': 'id',
+                              'schema': {'type': 'string'},
+                              'required': 'true',
+                              'description': 'String UUID of the Operation containing desired link.'},
+                              {
+                              'in': 'path',
+                              'name': 'link_id',
+                              'schema': {'type': 'string'},
+                              'required': 'true',
+                              'description': 'String UUID of the Link with the above operation.'}
+                          ])
+    @aiohttp_apispec.request_schema(DetectionSchema)
+    @aiohttp_apispec.response_schema(LinkSchema, description='The link with its new mark.')
+    async def set_operation_link_detection(self, request: web.Request):
+        operation_id = request.match_info.get('id')
+        link_id = request.match_info.get('link_id')
+        access = await self.get_request_permissions(request)
+        mark = await self.parse_json_body(request, DetectionSchema())
+        requester = await self._auth_svc.get_requester(request)
+        link = await self._api_manager.set_operation_link_detection(operation_id, link_id, mark, access, requester)
         return web.json_response(link)
 
     @aiohttp_apispec.docs(tags=['operations'],

@@ -142,6 +142,10 @@ class AppService(AppServiceInterface, BaseService):
                             full_planner = await self.get_service('data_svc').locate('planners', match=dict(planner_id=sop.planner.planner_id))
                             if full_planner:
                                 sop.planner = copy.deepcopy(full_planner[0])
+                        start_error = sop.adversary.start_error(sop.planner) if sop.adversary and sop.planner else None
+                        if start_error:
+                            self.log.error('Scheduled operation %s was not started. %s', sop.name, start_error)
+                            continue
                         if sop.source:
                             full_source = await self.get_service('data_svc').locate('sources', match=dict(id=sop.source.id,
                                                                                                           access=(sop.access, self.Access.APP)))
@@ -159,7 +163,13 @@ class AppService(AppServiceInterface, BaseService):
 
     async def resume_operations(self):
         data_svc = self.get_service('data_svc')
-        restored_ids = {op.id for op in await data_svc.locate('operations', match=dict(finish=None))}
+        restored_ids = set()
+        for op in await data_svc.locate('operations', match=dict(finish=None)):
+            restored_ids.add(op.id)
+            for link in op.chain:
+                # The server stopped while the output was parsed: nothing will finish this link any more
+                if link.is_finished() and not link.can_ignore() and not link.finish:
+                    link.finish = self.get_current_timestamp()
         await asyncio.sleep(10)
         for op in await data_svc.locate('operations', match=dict(finish=None)):
             if op.id in restored_ids:

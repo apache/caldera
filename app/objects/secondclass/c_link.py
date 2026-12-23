@@ -21,6 +21,7 @@ import uuid
 from base64 import b64decode
 from datetime import datetime, timezone
 from importlib import import_module
+from types import MappingProxyType
 
 import marshmallow as ma
 
@@ -35,6 +36,25 @@ from app.utility.base_service import BaseService
 
 
 NO_STATUS_SET = object()
+
+
+class DecisionSchema(ma.Schema):
+
+    state = ma.fields.String(validate=ma.validate.OneOf(['approved', 'discarded']))
+    set_by = ma.fields.String()
+    set_by_type = ma.fields.String()
+    set_at = ma.fields.String()
+
+
+class DetectionSchema(ma.Schema):
+
+    state = ma.fields.String(required=True, validate=ma.validate.OneOf(['detected', 'not_detected', 'unknown']))
+    note = ma.fields.String(load_default='', validate=ma.validate.Length(max=2000))
+    evidence = ma.fields.List(ma.fields.String(validate=ma.validate.Length(max=500)), load_default=list,
+                              validate=ma.validate.Length(max=10))
+    set_by = ma.fields.String(dump_only=True)
+    set_by_type = ma.fields.String(dump_only=True)
+    set_at = ma.fields.String(dump_only=True)
 
 
 class LinkSchema(ma.Schema):
@@ -66,6 +86,13 @@ class LinkSchema(ma.Schema):
     output = ma.fields.String()
     deadman = ma.fields.Boolean()
     agent_reported_time = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, load_default=None)
+    step_id = ma.fields.String(load_default=None, allow_none=True)
+    exit_code = ma.fields.String(dump_only=True)
+    fail_reason = ma.fields.String(dump_only=True)
+    cleans = ma.fields.List(ma.fields.String(), dump_only=True)
+    decision = ma.fields.Nested(DecisionSchema(), dump_only=True)
+    detection = ma.fields.Nested(DetectionSchema(), dump_only=True)
+    refused = ma.fields.String(dump_only=True)
 
     @ma.pre_load()
     def fix_ability(self, link, **_):
@@ -102,6 +129,8 @@ class LinkSchema(ma.Schema):
     def prepare_dump(self, data, **_):
         if data.get('agent_reported_time', None) is None:
             data.pop('agent_reported_time', None)
+        if not data.get('refused'):
+            data.pop('refused', None)
         return data
 
 
@@ -114,8 +143,26 @@ class Link(BaseObject):
 
     RESERVED = dict(origin_link_id='#{origin_link_id}')
 
+    # Class defaults, because links restored from a state that an older version saved have none of these.
+    step_id = None  # The profile step this link belongs to; None if the step is a plain ability id.
+    # Trait to the value that the step gives it, or to None if it only has values for other platforms.
+    # Read-only here; the planner gives each link of a step its own dict.
+    step_facts = MappingProxyType({})
+    refused = ''  # Why the operation did not hand this step to an agent. Class default, for links restored from older versions.
+
     EVENT_EXCHANGE = 'link'
     EVENT_QUEUE_STATUS_CHANGED = 'status_changed'
+    EVENT_QUEUE_DETECTION_CHANGED = 'detection_changed'
+
+    MAX_DETECTIONS = 50
+
+    # Defaults on the class, because links restored from an older saved state do not run the constructor.
+    # Values are plain data, so that an older version can still load a state saved by this one.
+    exit_code = None
+    fail_reason = None  # exit_code, timeout, parser or agent_lost
+    cleans = ()  # on a clean-up link: ids of the links it was made for
+    decision = None
+    detections = ()  # oldest first, the last one counts
 
     @property
     def raw_command(self):
@@ -149,6 +196,14 @@ class Link(BaseObject):
         return self._status
 
     @property
+    def detection(self) -> dict | None:
+        return self.detections[-1] if self.detections else None
+
+    @property
+    def outcome(self) -> dict:
+        return LinkSchema(only=['step_id', 'exit_code', 'fail_reason', 'cleans', 'decision', 'detection']).dump(self)
+
+    @property
     def display(self):
         dump = LinkSchema(exclude=['jitter']).dump(self)
         dump['command'] = self.decode_bytes(dump['command'])
@@ -177,7 +232,7 @@ class Link(BaseObject):
         return variable in cls.RESERVED
 
     def __init__(self, command='', plaintext_command='', paw='', ability=None, executor=None, status=-3, score=0, jitter=0, cleanup=0, id='',
-                 pin=0, host=None, deadman=False, used=None, relationships=None, agent_reported_time=None):
+                 pin=0, host=None, deadman=False, used=None, relationships=None, agent_reported_time=None, step_id=None):
         super().__init__()
         self.id = str(id)
         self.command = command
@@ -203,6 +258,8 @@ class Link(BaseObject):
         self.output = False
         self.deadman = deadman
         self.agent_reported_time = agent_reported_time
+        if step_id is not None:  # otherwise the class default, as for a restored link
+            self.step_id = step_id
 
     def __eq__(self, other):
         if isinstance(other, Link):
@@ -222,6 +279,7 @@ class Link(BaseObject):
                     logging.getLogger('link').debug(f'link {self.id} (ability id={self.ability.ability_id}) encountered '
                                                     f'an error during execution, which was caught during parsing.')
                     self.status = self.states['ERROR']
+                    self.fail_reason = 'parser'
                     relationships = []  # we didn't actually get anything out of this, so let's reset
                 else:
                     await self.create_relationships(relationships, operation)
@@ -242,12 +300,62 @@ class Link(BaseObject):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],
                                self.states['ERROR'], self.states['TIMEOUT']]
 
+    def result_state(self, operation_ended: bool) -> str:
+        """Tell in one word how far this link got. `finish`, not `status`, says that its result is there."""
+        results = {self.states['SUCCESS']: 'worked', self.states['ERROR']: 'failed', self.states['TIMEOUT']: 'timed_out'}
+        if self.finish or (operation_ended and self.status in results):
+            return results.get(self.status, 'failed')
+        if self.status == self.states['HIGH_VIZ']:
+            return 'too_visible'
+        if self.status == self.states['DISCARD'] and not self.collect:
+            return 'skipped' if self.refused else 'discarded'
+        if self.fail_reason == 'agent_lost' or self.status == self.states['UNTRUSTED']:
+            return 'agent_lost'
+        if self.collect or self.status in results:
+            return 'no_answer' if operation_ended else 'running'
+        if operation_ended:
+            return 'skipped'
+        return 'waiting' if self.status == self.states['PAUSE'] else 'queued'
+
+    def set_result(self, status: int, exit_code: int | str | None) -> None:
+        self.status = status
+        self.exit_code = str(exit_code) if exit_code not in (None, '') else None
+        if status == self.states['TIMEOUT']:
+            self.fail_reason = 'timeout'
+        elif status != self.states['SUCCESS'] and self.exit_code:
+            self.fail_reason = 'exit_code'
+        else:
+            self.fail_reason = None
+
+    def set_agent_lost(self) -> bool:
+        """Record that the agent stopped answering. Returns False if its result arrived before."""
+        if self.finish or self.is_finished():
+            return False
+        self.fail_reason = 'agent_lost'
+        return True
+
+    def change_status(self, status: int, requester: tuple[str | None, str | None]) -> None:
+        """Set the status somebody asks for, and record who approved or discarded the link."""
+        if status != self.status:
+            if status == self.states['DISCARD']:
+                self.decision = dict(state='discarded', **self._set_by(requester))
+            elif self.status == self.states['PAUSE'] and status == self.states['EXECUTE']:
+                self.decision = dict(state='approved', **self._set_by(requester))
+        self.status = status
+
+    def add_detection(self, mark: dict, requester: tuple[str | None, str | None]) -> None:
+        self.detections = [*self.detections, dict(mark, **self._set_by(requester))][-self.MAX_DETECTIONS:]
+
     def is_valid_status(self, status):
         return status in self.states.values()
 
     def replace_origin_link_id(self):
         decoded_cmd = self.decode_bytes(self.command)
         self.command = self.encode_string(decoded_cmd.replace(self.RESERVED['origin_link_id'], self.id))
+
+    def _set_by(self, requester):
+        name, requester_type = requester
+        return dict(set_by=name, set_by_type=requester_type, set_at=self.get_current_timestamp())
 
     def _emit_status_change_event(self, from_status, to_status):
         event_svc = BaseService.get_service('event_svc')
@@ -275,6 +383,11 @@ class Link(BaseObject):
     async def _load_module(module_type, module_info):
         module = import_module(module_info['module'])
         return getattr(module, module_type)(module_info)
+
+    def is_step_value(self, fact: Fact) -> bool:
+        """True if the profile gave this value to the link, so that it was not found on a target."""
+        given = self.step_facts.get(fact.trait)
+        return given is not None and str(given.value).strip() == str(fact.value).strip()
 
     async def create_relationships(self, relationships, operation):
         for relationship in relationships:
@@ -311,6 +424,8 @@ class Link(BaseObject):
         return owners == {access}
 
     async def save_fact(self, operation, fact, score, relationship):
+        if self.is_step_value(fact):
+            return
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         access = await self._access_of_findings(operation)
         all_facts = await operation.all_facts() if operation else self.facts

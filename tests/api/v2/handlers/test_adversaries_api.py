@@ -251,3 +251,39 @@ class TestAdversariesApi:
         assert await BaseService.get_service('data_svc').locate('adversaries',
                                                                 match={'adversary_id': output['adversary_id']})
         assert output == expected_new_adversary_dump
+
+
+def step(step_id, **executor_facts):
+    return {'ability_id': '123', 'metadata': {'step_id': step_id, 'executor_facts': executor_facts}}
+
+
+class TestAdversarySteps:
+    @pytest.mark.parametrize('method, adversary_id', [('post', ''), ('put', '456'), ('put', '123'), ('patch', '123')])
+    @pytest.mark.parametrize('steps', [[5], [{'metadata': {}}], [step('a'), step('a')], [step('a', linx=[])],
+                                       [step('a', linux=[{'trait': 'a.b'}])]])
+    async def test_a_bad_step_is_refused_and_nothing_is_stored(self, api_v2_client, api_cookies, test_adversary, method,
+                                                               adversary_id, steps):
+        def stored():
+            return [adversary.display for adversary in BaseService.get_service('data_svc').ram['adversaries']], \
+                sorted(os.listdir('data/adversaries'))
+        before = stored()
+        body = {'name': 'bad', 'atomic_ordering': steps} if adversary_id else \
+            {'name': 'bad', 'adversary_id': '456', 'atomic_ordering': steps}
+        resp = await getattr(api_v2_client, method)(f'/api/v2/adversaries/{adversary_id}'.rstrip('/'), cookies=api_cookies, json=body)
+        assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert 'atomic_ordering' in await resp.text()
+        assert stored() == before
+
+    async def test_steps_survive_export_import_and_other_changes(self, api_v2_client, api_cookies, new_adversary_payload):
+        steps = ['123', dict(step('a', linux=[{'trait': 'a.b', 'value': '1'}]), note='kept'), step('b'), 'no-such-ability']
+        steps[2]['metadata'].update(group='files', later={'kept': [1]})
+        new_adversary_payload.update(tags=['one'], atomic_ordering=steps)
+        resp = await api_v2_client.post('/api/v2/adversaries', cookies=api_cookies, json=new_adversary_payload)
+        assert resp.status == HTTPStatus.OK
+        exported = await (await api_v2_client.get('/api/v2/adversaries/456', cookies=api_cookies)).json()
+        assert (exported['atomic_ordering'], exported['tags']) == (steps, ['one'])
+        await api_v2_client.delete('/api/v2/adversaries/456', cookies=api_cookies)
+        imported = await api_v2_client.post('/api/v2/adversaries', cookies=api_cookies, json=exported)
+        assert await imported.json() == exported
+        changed = await api_v2_client.patch('/api/v2/adversaries/456', cookies=api_cookies, json={'description': 'new'})
+        assert await changed.json() == dict(exported, description='new')

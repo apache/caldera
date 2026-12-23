@@ -34,6 +34,7 @@ from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
+from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService
@@ -186,6 +187,19 @@ def _started_by_resume(running_loop, svc, during_wait):
     return started
 
 
+def _started_by_resume(running_loop, svc, during_wait):
+    started = []
+
+    async def fake_run(op, services):
+        started.append(op.id)
+
+    with mock.patch.object(Operation, 'run', fake_run):
+        with mock.patch('app.service.app_svc.asyncio.sleep', new=during_wait):
+            running_loop.run_until_complete(svc.resume_operations())
+        running_loop.run_until_complete(asyncio.sleep(0))
+    return started
+
+
 class TestOperationStartup:
     def test_resume_operations_starts_on_running_loop(self, event_loop, data_svc, build_app_svc_before_loop):
         svc, construction_loop = build_app_svc_before_loop(event_loop)
@@ -205,6 +219,21 @@ class TestOperationStartup:
             construction_loop.close()
             event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
         assert operation.id in started
+
+    def test_resume_operations_finishes_links_whose_output_was_being_parsed(self, event_loop, data_svc, build_app_svc_before_loop):
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
+        operation = Operation(name='stopped while parsing', id='stopped-while-parsing-op')
+        parsing, waiting, discarded = [Link(id=str(status), status=status) for status in (0, -3, -2)]
+        operation.chain = [parsing, waiting, discarded]
+        event_loop.run_until_complete(data_svc.store(operation))
+        try:
+            _started_by_resume(event_loop, svc, during_wait=mock.AsyncMock())
+        finally:
+            construction_loop.close()
+            event_loop.run_until_complete(data_svc.remove('operations', dict(id=operation.id)))
+        assert parsing.finish
+        assert not waiting.finish
+        assert not discarded.finish
 
     def test_resume_operations_leaves_an_operation_created_during_the_wait(self, event_loop, data_svc, build_app_svc_before_loop):
         """resume_operations starts the operation restored at startup but not one created during its wait."""
@@ -302,6 +331,51 @@ class TestOperationStartup:
         assert scheduled.adversary.atomic_ordering == ['sched-ability']
         assert scheduled.planner.module == 'app.planners.atomic'
         assert scheduled.source.name == 'scheduled source'
+
+    @pytest.mark.parametrize('supports_steps', [True, False])
+    def test_scheduled_operation_with_steps_gets_its_own_profile_or_does_not_start(self, event_loop, data_svc, build_app_svc_before_loop,
+                                                                                   stop_scheduler, supports_steps):
+        svc, construction_loop = build_app_svc_before_loop(event_loop)
+        step = {'ability_id': 'sched-ability', 'metadata': {'step_id': 'a'}}
+        refused = Adversary(adversary_id='sched-steps', name='profile with steps', atomic_ordering=[step])
+        plain = Adversary(adversary_id='sched-plain', name='plain profile', atomic_ordering=['sched-ability'])
+        planner = Planner(planner_id='sched-steps-planner', name='sched steps planner', supports_steps=supports_steps)
+        stored = [('adversaries', dict(adversary_id=adversary.adversary_id)) for adversary in (refused, plain)]
+        stored.append(('planners', dict(planner_id=planner.planner_id)))
+        for obj in (refused, plain, planner):
+            event_loop.run_until_complete(data_svc.store(obj))
+        for adversary in (refused, plain):
+            task = Operation(name=adversary.name, adversary=adversary, planner=planner)
+            schedule = Schedule(schedule='* * * * *', task=task, id=adversary.adversary_id)
+            event_loop.run_until_complete(data_svc.store(schedule))
+            stored.append(('schedules', dict(id=schedule.id)))
+        started = []
+
+        async def fake_run(op, services):
+            started.append(op)
+
+        async def no_agents(op, services):
+            op.agents = []
+
+        try:
+            with mock.patch.object(Operation, 'run', fake_run), \
+                    mock.patch.object(Operation, 'update_operation_agents', no_agents):
+                with mock.patch('app.service.app_svc.asyncio.sleep', new=mock.AsyncMock(side_effect=stop_scheduler)):
+                    with pytest.raises(stop_scheduler):
+                        event_loop.run_until_complete(svc.run_scheduler())
+                event_loop.run_until_complete(asyncio.sleep(0))
+            kept = event_loop.run_until_complete(data_svc.locate('operations'))
+        finally:
+            construction_loop.close()
+            stored.extend(('operations', dict(id=op.id)) for op in started)
+            for ram_key, match in stored:
+                event_loop.run_until_complete(data_svc.remove(ram_key, match))
+        assert [op.adversary.adversary_id for op in started] == (['sched-steps'] if supports_steps else []) + ['sched-plain']
+        assert all(op in kept for op in started) and not any(op.name.startswith(refused.name) for op in kept if op not in started)
+        for op, adversary in zip(reversed(started), (plain, refused)):
+            assert op.adversary is not adversary
+        refused.atomic_ordering[0]['metadata']['step_id'] = 'changed'
+        assert not any(op.adversary.atomic_ordering == refused.atomic_ordering for op in started)
 
     @pytest.mark.parametrize('source_access, name', [('RED', 'stored'), ('APP', 'stored'), ('BLUE', 'of the schedule')])
     def test_scheduled_operation_uses_no_source_of_the_other_team(self, event_loop, data_svc, build_app_svc_before_loop,

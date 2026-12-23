@@ -24,6 +24,7 @@ from typing import Any
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpNotFound, JsonHttpForbidden, JsonHttpBadRequest
 from app.objects.c_adversary import Adversary, AdversarySchema
+from app.objects.c_objective import LimitsSchema
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_source import SourceSchema
@@ -50,6 +51,10 @@ class OperationApiManager(BaseApiManager):
         event_logs = await operation.event_logs(file_svc=self._file_svc, data_svc=self._data_svc, output=output)
         return event_logs
 
+    async def get_operation_steps(self, operation_id: str, access: dict) -> dict:
+        operation = await self.get_operation_object(operation_id, access)
+        return await operation.steps_report(self._data_svc)
+
     async def create_object_from_schema(self, schema: SchemaMeta, data: dict,
                                         access: BaseWorld.Access, existing_operation: Operation = None):
         if data.get('id') and await self._data_svc.is_fact_source_id(data['id'], self._get_allowed_from_access(access)):
@@ -57,6 +62,9 @@ class OperationApiManager(BaseApiManager):
         if data.get('state'):
             await self.validate_operation_state(data, existing_operation)
         operation = await self.setup_operation(data, access)
+        start_error = await operation.get_start_error(self._data_svc)
+        if start_error:
+            raise JsonHttpBadRequest(start_error)
         operation.set_start_details()
         operation.store(self._data_svc.ram)
         asyncio.get_event_loop().create_task(operation.run(self.services))
@@ -75,7 +83,27 @@ class OperationApiManager(BaseApiManager):
         # value) -- so drop whatever the client sent for it and let the
         # generic merge below backfill the operation's existing planner.
         data.pop('planner', None)
+        objective = data.pop('objective', None)
+        if isinstance(objective, dict) and 'limits' in objective:
+            self.tighten_limits(obj, objective['limits'])
         return super().update_object(obj, data)
+
+    def tighten_limits(self, operation: Operation, limits: dict) -> None:
+        """Limits of a started operation can be added or lowered, never raised. A limit that is not given stays."""
+        if not operation.objective:
+            raise JsonHttpBadRequest('This operation has no objective yet.')
+        current = operation.objective.limits
+        if limits == current:
+            return
+        if current is None:
+            raise JsonHttpBadRequest('The objective of this operation cannot be read, so its limits cannot be changed.')
+        errors = LimitsSchema().validate(limits)
+        if errors:
+            raise JsonHttpBadRequest('The limits cannot be read.', details=errors)
+        raised = [name for name, value in limits.items() if value > current.get(name, value)]
+        if raised:
+            raise JsonHttpForbidden('Limits of a started operation cannot be raised: %s.' % ', '.join(raised))
+        operation.objective.limits = {**current, **limits}
 
     async def get_operation_links(self, operation_id: str, access: dict):
         operation = await self.get_operation_object(operation_id, access)
@@ -96,7 +124,22 @@ class OperationApiManager(BaseApiManager):
         except FileNotFoundError:
             return dict(link=link.display, result='')
 
-    async def update_operation_link(self, operation_id: str, link_id: str, link_data: dict, access: BaseWorld.Access):
+    async def set_operation_link_detection(self, operation_id: str, link_id: str, mark: dict, access: dict,
+                                           requester: tuple) -> dict:
+        operation = await self.get_operation_object(operation_id, access)
+        link = self.search_operation_for_link(operation, link_id)
+        if not (link.collect or link.finish):
+            raise JsonHttpBadRequest(f'Cannot mark link {link_id}: no agent has collected this command yet.')
+        link.add_detection(mark, requester)
+        # Not awaited: the mark is set, also if the event cannot be delivered.
+        asyncio.get_event_loop().create_task(
+            self.services['event_svc'].fire_event(exchange=Link.EVENT_EXCHANGE,
+                                                  queue=Link.EVENT_QUEUE_DETECTION_CHANGED,
+                                                  link=link.id, state=mark['state'], set_by=requester[0]))
+        return link.display
+
+    async def update_operation_link(self, operation_id: str, link_id: str, link_data: dict, access: BaseWorld.Access,
+                                    requester: tuple = (None, None)):
         operation = await self.get_operation_object(operation_id, access)
         link = self.search_operation_for_link(operation, link_id)
         if link.access not in access['access']:
@@ -112,7 +155,7 @@ class OperationApiManager(BaseApiManager):
             link_status = link_data['status']
             if not link.is_valid_status(link_status):
                 raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
-            link.status = link_status
+            link.change_status(link_status, requester)
             if link.can_ignore():
                 operation.add_ignored_link(link.id)
         return link.display
@@ -134,6 +177,9 @@ class OperationApiManager(BaseApiManager):
                               host=agent.host, deadman=data.get('deadman', False), used=data.get('used', []),
                               relationships=data.get('relationships', [])))
         link.apply_id(agent.host)
+        refusal = operation.get_refusal(link)
+        if refusal:
+            raise JsonHttpForbidden(refusal)
         await operation.apply(link)
         return link.display
 
@@ -171,6 +217,9 @@ class OperationApiManager(BaseApiManager):
         fact_source_id = data.pop('source', {}).get('id', '')
         data['source'] = await self._construct_and_dump_source(fact_source_id, self._get_allowed_from_access(access))
         operation = OperationSchema().load(data)
+        start_error = operation.adversary.start_error(operation.planner)
+        if start_error:
+            raise JsonHttpBadRequest(start_error)
         operation.access = self._get_allowed_from_access(access)
         await operation.update_operation_agents(self.services)
         return operation

@@ -46,6 +46,8 @@ def report(func):
 
 class ContactService(ContactServiceInterface, BaseService):
 
+    PARSE_LIMIT = 60  # seconds after which a link counts as finished even if its output is still being parsed
+
     def __init__(self):
         self.log = self.add_service('contact_svc', self)
         self.contacts = []
@@ -158,36 +160,18 @@ class ContactService(ContactServiceInterface, BaseService):
 
     async def _save(self, result):
         try:
-            loop = asyncio.get_event_loop()
             link = await self.get_service('app_svc').find_link(result.id)
             if link:
                 link.pid = int(result.pid)
-                link.finish = self.get_service('data_svc').get_current_timestamp()
-                link.status = int(result.status)
-                if result.agent_reported_time:
-                    link.agent_reported_time = self.get_timestamp_from_string(result.agent_reported_time)
-                if result.output or result.stderr:
-                    link.output = True
-                    result.output = await self._postprocess_link_result(result.output, link)
-                    command_results = json.dumps(dict(
-                        stdout=self.decode_bytes(result.output, strip_newlines=False),
-                        stderr=self.decode_bytes(result.stderr, strip_newlines=False),
-                        exit_code=result.exit_code))
-                    encoded_command_results = self.encode_string(command_results)
-                    self.get_service('file_svc').write_result_file(result.id, encoded_command_results)
-                    operation = await self.get_service('app_svc').find_op_with_link(result.id)
-                    if not operation and not link.executor.parsers:
-                        agent = await self.get_service('data_svc').locate('agents', dict(paw=link.paw))
-                        loop.create_task(self.get_service('learning_svc').learn(await agent[0].all_facts(), link,
-                                                                                result.output))
-                    elif not operation:
-                        loop.create_task(link.parse(None, result.output))
-                    elif link.executor.parsers:
-                        loop.create_task(link.parse(operation, result.output))
-                    elif operation.use_learning_parsers:
-                        all_facts = await operation.all_facts()
-                        loop.create_task(self.get_service('learning_svc').learn(all_facts, link, result.output,
-                                                                                operation))
+                finish = self.get_service('data_svc').get_current_timestamp()
+                parsing = None
+                try:
+                    parsing = await self._save_link_result(link, result)
+                finally:
+                    if parsing:
+                        asyncio.get_event_loop().create_task(self._finish_after_parsing(link, finish, parsing))
+                    else:
+                        link.finish = finish
             else:
                 command_results = json.dumps(dict(
                     stdout=self.decode_bytes(result.output, strip_newlines=False),
@@ -197,6 +181,51 @@ class ContactService(ContactServiceInterface, BaseService):
                 self.get_service('file_svc').write_result_file(result.id, encoded_command_results)
         except Exception as e:
             self.log.exception(f'Unexpected error occurred while saving link - {e}')
+
+    async def _save_link_result(self, link, result):
+        """Store what the agent reported. Returns the coroutine that parses the output, if there is anything to parse."""
+        link.set_result(int(result.status), result.exit_code)
+        if result.agent_reported_time:
+            link.agent_reported_time = self.get_timestamp_from_string(result.agent_reported_time)
+        if result.output or result.stderr:
+            link.output = True
+            result.output = await self._postprocess_link_result(result.output, link)
+            command_results = json.dumps(dict(
+                stdout=self.decode_bytes(result.output, strip_newlines=False),
+                stderr=self.decode_bytes(result.stderr, strip_newlines=False),
+                exit_code=result.exit_code))
+            encoded_command_results = self.encode_string(command_results)
+            self.get_service('file_svc').write_result_file(result.id, encoded_command_results)
+            operation = await self.get_service('app_svc').find_op_with_link(result.id)
+            if not operation and not link.executor.parsers:
+                agent = await self.get_service('data_svc').locate('agents', dict(paw=link.paw))
+                return self.get_service('learning_svc').learn(await agent[0].all_facts(), link, result.output)
+            elif not operation:
+                return link.parse(None, result.output)
+            elif link.executor.parsers:
+                return link.parse(operation, result.output)
+            elif operation.use_learning_parsers:
+                all_facts = await operation.all_facts()
+                return self.get_service('learning_svc').learn(all_facts, link, result.output, operation)
+
+    async def _finish_after_parsing(self, link, finish, parsing):
+        """Mark a link as finished once its output was parsed, so that planners see the new facts.
+
+        A parser that fails, or takes longer than PARSE_LIMIT, does not keep the operation waiting.
+        """
+        limit = asyncio.get_running_loop().call_later(self.PARSE_LIMIT, self._finish_before_parsed, link, finish)
+        try:
+            await parsing
+        except Exception as e:
+            self.log.exception('Could not parse the output of link %s: %s' % (link.id, e))
+        finally:
+            limit.cancel()
+            link.finish = finish
+
+    def _finish_before_parsed(self, link, finish):
+        self.log.warning('Output of link %s is still being parsed after %s seconds, going on without it'
+                         % (link.id, self.PARSE_LIMIT))
+        link.finish = finish
 
     async def _postprocess_link_result(self, result, link):
         if link.ability.HOOKS and link.executor.name in link.ability.HOOKS:
@@ -220,9 +249,10 @@ class ContactService(ContactServiceInterface, BaseService):
     async def _get_instructions(self, agent):
         ops = await self.get_service('data_svc').locate('operations', match=dict(finish=None))
         instructions = []
-        for link in [c for op in ops for c in op.chain
-                     if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
-            instructions.append(self._convert_link_to_instruction(link))
+        for operation, link in [(op, c) for op in ops for c in op.chain
+                                if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
+            if operation.allows_link(link):
+                instructions.append(self._convert_link_to_instruction(link))
         for link in [s_link for s_link in agent.links if not s_link.collect]:
             instructions.append(self._convert_link_to_instruction(link))
         return instructions

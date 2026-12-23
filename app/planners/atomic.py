@@ -50,10 +50,7 @@ class LogicalPlanner:
 
     # Given list of links, returns the link that appears first in the adversary's atomic ordering.
     async def _get_next_atomic_link(self, links):
-        abil_id_to_link = dict()
-        for link in links:
-            abil_id_to_link[link.ability.ability_id] = link
-        candidate_ids = set(abil_id_to_link.keys())
-        for ab_id in self.operation.adversary.atomic_ordering:
-            if ab_id in candidate_ids:
-                return abil_id_to_link[ab_id]
+        step_to_link = {(link.step_id, link.ability.ability_id): link for link in links}
+        for step in self.operation.adversary.steps:
+            if (step.step_id, step.ability_id) in step_to_link:
+                return step_to_link[(step.step_id, step.ability_id)]

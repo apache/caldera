@@ -28,7 +28,7 @@ import pathlib
 from importlib import import_module
 
 from app.objects.c_ability import Ability
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
@@ -415,7 +415,7 @@ class DataService(DataServiceInterface, BaseService):
                 await self._load_sources(plug)
                 await self._load_packers(plug)
             except Exception as e:
-                self.log.debug(repr(e), exc_info=True)
+                self.log.exception(f'Failed to load all data of plugin {plug.name}: {e}')
 
         for task in async_tasks:
             try:
@@ -430,7 +430,10 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_adversaries(self, plugin):
         for filename in glob.iglob('%s/adversaries/**/*.yml' % plugin.data_dir, recursive=True):
-            await self.load_yaml_file(Adversary, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Adversary, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Failed to load adversary file %s: %s', filename, e)
 
     async def _load_abilities(self, plugin, tasks=None):
         tasks = [] if tasks is None else tasks
@@ -454,11 +457,37 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_sources(self, plugin):
         for filename in glob.iglob('%s/sources/*.yml' % plugin.data_dir, recursive=False):
-            await self.load_yaml_file(Source, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Source, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Failed to load source file %s: %s: %s', filename, type(e).__name__, e)
 
     async def _load_objectives(self, plugin):
         for filename in glob.iglob('%s/objectives/*.yml' % plugin.data_dir, recursive=False):
-            await self.load_yaml_file(Objective, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Objective, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Objective file %s cannot be read, operations that use it will not start: %s', filename, e)
+                for objective_id in self._get_objective_ids(filename):
+                    await self._block_objective(objective_id, plugin.access)
+
+    def _get_objective_ids(self, filename):
+        """Get the ids in an objective file that cannot be loaded; the name of the file if it has none."""
+        file_id = pathlib.PurePath(filename).stem
+        try:
+            return [str(objective.get('id') or file_id) for objective in self.strip_yml(filename)] or [file_id]
+        except Exception:
+            return [file_id]
+
+    async def _block_objective(self, objective_id, access):
+        """Keep an objective whose file cannot be read from being used, so that no operation runs without its limits."""
+        if not await self.locate('objectives', match=dict(id=objective_id)):
+            objective = Objective(id=objective_id, description='The file of this objective cannot be read.',
+                                  name='default' if objective_id == DEFAULT_OBJECTIVE_ID else objective_id)
+            objective.access = access
+            await self.store(objective)
+        for objective in await self.locate('objectives', match=dict(id=objective_id)):
+            objective.limits = None
 
     async def _load_payloads(self, plugin):
         payload_config = dict(
@@ -467,17 +496,20 @@ class DataService(DataServiceInterface, BaseService):
             extensions=dict(),
         )
         for filename in glob.iglob('%s/payloads/*.yml' % plugin.data_dir, recursive=False):
-            data = self.strip_yml(filename)
-            special_payloads = data[0].get(PAYLOADS_CONFIG_SPECIAL_KEY, dict())
-            extensions = data[0].get(PAYLOADS_CONFIG_EXTENSIONS_KEY, dict())
-            standard_payloads = data[0].get(PAYLOADS_CONFIG_STANDARD_KEY, dict())
-            payload_config[PAYLOADS_CONFIG_STANDARD_KEY].update(standard_payloads)
-            if special_payloads:
-                await self._apply_special_payload_hooks(special_payloads)
-                payload_config[PAYLOADS_CONFIG_SPECIAL_KEY].update(special_payloads)
-            if extensions:
-                await self._apply_special_extension_hooks(extensions)
-                payload_config[PAYLOADS_CONFIG_EXTENSIONS_KEY].update(extensions)
+            try:
+                data = self.strip_yml(filename)
+                special_payloads = data[0].get(PAYLOADS_CONFIG_SPECIAL_KEY, dict())
+                extensions = data[0].get(PAYLOADS_CONFIG_EXTENSIONS_KEY, dict())
+                standard_payloads = data[0].get(PAYLOADS_CONFIG_STANDARD_KEY, dict())
+                payload_config[PAYLOADS_CONFIG_STANDARD_KEY].update(standard_payloads)
+                if special_payloads:
+                    await self._apply_special_payload_hooks(special_payloads)
+                    payload_config[PAYLOADS_CONFIG_SPECIAL_KEY].update(special_payloads)
+                if extensions:
+                    await self._apply_special_extension_hooks(extensions)
+                    payload_config[PAYLOADS_CONFIG_EXTENSIONS_KEY].update(extensions)
+            except Exception as e:
+                self.log.error('Failed to load all of payload file %s: %s: %s', filename, type(e).__name__, e)
         self._update_payload_config(payload_config, plugin.name)
 
     def _update_payload_config(self, updates, curr_plugin_name):
@@ -510,7 +542,10 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_planners(self, plugin):
         for filename in glob.iglob('%s/planners/*.yml' % plugin.data_dir, recursive=False):
-            await self.load_yaml_file(Planner, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Planner, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Failed to load planner file %s: %s: %s', filename, type(e).__name__, e)
 
     async def _load_extensions(self):
         payload_config = self._app_configuration.get("payloads", {})
@@ -524,9 +559,12 @@ class DataService(DataServiceInterface, BaseService):
     async def _load_packers(self, plugin):
         plug_packers = dict()
         for module in glob.iglob('plugins/%s/app/packers/**.py' % plugin.name):
-            packer = import_module(module.replace('/', '.').replace('\\', '.').replace('.py', ''))
-            if await packer.check_dependencies(self.get_service('app_svc')):
-                plug_packers[packer.name] = packer
+            try:
+                packer = import_module(module.replace('/', '.').replace('\\', '.').replace('.py', ''))
+                if await packer.check_dependencies(self.get_service('app_svc')):
+                    plug_packers[packer.name] = packer
+            except Exception as e:
+                self.log.error('Failed to load packer file %s: %s: %s', module, type(e).__name__, e)
         self.get_service('file_svc').packers.update(plug_packers)
 
     async def _load_data_encoders(self, plugins):
@@ -534,12 +572,12 @@ class DataService(DataServiceInterface, BaseService):
                      ['plugins/%s/app/data_encoders/**.py' % plugin.name for plugin in plugins]
         for glob_path in glob_paths:
             for module_path in glob.iglob(glob_path):
-                imported_module = import_module(module_path.replace('/', '.').replace('\\', '.').replace('.py', ''))
                 try:
+                    imported_module = import_module(module_path.replace('/', '.').replace('\\', '.').replace('.py', ''))
                     encoder = imported_module.load()
                     await self.store(encoder)
                 except Exception as e:
-                    self.log.debug(f"Error loading data encoder at {glob_path}: {e}")
+                    self.log.error('Failed to load data encoder file %s: %s: %s', module_path, type(e).__name__, e)
 
     async def _create_ability(self, ability_id, name=None, description=None, tactic=None, technique_id=None,
                               technique_name=None, executors=None, requirements=None, privilege=None,
@@ -601,8 +639,10 @@ class DataService(DataServiceInterface, BaseService):
                         continue
 
     async def _verify_default_objective_exists(self):
-        if not await self.locate('objectives', match=dict(name='default')):
-            await self.store(Objective(id='495a9828-cab1-44dd-a0ca-66e58177d8cc', name='default',
+        """Make the default objective if there is none. It is known by its id, because a user can give it another name."""
+        if not await self.locate('objectives', match=dict(id=DEFAULT_OBJECTIVE_ID)) and \
+                not await self.locate('objectives', match=dict(name='default')):
+            await self.store(Objective(id=DEFAULT_OBJECTIVE_ID, name='default',
                                        description='This is a default objective that runs forever.', goals=[Goal()]))
 
     async def _verify_adversary_profiles(self):

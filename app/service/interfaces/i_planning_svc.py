@@ -25,11 +25,14 @@ class PlanningServiceInterface(abc.ABC):
         """
         For an operation and agent combination, create links (that can be executed).
         When no agent is supplied, links for all agents are returned
+
         :param operation:
         :param buckets:
         :param agent:
         :param trim: call trim_links() on list of links before returning
-        :return: a list of links
+        :return: a list of links; in profile order if the profile has steps with their own values. The step_id of a
+            link tells which of these steps it belongs to, because several steps can use one ability. The operation
+            keeps why the other steps give no link (step_notes).
         """
         raise NotImplementedError
 
@@ -45,7 +48,16 @@ class PlanningServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def generate_and_trim_links(self, agent, operation, abilities, trim):
+    def generate_and_trim_links(self, agent, operation, abilities, trim, notes):
+        """
+        Create the links of an agent for the given abilities, or pairs of an ability and the profile step that uses it.
+        :param agent:
+        :param operation:
+        :param abilities:
+        :param trim: call trim_links() on list of links before returning
+        :param notes: optional list that gets (step id, ability id, paw, code, text) for every step that gives no link
+        :return: a list of links
+        """
         raise NotImplementedError
 
     @staticmethod
