@@ -28,8 +28,7 @@ class TestUnreadableFiles:
     and a refused change leaves the file and the object as they were."""
 
     # Older than this test. The test fails once one of them is repaired, so that the entry goes away.
-    KNOWN_ISSUES = {'abilities': [None],  # Without its file, a change that does not name the tactic is a server error.
-                    'adversaries': [*DAMAGED, None],  # These three read the file without a check, and write it before they check it.
+    KNOWN_ISSUES = {'adversaries': [*DAMAGED, None],  # These three read the file without a check, and write it before they check it.
                     'planners': [*DAMAGED, None],
                     'sources': [*DAMAGED, None]}
 
