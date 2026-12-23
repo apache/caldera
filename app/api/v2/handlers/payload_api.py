@@ -138,19 +138,14 @@ class PayloadApi(BaseApi):
         if not file_name:
             return web.HTTPBadRequest(reason="File name is required.")
 
-        # Sanitize the filename
-        sanitized_filename = self.sanitize_filename(file_name)
-
-        # Additional safety checks
-        if not sanitized_filename or sanitized_filename in ['.', '..']:
-            return web.HTTPBadRequest(reason="Invalid file name.")
-
         try:
-            safe_path = self.validate_and_canonicalize_path(sanitized_filename)
-            safe_path_obj = pathlib.Path(safe_path)
-            if safe_path_obj.is_symlink():
-                raise ValueError(f"Invalid path: {sanitized_filename} is a symbolic link.")
-            os.remove(safe_path_obj)
+            # The folder has to hold exactly this name. It may have characters that new uploads no longer get.
+            payload_dir = pathlib.Path('data/payloads').resolve()
+            if file_name not in os.listdir(payload_dir) or not (payload_dir / file_name).is_file():
+                raise FileNotFoundError
+            if (payload_dir / file_name).is_symlink():
+                raise ValueError("The payload is a symbolic link.")
+            os.remove(payload_dir / file_name)
             response = web.HTTPNoContent()
         except ValueError as e:
             response = web.HTTPNotFound(reason=str(e))
@@ -222,28 +217,6 @@ class PayloadApi(BaseApi):
         logging.getLogger(PAYLOAD_API_LOGGER_NAME).debug(
             f'Encrypted {size} bytes of user payload and wrote to disk at {target_file_path}'
         )
-
-    @staticmethod
-    def validate_and_canonicalize_path(input_path: str, base_directory: str = "data/payloads/") -> str:
-        """
-        Validates and canonicalizes a file path to ensure it is within the designated directory.
-
-        :param input_path: The input file path to validate.
-        :param base_directory: The base directory to constrain paths to.
-        :return: The canonicalized absolute path if valid.
-        :raises ValueError: If the path resolves outside the base directory.
-        """
-        base_dir = pathlib.Path(base_directory).resolve()
-
-        try:
-            resolved_path = (base_dir / pathlib.Path(input_path).name).resolve()
-            resolved_path.relative_to(base_dir)
-        except ValueError:
-            raise ValueError(f"Invalid path: {input_path} resolves outside the designated directory {base_directory}")
-        except Exception as e:
-            raise ValueError(f"Invalid path: {input_path}. Error: {e}")
-
-        return str(resolved_path)
 
     @staticmethod
     def sanitize_filename(filename: str) -> str:

@@ -22,6 +22,7 @@ import tempfile
 from aiohttp import FormData
 from http import HTTPStatus
 from unittest import mock
+from urllib.parse import quote
 
 from app.api.v2.handlers.payload_api import PayloadApi
 from app.utility.base_service import BaseService
@@ -142,8 +143,11 @@ class TestPayloadsApi:
             decrypted = BaseService.get_service('file_svc')._read(fp.name)
             assert decrypted == original_data
 
-    async def test_delete_payloads(self, api_v2_client, api_cookies):
-        want_path = pathlib.Path('data/payloads/testtodelete').resolve()
+    async def test_delete_payloads(self, api_v2_client, api_cookies, tmp_path, monkeypatch):
+        want_path = tmp_path.resolve() / 'data/payloads/testtodelete'
+        want_path.parent.mkdir(parents=True)
+        want_path.touch()
+        monkeypatch.chdir(tmp_path)
         with mock.patch.object(os, 'remove') as mock_remove:
             resp = await api_v2_client.delete('/api/v2/payloads/testtodelete')
             mock_remove.assert_called_once_with(want_path)
@@ -166,3 +170,24 @@ class TestPayloadsApi:
             resp = await api_v2_client.delete('/api/v2/payloads/testtodelete')
             assert resp.status == 403
             assert resp.reason == 'Permission denied.'
+
+    @pytest.mark.parametrize('name', ['my tool.exe', 'my-tool(1).exe', 'My_tool.exe', 'mon outil é.exe', 'link', 'folder', '..', 'folder/inside'])
+    async def test_delete_removes_only_the_payload_with_this_name(self, api_v2_client, api_cookies, tmp_path, monkeypatch, name):
+        monkeypatch.chdir(tmp_path)
+        payloads = tmp_path / 'data/payloads'
+        (payloads / 'folder').mkdir(parents=True)
+        (payloads / 'folder/inside').touch()
+        for other in ('my_tool.exe', 'my-tool_1_.exe', 'mon_outil_é.exe', 'inside'):
+            (payloads / other).touch()
+        (payloads / 'link').symlink_to(payloads / 'my_tool.exe')
+        before = set(payloads.rglob('*'))
+
+        resp = await api_v2_client.delete('/api/v2/payloads/' + quote(name, safe=''))
+        assert resp.status == 404
+        assert set(payloads.rglob('*')) == before
+
+        if name.endswith('.exe') and not (payloads / name).exists():  # some disks take my_tool.exe and My_tool.exe for the same
+            (payloads / name).touch()  # as an older version stored it
+            resp = await api_v2_client.delete('/api/v2/payloads/' + quote(name, safe=''))
+            assert resp.status == 204
+            assert set(payloads.rglob('*')) == before
