@@ -38,6 +38,7 @@ from app.objects.c_source import Source
 from app.service.file_svc import FileSvc
 from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
+from tests.wrong_kinds import KINDS
 
 # One valid file for each kind of object that the old API saves, in the order in which they need each other.
 FILES = dict(
@@ -255,3 +256,52 @@ class TestLegacyApiRoundTrip:
             before = await legacy_api.get_state()
             assert await legacy_api.send('PUT', 'adversaries', data) == (400, {'atomic_ordering': ['Not a valid list.']})
             assert await legacy_api.get_state() == before
+
+    async def test_a_value_of_the_wrong_kind_is_refused_by_name(self, legacy_api):
+        """Put each kind of value in every place of every object, and in the place of an object in a list. A refused request gets
+        400 and the name of the field, and it changes nothing."""
+        faults, places = {}, 0
+        for kind, (_, content) in FILES.items():
+            await legacy_api.reset()
+            before = await legacy_api.get_state()
+            body = content if kind == 'abilities' else await legacy_api.show(kind)  # An ability is not shown in the form it is sent in.
+            requests = [(path, value, _replace(body, path, value)) for path in _get_paths(body) for value in KINDS.values()]
+            requests += [(('bulk',), value, dict(bulk=[dict(body, name='new name'), value])) for name, value in KINDS.items() if name != 'object']
+            places += len(requests)
+            for path, value, data in requests:
+                status, answer = await legacy_api.send('PUT', kind, data)
+                after = await legacy_api.get_state()
+                named = path[0] in ('id', 'bulk') or str(path[0]) in str(answer)  # The refusal of an id is a sentence without its name.
+                if status >= 500 or status >= 400 and (after != before or not named):
+                    faults.setdefault(kind, []).append('%s = %s: %s %s%s' % ('.'.join(map(str, path)), json.dumps(value), status, answer,
+                                                                             '' if after == before else ', and it changed something'))
+                if after != before:
+                    await legacy_api.reset()
+                    before = await legacy_api.get_state()
+        assert places >= 919, 'Fewer than on the day this test was written.'
+        assert set(faults) == self.WRITES_BEFORE_IT_CHECKS, '\n'.join(
+            'PUT %s %s' % (kind, fault) for kind, found in faults.items() if kind not in self.WRITES_BEFORE_IT_CHECKS for fault in found)
+
+    async def test_files_with_values_of_the_wrong_kind_do_not_stop_the_start(self, legacy_api, monkeypatch):
+        """Read a folder with such files as the start of the server does. Every file beside them is still read."""
+        monkeypatch.setitem(BaseWorld._app_configuration, 'payloads', {})
+        written = 0
+        for kind, (_, content) in FILES.items():
+            folder = pathlib.Path('data', kind, 'discovery' if kind == 'abilities' else '')
+            wrong = [value for name, value in KINDS.items() if name != 'object']
+            wrong += [_replace(content, path, value) for path in _get_paths(content) for value in KINDS.values() if path != ('id',)]
+            if kind == 'adversaries':  # the older name of the steps
+                wrong += [dict(id=content['id'], name='old', phases=value) for v in KINDS.values() for value in (v, {1: v})]
+            for value in wrong:
+                written += 1
+                if isinstance(value, dict):
+                    value['id'] = 'wrong-%d' % written
+                (folder / ('wrong-%d.yml' % written)).write_text(yaml.dump([value] if kind == 'abilities' else value))
+            for name in ('a', 'z'):
+                good = dict(content, id=name, name=name)
+                (folder / (name + '.yml')).write_text(yaml.dump([good] if kind == 'abilities' else good))
+        await legacy_api.data_svc.reload_data()
+        assert written >= 355, 'Fewer than on the day this test was written.'
+        for kind in FILES:
+            names = [obj.name for obj in legacy_api.data_svc.ram[kind]]
+            assert 'a' in names and 'z' in names, kind
