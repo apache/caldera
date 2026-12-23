@@ -37,6 +37,7 @@ from aiohttp import web
 import croniter
 
 from app.objects.c_plugin import Plugin
+from app.service.data_svc import COMMANDS_GIVEN
 from app.service.interfaces.i_app_svc import AppServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.config_util import write_config_file
@@ -75,6 +76,7 @@ class AppService(AppServiceInterface, BaseService):
         self._plugin_templates = []  # names of the plugins whose templates folder is in use
         self._expansions_loaded = False
         self._keeps_state = False  # not before the saved state is loaded: saving would lose the rest of it
+        self._commands_given = False  # since the state was saved
 
     async def start_sniffer_untrusted_agents(self):
         next_check = self.get_config(name='agents', prop='untrusted_timer')
@@ -202,8 +204,28 @@ class AppService(AppServiceInterface, BaseService):
                 asyncio.get_running_loop().create_task(op.run(self.get_services()))
 
     async def keep_state(self):
-        """Call it once, when the saved state is loaded and before anything runs. From here on, save_state saves."""
+        """Call it once, when the saved state is loaded and before anything runs. From here on, save_state saves.
+
+        If the server ended while agents had commands that the saved state does not know of, the operations in it would
+        give these commands again. So nothing goes on by itself then: operations pause, their open commands wait for
+        approval, and the open commands that an agent got without an operation are dropped."""
+        if os.path.exists(COMMANDS_GIVEN):
+            for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None)):
+                self.log.warning('The server ended without saving its state. The operation %s (%s) waits, because it would run '
+                                 'commands again that agents got since then. Check it, then let it go on.' % (op.name, op.id))
+                try:
+                    await op.hold()
+                except Exception as e:
+                    self.log.error('The operation %s is paused, its other values cannot be read: %r' % (op.id, e))
+                    op.state = op.states['PAUSED']
+            for agent in await self.get_service('data_svc').locate('agents'):
+                for link in agent.links:
+                    if link.is_open():
+                        self.log.warning('The agent %s may have run the command %s already, it does not get it again.' % (agent.paw, link.id))
+                        link.status = link.states['DISCARD']
         self._keeps_state = True
+        if os.path.exists(COMMANDS_GIVEN):
+            await self.save_state()
 
     async def save_state(self):
         """Save the objects and facts of a running server, so that what has ended or was stopped or deleted does not go on
@@ -212,9 +234,24 @@ class AppService(AppServiceInterface, BaseService):
             return
         try:
             await self.get_service('knowledge_svc').save_state()
-            await self.get_service('data_svc').save_state()
+            await self._save_objects()
         except Exception as e:
             self.log.error('Failed to save the state: %s: %s' % (type(e).__name__, e))
+
+    def note_commands_given(self):
+        """Call it before an agent gets a command."""
+        if self._keeps_state and not self._commands_given:
+            try:
+                open(COMMANDS_GIVEN, 'w').close()
+                self._commands_given = True
+            except OSError as e:
+                self.log.error('Failed to note that agents have new commands: %s' % e)
+
+    async def _save_objects(self):
+        await self.get_service('data_svc').save_state()
+        if os.path.exists(COMMANDS_GIVEN):
+            os.remove(COMMANDS_GIVEN)
+        self._commands_given = False
 
     async def load_plugins(self, plugins):
         def trim(p):
@@ -290,7 +327,7 @@ class AppService(AppServiceInterface, BaseService):
         with self._log_failure('save the settings'):
             await self._save_configurations(main_config_file=main_config_file)
         with self._log_failure('save the objects'):
-            await self._services.get('data_svc').save_state()
+            await self._save_objects()
         with self._log_failure('save the facts'):
             await self._services.get('knowledge_svc').save_state()
         with self._log_failure('write the reports'):

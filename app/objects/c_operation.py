@@ -44,6 +44,7 @@ from app.utility.base_planning_svc import BasePlanningService
 from app.utility.base_service import BaseService
 
 NO_PREVIOUS_STATE = object()
+RESULT_DELAY = 60  # seconds that the result of a command may take after the timeout of the command, when a restart may have lost it
 
 
 class InvalidOperationStateError(Exception):
@@ -594,6 +595,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return [await self._convert_link_to_event_log(step, file_svc, data_svc, output=output) for step in self.chain
                 if not step.can_ignore()]
 
+    async def hold(self):
+        """Let no command run until a user lets the operation go on, or approves the command. An operation that has only its
+        cleanup left does not wait for the first, so it asks for approval of each command."""
+        for link in self.chain:
+            if link.is_open():
+                link.status = link.states['PAUSE']
+        if await self.is_finished():
+            self.autonomous = False
+        else:
+            self.state = self.states['PAUSED']
+
     async def cede_control_to_planner(self, services):
         planner = await self._get_planning_module(services)
         await self._execute_planner(planner)
@@ -629,6 +641,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         try:
             if self.steps_at_start is None and not self.chain:
                 self.steps_at_start = await self._describe_steps(data_svc)
+            await self._wait_for_open_links()
             await self.cede_control_to_planner(services)
             await services.get('app_svc').save_state()
             await self.write_event_logs_to_disk(services.get('file_svc'), data_svc, output=True)
@@ -796,6 +809,31 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """One text for each step. The words keep a step id apart from an ability id with the same text."""
         return 'step:%s' % step_id if step_id else 'ability:%s' % ability_id
 
+    async def _wait_for_open_links(self):
+        """Wait for the commands that the operation had already given or planned when the server stopped. A planner plans a
+        command again as long as it has not ended. The result of one that ended while there was no server can be lost. So this
+        command counts as timed out when its agent has called again and has sent no result for a while. An agent that does not
+        call any more loses its trust, and nothing of it is awaited then."""
+        open_links = [link for link in self.chain if not link.finish]
+        cut_off = {link.id for link in open_links if link.is_finished()}  # the server stopped while it read their output
+        waited = dict.fromkeys((link.id for link in open_links), 0)
+        last_calls = {agent.paw: agent.last_seen for agent in self.agents}
+        while not await self.is_finished():
+            agents = {agent.paw: agent for agent in self.agents if agent.trusted}
+            open_links = [link for link in open_links if not (link.finish or link.can_ignore()) and link.paw in agents]
+            if not open_links:
+                return
+            for link in open_links:
+                if not link.collect or (link.is_finished() and link.id not in cut_off):
+                    continue  # The agent has not got it yet, or its output is being read.
+                if waited[link.id] >= int(link.executor.timeout or 0) + RESULT_DELAY:
+                    logging.warning('Operation %s: agent %s has sent no result for link %s since the server started.', self.name, link.paw, link.id)
+                    link.status = link.states['TIMEOUT']
+                    link.finish = self.get_current_timestamp()
+                elif link.id in cut_off or agents[link.paw].last_seen > last_calls.setdefault(link.paw, agents[link.paw].last_seen):
+                    waited[link.id] += 5
+            await asyncio.sleep(5)
+
     async def write_event_logs_to_disk(self, file_svc, data_svc, output=False):
         event_logs = await self.event_logs(file_svc, data_svc, output=output)
         event_logs_dir = await file_svc.create_exfil_sub_directory('%s/event_logs' % self.get_config('reports_dir'))
@@ -878,11 +916,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return fact
 
     async def _cleanup_operation(self, services):
-        cleanup_count = 0
         for member in self.agents:
             for link in await services.get('planning_svc').get_cleanup_links(self, member):
                 self.add_link(link)
-                cleanup_count += 1
+        cleanup_count = sum(1 for link in self.chain if link.cleanup and not (link.finish or link.can_ignore()))
         if cleanup_count:
             self.state = self.states['CLEANUP']
             logging.debug(f'Starting cleanup for operation {self.id}')

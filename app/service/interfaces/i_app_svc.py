@@ -65,7 +65,7 @@ class AppServiceInterface(abc.ABC):
     @abc.abstractmethod
     def keep_state(self):
         """
-        From now on, save the state while the server runs. The saved state is loaded
+        Take over the saved state that was loaded, and from then on save it while the server runs
         :return: None
         """
         raise NotImplementedError
@@ -74,6 +74,14 @@ class AppServiceInterface(abc.ABC):
     def save_state(self):
         """
         Save all objects and facts while the server runs
+        :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def note_commands_given(self):
+        """
+        Note that an agent gets a command that the saved state does not know of
         :return: None
         """
         raise NotImplementedError

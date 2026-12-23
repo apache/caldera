@@ -249,13 +249,14 @@ class ContactService(ContactServiceInterface, BaseService):
     async def _get_instructions(self, agent):
         ops = await self.get_service('data_svc').locate('operations', match=dict(finish=None))
         instructions = []
-        for operation, link in [(op, c) for op in ops for c in op.chain
-                                if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
+        for operation, link in [(op, c) for op in ops for c in op.chain if c.paw == agent.paw and c.is_open()]:
             if operation.allows_link(link):
                 instructions.append(self._convert_link_to_instruction(link))
         # allows_link() may just have refused a link that is in both lists
-        for link in [s_link for s_link in agent.links if not s_link.collect and not s_link.can_ignore()]:
+        for link in [s_link for s_link in agent.links if s_link.is_open()]:
             instructions.append(self._convert_link_to_instruction(link))
+        if instructions:
+            self.get_service('app_svc').note_commands_given()
         return instructions
 
     @staticmethod

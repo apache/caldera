@@ -19,8 +19,9 @@ import base64
 import json
 import os
 from base64 import b64encode
+from datetime import datetime, timedelta, timezone
 from unittest import mock
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -753,6 +754,60 @@ class TestOperation:
         assert await op.is_closeable()
         await op._cleanup_operation(services)
         assert op.state == 'cleanup'
+
+    @pytest.mark.parametrize('state, state_after, autonomous', [
+        ('running', 'paused', True), ('run_one_link', 'paused', True), ('paused', 'paused', True), ('cleanup', 'cleanup', False),
+        ('finished', 'finished', False), ('out_of_time', 'out_of_time', False)])
+    async def test_a_held_operation_gives_no_command(self, fire_event_mock, make_test_link, state, state_after, autonomous):
+        """Commands that an agent has not fetched yet ask for approval, the others stay as they are."""
+        op = Operation(name='test', state=state)
+        op.chain = [make_test_link(number) for number in range(3)] + [make_test_link(3, link_status=-2)]
+        op.chain[0].collect = op.chain[1].collect = datetime.now(timezone.utc)
+        op.chain[1].finish = '2026-01-01T00:00:00Z'
+        await op.hold()
+        assert (op.state, op.autonomous) == (state_after, autonomous)
+        assert [link.status for link in op.chain] == [-3, -3, -1, -2]
+
+    @pytest.mark.parametrize('collected, status, trusted, done, waits', [
+        (True, -3, True, None, 26),       # the agent calls without a result: 60 seconds for the command and as many for the result
+        (True, -3, True, 3, 3),           # the result comes
+        (False, -3, True, 100, 100),      # the agent fetches it late
+        (False, -1, True, 100, 100),      # a user has to approve it
+        (True, -3, False, None, 0),       # nobody waits for an agent that is not trusted
+        (False, -2, True, None, 0)])      # a user has discarded it
+    async def test_an_operation_waits_for_the_commands_of_before_the_restart(self, fire_event_mock, operation_agent, make_test_link,
+                                                                             collected, status, trusted, done, waits):
+        async def sleep(_seconds):
+            operation_agent.last_seen = datetime.now(timezone.utc) + timedelta(seconds=1)
+            if sleeps.await_count == done:
+                link.finish = 'now'
+
+        operation_agent.trusted = trusted
+        link = make_test_link(1, link_paw=operation_agent.paw, link_status=status)
+        link.collect = datetime.now(timezone.utc) if collected else None
+        op = Operation(name='test', agents=[operation_agent])
+        op.chain = [link]
+        with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
+            await op._wait_for_open_links()
+        assert sleeps.await_count == waits
+        assert link.status == (link.states['TIMEOUT'] if done is None and waits else status)
+        assert bool(link.finish) == bool(waits)
+
+    @pytest.mark.parametrize('status, ends', [
+        (-3, 'lost trust'),   # the agent does not call any more
+        (0, 'timed out')])    # the server stopped while it read the output
+    async def test_an_operation_does_not_wait_for_ever_after_the_restart(self, fire_event_mock, operation_agent, make_test_link, status, ends):
+        async def sleep(_seconds):
+            operation_agent.trusted = sleeps.await_count < 100
+
+        operation_agent.trusted = True
+        link = make_test_link(1, link_paw=operation_agent.paw, link_status=status)
+        link.collect = datetime.now(timezone.utc)
+        op = Operation(name='test', agents=[operation_agent])
+        op.chain = [link]
+        with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
+            await op._wait_for_open_links()
+        assert (sleeps.await_count, bool(link.finish)) == {'lost trust': (100, False), 'timed out': (25, True)}[ends]
 
     # -- Tests for issue #2988: fact source relationships should be resolved against source facts --
 

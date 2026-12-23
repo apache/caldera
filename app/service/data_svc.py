@@ -49,6 +49,7 @@ EVERYTHING_ADVERSARY_ID = '785baa02-df5d-450a-ab3a-1a863f22b4b0'
 DATA_BACKUP_DIR = "data/backup"
 OWNER_STORE = 'data/owner_store'
 NEW_OWNER_STORE = 'data/new_owner_store'
+COMMANDS_GIVEN = 'data/commands_given_store'  # an empty file, there while agents have commands that the saved state does not know of
 DATA_FILE_GLOBS = (
     'data/abilities/*',
     'data/adversaries/*',
@@ -64,6 +65,7 @@ DATA_FILE_GLOBS = (
     'data/new_object_store',  # these three are left when the server ends while it saves its state or the team of a file
     'data/new_fact_store',
     NEW_OWNER_STORE,
+    COMMANDS_GIVEN,
     'data/cookie_storage',
 )
 

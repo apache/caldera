@@ -482,9 +482,10 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :rtype: list(Link)
         """
         links = []
-        cleanup_commands = dict()
+        # An operation that goes on after a restart may have some already
+        cleanup_commands = {link.command: link for link in operation.chain if link.cleanup and link.paw == agent.paw}
         for link in operation.chain:
-            if link.paw != agent.paw or link.refused:
+            if link.paw != agent.paw or link.refused or link.cleanup:
                 continue
 
             for cleanup in link.executor.cleanup:
@@ -494,7 +495,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                 if cleanup_command in cleanup_commands:
                     cleaner = cleanup_commands[cleanup_command]
                     if link.id not in cleaner.cleans:
-                        cleaner.cleans.append(link.id)
+                        cleaner.cleans = [*cleaner.cleans, link.id]
                 elif cleanup_command:
                     lnk = Link.load(dict(command=cleanup_command, paw=agent.paw, cleanup=1,
                                          ability=link.ability, executor=link.executor, score=0, jitter=2,

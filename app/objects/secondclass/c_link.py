@@ -296,6 +296,10 @@ class Link(BaseObject):
     def can_ignore(self):
         return self.status in [self.states['DISCARD'], self.states['HIGH_VIZ']]
 
+    def is_open(self):
+        """True if the agent gets the command with its next beacon."""
+        return not self.collect and self.status == self.states['EXECUTE']
+
     def is_finished(self):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],
                                self.states['ERROR'], self.states['TIMEOUT']]

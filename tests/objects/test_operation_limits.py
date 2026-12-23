@@ -81,7 +81,7 @@ async def services(data_svc, planning_svc, knowledge_svc, contact_svc, event_svc
         collection.clear()
     await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
     return dict(data_svc=data_svc, planning_svc=planning_svc, contact_svc=contact_svc, event_svc=event_svc,
-                rest_svc=AsyncMock(), file_svc=AsyncMock())
+                rest_svc=AsyncMock(), file_svc=AsyncMock(), app_svc=AsyncMock())
 
 
 @pytest.fixture
