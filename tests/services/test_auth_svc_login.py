@@ -157,11 +157,13 @@ async def test_default_handler_login(login_client):
     assert resp.status == HTTPStatus.OK
 
 
-async def test_default_handler_wrong_password(login_client):
+async def test_default_handler_wrong_password(login_client, caplog):
     client = await login_client()
-    resp = await client.post('/enter', allow_redirects=False, data=dict(username='reduser', password='wrong'))
+    with caplog.at_level('INFO'):
+        resp = await client.post('/enter', allow_redirects=False, data=dict(username='reduser', password='wrong'))
 
     assert resp.status == HTTPStatus.FOUND
+    assert "Failed login attempt for 'reduser' from 127.0.0.1" in caplog.messages
     resp = await client.get('/private')
     assert resp.status == HTTPStatus.UNAUTHORIZED
 

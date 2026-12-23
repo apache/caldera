@@ -18,15 +18,19 @@
 import importlib
 import logging
 import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 from aiohttp import web
 
 import app.service.login_handlers as login_handlers
+import server
 from app.service.auth_svc import AuthService
 from app.service.login_handlers.default import DefaultLoginHandler, LDAP_PACKAGE_MISSING
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import each_user
 
 # argon2 hash of 'testpassword'
 PASSWORD_HASH = '$argon2id$v=19$m=65536,t=3,p=4$87lgOXDGx/9JUHuCsxlaZw$bcJp3dQcqMiYdZOCm8LLJ8ncaEwjoS1xVcPHUGs/ajU'
@@ -132,3 +136,42 @@ async def test_ldap_login_with_ldap3_installed(ldap_config, auth_svc, monkeypatc
     connection_class.assert_called_once_with(mock.ANY, user='uid=alice,dc=example,dc=test', password='ldappassword')
     auth_svc.create_user.assert_awaited_once_with('alice', None, 'red')
     auth_svc.handle_successful_login.assert_awaited_once_with(request, 'alice')
+
+
+SHIPPED = yaml.safe_load((Path(server.__file__).parent / 'conf' / 'default.yml').read_text())
+NAMES = [name for _, name, _ in each_user(SHIPPED['users'])] + ['nobody', 'one\ntwo\r\nthree', '[red]%s{}\x1b[2J', 'Zo\u00eb', 'long' * 1000]
+# What decides about a login: each method of the handler that handle_login uses for it.
+CHECKS = {name for name in DefaultLoginHandler.handle_login.__code__.co_names if name.startswith('_') and hasattr(DefaultLoginHandler, name)}
+
+
+class TestLogOfLogins:
+    """With the settings that Caldera is shipped with, the log has one line for each refused login: who and from where."""
+
+    @staticmethod
+    async def _log_in(monkeypatch, caplog, auth_svc, settings, name, accepted):
+        """-> (the checks that were asked, the lines in the log)"""
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', settings)
+        handler, asked = DefaultLoginHandler({'auth_svc': auth_svc}), set()
+        for check in CHECKS:
+            monkeypatch.setattr(handler, check, mock.AsyncMock(side_effect=lambda *_, check=check: asked.add(check) or accepted))
+        request = make_request(name, 'the password')
+        request.remote = '192.0.2.7'
+        caplog.clear()
+        with caplog.at_level(server._get_parser().get_default('logLevel')), pytest.raises(web.HTTPFound):
+            await handler.handle_login(request)
+        return asked, [record.getMessage() for record in caplog.records if record.name == handler.log.name]
+
+    @pytest.mark.parametrize('name', NAMES, ids=lambda name: ascii(name)[:20])
+    async def test_refused_login_is_in_the_log(self, monkeypatch, caplog, auth_svc, name):
+        found = set()
+        for settings in ({}, {'ldap': dict(LDAP_CONFIG)}):
+            asked, lines = await self._log_in(monkeypatch, caplog, auth_svc, settings, name, accepted=False)
+            found |= asked
+            assert len(lines) == 1, settings
+            assert repr(name)[1:50].rstrip("'") in lines[0] and '192.0.2.7' in lines[0]
+            assert lines[0].isprintable() and len(lines[0]) < 200 and 'the password' not in lines[0]
+        assert found == CHECKS and len(CHECKS) >= 2, 'add the settings that lead to the new check'
+
+    async def test_accepted_login_is_not_a_failed_one(self, monkeypatch, caplog, auth_svc):
+        for settings in ({}, {'ldap': dict(LDAP_CONFIG)}):
+            assert (await self._log_in(monkeypatch, caplog, auth_svc, settings, 'red', accepted=True))[1] == []
