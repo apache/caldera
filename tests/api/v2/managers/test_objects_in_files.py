@@ -239,7 +239,9 @@ class TestTeamOfAnObject:
             await stored.create(kind, BaseWorld.Access.BLUE)
         await stored.data_svc.save_state()
         os.remove(OWNER_STORE)
-        await stored.start()
+        with mock.patch('app.service.data_svc.os.replace', side_effect=os.replace) as replace:
+            await stored.start()
+        assert [call.args[1] for call in replace.mock_calls] == [OWNER_STORE]  # written once, however many objects there are
         os.remove('data/object_store')
         for kind in KINDS:
             await self._check_after_restarts(stored, (kind, 'new'), BaseWorld.Access.BLUE)
@@ -251,6 +253,16 @@ class TestTeamOfAnObject:
             manager = stored.apis['sources']._api_manager
             await manager.remove_object_from_memory_by_id('new', 'sources', 'id')
             await manager.remove_object_from_disk_by_id('new', 'sources')
+
+    async def test_a_file_that_is_gone_at_a_start_has_no_owner(self, stored):
+        await stored.create('sources', BaseWorld.Access.RED)
+        file, = Path('data/sources').glob('*.yml')
+        content = file.read_text()
+        file.unlink()
+        await stored.start()
+        file.write_text(content)
+        await stored.data_svc.reload_data()
+        assert stored.objects()['sources', 'new'].access == BaseWorld.Access.APP
 
     async def test_an_owner_store_that_cannot_be_read_is_reported(self, stored, caplog):
         await stored.create('sources', BaseWorld.Access.RED)

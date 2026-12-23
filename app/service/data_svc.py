@@ -85,6 +85,8 @@ class DataService(DataServiceInterface, BaseService):
         self.ram = copy.deepcopy(self.schema)
         self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
         self._owners = None  # the access of the objects of a team, by the path of their file in data/
+        self._loading = False  # while the server loads all files, the owner store waits for the last of them
+        self._owners_to_save = False
 
     @staticmethod
     def _iter_data_files():
@@ -428,12 +430,18 @@ class DataService(DataServiceInterface, BaseService):
         if not obj or not key.startswith('data/') or self._owners.get(key, self.Access.APP) == obj.access:
             return
         self._owners[key] = obj.access
+        self._owners_to_save = True
+        if not self._loading:
+            self._save_owners()
+
+    def _save_owners(self):
+        self._owners_to_save = False
         try:
             with open(NEW_OWNER_STORE, 'w', encoding='utf-8') as f:
                 json.dump({path: access.name for path, access in self._owners.items() if access != self.Access.APP}, f, indent=1)
             os.replace(NEW_OWNER_STORE, OWNER_STORE)
         except OSError as e:
-            self.log.error('Failed to save the team of %s: %s' % (key, e))
+            self.log.error('Failed to save the teams of the files in data/: %s' % e)
 
     def _read_owners(self):
         if not os.path.exists(OWNER_STORE):
@@ -490,9 +498,15 @@ class DataService(DataServiceInterface, BaseService):
         if not [plugin for plugin in plugins if plugin.data_dir == 'data']:
             plugins.append(Plugin(data_dir='data'))
 
-        for plug in plugins:
-            await self._load_plugin(plug, async_tasks)
-        await self._finish_tasks(async_tasks)
+        self._loading = True
+        try:
+            for plug in plugins:
+                await self._load_plugin(plug, async_tasks)
+            await self._finish_tasks(async_tasks)
+        finally:
+            self._loading = False
+        if self._owners_to_save:
+            self._save_owners()
 
         await self._load_extensions()
         await self._load_data_encoders(plugins)
