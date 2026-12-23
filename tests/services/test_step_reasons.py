@@ -17,9 +17,9 @@
 
 """A step of a profile gives an agent a command, or the operation has a reason for it, in a word that the API describes.
 
-Varied are every field of an ability and of its command, every field that an agent can be given, and every setting of an
-operation that is a text, a number or a switch, one at a time. All of them come from the schemas, and the fields with a list of
-words from the schema of the steps report. A new one is tested without a change here, except that a new field with words needs a
+Varied are every field of an ability, of its command and of the step, every field that an agent can be given, and every
+setting of an operation that is a text, a number or a switch, one at a time. All of them come from the schemas, and the fields
+with a list of words from the schema of the steps report. A new one is tested without a change here, except that a new field with words needs a
 line in the first test, which tells where the code writes them.
 """
 
@@ -33,7 +33,7 @@ import pytest
 
 from app.api.v2.schemas.operation_steps_schemas import DetectionCountsSchema, OperationStepsSchema
 from app.objects.c_ability import Ability, AbilitySchema
-from app.objects.c_adversary import STEP_PLATFORMS, Adversary
+from app.objects.c_adversary import STEP_PLATFORMS, Adversary, StepMetadataSchema
 from app.objects.c_agent import Agent, AgentSchema
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
@@ -49,7 +49,8 @@ FUNCTIONS = [node for tree in TREES for node in ast.walk(tree) if isinstance(nod
 
 # Valid values for the fields that need one of their own.
 EXAMPLES = dict(privilege='Elevated', platform='linux', requirements=[dict(module='never.met', relationship_match=[{}])],
-                server='http://own:1', upstream_dest='http://own:1', jitter='0/0')
+                server='http://own:1', upstream_dest='http://own:1', jitter='0/0',
+                executor_facts=dict(linux=[dict(trait='file.name', value='own')]))
 OBFUSCATORS = sorted(path.stem for path in (APP / 'obfuscators').glob('*.py') if path.stem != '__init__')
 # The settings of an operation that take a word out of a list.
 CHOICES = dict(obfuscator=OBFUSCATORS, state=Operation.get_states())
@@ -188,6 +189,8 @@ def other_values(field, name, default):
 def abilities_with_every_field():
     """One ability for each field of an ability or of its command, in which only this field is set."""
     basic = dict(name='sh', platform='linux', command='cat #{file.name}')
+    yield 'command without text', dict(executors=[dict(name='sh', platform='linux')])
+    yield 'ability without commands', dict(executors=[])
     for name, field in ExecutorSchema().fields.items():
         for value in other_values(field, name, field.load_default):
             yield 'command with %s %s' % (name, value), dict(executors=[dict(basic, **{name: value})])
@@ -203,6 +206,8 @@ def values_of(cls, fields, left_out=()):
 
 
 ABILITIES = dict(abilities_with_every_field())
+WITH_COMMAND = 'command with command own'  # The ability that every agent of its platform has a command for.
+STEP_VALUES = {name: example(field, name) for name, field in StepMetadataSchema().fields.items()}
 SETTINGS = values_of(Operation, {name: field for name, field in OperationSchema().load_fields.items()
                                  if isinstance(field, (ma.fields.String, ma.fields.Integer, ma.fields.Boolean))})
 AGENT_VALUES = values_of(Agent, AgentSchema().load_fields, left_out=['paw'])  # Each agent has a paw of its own already.
@@ -216,7 +221,8 @@ def use_own_config(own_config):
 
 @pytest.fixture
 async def operation(data_svc, knowledge_svc, planning_svc, file_svc, fire_event_mock, monkeypatch):
-    """An operation whose profile uses each ability twice, with a value of the step and without one."""
+    """An operation whose profile uses each ability twice, with a value of the step and without one, and has a step for each
+    field that a step can have."""
     class NeverMet:
         async def enforce(self, link, operation):
             return False
@@ -229,7 +235,8 @@ async def operation(data_svc, knowledge_svc, planning_svc, file_svc, fire_event_
     for name, module in (('plain-text', 'plain_text'), *zip(OBFUSCATORS, OBFUSCATORS)):
         await data_svc.store(Obfuscator(name=name, description='', module='app.obfuscators.' + module))
     steps = [entry for name in ABILITIES for entry in (name, dict(ability_id=name, metadata=dict(
-        step_id=name, executor_facts=dict(linux=[dict(trait='file.name', value='own')]))))]
+        step_id=name, executor_facts=EXAMPLES['executor_facts'])))]
+    steps += [dict(ability_id=WITH_COMMAND, metadata={'step_id': 'step with ' + name, name: value}) for name, value in STEP_VALUES.items()]
     operation = Operation(name='test', agents=[Agent(paw=platform, platform=platform, executors=['sh'], privilege='User') for platform in STEP_PLATFORMS],
                           adversary=Adversary(name='profile', atomic_ordering=steps), planner=Planner(name='test'), source=Source(id='source', name='source'))
     operation.objective = Objective(name='test', goals=[Goal()])
@@ -240,7 +247,8 @@ async def operation(data_svc, knowledge_svc, planning_svc, file_svc, fire_event_
 class TestEveryStepHasACommandOrAReason:
 
     def test_the_kinds_of_steps_and_settings_are_found(self):
-        assert len(ABILITIES) >= 27 and len(SETTINGS) >= 18 and len(AGENT_VALUES) >= 27 and len(OBFUSCATORS) >= 2
+        assert len(ABILITIES) >= 29 and WITH_COMMAND in ABILITIES and len(STEP_VALUES) >= 3
+        assert len(SETTINGS) >= 18 and len(AGENT_VALUES) >= 27 and len(OBFUSCATORS) >= 2
 
     @pytest.mark.parametrize('whose, name, value', CASES, ids=['%s-%s-%s' % case for case in CASES])
     async def test_no_step_is_left_out_without_a_word(self, operation, planning_svc, whose, name, value):
