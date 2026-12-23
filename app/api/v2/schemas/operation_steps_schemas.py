@@ -1,0 +1,144 @@
+import marshmallow as ma
+
+from app.objects.secondclass.c_fact import FactSchema
+from app.objects.secondclass.c_link import DecisionSchema, DetectionSchema
+from app.utility.base_object import BaseObject
+
+
+class AttackSchema(ma.Schema):
+    tactic = ma.fields.String(allow_none=True)
+    technique_id = ma.fields.String(allow_none=True)
+    technique_name = ma.fields.String(allow_none=True)
+
+
+class DetectionCountsSchema(ma.Schema):
+    detected = ma.fields.Integer()
+    not_detected = ma.fields.Integer()
+    unknown = ma.fields.Integer(metadata=dict(description='Commands that nobody has marked, or marked as unknown.'))
+
+
+class StepsSummarySchema(DetectionCountsSchema):
+    steps = ma.fields.Integer()
+    commands_run = ma.fields.Integer(metadata=dict(description='Commands that an agent has taken, `other_runs` included.'))
+    steps_skipped = ma.fields.Integer(metadata=dict(description='Steps of which no agent has taken a command.'))
+
+
+class RunResultSchema(ma.Schema):
+    state = ma.fields.String(validate=ma.validate.OneOf([
+        'waiting', 'queued', 'running', 'worked', 'failed', 'timed_out', 'no_answer', 'agent_lost', 'skipped', 'discarded',
+        'too_visible']))
+    status = ma.fields.Integer()
+    exit_code = ma.fields.String(allow_none=True)
+    reason = ma.fields.String(allow_none=True, validate=ma.validate.OneOf([
+        'exit_code', 'timeout', 'parser', 'agent_lost', 'stopped_early', 'outside_limits']))
+
+
+class RunTimesSchema(ma.Schema):
+    planned = ma.fields.DateTime(format=BaseObject.TIME_FORMAT)
+    collected = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+    started_on_host = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+    finished = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+
+
+class FoundValueSchema(ma.Schema):
+    name = ma.fields.String()
+    value = ma.fields.Raw(allow_none=True)
+
+
+UsedValueSchema = FoundValueSchema.from_dict({
+    'from': ma.fields.String(allow_none=True, validate=ma.validate.OneOf(['profile', 'step', 'start', 'imported', 'user']), metadata=dict(
+        description='`profile`: set in this step. `step`: found by the command `link_id`. `start`: given with the fact source. '
+                    '`imported`: came into the fact source later. Null if it is not recorded.')),
+    'step_id': ma.fields.String(allow_none=True),
+    'link_id': ma.fields.String(allow_none=True),
+}, name='UsedValueSchema')
+
+
+class RunCleanupSchema(ma.Schema):
+    state = ma.fields.String(validate=ma.validate.OneOf([
+        'not_needed', 'not_tried', 'waiting', 'done_not_checked', 'failed', 'not_known']))
+    link_ids = ma.fields.List(ma.fields.String())
+
+
+class StepRunSchema(ma.Schema):
+    link_id = ma.fields.String()
+    paw = ma.fields.String()
+    host = ma.fields.String(allow_none=True)
+    result = ma.fields.Nested(RunResultSchema)
+    times = ma.fields.Nested(RunTimesSchema)
+    decision = ma.fields.Nested(DecisionSchema, allow_none=True)
+    values = ma.fields.List(ma.fields.Nested(UsedValueSchema))
+    found = ma.fields.List(ma.fields.Nested(FoundValueSchema))
+    cleanup = ma.fields.Nested(RunCleanupSchema)
+    detection = ma.fields.Nested(DetectionSchema, allow_none=True)
+    detection_history = ma.fields.List(ma.fields.Nested(DetectionSchema), metadata=dict(description='Earlier marks, newest first.'))
+
+
+class OtherRunSchema(StepRunSchema):
+    name = ma.fields.String()
+    ability_id = ma.fields.String()
+    attack = ma.fields.Nested(AttackSchema)
+    note = ma.fields.String(metadata=dict(description='Why the command stands in no step.'))
+
+
+class StepWithoutRunSchema(ma.Schema):
+    paw = ma.fields.String()
+    host = ma.fields.String(allow_none=True)
+    code = ma.fields.String(allow_none=True, validate=ma.validate.OneOf([
+        'ability_not_found', 'agent_lost', 'wrong_platform', 'no_rights', 'no_command', 'value_missing', 'value_blocked',
+        'condition_not_met', 'already_done', 'stopped_early', 'outside_limits', 'not_yet']))
+    text = ma.fields.String()
+    recorded = ma.fields.Boolean(metadata=dict(description='False if the server did not record the reason and works it out now.'))
+    first_at = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+    last_at = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+
+
+class OperationStepSchema(ma.Schema):
+    step_id = ma.fields.String(allow_none=True, metadata=dict(description='Null for a step that is a plain ability id.'))
+    position = ma.fields.Integer(metadata=dict(description='Place in the profile, from 1.'))
+    group = ma.fields.String(allow_none=True)
+    ability_id = ma.fields.String()
+    name = ma.fields.String(allow_none=True)
+    attack = ma.fields.Nested(AttackSchema)
+    values = ma.fields.Dict(keys=ma.fields.String(), values=ma.fields.List(ma.fields.Dict()), metadata=dict(
+        description='The values that the profile gives this step: platform to a list of `trait` and `value`.'))
+    step_known = ma.fields.String(validate=ma.validate.OneOf(['recorded', 'derived', 'ambiguous']), metadata=dict(
+        description='How the commands were matched. `derived` and `ambiguous` are for operations of an older version. The '
+                    'commands of an `ambiguous` step are in `other_runs`.'))
+    detection_counts = ma.fields.Nested(DetectionCountsSchema)
+    runs = ma.fields.List(ma.fields.Nested(StepRunSchema))
+    not_run = ma.fields.List(ma.fields.Nested(StepWithoutRunSchema))
+
+
+class SteppedOperationSchema(ma.Schema):
+    id = ma.fields.String()
+    name = ma.fields.String()
+    state = ma.fields.String()
+    start = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+    finish = ma.fields.DateTime(format=BaseObject.TIME_FORMAT, allow_none=True)
+
+
+class GoalProgressSchema(ma.Schema):
+    target = ma.fields.String()
+    achieved = ma.fields.Boolean()
+    facts = ma.fields.List(ma.fields.Nested(FactSchema(only=['trait', 'value', 'source', 'links', 'collected_by'])))
+
+
+class ProgressSchema(ma.Schema):
+    steps_used = ma.fields.Integer()
+    minutes_used = ma.fields.Integer()
+    goals = ma.fields.List(ma.fields.Nested(GoalProgressSchema), metadata=dict(description='In the order of the objective.'))
+
+
+class OperationStepsSchema(ma.Schema):
+    operation = ma.fields.Nested(SteppedOperationSchema)
+    objective = ma.fields.Dict(allow_none=True, metadata=dict(
+        description='The objective as in the operation, with its `limits`. Each goal also has `found`, the number of facts that '
+                    'meet it.'))
+    progress = ma.fields.Nested(ProgressSchema, metadata=dict(
+        description='As in the operation: how much of the limits is used, and the facts that met each goal.'))
+    stopped_because = ma.fields.String(metadata=dict(
+        description='As in the operation: the limit or the error that ended it. Empty if there was none.'))
+    summary = ma.fields.Nested(StepsSummarySchema)
+    steps = ma.fields.List(ma.fields.Nested(OperationStepSchema))
+    other_runs = ma.fields.List(ma.fields.Nested(OtherRunSchema))

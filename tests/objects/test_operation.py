@@ -96,12 +96,12 @@ def op_for_event_logs(operation_agent, operation_adversary, executor, ability, o
                         name='test ability', description='test ability desc', executors=[executor_1])
     ability_2 = ability(ability_id='456', tactic='test tactic', technique_id='T0000', technique_name='test technique',
                         name='test ability 2', description='test ability 2 desc', executors=[executor_2])
-    link_1 = operation_link(ability=ability_1, paw=operation_agent.paw, executor=executor_1,
+    link_1 = operation_link(id='link-1', ability=ability_1, paw=operation_agent.paw, executor=executor_1,
                             command=encoded_command(command_1), plaintext_command=encoded_command(command_1), status=0, host=operation_agent.host, pid=789,
                             decide=parse_datestring(LINK1_DECIDE_TIME),
                             collect=parse_datestring(LINK1_COLLECT_TIME),
                             finish=LINK1_FINISH_TIME)
-    link_2 = operation_link(ability=ability_2, paw=operation_agent.paw, executor=executor_2,
+    link_2 = operation_link(id='link-2', ability=ability_2, paw=operation_agent.paw, executor=executor_2,
                             command=encoded_command(command_2), plaintext_command=encoded_command(command_2), status=0, host=operation_agent.host, pid=7890,
                             decide=parse_datestring(LINK2_DECIDE_TIME),
                             collect=parse_datestring(LINK2_COLLECT_TIME),
@@ -267,8 +267,11 @@ class TestOperation:
             technique_name='test technique',
             technique_id='T0000',
         )
+        want_outcome = dict(step_id=None, exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
         want = [
             dict(
+                **want_outcome,
+                link_id='link-1',
                 command='whoami',
                 plaintext_command='whoami',
                 delegated_timestamp=LINK1_DECIDE_TIME,
@@ -288,6 +291,8 @@ class TestOperation:
                 attack_metadata=want_attack_metadata,
             ),
             dict(
+                **want_outcome,
+                link_id='link-2',
                 command='hostname',
                 plaintext_command='hostname',
                 delegated_timestamp=LINK2_DECIDE_TIME,
@@ -341,8 +346,11 @@ class TestOperation:
             technique_name='test technique',
             technique_id='T0000',
         )
+        want_outcome = dict(step_id=None, exit_code=None, fail_reason=None, cleans=[], decision=None, detection=None)
         want = [
             dict(
+                **want_outcome,
+                link_id='link-1',
                 command='whoami',
                 plaintext_command='whoami',
                 delegated_timestamp=LINK1_DECIDE_TIME,
@@ -362,6 +370,8 @@ class TestOperation:
                 attack_metadata=want_attack_metadata,
             ),
             dict(
+                **want_outcome,
+                link_id='link-2',
                 command='hostname',
                 plaintext_command='hostname',
                 delegated_timestamp=LINK2_DECIDE_TIME,
@@ -503,6 +513,57 @@ class TestOperation:
             await op.wait_for_links_completion([test_link.id])
         assert not op.ignored_links
         assert test_link in op.chain
+
+    @pytest.mark.parametrize('status, want_status, want_reason', [
+        (-3, -4, 'agent_lost'),
+        (0, 0, None),
+    ])
+    async def test_wait_for_completion_records_a_lost_agent(self, make_test_link, untrusted_operation_agent,
+                                                            fire_event_mock, status, want_status, want_reason):
+        # A link with status 0 already has its result, only the parser is still at work.
+        test_link = make_test_link(9876, untrusted_operation_agent.paw, link_status=status)
+        op = Operation(name='test', agents=[untrusted_operation_agent], state='running')
+        op.add_link(test_link)
+        await op.wait_for_completion()
+        assert (test_link.status, test_link.fail_reason) == (want_status, want_reason)
+
+    @pytest.mark.parametrize('wait', [
+        lambda op: op.wait_for_completion(),
+        lambda op: op.wait_for_links_completion([link.id for link in op.chain]),
+    ])
+    async def test_agent_lost_while_waiting_is_recorded(self, make_test_link, operation_agent, wait):
+        test_link = make_test_link(9876, operation_agent.paw)
+        op = Operation(name='test', agents=[operation_agent], state='running')
+        op.add_link(test_link)
+
+        async def lose_the_agent(_seconds):
+            operation_agent.trusted = False
+
+        with mock.patch('app.objects.c_operation.asyncio.sleep', new=lose_the_agent):
+            await wait(op)
+        assert test_link.fail_reason == 'agent_lost'
+
+    async def test_report_and_event_log_carry_the_outcome(self, op_for_event_logs, file_svc, data_svc, fire_event_mock):
+        op = op_for_event_logs
+        op.planner = Planner(planner_id='12345', name='test_planner', module='not.an.actual.planner', params=None)
+        op.objective = Objective(id='6428', name='not_an_objective')
+        first, _, discarded = op.chain
+        first.step_id = 'step-1'
+        first.set_result(1, '2')
+        first.add_detection(dict(state='detected', note='an alert', evidence=['ALERT-1']), ('dana', 'account'))
+        discarded.status = -1
+        discarded.change_status(-2, ('red', 'api_key'))
+
+        steps = (await op.report(file_svc, data_svc))['steps'][first.paw]['steps']
+        logs = await op.event_logs(file_svc, data_svc)
+        json.dumps([steps, logs])
+        for entry in (steps[0], logs[0]):
+            assert (entry['link_id'], entry['step_id']) == (first.id, 'step-1')
+            assert (entry['exit_code'], entry['fail_reason']) == ('2', 'exit_code')
+            assert entry['detection']['state'] == 'detected'
+            assert entry['detection']['set_by'] == 'dana'
+        assert steps[2]['decision']['state'] == 'discarded'
+        assert steps[2]['decision']['set_by_type'] == 'api_key'
 
     def test_update_untrusted_agents_with_trusted(self, operation_agent, ability, adversary):
         operation_agent.trusted = True

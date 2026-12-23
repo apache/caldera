@@ -46,7 +46,7 @@ from app.service.learning_svc import LearningService
 from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.service.knowledge_svc import KnowledgeService
-from app.objects.c_adversary import Adversary, AdversarySchema
+from app.objects.c_adversary import Adversary, AdversarySchema, DEFAULT_OBJECTIVE_ID
 from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_plugin import Plugin
@@ -54,6 +54,7 @@ from app.objects.c_agent import Agent
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
 from app.utility.base_object import BaseObject
@@ -596,6 +597,8 @@ def setup_operations_api_test(event_loop, api_v2_client, test_operation, test_ag
     test_objective = Objective(id='123', name='test objective', description='test', goals=[])
     test_operation.objective = test_objective
     event_loop.run_until_complete(BaseService.get_service('data_svc').store(test_operation))
+    default_objective = Objective(id=DEFAULT_OBJECTIVE_ID, name='default', goals=[Goal()])
+    event_loop.run_until_complete(BaseService.get_service('data_svc').store(default_objective))
 
 
 @pytest.fixture

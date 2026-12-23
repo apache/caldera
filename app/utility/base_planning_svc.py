@@ -57,7 +57,7 @@ class BasePlanningService(BaseService):
     def is_global_variable(self, variable):
         return any(x.is_global_variable(variable) for x in self._global_variable_owners)
 
-    async def trim_links(self, operation, links, agent):
+    async def trim_links(self, operation, links, agent, notes=None):
         """
         Trim links in supplied list. Where 'trim' entails:
             - adding all possible test variants
@@ -67,16 +67,17 @@ class BasePlanningService(BaseService):
         :param operation:
         :param links:
         :param agent:
+        :param notes: list that gets (step id, ability id, paw, code, text) for every step whose links are all removed
         :return: trimmed list of links
         """
         links[:] = await self.add_test_variants(links, agent, facts=await operation.all_facts(), rules=operation.rules, operation=operation,
-                                                trim_unset_variables=True, trim_missing_requirements=True)
+                                                trim_unset_variables=True, trim_missing_requirements=True, notes=notes)
         links = await self.obfuscate_commands(agent, operation.obfuscator, links)
-        links = await self.remove_completed_links(operation, agent, links)
+        links = await self.remove_completed_links(operation, agent, links, notes)
         return links
 
     async def add_test_variants(self, links, agent, facts=(), rules=(), operation=None,
-                                trim_unset_variables=False, trim_missing_requirements=False):
+                                trim_unset_variables=False, trim_missing_requirements=False, notes=None):
         """
         Create a list of all possible links for a given set of templates
 
@@ -87,6 +88,7 @@ class BasePlanningService(BaseService):
         :param operation:
         :param trim_unset_variables:
         :param trim_missing_requirements:
+        :param notes: see trim_links()
         :return: updated list of links
         """
         link_variants = []
@@ -103,6 +105,9 @@ class BasePlanningService(BaseService):
                 # apply_id() modifies link.command so the order of these operations matter
                 link.command = self.encode_string(decoded_test)
                 link.apply_id(agent.host)
+                unset = re.findall(self.re_variable, self.decode_bytes(link.command))
+                if unset and trim_unset_variables:
+                    self._note(notes, link, link.ability, agent, 'value_missing', 'No value for %s' % ', '.join(sorted(set(unset))))
                 continue
 
             # A trait that the profile step sets never gets its value from the known facts.
@@ -116,8 +121,15 @@ class BasePlanningService(BaseService):
 
             if trim_unset_variables:
                 combos = [combo for combo in combos if not await self._has_unset_variables(combo, variables)]
-            if trim_missing_requirements:
-                combos = [combo for combo in combos if not await self._is_missing_requirements(link, combo, operation)]
+                if not combos:
+                    self._note(notes, link, link.ability, agent,
+                               *self._explain_missing_values(link, agent, variables, relevant_facts, valid_facts))
+            if trim_missing_requirements and combos:
+                missing = [await self._get_missing_requirement(link, combo, operation) for combo in combos]
+                combos = [combo for combo, module in zip(combos, missing) if module is None]
+                if not combos:
+                    self._note(notes, link, link.ability, agent, 'condition_not_met',
+                               'Condition not met: %s' % ', '.join(sorted(set(missing))))
 
             for combo in combos:
                 try:
@@ -132,6 +144,7 @@ class BasePlanningService(BaseService):
                     link_variants.append(copy_link)
                 except Exception as ex:
                     logging.error('Could not create test variant: %s.\nLink=%s' % (ex, link.__dict__))
+                    self._note(notes, link, link.ability, agent, 'no_command', 'The command could not be built, see the server log')
 
         if trim_unset_variables:
             links = await self.remove_links_with_unset_variables(links)
@@ -139,13 +152,14 @@ class BasePlanningService(BaseService):
         return links + link_variants
 
     @staticmethod
-    async def remove_completed_links(operation, agent, links):
+    async def remove_completed_links(operation, agent, links, notes=None):
         """
         Remove any links that have already been completed by the operation for the agent
 
         :param operation:
         :param links:
         :param agent:
+        :param notes: see trim_links()
         :return: updated list of links
         """
         completed_links = [lnk for lnk in operation.chain if lnk.paw == agent.paw and (lnk.finish or lnk.can_ignore())]
@@ -158,9 +172,14 @@ class BasePlanningService(BaseService):
 
         singleton_links = await BasePlanningService._list_historic_duplicate_singletons(operation)
 
-        return [lnk for lnk in links if lnk.ability.repeatable or
-                (not is_completed(lnk) and
-                 not any([lnk.command == x.command for x in singleton_links]))]
+        remaining = []
+        for lnk in links:
+            ran = next((x for x in singleton_links if lnk.command == x.command), None)
+            if lnk.ability.repeatable or not (is_completed(lnk) or ran):
+                remaining.append(lnk)
+            elif ran:
+                BasePlanningService._note(notes, lnk, lnk.ability, agent, 'already_done', 'Already done on %s' % (ran.host or ran.paw))
+        return remaining
 
     @staticmethod
     async def remove_links_with_unset_variables(links):
@@ -178,10 +197,41 @@ class BasePlanningService(BaseService):
         variables_present = [any(c.name in var for c in combo) for var in variable_set]
         return not all(variables_present)
 
-    async def _is_missing_requirements(self, link, combo, operation):
+    @staticmethod
+    def _note(notes, step, ability, agent, code, text):
+        """
+        Keep why a step gives an agent no link, if the caller asked for it
+
+        :param notes: list of the caller, or None
+        :param step: profile step, or a link of it; None if the profile has no steps with their own values
+        """
+        if notes is not None:
+            notes.append((step.step_id if step else None, ability.ability_id, agent.paw, code, text))
+
+    @staticmethod
+    def _explain_missing_values(link, agent, variables, relevant_facts, valid_facts):
+        """
+        Tell why the variables of a link cannot be filled in
+
+        :return: code and text for the notes
+        """
+        traits = [variable.split('[')[0] for variable in variables]
+        missing = sorted(set(trait for trait, known in zip(traits, relevant_facts) if not known))
+        if any(trait in link.step_facts for trait in missing):
+            only_elsewhere = [trait for trait in missing if trait in link.step_facts]
+            return 'value_missing', 'The step has no value for %s on %s' % (', '.join(only_elsewhere), agent.platform)
+        if missing:
+            return 'value_missing', 'No value for %s' % ', '.join(missing)
+        blocked = sorted(set(trait for trait, valid in zip(traits, valid_facts) if not valid))
+        return 'value_blocked', 'All values for %s are blocked by a rule' % ', '.join(blocked)
+
+    async def _get_missing_requirement(self, link, combo, operation):
+        """
+        Get the module of the first requirement that the link does not meet with these facts, or None
+        """
         copy_used = list(link.used)
         link.used.extend(combo)
-        missing = not (link.cleanup or await self._do_enforcements(link, operation))
+        missing = None if link.cleanup else await self._find_unmet_requirement(link, operation)
         link.used = copy_used
         return missing
 
@@ -270,9 +320,9 @@ class BasePlanningService(BaseService):
             relevant_facts.append(variable_facts)
         return relevant_facts
 
-    async def _do_enforcements(self, link, operation):
+    async def _find_unmet_requirement(self, link, operation):
         """
-        enforce any defined requirements on the link
+        enforce any defined requirements on the link; returns the module of the first one that is not met, or None
         """
         for req_inst in link.ability.requirements:
             if req_inst.module not in operation.planner.ignore_enforcement_modules:
@@ -283,8 +333,8 @@ class BasePlanningService(BaseService):
                         self._cached_requirement_modules[cache_key] = await self.load_module('Requirement', requirements_info)
                     requirement = self._cached_requirement_modules[cache_key]
                     if not await requirement.enforce(link, operation):
-                        return False
-        return True
+                        return req_inst.module
+        return None
 
     async def _trim_by_limit(self, decoded_test, facts):
         limited_facts = []

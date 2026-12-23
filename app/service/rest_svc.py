@@ -14,7 +14,7 @@ import yaml
 from aiohttp import web
 
 from app.objects.c_adversary import Adversary, AdversarySchema
-from app.objects.c_objective import Objective
+from app.objects.c_objective import Objective, ObjectiveSchema
 from app.objects.c_operation import Operation
 from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_source import Source
@@ -93,6 +93,10 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        for obj in data:
+            errors = ObjectiveSchema().validate(copy.deepcopy(obj))
+            if errors:
+                raise ma.ValidationError(errors)
         r = []
         for obj in data:
             r.extend(await self._persist_objective(access, obj))
@@ -160,15 +164,18 @@ class RestService(RestServiceInterface, BaseService):
             await agent.gui_modification(**data)
             return agent.display
 
-    async def update_chain_data(self, data):
+    async def update_chain_data(self, data, requester=(None, None)):
         link = await self.get_service('app_svc').find_link(data.pop('link_id'))
-        link.status = data.get('status')
+        link.change_status(data.get('status'), requester)
         if data.get('command'):
             link.command = data.get('command')
         return ''
 
     async def create_operation(self, access, data):
         operation = await self._build_operation_object(access, data)
+        start_error = await operation.get_start_error(self.get_service('data_svc'))
+        if start_error:
+            raise ma.ValidationError(start_error)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
         asyncio.create_task(operation.run(self.get_services()))
@@ -215,6 +222,9 @@ class RestService(RestServiceInterface, BaseService):
 
     async def apply_potential_link(self, link):
         operation = await self.get_service('app_svc').find_op_with_link(link.id)
+        refusal = operation.get_refusal(link)
+        if refusal:
+            raise ma.ValidationError(refusal)
         return await operation.apply(link)
 
     async def add_manual_command(self, access, data):
@@ -245,6 +255,9 @@ class RestService(RestServiceInterface, BaseService):
         link = Link.load(dict(command=encoded_command, paw=agent.paw, cleanup=0, ability=ability, score=0, jitter=2,
                               executor=executor, status=operation.link_status()))
         link.apply_id(agent.host)
+        refusal = operation.get_refusal(link)
+        if refusal:
+            return dict(error=refusal)
         operation.add_link(link)
 
         return dict(link=link.unique)
@@ -511,10 +524,8 @@ class RestService(RestServiceInterface, BaseService):
             # new
             file_path = 'data/adversaries/%s.yml' % adv['id']
             allowed = self._get_allowed_from_access(access)
-            adv['objective'] = adv.get('objective', obj_default)
             final = adv
-        # verfiy objective is valid
-        if len(await self.get_service('data_svc').locate('objectives', match=dict(id=final['objective']))) == 0:
+        if not final.get('objective'):
             final['objective'] = obj_default.id
         await self._save_and_refresh_item(file_path, Adversary, final, allowed)
         stored_adv = await self._services.get('data_svc').locate('adversaries', dict(adversary_id=final["id"]))
@@ -607,6 +618,11 @@ class RestService(RestServiceInterface, BaseService):
         return await self._persist_item(access, 'sources', Source, source)
 
     async def _persist_objective(self, access, objective):
+        current = await self.get_service('data_svc').locate('objectives', match=dict(id=objective.get('id')))
+        if current and current[0].limits != {} and 'limits' not in objective:
+            if current[0].limits is None:
+                raise ma.ValidationError('The limits of the stored objective cannot be read. Send the limits it should have.')
+            objective['limits'] = dict(current[0].limits)
         return await self._persist_item(access, 'objectives', Objective, objective)
 
     async def _persist_item(self, access, object_class_name, object_class, item):

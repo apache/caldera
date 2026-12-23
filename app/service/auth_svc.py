@@ -201,6 +201,16 @@ class AuthService(AuthServiceInterface, BaseService):
             return self.Access.BLUE, self.Access.APP
         return ()
 
+    async def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
+        """Who sends a request, as (name, type): the account, or the group of the API key that was used."""
+        username = await aiohttp_security_api.authorized_userid(request)
+        if username:
+            return username, 'account'
+        for group, option in (('red', CONFIG_API_KEY_RED), ('blue', CONFIG_API_KEY_BLUE)):
+            if verify_hash(self.get_config(option), request.headers.get(HEADER_API_KEY)):
+                return group, 'api_key'
+        return None, None
+
     async def is_request_authenticated(self, request):
         if self.request_has_valid_api_key(request):
             return True

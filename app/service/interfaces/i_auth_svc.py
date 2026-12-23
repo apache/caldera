@@ -1,5 +1,7 @@
 import abc
 
+from aiohttp import web
+
 
 class AuthServiceInterface(abc.ABC):
 
@@ -43,4 +45,13 @@ class AuthServiceInterface(abc.ABC):
 
     @abc.abstractmethod
     def get_permissions(self, request):
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
+        """
+        Tell who sends a request
+        :param request:
+        :return: (name, type); type is 'account' or 'api_key', the name of a key is its group
+        """
         raise NotImplementedError

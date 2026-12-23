@@ -163,6 +163,10 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         ao = operation.adversary.ability_ids
         abilities = await self.get_service('data_svc') \
                               .locate('abilities', match=dict(ability_id=tuple(ao)))
+        agents = [agent] if agent else operation.agents
+        known = set(ability.ability_id for ability in abilities)
+        notes = [(step.step_id, step.ability_id, a.paw, 'ability_not_found', 'This ability is not on the server')
+                 for step in operation.adversary.steps if step.ability_id not in known for a in agents]
         if buckets:
             # buckets specified - get all links for given buckets,
             # (still in underlying atomic adversary order)
@@ -173,14 +177,13 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         if operation.adversary.has_step_objects:
             by_id = {ability.ability_id: ability for ability in abilities}
             abilities = [(by_id[step.ability_id], step) for step in operation.adversary.steps if step.ability_id in by_id]
-        links = []
-        if agent:
-            links.extend(await self.generate_and_trim_links(agent, operation, abilities, trim))
-        else:
-            agent_links = []
-            for agent in operation.agents:
-                agent_links.append(await self.generate_and_trim_links(agent, operation, abilities, trim))
-            links = await self._remove_links_of_duplicate_singletons(agent_links)
+        agent_links = [await self.generate_and_trim_links(a, operation, abilities, trim, notes) for a in agents]
+        links = agent_links[0] if agent else await self._remove_links_of_duplicate_singletons(agent_links)
+        kept = set(link.id for link in links)
+        notes += [(link.step_id, link.ability.ability_id, link.paw, 'already_done', 'The same command runs elsewhere in this operation')
+                  for links_of_agent in agent_links for link in links_of_agent if link.id not in kept]
+        if trim:
+            self._record_notes(operation, links, notes)
         self.log.debug('Generated %s usable links' % (len(links)))
         links = await self.sort_links(links)
         if operation.adversary.has_step_objects:
@@ -209,7 +212,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                 links.extend(await self._check_and_generate_cleanup_links(agent, operation))
         return reversed(links)
 
-    async def generate_and_trim_links(self, agent, operation, abilities, trim=True):
+    async def generate_and_trim_links(self, agent, operation, abilities, trim=True, notes=None):
         """Generate new links based on abilities
 
         Creates new links based on given operation, agent, and
@@ -226,15 +229,21 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :param trim: call trim_links() on list of links before
             returning, defaults to True
         :type trim: bool, optional
+        :param notes: gets (step id, ability id, paw, code, text) for
+            every step that gives no link
+        :type notes: list(tuple), optional
         :return: A list of links
         :rtype: list(Links)
         """
         agent_links = []
         if agent.trusted:
-            agent_links = await self._generate_new_links(operation, agent, abilities, operation.link_status())
+            agent_links = await self._generate_new_links(operation, agent, abilities, operation.link_status(), notes)
             await self._apply_adjustments(operation, agent_links)
             if trim:
-                agent_links = await self.trim_links(operation, agent_links, agent)
+                agent_links = await self.trim_links(operation, agent_links, agent, notes)
+        else:
+            for ability, step in map(self._split_entry, abilities):
+                self._note(notes, step, ability, agent, 'agent_lost', 'The agent stopped answering')
         return agent_links
 
     async def check_stopping_conditions(self, stopping_conditions, operation):
@@ -342,7 +351,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                                                                      link_status=operation.link_status())
         return agent_cleanup_links
 
-    async def _generate_new_links(self, operation, agent, abilities, link_status):
+    async def _generate_new_links(self, operation, agent, abilities, link_status, notes=None):
         """Generate links with given status
 
         :param operation: Operation to generate links on
@@ -354,13 +363,15 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :type abilities: list(Ability) or list(tuple(Ability, Step))
         :param link_status: Link status, referencing link state dict
         :type link_status: int
+        :param notes: See generate_and_trim_links()
+        :type notes: list(tuple), optional
         :return: Links for agent
         :rtype: list(Link)
         """
         links = []
-        for entry in abilities:
-            ability, step = entry if isinstance(entry, tuple) else (entry, None)
+        for ability, step in map(self._split_entry, abilities):
             if not await agent.capabilities([ability]):
+                self._note(notes, step, ability, agent, *self._explain_incapable(agent, ability))
                 continue
             executor = await agent.get_preferred_executor(ability)
             if not executor:
@@ -372,7 +383,54 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                                       jitter=self.jitter(operation.jitter), step_id=step.step_id if step else None))
                 link.step_facts = self._get_step_facts(step, agent, operation) if step else {}
                 links.append(link)
+            else:
+                self._note(notes, step, ability, agent, 'no_command', 'The ability has no command for %s' % agent.platform)
         return links
+
+    @staticmethod
+    def _split_entry(entry):
+        """Get the ability and the profile step (None if there is none) from an entry of `abilities`"""
+        return entry if isinstance(entry, tuple) else (entry, None)
+
+    @staticmethod
+    def _explain_incapable(agent, ability):
+        """Tell why an agent cannot run an ability
+
+        :param agent: Agent that cannot run the ability
+        :type agent: Agent
+        :param ability: Ability
+        :type ability: Ability
+        :return: Code and text for the notes
+        :rtype: tuple(string, string)
+        """
+        if ability.find_executors(agent.executors, agent.platform):
+            return 'no_rights', 'Needs %s rights' % ability.privilege
+        executors = [executor for executor in ability.executors if executor.platform == agent.platform]
+        needed = sorted(set(executor.name for executor in executors)) or \
+            sorted(set(executor.platform for executor in ability.executors))
+        return 'wrong_platform', 'Needs %s' % (' or '.join(needed) or 'an executor')
+
+    @staticmethod
+    def _record_notes(operation, links, notes):
+        """Store why steps give no link, and forget it for steps that do
+
+        :param operation: Operation the steps belong to
+        :type operation: Operation
+        :param links: Links that the steps give
+        :type links: list(Link)
+        :param notes: See generate_and_trim_links(). The first reason of a
+            step for an agent counts
+        :type notes: list(tuple)
+        """
+        given = set((link.step_id, link.ability.ability_id, link.paw) for link in links)
+        for step_id, ability_id, paw in given:
+            operation.clear_step_note(step_id, ability_id, paw)
+        reasons = {}
+        for step_id, ability_id, paw, code, text in notes:
+            if (step_id, ability_id, paw) not in given:
+                reasons.setdefault((step_id, ability_id, paw), (code, text))
+        for step, reason in reasons.items():
+            operation.note_step(*step, *reason)
 
     @staticmethod
     def _get_step_facts(step, agent, operation):
@@ -407,22 +465,27 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :rtype: list(Link)
         """
         links = []
-        cleanup_commands = set()
+        cleanup_commands = dict()
         for link in operation.chain:
-            if link.paw != agent.paw:
+            if link.paw != agent.paw or link.refused:
                 continue
 
             for cleanup in link.executor.cleanup:
                 decoded_cmd = agent.replace(self.encode_string(cleanup), file_svc=self.get_service('file_svc'))
                 variant, _, _ = await self._build_single_test_variant(decoded_cmd, link.used, link.executor.name)
                 cleanup_command = self.encode_string(variant)
-                if cleanup_command and cleanup_command not in cleanup_commands:
-                    cleanup_commands.add(cleanup_command)
+                if cleanup_command in cleanup_commands:
+                    cleaner = cleanup_commands[cleanup_command]
+                    if link.id not in cleaner.cleans:
+                        cleaner.cleans.append(link.id)
+                elif cleanup_command:
                     lnk = Link.load(dict(command=cleanup_command, paw=agent.paw, cleanup=1,
                                          ability=link.ability, executor=link.executor, score=0, jitter=2,
                                          status=link_status, step_id=link.step_id))
                     lnk.step_facts = dict(link.step_facts)
                     lnk.apply_id(agent.host)
+                    lnk.cleans = [link.id]
+                    cleanup_commands[cleanup_command] = lnk
                     links.append(lnk)
         return links
 
@@ -444,6 +507,6 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         """
         for a_link in links:
             for adjustment in [a for a in operation.source.adjustments if a.ability_id == a_link.ability.ability_id]:
-                if operation.has_fact(trait=adjustment.trait, value=adjustment.value):
+                if await operation.has_fact(trait=adjustment.trait, value=adjustment.value):
                     a_link.visibility.apply(adjustment)
                     a_link.status = a_link.states['HIGH_VIZ']

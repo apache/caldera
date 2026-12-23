@@ -11,7 +11,7 @@ import pathlib
 from importlib import import_module
 
 from app.objects.c_ability import Ability
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
@@ -363,7 +363,30 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_objectives(self, plugin):
         for filename in glob.iglob('%s/objectives/*.yml' % plugin.data_dir, recursive=False):
-            await self.load_yaml_file(Objective, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Objective, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Objective file %s cannot be read, operations that use it will not start: %s', filename, e)
+                for objective_id in self._get_objective_ids(filename):
+                    await self._block_objective(objective_id, plugin.access)
+
+    def _get_objective_ids(self, filename):
+        """Get the ids in an objective file that cannot be loaded; the name of the file if it has none."""
+        file_id = pathlib.PurePath(filename).stem
+        try:
+            return [str(objective.get('id') or file_id) for objective in self.strip_yml(filename)] or [file_id]
+        except Exception:
+            return [file_id]
+
+    async def _block_objective(self, objective_id, access):
+        """Keep an objective whose file cannot be read from being used, so that no operation runs without its limits."""
+        if not await self.locate('objectives', match=dict(id=objective_id)):
+            objective = Objective(id=objective_id, description='The file of this objective cannot be read.',
+                                  name='default' if objective_id == DEFAULT_OBJECTIVE_ID else objective_id)
+            objective.access = access
+            await self.store(objective)
+        for objective in await self.locate('objectives', match=dict(id=objective_id)):
+            objective.limits = None
 
     async def _load_payloads(self, plugin):
         payload_config = dict(
