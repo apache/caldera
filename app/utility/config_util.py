@@ -143,7 +143,8 @@ def make_secure_config():
 def write_config_file(path, content):
     """
     Writes the text of a settings file whole or not at all: beside the file first, then in its place. The file keeps
-    its owner and its access rights, and a link stays a link. A file that cannot be replaced is written in place.
+    its owner and its access rights, and a link stays a link. Only the owner of a new file can read it. A file that
+    cannot be replaced is written in place.
     """
     path = os.path.realpath(path)
     new_path = os.path.join(os.path.dirname(path), 'new_' + os.path.basename(path))
@@ -152,7 +153,7 @@ def write_config_file(path, content):
         os.replace(new_path, path)
     except OSError as e:
         if e.errno in IRREPLACEABLE_ERRORS:
-            with open(path, 'w') as fle:  # if this fails, the text is still in the new file
+            with open(path, 'w', opener=_open_for_owner) as fle:  # if this fails, the text is still in the new file
                 fle.write(content)
         with contextlib.suppress(OSError):
             os.remove(new_path)
@@ -160,11 +161,15 @@ def write_config_file(path, content):
             raise
 
 
+def _open_for_owner(path, flags):
+    return os.open(path, flags, mode=0o600)
+
+
 def _write_beside(path, new_path, content):
     exists = os.path.exists(path)
     if exists and not os.access(path, os.W_OK):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
-    with open(new_path, 'w') as fle:
+    with open(new_path, 'w', opener=_open_for_owner) as fle:
         fle.write(content)
         fle.flush()
         os.fsync(fle.fileno())

@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Whenever a write of the settings ends or fails, conf/ holds whole settings, with the owner and rights they had.
+"""Whenever a write of the settings ends or fails, conf/ holds whole settings, with the owner and rights they had. Only
+its owner can read a new file.
 
 The settings are written when a server starts for the first time, when it starts with passwords in plain text and when it
 stops. Each test runs all three in a new folder and looks at every file that it finds there, so another settings file, or
@@ -156,6 +157,30 @@ def test_a_full_disk_changes_nothing(settings, size):
         resource.setrlimit(resource.RLIMIT_FSIZE, limits)
     assert settings.read() == {**before, **{name: text for name, text in new.items() if len(text) <= size}}
     assert not list(Path('conf').glob('new_*'))
+
+
+@pytest.mark.parametrize('rights', [0o600, 0o640])
+def test_nobody_else_can_read_the_settings_at_any_moment(settings, rights):
+    """A file that was there keeps its rights, a new or unfinished one is for its owner only."""
+    def watch(frame, event, called):
+        if event != 'return' and frame.f_code.co_filename.startswith(APP):
+            for path in Path('conf').iterdir():
+                found.setdefault(path.name, set()).add(path.stat().st_mode & 0o777)
+
+    found, before = {}, settings.read()
+    for name in before:
+        (Path('conf') / name).chmod(rights)
+    umask = os.umask(0)
+    try:
+        sys.setprofile(watch)
+        settings.write()
+    finally:
+        sys.setprofile(None)
+        os.umask(umask)
+    assert found.keys() > before.keys()  # an unfinished file was seen
+    assert {name: seen for name, seen in found.items() if not seen <= ({rights} if name in before else {0o600, rights})} == {}
+    made = settings.read().keys() - before.keys()
+    assert all((Path('conf') / name).stat().st_mode & 0o777 == 0o600 for name in made)
 
 
 def test_the_rights_and_links_stay(settings):
