@@ -40,6 +40,7 @@ from unittest import mock
 
 import pytest
 from aiohttp import web
+from cryptography.fernet import Fernet
 
 import server
 from app.objects.c_ability import Ability
@@ -287,6 +288,17 @@ class TestStopWhileLoading:
         with pytest.raises(Exception, match='pickle|load key|unpickling'):
             saved_server.run(files=broken)
         assert saved_server.read_files() == broken
+
+    @pytest.mark.parametrize('name', ['object_store', 'fact_store'])
+    def test_a_state_with_another_encryption_key_stays(self, caplog, saved_server, name):
+        """The server ends and says what to do."""
+        other_key = b'%encrypted%' + Fernet(Fernet.generate_key()).encrypt(b'saved')
+        files = {path: other_key if path.name == name else content for path, content in saved_server.files.items()}
+        with pytest.raises(SystemExit) as end:
+            saved_server.run(files=files)
+        assert end.value.code == 1
+        assert '--fresh' in caplog.text
+        assert saved_server.read_files() == files
 
 
 class TestStopWhileSaving:

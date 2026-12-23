@@ -23,7 +23,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 
 from aiohttp import web
 from multidict import CIMultiDict
@@ -47,6 +46,10 @@ ALLOWED_LDFLAG_REGEXES = {
     'socket': re.compile(r'^[\w\-\.:]+$')
 }
 USER_PAYLOAD_ENCRYPTION_FLAG = bytes('%userencryptedpayload%', encoding='utf-8')
+
+
+class FileDecryptionError(Exception):
+    """A stored file cannot be decrypted with the encryption key in use."""
 
 
 class FileSvc(FileServiceInterface, BaseService):
@@ -332,14 +335,8 @@ class FileSvc(FileServiceInterface, BaseService):
             try:
                 buf = self.encryptor.decrypt(buf[len(FILE_ENCRYPTION_FLAG):])
             except InvalidToken:
-                self.log.error('Failed to decrypt saved Caldera state due to incorrect encryption key.\n'
-                               ' - If attempting to restore secure backup, verify that conf/local.yml exists with '
-                               'correct encryption_key value, and that the server is being run without --insecure.\n'
-                               ' - If attempting to restore insecure backup, verify that conf/default.yml exists '
-                               'with correct encryption_key value, and that the server is being run with --insecure.\n'
-                               ' - If correct encryption_key value cannot be recovered, rerun the server with --fresh '
-                               'to disregard stored server state.')
-                sys.exit(1)
+                self.log.error('Failed to decrypt %s with the encryption key in use' % filename)
+                raise FileDecryptionError('The file cannot be decrypted with the encryption key in use')
         return buf
 
     def _get_encryptor(self):

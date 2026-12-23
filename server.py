@@ -47,7 +47,7 @@ from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService, DATA_BACKUP_DIR
 from app.service.knowledge_svc import KnowledgeService
 from app.service.event_svc import EventService
-from app.service.file_svc import FileSvc
+from app.service.file_svc import FileDecryptionError, FileSvc
 from app.service.learning_svc import LearningService
 from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
@@ -169,6 +169,15 @@ def run_tasks(services, run_vue_server=False):
         else:
             # The memory does not hold all of the saved state yet, so saving it would lose the rest.
             logging.info("Stopped before the saved state was loaded. The saved files stay as they are.")
+    except FileDecryptionError:
+        logging.error('Failed to decrypt saved Caldera state due to incorrect encryption key.\n'
+                      ' - If attempting to restore secure backup, verify that conf/local.yml exists with '
+                      'correct encryption_key value, and that the server is being run without --insecure.\n'
+                      ' - If attempting to restore insecure backup, verify that conf/default.yml exists '
+                      'with correct encryption_key value, and that the server is being run with --insecure.\n'
+                      ' - If correct encryption_key value cannot be recovered, rerun the server with --fresh '
+                      'to disregard stored server state.')
+        sys.exit(1)
     finally:
         # Cancel all pending tasks before shutdown to avoid resource leaks
         # and "Task was destroyed but it is pending!" warnings.
