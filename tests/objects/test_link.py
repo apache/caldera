@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import ast
 import json
 import pickle
+from pathlib import Path
 from unittest import mock
 
 import marshmallow as ma
@@ -239,6 +241,26 @@ class TestLink:
         added = {name: value for name, value in vars(link).items() if name not in before}
         assert set(added) == {'cleans', 'decision', 'exit_code', 'fail_reason', 'detections'}
         assert json.loads(json.dumps(added)) == added
+
+    def test_a_command_that_counts_as_failed_says_why(self):
+        """The reports show the reason beside the status. So each function of the app that gives a link one of the failed states
+        does it with set_result, or sets the reason as well."""
+        failed = {name: value for name, value in Link().states.items() if value > Link().states['SUCCESS']}
+        found, without_a_reason = [], []
+        for path in (Path(__file__).parents[2] / 'app').rglob('*.py'):
+            for function in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                code = [ast.unparse(node) for node in ast.walk(function) if isinstance(node, (ast.Assign, ast.Call))]
+                failing = [line for line in code if any("states['%s']" % name in line or line.endswith('.status = %d' % value)
+                                                        for name, value in failed.items())]
+                sets_status = any('.status' in line.partition(' = ')[0] for line in failing if ' = ' in line)
+                if sets_status or any('.set_result(' in line for line in failing):
+                    found.append('%s in %s' % (function.name, path.name))
+                if sets_status and not any('.fail_reason' in line.partition(' = ')[0] for line in code):
+                    without_a_reason.append(found[-1])
+        assert without_a_reason == []
+        assert len(failed) >= 2 and len(found) >= 2, found
 
     def test_last_detection_counts_and_old_ones_are_dropped(self):
         link = Link()

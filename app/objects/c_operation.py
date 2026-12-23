@@ -839,7 +839,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     continue  # The agent has not got it yet, or its output is being read.
                 if waited[link.id] >= int(link.executor.timeout or 0) + RESULT_DELAY:
                     logging.warning('Operation %s: agent %s has sent no result for link %s since the server started.', self.name, link.paw, link.id)
-                    link.status = link.states['TIMEOUT']
+                    link.set_result(link.states['TIMEOUT'], link.exit_code)
                     link.finish = self.get_current_timestamp()
                 elif link.id in cut_off or link.paw not in stored or \
                         stored[link.paw].last_seen > last_calls.setdefault(link.paw, stored[link.paw].last_seen):

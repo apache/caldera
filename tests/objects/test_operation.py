@@ -810,7 +810,7 @@ class TestOperation:
         with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
             await op._wait_for_open_links()
         assert sleeps.await_count == waits
-        assert link.status == (link.states['TIMEOUT'] if done is None and waits else status)
+        assert (link.status, link.fail_reason) == ((link.states['TIMEOUT'], 'timeout') if done is None and waits else (status, None))
         assert bool(link.finish) == bool(waits)
 
     @pytest.mark.parametrize('status, ends', [
@@ -823,12 +823,13 @@ class TestOperation:
         operation_agent.trusted = True
         data_svc.ram['agents'] = [operation_agent]
         link = make_test_link(1, link_paw=operation_agent.paw, link_status=status)
-        link.collect = datetime.now(timezone.utc)
+        link.collect, link.exit_code = datetime.now(timezone.utc), None if status < 0 else '3'
         op = Operation(name='test', agents=[operation_agent])
         op.chain = [link]
         with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
             await op._wait_for_open_links()
-        assert (sleeps.await_count, bool(link.finish)) == {'lost trust': (100, False), 'timed out': (25, True)}[ends]
+        assert (sleeps.await_count, bool(link.finish), link.fail_reason, link.exit_code) == {
+            'lost trust': (100, False, None, None), 'timed out': (25, True, 'timeout', '3')}[ends]  # what the agent has said stays
 
     async def test_a_paused_operation_waits_for_the_user_after_a_restart(self, fire_event_mock, make_test_link):
         """It has no command left, so it would start its cleanup."""
