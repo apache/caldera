@@ -14,7 +14,7 @@ myst-parser==5.2.1
 marshmallow==3.26.2
 dirhash==0.2.1
 marshmallow-enum==1.5.1
-reportlab==4.5.1  # training
+reportlab==4.5.1  # debrief and training
 rich==13.7.0
 dnspython==2.9.2
 asyncssh==2.24.1
