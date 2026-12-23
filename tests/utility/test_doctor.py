@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Installation diagnostics, including execution without site-packages.
 
 These tests also run with ``python -m unittest discover -s tests/utility
@@ -7,6 +23,7 @@ These tests also run with ``python -m unittest discover -s tests/utility
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -98,6 +115,12 @@ class TestDoctor(unittest.TestCase):
         for value in ('review_date: 2025-02-30\n', 'custom: ' + '[' * 5000 + ']' * 5000 + '\n'):
             with self.subTest(value=value[:30]):
                 self.write('conf/local.yml', 'plugins: [stockpile]\n' + value)
+                self.assertEqual([c.name for c in self.failures(doctor.diagnose(self.root))], ['configuration'])
+
+    def test_explicit_tags_which_do_not_fit_are_reported(self):
+        for value in ('!!bool word', '!!int ""', '!!timestamp word'):
+            with self.subTest(value=value):
+                self.write('conf/local.yml', f'plugins: [stockpile]\ncustom: {value}\n')
                 self.assertEqual([c.name for c in self.failures(doctor.diagnose(self.root))], ['configuration'])
 
     def test_invalid_plugin_lists_are_reported(self):
@@ -196,6 +219,32 @@ class TestDoctor(unittest.TestCase):
         self.assertEqual([c.name for c in failed], ['plugin:__pycache__', 'plugin:notes.txt'])
         for check in failed:
             self.assertIn('Move or remove', check.remedy)
+
+    def test_broken_link_in_plugins_is_a_failure(self):
+        link = self.root / 'plugins/mine'
+        try:
+            link.symlink_to(self.root / 'gone', target_is_directory=True)
+        except OSError:
+            self.skipTest('symbolic links are not available')
+        failed = self.failures(doctor.diagnose(self.root))
+        self.assertEqual([c.name for c in failed], ['plugin:mine'])
+        self.assertIn('Move or remove', failed[0].remedy)
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0, 'needs POSIX permissions and a non-root user')
+    def test_directories_without_access_are_reported(self):
+        self.write('plugins/stockpile/requirements.txt', 'example==1.0\n')
+        for directory, expected in (('conf', {'configuration', 'conf'}),
+                                    ('data', {'data', 'data/results', 'data/payloads'}),
+                                    ('plugins', {'plugins'}),
+                                    ('plugins/stockpile', {'plugin:stockpile'})):
+            path = self.root / directory
+            with self.subTest(directory=directory):
+                path.chmod(0)
+                try:
+                    failed = self.failures(doctor.diagnose(self.root))
+                finally:
+                    path.chmod(0o700)
+                self.assertEqual({c.name for c in failed}, expected)
 
     def test_ldap_requirements_are_checked_when_selected(self):
         self.write('conf/local.yml', 'plugins: [stockpile]\nldap: {server: ldap.example.invalid}\n')

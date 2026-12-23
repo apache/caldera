@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Read-only installation diagnostics: python3 -m app.utility.doctor.
 
 Keep server and plugin imports out of this module: it must run even when the
@@ -91,9 +107,9 @@ def load_config(root, environment):
     """Read the selected config without generating local credentials or files."""
     path = root / 'conf' / f'{environment}.yml'
     checks = []
-    if environment == 'local' and not path.exists():
+    if environment == 'local' and not os.path.exists(path):
         path = root / 'conf' / 'default.yml'
-        checks.append(Check('configuration', 'WARN', 'conf/local.yml is absent; checking conf/default.yml.',
+        checks.append(Check('configuration', 'WARN', 'conf/local.yml is absent or not accessible; checking conf/default.yml.',
                             'Normal server startup generates local.yml; doctor does not create it.'))
     try:
         import yaml
@@ -101,8 +117,10 @@ def load_config(root, environment):
         return None, checks + [Check('configuration', 'FAIL', 'Cannot read configuration: PyYAML is not installed.', INSTALL_CORE)]
     try:
         config = yaml.safe_load(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError, yaml.YAMLError):
-        # Impossible dates raise ValueError and deep nesting RecursionError. YAML exception messages may contain passwords or tokens from the file.
+    except (OSError, ValueError, KeyError, IndexError, AttributeError, RecursionError, yaml.YAMLError):
+        # Impossible dates raise ValueError, deep nesting RecursionError, and explicit tags which do not fit
+        # their value, such as !!bool word, KeyError, IndexError or AttributeError. YAML exception messages may
+        # contain passwords or tokens from the file.
         checks.append(Check('configuration', 'FAIL', 'Cannot read the selected YAML configuration.',
                             'Check the selected conf/<environment>.yml file and its read permissions.'))
         return None, checks
@@ -135,18 +153,20 @@ def check_tool(name, command, remedy):
 
 def check_plugin(path, enabled):
     """Check one plugin without importing it; FAIL only for what makes the server exit."""
+    # os.path returns False for a path the user may not open, where Path methods raise PermissionError before Python 3.14.
     name = f'plugin:{path.name}'
-    if (path / 'hook.py').is_file():
+    if os.path.isfile(path / 'hook.py'):
         return Check(name, 'PASS', 'Plugin entrypoint is present; plugin code was not executed.')
     submodules = ('For a Git clone, run: git submodule update --init --recursive. '
                   'For a source archive, follow the README plugin-revisions.txt instructions.')
-    if not path.exists():
+    if not os.path.lexists(path):  # a broken link is still an entry the server tries to load
         reason = 'enabled in the configuration' if enabled else 'needed for the web interface'
         return Check(name, 'WARN', f'Plugin is {reason} but absent; the server starts without it.', submodules)
-    if not path.is_dir() or path.name.startswith('__'):
+    if not os.path.isdir(path) or path.name.startswith('__'):
         return Check(name, 'FAIL', 'Not a plugin directory; the server exits when plugins/ contains it.',
                      'Move or remove this entry from plugins/.')
-    return Check(name, 'FAIL', 'Plugin entrypoint hook.py is missing; the server exits.', submodules)
+    return Check(name, 'FAIL', 'Plugin entrypoint hook.py is missing or not accessible; the server exits.',
+                 f'Check that this user may read the plugin directory. {submodules}')
 
 
 def diagnose(root, environment='local'):
@@ -176,15 +196,15 @@ def diagnose(root, environment='local'):
         check = check_plugin(path, name in enabled)
         checks.append(check)
         requirements = path / 'requirements.txt'
-        if check.status == 'PASS' and requirements.exists():
+        if check.status == 'PASS' and os.path.exists(requirements):
             # The server logs a plugin which cannot be loaded and carries on.
             checks.extend(check_requirements(requirements, root, required=False))
 
     # LDAP dependencies live outside core requirements.
-    if config is not None and config.get('ldap') and (root / 'requirements-ldap.txt').is_file():
+    if config is not None and config.get('ldap') and os.path.isfile(root / 'requirements-ldap.txt'):
         checks.extend(check_requirements(root / 'requirements-ldap.txt', root, required=False))
 
-    if (plugin_dir / 'magma' / 'dist' / 'index.html').is_file():
+    if os.path.isfile(plugin_dir / 'magma' / 'dist' / 'index.html'):
         checks.append(Check('web-ui', 'PASS', 'Magma dist/index.html is present.'))
     else:
         checks.append(Check('web-ui', 'WARN', 'The built Magma web interface is missing; the server starts without it.',
@@ -195,7 +215,7 @@ def diagnose(root, environment='local'):
 
     for directory in ('conf', 'data', 'data/results', 'data/payloads'):
         path = root / directory
-        accessible = path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
+        accessible = os.path.isdir(path) and os.access(path, os.R_OK | os.W_OK | os.X_OK)
         checks.append(Check(directory, 'PASS' if accessible else 'FAIL',
                             'Directory access check passed.' if accessible else 'Directory is missing or not accessible for reading/writing.',
                             '' if accessible else 'Restore this directory and grant the server user access.'))
