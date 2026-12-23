@@ -196,11 +196,12 @@ class CrashingServer:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
 
-    def run(self, files, stop_after=None, user=False, saves=True, busy=False):
+    def run(self, files, stop_after=None, user=False, saves=True, busy=False, end_after=None):
         """Starts the server with these files. It is stopped when the agents have got as many commands as stop_after says, or
         else when nothing goes on any more. With user, somebody then does what the log says, until everything has ended. With
         saves=False, no save works, as on a full disk. With busy, each command that an agent got is followed by a save, as when
-        users change something all the time. -> The Run"""
+        users change something all the time. When the agents have got as many commands as end_after says, a user ends the
+        operation 'first', which saves the state. -> The Run"""
         self.write_files(files)
         self.port_is_open = False
         result, real_sleep, real_save = Run(), asyncio.sleep, FileSvc.save_file
@@ -227,6 +228,11 @@ class CrashingServer:
             add_moment(self)
             if stop_after and len(result.given) >= stop_after:
                 return True, True
+            first = result.operations().get('first')
+            if end_after and len(result.given) >= end_after and not await first.is_finished():
+                first.state = first.states['CLEANUP']
+                await services['app_svc'].save_state()
+                add_moment(self)
             if instructions and busy:
                 await services['app_svc'].save_state()
                 add_moment(self)
@@ -359,6 +365,30 @@ class TestNoCommandTwice:
             if twice or not_ended:
                 problems.append(dict(before=given, after=again.given, twice=twice, not_ended=not_ended))
         assert problems == []
+
+    def test_killed_after_a_user_has_ended_an_operation(self, crashing_server):
+        """It ends with its cleanup, and even a user who does what the log says gives none of its other commands again."""
+        states, problems, with_cleanup, with_discarded = {}, [], 0, 0
+        for number in range(1, len(COMMANDS), 5):
+            moments = crashing_server.run(crashing_server.files, end_after=number).moments
+            states.update((pickle.dumps(sorted(files.items())), (given, files)) for given, _, files in moments if len(given) >= number)
+        for given, files in states.values():
+            again = crashing_server.run(files, user=True)
+            operation, other = again.operations()['first'], again.operations()['second']
+            ended = 'Only its cleanup is left' in again.warning(operation)
+            again_given = Counter((paw, command) for paw, command in given + again.given if command.startswith('first '))
+            to_undo = {link.paw for link in operation.chain if link.ability.name == 'first 0'}
+            cleaned_up = {link.paw for link in operation.chain if link.cleanup and link.finish}
+            discarded = sum(link.status == link.states['DISCARD'] for link in operation.chain)
+            told = ('other open commands (%d) are discarded' % discarded in again.warning(operation)) == bool(discarded)
+            all_ended = operation.state == other.state == 'finished' and cleaned_up == to_undo
+            if not all_ended or not told or ended and max(again_given.values(), default=0) > 1:
+                problems.append(dict(before=given, after=again.given, states=(operation.state, other.state), cleaned_up=cleaned_up,
+                                     discarded=discarded, log=again.warning(operation)))
+            with_cleanup += ended and bool(cleaned_up)
+            with_discarded += bool(discarded)
+        assert problems == []
+        assert with_cleanup and with_discarded
 
     def test_no_save_works(self, crashing_server):
         """Everything goes on, and the log says that the state is not saved."""

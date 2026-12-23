@@ -432,6 +432,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return self.state in self.get_finished_states() or await self._is_objective_completed() or \
             self.is_ended_by_limit()
 
+    async def _has_only_cleanup_left(self):
+        """True if the operation gives no further steps. One that a limit ends waits for nobody, so it is not among these."""
+        return self.state in self.get_finished_states() or await self._is_objective_completed()
+
     async def _is_objective_completed(self):
         return bool(self.objective and self.objective.completed(await self.all_facts()))
 
@@ -595,16 +599,27 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return [await self._convert_link_to_event_log(step, file_svc, data_svc, output=output) for step in self.chain
                 if not step.can_ignore()]
 
-    async def hold(self):
+    async def hold(self) -> int:
         """Let no command run until a user lets the operation go on, or approves the command. An operation that has only its
-        cleanup left does not wait for the first, so it asks for approval of each command."""
+        cleanup left does not wait for the first, so it asks for approval of each cleanup command. Its other commands that no
+        agent has fetched are discarded: it has ended, and an agent may have run them.
+
+        :return: The number of commands that were discarded
+        """
         for link in self.chain:
             if link.is_open():
                 link.status = link.states['PAUSE']
-        if await self.is_finished():
-            self.autonomous = False
-        else:
+        if self.is_ended_by_limit() and not await self._has_only_cleanup_left():
+            self.stopped_because, self.state = self.limit_reached(), self.states['CLEANUP']
+        if not await self.is_finished():
             self.state = self.states['PAUSED']
+            return 0
+        self.autonomous = False
+        discarded = [link for link in self.chain if link.status == link.states['PAUSE'] and not (link.cleanup or link.collect)]
+        for link in discarded:
+            link.status = link.states['DISCARD']
+            self.add_ignored_link(link.id)
+        return len(discarded)
 
     async def cede_control_to_planner(self, services):
         planner = await self._get_planning_module(services)
@@ -641,6 +656,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         try:
             if self.steps_at_start is None and not self.chain:
                 self.steps_at_start = await self._describe_steps(data_svc)
+            if await self._has_only_cleanup_left():
+                await self._wait_for_open_links(cleanup=False)
+                await self._plan_cleanup(services)  # the server may have stopped before all of it was planned
             await self._wait_for_open_links()
             await self.cede_control_to_planner(services)
             await services.get('app_svc').save_state()
@@ -752,7 +770,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 for skipped in await self.get_skipped_steps_by_agent(data_svc) for paw, entries in skipped.items()
                 for entry in entries if entry['reason_id'] != self.Reason.OP_RUNNING.value}
 
-    async def _describe_objective(self):
+    async def _describe_objective(self, cleanup=True):
         """The objective, with the number of facts that meet each goal."""
         if not self.objective:
             return None
@@ -769,7 +787,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         except TypeError:
             return False
 
-    def _has_ended(self):
+    def _has_ended(self, cleanup=True):
         return self.state in [self.states['FINISHED'], self.states['OUT_OF_TIME']]
 
     @staticmethod
@@ -809,18 +827,19 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """One text for each step. The words keep a step id apart from an ability id with the same text."""
         return 'step:%s' % step_id if step_id else 'ability:%s' % ability_id
 
-    async def _wait_for_open_links(self):
+    async def _wait_for_open_links(self, cleanup=True):
         """Wait for the commands that the operation had already given or planned when the server stopped. A planner plans a
         command again as long as it has not ended. The result of one that ended while there was no server can be lost. So this
         command counts as timed out when its agent has called again and has sent no result for a while. An agent that does not
-        call any more loses its trust, and nothing of it is awaited then. An operation that was paused also
-        waits for the user, because one without a command left would start its cleanup."""
-        open_links = [link for link in self.chain if not link.finish]
+        call any more loses its trust, and nothing of it is awaited then. An operation that was paused also waits for the
+        user, because one without a command left would start its cleanup. With cleanup=False it does not wait for cleanup
+        commands."""
+        open_links = [link for link in self.chain if not link.finish and (cleanup or not link.cleanup)]
         cut_off = {link.id for link in open_links if link.is_finished()}  # the server stopped while it read their output
         waited = dict.fromkeys((link.id for link in open_links), 0)
         last_calls = {agent.paw: agent.last_seen for agent in self.agents}
-        only_cleanup_left = self.state in self.get_finished_states()
-        while self.state in self.get_finished_states() if only_cleanup_left else not await self.is_finished():
+        only_cleanup_left = await self._has_only_cleanup_left()
+        while await self._has_only_cleanup_left() if only_cleanup_left else not await self.is_finished():
             agents = {agent.paw: agent for agent in self.agents if agent.trusted}
             open_links = [link for link in open_links if not (link.finish or link.can_ignore()) and link.paw in agents and
                           (link.cleanup or not self.is_ended_by_limit())]
@@ -918,13 +937,19 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     return candidate
         return fact
 
-    async def _cleanup_operation(self, services):
+    async def _plan_cleanup(self, services):
+        """-> The number of cleanup commands that have not ended"""
         for member in self.agents:
             for link in await services.get('planning_svc').get_cleanup_links(self, member):
                 self.add_link(link)
         cleanup_count = sum(1 for link in self.chain if link.cleanup and not (link.finish or link.can_ignore()))
         if cleanup_count:
             self.state = self.states['CLEANUP']
+        return cleanup_count
+
+    async def _cleanup_operation(self, services):
+        cleanup_count = await self._plan_cleanup(services)
+        if cleanup_count:
             logging.debug(f'Starting cleanup for operation {self.id}')
             await self._safely_handle_cleanup(cleanup_count)
             logging.debug(f'Completed cleanup for operation {self.id}')

@@ -220,12 +220,14 @@ class AppService(AppServiceInterface, BaseService):
             for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None)):
                 steps = 'Check it, then let it go on.'
                 try:
-                    await op.hold()
+                    discarded = await op.hold()
                     waiting = sum(link.status == link.states['PAUSE'] for link in op.chain)
                     if op.state != op.states['PAUSED']:
-                        steps = 'Only its cleanup is left: approve each of its cleanup commands, also those that are still to come.'
+                        steps = 'Only its cleanup is left: approve or discard each of its cleanup commands, also those that are still to come.'
                     elif waiting:
                         steps += ' Its commands that wait (%d now) need your approval as well: it does not go on without both.' % waiting
+                    if discarded:
+                        steps += ' Its other open commands (%d) are discarded: agents may have run them.' % discarded
                 except Exception as e:
                     self.log.error('The operation %s is paused, its other values cannot be read: %r' % (op.id, e))
                     op.state = op.states['PAUSED']

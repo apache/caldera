@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import base64
 import json
 import os
@@ -25,7 +26,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
 from app.objects.c_operation import Operation
+from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.service.interfaces.i_event_svc import EventServiceInterface
 from app.service.interfaces.i_planning_svc import PlanningServiceInterface
@@ -759,14 +764,18 @@ class TestOperation:
         ('running', 'paused', True), ('run_one_link', 'paused', True), ('paused', 'paused', True), ('cleanup', 'cleanup', False),
         ('finished', 'finished', False), ('out_of_time', 'out_of_time', False)])
     async def test_a_held_operation_gives_no_command(self, fire_event_mock, make_test_link, state, state_after, autonomous):
-        """Commands that an agent has not fetched yet ask for approval, the others stay as they are."""
+        """Commands that an agent has not fetched yet ask for approval, the others stay as they are. An operation that has only its
+        cleanup left keeps none but the cleanup commands."""
         op = Operation(name='test', state=state)
-        op.chain = [make_test_link(number) for number in range(3)] + [make_test_link(3, link_status=-2)]
-        op.chain[0].collect = op.chain[1].collect = datetime.now(timezone.utc)
+        op.chain = [make_test_link(number) for number in range(3)] + [make_test_link(3, link_status=-2), make_test_link(4, link_status=-1)]
+        op.chain += [make_test_link(number, link_cleanup=1) for number in (5, 6)]
+        op.chain[0].collect = op.chain[1].collect = op.chain[5].collect = datetime.now(timezone.utc)
         op.chain[1].finish = '2026-01-01T00:00:00Z'
-        await op.hold()
+        discarded = await op.hold()
         assert (op.state, op.autonomous) == (state_after, autonomous)
-        assert [link.status for link in op.chain] == [-3, -3, -1, -2]
+        assert [link.status for link in op.chain] == [-3, -3, *([-1, -2, -1] if autonomous else [-2] * 3), -3, -1]
+        assert op.ignored_links == (set() if autonomous else {op.chain[2].id, op.chain[4].id})
+        assert discarded == len(op.ignored_links)
 
     @pytest.mark.parametrize('state', ['running', 'cleanup'])
     @pytest.mark.parametrize('collected, status, trusted, done, waits', [
@@ -902,3 +911,93 @@ class TestOperation:
             await Operation(name='test', agents=[], adversary=adversary, source=source, access=access)._init_source()
 
         assert {fact.access.name for fact in await knowledge_svc.get_facts(dict(source=source.id))} == {'RED', 'BLUE'}
+
+
+class TestTheEndAfterARestart:
+    """An operation that has ended when the server starts gets its cleanup done, whatever was done of it before."""
+
+    @pytest.fixture
+    async def operation(self, monkeypatch, fire_event_mock, operation_agent, planning_svc):
+        """An operation with two commands, the first one is done. The clock jumps to the time that something waits for."""
+        def select(timeout):
+            nonlocal skipped
+            skipped += timeout or 0
+            return real_select(0 if timeout else timeout)
+
+        loop, skipped = asyncio.get_running_loop(), 0
+        real_time, real_select = loop.time, loop._selector.select
+        monkeypatch.setattr(loop, 'time', lambda: real_time() + skipped)
+        monkeypatch.setattr(loop._selector, 'select', select)
+        planner = Planner(planner_id='test', name='test', module='app.planners.atomic', params={})
+        op = Operation(name='test', agents=[operation_agent], planner=planner, adversary=Adversary('test', 'test', '', []), source=Source(name='test'))
+        op.objective = Objective(name='test', goals=[Goal()])
+        for number in range(2):
+            executor = Executor(name='psh', platform='windows', command='do %d' % number, cleanup=['undo %d' % number])
+            ability = Ability(ability_id=str(number), tactic='test', executors=[executor])
+            op.add_link(Link(command=op.encode_string(executor.command), paw=operation_agent.paw, ability=ability, executor=executor))
+        op.chain[0].collect, op.chain[0].finish, op.chain[0].status = datetime.now(timezone.utc), 'now', 0
+        return op
+
+    @staticmethod
+    async def _run(op, planning_svc, user):
+        """The agent fetches each command that it may have, and has done it at its next beacon. user is called after 1000 seconds,
+        and once more after 2000.
+        -> The commands that the agent got"""
+        async def be_the_agent():
+            while True:
+                for link in op.chain:
+                    if link.collect and not link.finish:
+                        link.finish, link.status = 'now', 0
+                    elif link.is_open():
+                        link.collect = datetime.now(timezone.utc)
+                        got.append(op.decode_bytes(link.command))
+                await asyncio.sleep(10)
+
+        got, app_svc = [], AsyncMock()
+        agent, calls = asyncio.create_task(be_the_agent()), [asyncio.get_running_loop().call_later(seconds, user) for seconds in (1000, 2000)]
+        with mock.patch.multiple(Operation, write_event_logs_to_disk=AsyncMock(), _save_new_source=AsyncMock(), _load_objective=AsyncMock()):
+            await asyncio.wait_for(op.run(dict(planning_svc=planning_svc, event_svc=AsyncMock(), app_svc=app_svc)), 100000)
+        for task in (agent, *calls):
+            task.cancel()
+        app_svc.save_state.assert_awaited_once()
+        return got
+
+    @pytest.mark.parametrize('killed', [False, True], ids=['stopped', 'killed'])
+    @pytest.mark.parametrize('left', ['open', 'not approved', 'fetched'])
+    @pytest.mark.parametrize('planned', [0, 1, 2])
+    @pytest.mark.parametrize('ended', [*Operation.get_finished_states(), 'objective'])
+    async def test_each_cleanup_command_is_given_once(self, operation, planning_svc, ended, planned, left, killed):
+        """The server ended when so many cleanup commands were planned. The user approves all that waits, late: after a kill the
+        whole cleanup at once, and in an operation that always asks for approval its last command before."""
+        def approve():
+            times.append(sum(link.status == link.states['PAUSE'] for link in operation.chain))
+            for link in operation.chain:
+                if link.status == link.states['PAUSE']:
+                    link.status = link.states['EXECUTE']
+
+        last, times = operation.chain[1], []
+        operation.autonomous = left != 'not approved'
+        last.status = operation.link_status()
+        last.collect = datetime.now(timezone.utc) if left == 'fetched' else None
+        if ended == 'objective':
+            operation.objective.goals[0].achieved = True
+        else:
+            operation.state = ended
+        assert await operation.is_finished()
+        operation.chain += list(await planning_svc.get_cleanup_links(operation, operation.agents[0]))[:planned]
+        assert len(operation.chain) == 2 + planned
+        if killed:
+            await operation.hold()
+        got = await self._run(operation, planning_svc, approve)
+        assert times == ([2] if killed else [1 + planned, 2 - planned][:1 + (planned < 2)] if left == 'not approved' else [])
+        assert operation.finish
+        assert operation.state == 'finished' or operation.state == ended == 'out_of_time'
+        assert sorted(got) == (['do 1'] if not killed and left != 'fetched' else []) + ['undo 0', 'undo 1']
+
+    async def test_a_user_ends_an_operation_that_waits(self, operation, planning_svc):
+        """The user looks at it after a kill, and does not want it to go on."""
+        await operation.hold()
+        assert operation.state == 'paused'
+        got = await self._run(operation, planning_svc, lambda: setattr(operation, 'state', 'cleanup'))
+        assert operation.finish
+        assert sorted(got) == ['undo 0', 'undo 1']

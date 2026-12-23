@@ -76,12 +76,14 @@ def fast_waits(monkeypatch):
 
 
 @pytest.fixture
-async def services(data_svc, planning_svc, knowledge_svc, contact_svc, event_svc, fire_event_mock):
+async def services(monkeypatch, data_svc, planning_svc, knowledge_svc, contact_svc, event_svc, fire_event_mock):
     for collection in data_svc.ram.values():
         collection.clear()
     await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
+    app_svc = AsyncMock(note_commands_given=Mock())
+    monkeypatch.setitem(BaseService._services, 'app_svc', app_svc)
     return dict(data_svc=data_svc, planning_svc=planning_svc, contact_svc=contact_svc, event_svc=event_svc,
-                rest_svc=AsyncMock(), file_svc=AsyncMock(), app_svc=AsyncMock())
+                rest_svc=AsyncMock(), file_svc=AsyncMock(), app_svc=app_svc)
 
 
 @pytest.fixture
@@ -259,7 +261,8 @@ class TestLostAnswers:
     async def test_operation_ends_after_a_restart_whatever_was_open(self, app_svc, services, make_operation, monkeypatch,
                                                                     limit, planner, state):
         """A command of each status, which its agent has since yesterday or never got, and nobody who answers. No command or
-        clean-up gets time here, so that nothing has to be waited for."""
+        clean-up gets time here, so that nothing has to be waited for. Only an operation that was in its clean-up waits for its
+        agent, until the server trusts it no more."""
         operation = await make_operation({limit: 1}, planner=planner, auto_close=False)
         operation.base_timeout = operation.link_timeout = 0
         await operation._load_objective(services['data_svc'])
@@ -276,7 +279,22 @@ class TestLostAnswers:
         services['data_svc'].ram['operations'][:] = [restored]
         monkeypatch.setattr(app_svc, 'get_services', lambda: services)
         await app_svc.resume_operations()
+        if state in Operation.get_finished_states():
+            asyncio.get_running_loop().call_later(0.1, setattr, restored.agents[0], 'trusted', False)
         await wait_until(lambda: restored.finish)
+
+    @pytest.mark.parametrize('limit', LimitsSchema().fields)
+    async def test_held_operation_that_a_limit_has_ended(self, services, make_operation, limit):
+        """After a kill it has only its clean-up left, and it waits for the user with that."""
+        operation = await make_operation({limit: 1})
+        await operation._load_objective(services['data_svc'])
+        rewind(operation, 60)
+        operation.add_link(make_link(operation, status=0))
+        operation.chain[0].collect, operation.chain[0].finish = operation.start, '2026-01-01T00:00:00Z'
+        operation.add_link(make_link(operation, status=-3))
+        reason = operation.limit_reached()
+        assert reason and await operation.hold() == 1
+        assert (operation.state, operation.stopped_because, operation.autonomous) == ('cleanup', reason, False)
 
     @pytest.mark.parametrize('restart', [False, True])
     @pytest.mark.parametrize('planner', ['app.planners.atomic', __name__])
