@@ -184,6 +184,15 @@ class TestConfigApi:
         assert named_so == {name for name, reason in FILE_ONLY.items() if reason == FOLDER_OR_FILE}
         assert named_so.isdisjoint(config_api_manager.CHANGEABLE_CONFIG_PROPS)
 
+    async def test_documentation_names_what_can_be_changed(self, api_v2_client, api_cookies):
+        """The documentation offers the settings that the API changes and no others, and the address that it names exists."""
+        paths = (await (await api_v2_client.get('/api/docs/swagger.json', cookies=api_cookies)).json())['paths']
+        text = paths['/api/v2/config/main']['patch']['description']
+        offered = re.search(r'"prop" is one of these settings: (.*?)\. [A-Z]', text)
+        assert offered and set(offered.group(1).split(', ')) == set(EXAMPLES)
+        named = re.findall(r'([A-Z]+) (/api/v2/[^ ]*[^ .])', text)
+        assert named and all(method.lower() in paths.get(path, ()) for method, path in named)
+
     @pytest.mark.parametrize('team', KEYS)
     async def test_update_main_config_refuses_every_other_setting(self, config_client, team):
         before = copy.deepcopy(BaseWorld.get_config())
