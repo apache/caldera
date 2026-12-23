@@ -125,11 +125,21 @@ class BaseApiManager(BaseWorld):
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
 
-        existing_obj_data = dict(self.strip_yml(file_path)[0])
+        existing_obj_data = self._get_saved_data(obj, file_path)
         existing_obj_data.update(self._filter_loadable_fields(data, obj_class))
 
         await self._save_and_reload_object(file_path, existing_obj_data, obj_class, obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
+
+    def _get_saved_data(self, obj: Any, file_path: str) -> dict:
+        """The data in the file of an object. An object that the server makes itself has no file until somebody changes it, so
+        its data comes from memory."""
+        try:
+            return dict(self.strip_yml(file_path)[0])
+        except FileNotFoundError:
+            schema = obj.load_schema or obj.schema
+            loadable_keys = {field.data_key or name for name, field in schema.load_fields.items()}
+            return {k: v for k, v in schema.dump(obj).items() if k in loadable_keys}
 
     @staticmethod
     def _filter_loadable_fields(data: dict, obj_class: type) -> dict:

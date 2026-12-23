@@ -1,0 +1,177 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Objects that are kept in files: what a user saves of them is there again after the next start of the server, also when
+the server ended without saving its state.
+
+The kinds of objects are those that have a route in the v2 API and a folder in data/.
+"""
+
+import collections
+import copy
+import shutil
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from app.api.v2 import make_app
+from app.api.v2.handlers.base_object_api import BaseObjectApi
+from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
+from app.service.app_svc import AppService
+from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
+from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
+
+ROOT = Path(__file__).parents[4]
+# An object of each kind, as its file has it. A kind without an entry here fails.
+EXAMPLES = {
+    'abilities': dict(name='new', description='new', tactic='discovery', technique_name='new', technique_id='T1',
+                      executors=[dict(name='sh', platform='linux', command='id')], requirements=[]),
+    'adversaries': dict(name='new', description='new', atomic_ordering=['one', 'two'], objective=DEFAULT_OBJECTIVE_ID, tags=['four']),
+    'objectives': dict(name='new', description='new', goals=[dict(target='one', value='two', count=3, operator='==')]),
+    'planners': dict(name='new', description='new', module='one', params=dict(two='three'),
+                     ignore_enforcement_modules=['four'], allow_repeatable_abilities=True),
+    'sources': dict(name='new', facts=[dict(trait='one', value='two')], rules=[dict(action='DENY', trait='three')],
+                    relationships=[dict(source=dict(trait='one', value='two'), edge='four')]),
+}
+
+
+def _apis(services):
+    """The handler of each kind of object that is kept in files."""
+    apis = {}
+    for route in make_app(services).router.routes():
+        api = getattr(route.handler, '__self__', None)
+        if isinstance(api, BaseObjectApi) and (ROOT / 'data' / api.ram_key).is_dir():
+            apis[api.ram_key] = api
+    return apis
+
+
+KINDS = sorted(_apis(mock.MagicMock()))
+
+
+class Server:
+    """The services that keep objects in files, in a folder of their own."""
+
+    async def start(self):
+        """Start with nothing but the files, as after a crash of the server."""
+        BaseService._services.clear()
+        BaseService._services['event_svc'] = mock.Mock(fire_event=mock.AsyncMock())
+        self.data_svc = DataService()
+        for service in (lambda: AppService(None), FileSvc, KnowledgeService, RestService):
+            service()
+        await self.data_svc.reload_data()
+        self.apis = _apis(collections.defaultdict(mock.MagicMock, BaseService.get_services()))
+
+    def objects(self):
+        """All objects that are kept in files, by kind and id."""
+        return {(kind, getattr(obj, api.id_property)): obj for kind, api in self.apis.items() for obj in self.data_svc.ram[kind]}
+
+    async def create(self, kind, access):
+        """Create the example of this kind as POST does."""
+        api = self.apis[kind]
+        return await api._api_manager.create_on_disk_object({api.id_property: 'new', **copy.deepcopy(EXAMPLES[kind])}, dict(access=[access]),
+                                                            kind, api.id_property, api.obj_class)
+
+    async def change(self, kind, obj, data):
+        """Change an object as PATCH does."""
+        api = self.apis[kind]
+        return await api._api_manager.find_and_update_on_disk_object(
+            data, {api.id_property: getattr(obj, api.id_property)}, kind, api.id_property, api.obj_class)
+
+
+@pytest.fixture
+async def stored(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(BaseService, '_services', {})
+    monkeypatch.setattr(BaseWorld, '_app_configuration', dict(main=dict(encryption_key='key', crypt_salt='salt'), agents={}, payloads={}))
+    monkeypatch.setattr(FileSvc, '_get_encryptor', lambda self: None)  # making one takes a second
+    for kind in KINDS:
+        (tmp_path / 'data' / kind).mkdir(parents=True)
+    server = Server()
+    await server.start()
+    return server
+
+
+def _dump(obj):
+    """What the file of an object can hold, without what the server sets itself: the plugin whose folder has the file, and
+    the time and the origin of facts."""
+    def strip(value):
+        if isinstance(value, dict):
+            return {k: strip(v) for k, v in value.items()
+                    if k not in ('plugin', 'created', 'unique', 'origin_type') and (k != 'source' or isinstance(v, dict))}
+        return [strip(v) for v in value] if isinstance(value, list) else value
+    return strip((obj.load_schema or obj.schema).dump(obj))
+
+
+def _missing(saved, shown):
+    """What was saved and is not shown, as a path of names."""
+    if isinstance(saved, dict) and isinstance(shown, dict):
+        return [(name, *path) for name, value in saved.items() for path in _missing(value, shown.get(name))]
+    if isinstance(saved, list) and isinstance(shown, list) and len(saved) == len(shown):
+        return [path for pair in zip(saved, shown) for path in _missing(*pair)]
+    return [] if saved == shown else [()]
+
+
+class TestObjectWithoutAFile:
+    """The server makes some objects itself. They get a file when a user changes them."""
+
+    def test_each_kind_has_an_example(self):
+        assert KINDS == sorted(EXAMPLES)
+
+    async def test_a_changed_profile_of_all_abilities_stays_as_it_was_saved(self, stored):
+        for name in ('one', 'two'):
+            await stored.data_svc.store(stored.apis['abilities'].obj_class(ability_id=name, name=name))
+        await stored.data_svc.create_or_update_everything_adversary()
+        profile = stored.data_svc.ram['adversaries'][0]
+        assert (profile.name, profile.atomic_ordering) == ('Everything Bagel', ['one', 'two'])
+        await stored.change('adversaries', profile, dict(description='mine'))
+        await stored.data_svc.store(stored.apis['abilities'].obj_class(ability_id='three', name='three'))
+        await stored.data_svc.create_or_update_everything_adversary()
+        assert (profile.description, profile.atomic_ordering) == ('mine', ['one', 'two'])
+        shutil.rmtree('data/adversaries')  # without its file it holds all abilities again
+        await stored.data_svc.create_or_update_everything_adversary()
+        assert profile.atomic_ordering == ['one', 'two', 'three']
+
+    async def test_what_the_server_makes_can_be_changed(self, stored):
+        """A change of one text keeps the rest."""
+        made = dict(stored.objects())
+        assert {kind for kind, _ in made} >= {'adversaries', 'objectives'}
+        await self._change_each(stored, made)
+
+    @pytest.mark.parametrize('kind', KINDS)
+    async def test_any_object_can_be_changed(self, stored, kind):
+        obj = await stored.create(kind, BaseWorld.Access.RED)
+        assert _missing(EXAMPLES[kind], _dump(obj)) == []
+        files = list(Path('data', kind).rglob('*.yml'))
+        assert len(files) == 1
+        files[0].unlink()
+        await self._change_each(stored, {(kind, 'new'): obj})
+
+    async def _change_each(self, stored, objects):
+        expected = {}
+        for (kind, name), obj in objects.items():
+            field = 'description' if hasattr(obj, 'description') else 'name'
+            expected[kind, name] = {**_dump(obj), field: 'changed'}
+            await stored.change(kind, obj, {field: 'changed'})
+        assert expected
+        assert {key: _dump(stored.objects()[key]) for key in expected} == expected
+        await stored.start()
+        assert {key: _dump(stored.objects()[key]) for key in expected} == expected

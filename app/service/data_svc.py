@@ -43,6 +43,7 @@ from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 MIN_MODULE_LEN = 1
+EVERYTHING_ADVERSARY_ID = '785baa02-df5d-450a-ab3a-1a863f22b4b0'
 
 DATA_BACKUP_DIR = "data/backup"
 DATA_FILE_GLOBS = (
@@ -406,6 +407,10 @@ class DataService(DataServiceInterface, BaseService):
             await self.store(obj)
 
     async def create_or_update_everything_adversary(self):
+        """Fill the profile with all abilities. Once a user has saved it, it is left as it was saved."""
+        if os.path.exists('data/adversaries/%s.yml' % EVERYTHING_ADVERSARY_ID):
+            return
+
         abilities = await self.locate('abilities')
         if abilities is None:
             abilities = []
@@ -422,7 +427,7 @@ class DataService(DataServiceInterface, BaseService):
                 continue
 
         everything = {
-            'id': '785baa02-df5d-450a-ab3a-1a863f22b4b0',
+            'id': EVERYTHING_ADVERSARY_ID,
             'name': 'Everything Bagel',
             'description': 'An adversary with all adversary abilities',
             'atomic_ordering': atomic_ordering,
