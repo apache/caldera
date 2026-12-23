@@ -19,10 +19,21 @@
 
 # Contributing to Apache Caldera (incubating)
 
-Apache Caldera is a project of the Apache Software Foundation (ASF), in incubation. Everyone is welcome to contribute: code, documentation, tests, reviews of pull requests, bug reports, and answers to other users' questions.
+Apache Caldera is a project of the Apache Software Foundation (ASF), in incubation. Everyone is welcome to contribute, and we would love to have you involved.
+
+# Ways to contribute
+Pick whatever interests you. Much of it needs no code:
+* **Code and tests:** fix a bug, add a feature or write a missing test, in the core or in a plugin.
+* **Documentation:** correct a step that did not work for you, or explain something that was hard to follow.
+* **Trying things out:** test an open pull request on your system and say what you saw, or reproduce a reported issue.
+* **Helping others:** answer a question, or welcome someone who has just arrived.
+* **Security knowledge:** suggest an ability, an adversary profile or a detection, or check how abilities are mapped to ATT&CK.
+
+Your first step can be small: say hello, test one pull request, or correct one sentence. There are no minimum hours, and questions are welcome at any point.
 
 # Getting in touch
 * The project's discussions and decisions happen on the developer mailing list, dev@caldera.apache.org. Subscribe by sending an empty email to dev-subscribe@caldera.apache.org; the archive is at https://lists.apache.org/list.html?dev@caldera.apache.org.
+* For questions and to get to know people, join us on Discord: https://discord.gg/mJsTuhZ88T. Decisions stay on the mailing list, so if a chat leads to a proposal, bring it there.
 * Issues and pull requests are on GitHub: https://github.com/apache/caldera.
 * Report security issues privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
@@ -36,7 +47,7 @@ Apache Caldera is a project of the Apache Software Foundation (ASF), in incubati
 * Look through the issues labelled [good first issue](https://github.com/apache/caldera/labels/good%20first%20issue) and [help wanted](https://github.com/apache/caldera/labels/help%20wanted). If nothing there suits you, reproduce an issue labelled [Needs investigation](https://github.com/apache/caldera/labels/Needs%20investigation) and report what you saw, add a missing test, correct documentation that is unclear or out of date, or try out an open [pull request](https://github.com/apache/caldera/pulls) and comment on it.
 * Comment on the issue before you start, so that two people do not do the same work. Discuss a large change on the mailing list first.
 * Each plugin has its own repository, linked from the [README](README.md#plugins). Send a change to a plugin there. The user documentation is the [Fieldmanual](https://github.com/mitre/fieldmanual) plugin.
-* Ask questions on the mailing list, on the issue or pull request itself, or in [GitHub Discussions](https://github.com/apache/caldera/discussions/categories/q-a).
+* Ask questions on Discord, on the mailing list, on the issue or pull request itself, or in [GitHub Discussions](https://github.com/apache/caldera/discussions/categories/q-a).
 
 # Development environment setup
 1. Clone repository:
