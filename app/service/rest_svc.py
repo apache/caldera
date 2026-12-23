@@ -102,6 +102,8 @@ class RestService(RestServiceInterface, BaseService):
         self._check_file_ids(data)
         await self._check_stored_access('adversaries', 'adversary_id', data, access)
         for adv in data:
+            if not isinstance(adv.get('atomic_ordering'), list):  # A text would be saved letter by letter.
+                raise ma.ValidationError(dict(atomic_ordering=['Not a valid list.']))
             adv['atomic_ordering'] = [self._entry_to_step(entry) for entry in adv['atomic_ordering']]
             if 'objective' in adv:
                 adv['objective'] = self._entry_to_objective(adv['objective'])

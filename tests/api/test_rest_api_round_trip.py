@@ -1,4 +1,5 @@
 import ast
+import functools
 import inspect
 import json
 import pathlib
@@ -208,3 +209,31 @@ class TestLegacyApiRoundTrip:
                         before = await legacy_api.get_state()
         assert places >= 148, 'Fewer places than on the day this test was written.'
         assert set(failed) == self.WRITES_BEFORE_IT_CHECKS, {kind: found[:3] for kind, found in failed.items()}
+
+    async def test_a_list_is_only_taken_as_a_list(self, legacy_api):
+        """A text or a mapping in the place of a list never changes what is stored. Read as a list, it would be saved letter by
+        letter or key by key. Parts that are only shown, like the details of a step, may be anything."""
+        changed, places = set(), 0
+        for kind, (_, content) in FILES.items():
+            await legacy_api.reset()
+            body = content if kind == 'abilities' else await legacy_api.show(kind)
+            for path in _get_paths(body):
+                if not isinstance(functools.reduce(lambda value, key: value[key], path, body), list):
+                    continue
+                places += 1
+                for wrong in ('abc', {'abc': 1}, '', {}, 5):
+                    before = (await legacy_api.get_state())[1]
+                    await legacy_api.send('PUT', kind, _replace(body, path, wrong))
+                    if (await legacy_api.get_state())[1] != before:
+                        changed.add((kind, path))
+                        await legacy_api.reset()
+        assert places >= 25, 'Fewer places than on the day this test was written.'
+        assert changed == set()
+
+    @pytest.mark.parametrize('steps', ['abc', {'abc': 1}, '', {}, 5, None])
+    async def test_steps_that_are_no_list_are_refused(self, legacy_api, steps):
+        body = dict(await legacy_api.show('adversaries'), atomic_ordering=steps)
+        for data in (body, dict(body, id=''), dict(bulk=[dict(body, atomic_ordering=[], name='new name'), body])):
+            before = await legacy_api.get_state()
+            assert await legacy_api.send('PUT', 'adversaries', data) == (400, {'atomic_ordering': ['Not a valid list.']})
+            assert await legacy_api.get_state() == before

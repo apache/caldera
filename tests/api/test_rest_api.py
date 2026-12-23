@@ -19,8 +19,10 @@
 the routes of the real application: each request acts with the access that the caller's API key grants, so a
 team reads, changes and deletes its own agents, operations, abilities, adversaries and links, and the same
 requests for the other team's objects are refused or change nothing. Also tests the steps of a profile there."""
+import ast
 import glob
 import os
+import pathlib
 import uuid
 from http import HTTPStatus
 
@@ -163,6 +165,29 @@ class TestRestApiTeams:
         assert resp.status == HTTPStatus.OK
         assert await resp.json() == []
         assert not theirs['agent'].links
+
+    # Every function that changes the status of a link for somebody, and the request that ends there.
+    DECIDES = dict(update_chain_data=lambda link, status: ('PUT', '/api/rest', dict(index='chain', link_id=link.id, status=status)),
+                   update_operation_link=lambda link, status: ('PATCH', f'/api/v2/operations/{link.id}/links/{link.id}', dict(status=status)))
+
+    def test_every_way_to_decide_is_in_the_table(self):
+        found = {node.name for path in pathlib.Path('app').rglob('*.py') for node in ast.walk(ast.parse(path.read_text()))
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                     isinstance(part, ast.Attribute) and part.attr == 'change_status' for part in ast.walk(node))}
+        assert found == set(self.DECIDES)
+
+    @pytest.mark.parametrize('caller', list(KEYS))
+    @pytest.mark.parametrize('way', list(DECIDES))
+    @pytest.mark.parametrize('status, state', [('EXECUTE', 'approved'), ('DISCARD', 'discarded')])
+    async def test_who_decided_is_recorded(self, api_v2_client, teams, caller, way, status, state):
+        link = teams[caller]['link']
+        link.status = link.states['PAUSE']
+        method, url, data = self.DECIDES[way](link, link.states[status])
+        resp = await api_v2_client.request(method, url, headers=KEYS[caller], json=data)
+        assert resp.status == HTTPStatus.OK
+        assert link.status == link.states[status]
+        given = {key: value for key, value in link.decision.items() if key != 'set_at'}
+        assert given == dict(state=state, set_by=caller, set_by_type='api_key')
 
     @pytest.mark.parametrize('caller, other', PAIRS)
     async def test_applying_a_link_needs_the_callers_team(self, api_v2_client, teams, caller, other):

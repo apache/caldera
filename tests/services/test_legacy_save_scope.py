@@ -24,6 +24,7 @@ import os
 import uuid
 from unittest.mock import AsyncMock
 
+import marshmallow as ma
 import pytest
 from aiohttp import web
 
@@ -135,6 +136,32 @@ async def test_save_of_a_stored_object_needs_matching_access(rest, ram_key):
     # the trusted in-process path (access=None) is not checked
     await _save(svc, ram_key, None, factory(item_id, 'trusted-update'))
     assert (await _stored(svc, ram_key, item_id)).name == 'trusted-update'
+
+
+async def test_every_save_is_in_the_table():
+    assert {method for _, method, _ in KINDS.values()} == {name for name in dir(RestService) if name.startswith('persist_')}
+
+
+@pytest.mark.parametrize('ram_key', list(KINDS))
+async def test_access_is_checked_before_anything_else(rest, ram_key):
+    """A caller without access gets the same answer whatever it sends, so the answer tells nothing about the stored object."""
+    svc, created = rest
+    item_id = '%s-%s' % (ram_key, uuid.uuid4().hex[:8])
+    created.append(item_id)
+    item = KINDS[ram_key][2](item_id, 'blue-original')
+    await _save(svc, ram_key, BLUE, item)
+    stored, on_disk = await _stored(svc, ram_key, item_id), _file(item_id)
+    if ram_key == 'objectives':
+        stored.limits = None  # They could not be read, so the owner has to send new ones.
+        with pytest.raises(ma.ValidationError):
+            await _save(svc, ram_key, BLUE, KINDS[ram_key][2](item_id, 'blue-update'))
+    fields = {*item, *stored.schema.fields} - {'id'}
+    assert len(fields) >= 5
+    for sent in (dict(id=item_id), *(dict(KINDS[ram_key][2](item_id, 'red'), **{field: wrong}) for field in fields for wrong in (5, None, 'x', [5]))):
+        with pytest.raises(web.HTTPForbidden):
+            await _save(svc, ram_key, RED, sent)
+    assert await _stored(svc, ram_key, item_id) is stored
+    assert (stored.name, _file(item_id)) == ('blue-original', on_disk)
 
 
 async def test_operation_saves_its_own_source(rest, data_svc):
