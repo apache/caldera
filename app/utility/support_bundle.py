@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Collect an allowlisted support report; raw configuration/logs stay local."""
 import argparse
 import hashlib
@@ -159,7 +175,8 @@ def configuration_report(root, environment):
         if len(contents) > MAX_CONFIG:
             return {'status': 'too_large'}
         config = yaml.safe_load(contents.decode('utf-8'))
-    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+    except (OSError, ValueError, KeyError, IndexError, AttributeError, yaml.YAMLError, RecursionError):
+        # KeyError, IndexError and AttributeError come from explicit tags which do not fit their value, such as !!bool word.
         return {'status': 'unreadable_or_invalid_yaml'}
     if not isinstance(config, dict):
         return {'status': 'invalid_mapping'}
@@ -206,7 +223,8 @@ def write_bundle(output, entries):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         for name, report in entries.items():
-            archive.writestr(name, json.dumps(report, indent=2).encode('utf-8'))
+            # ZipInfo has a fixed date. The default is local time, which next to created_utc reveals the time zone.
+            archive.writestr(zipfile.ZipInfo(name), json.dumps(report, indent=2).encode('utf-8'), compress_type=zipfile.ZIP_DEFLATED)
     payload = buffer.getvalue()
     descriptor = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:

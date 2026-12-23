@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Allowlist privacy, bounded collection and exclusive archive creation."""
 import contextlib
 import io
@@ -77,6 +93,13 @@ custom: {{unknown: '{SECRET}'}}
         self.assertNotIn(SECRET, json.dumps(report))
         with patch.dict(sys.modules, {'yaml': None}):
             self.assertEqual(bundle.configuration_report(self.root, 'local')['status'], 'yaml_parser_unavailable')
+
+    def test_explicit_tags_which_do_not_fit_are_safe(self):
+        for value in (f'!!bool {SECRET}', '!!int ""', f'!!timestamp {SECRET}'):
+            with self.subTest(value=value):
+                self.write('conf/local.yml', f'custom: {value}\n')
+                report = bundle.configuration_report(self.root, 'local')
+                self.assertEqual(report, {'status': 'unreadable_or_invalid_yaml'})
 
     def test_missing_config_nonmapping_and_limit(self):
         self.assertEqual(bundle.configuration_report(self.root, 'missing')['status'], 'unreadable_or_invalid_yaml')
@@ -167,6 +190,16 @@ custom: {{unknown: '{SECRET}'}}
         self.assertEqual(path.read_bytes(), before)
         if os.name == 'posix':
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_archive_entries_do_not_carry_local_time(self):
+        output = self.root / 'support.zip'
+        bundle.write_bundle(output, bundle.collect(self.root))
+        with zipfile.ZipFile(output) as archive:
+            for entry in archive.infolist():
+                with self.subTest(name=entry.filename):
+                    self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
+                    self.assertEqual(entry.compress_type, zipfile.ZIP_DEFLATED)
+                    self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), 0o600)
 
     def test_missing_directories_are_reported(self):
         entries = bundle.collect(self.root)
