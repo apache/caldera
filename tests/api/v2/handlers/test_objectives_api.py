@@ -191,3 +191,22 @@ class TestObjectivesApi:
         assert stored['limits'] == dict(max_steps=3, max_minutes=60)
         assert not {'percentage', 'run_every_step'} & set(stored)
         assert [objective.run_every_step for objective in await data_svc.locate('objectives')] == [True]
+
+    @pytest.mark.parametrize('content', ['id: "123"\nname: [\n', '', 'text', 'id: "123"\nlimits: {max_steps: ten, max_minutes: 5}\n', None])
+    async def test_objective_with_an_unreadable_file(self, api_v2_client, api_cookies, test_objective, monkeypatch, tmp_path, content):
+        """PATCH is refused and leaves the file alone, as long as the result could not be read. PUT repairs it."""
+        monkeypatch.chdir(tmp_path)
+        path = pathlib.Path('data/objectives/123.yml')
+        path.parent.mkdir(parents=True)
+        if content is not None:
+            path.write_text(content)
+        test_objective.access, test_objective.limits = BaseService.Access.RED, None
+        for change in (dict(name='new'), dict(limits=dict(max_minutes=9))):
+            resp = await api_v2_client.patch('/api/v2/objectives/123', cookies=api_cookies, json=change)
+            assert resp.status == HTTPStatus.BAD_REQUEST
+            assert 'PUT' in (await resp.json())['error']
+            assert (path.read_text() if path.exists() else None) == content
+            assert test_objective.limits is None
+        resp = await api_v2_client.put('/api/v2/objectives/123', cookies=api_cookies, json=dict(name='new', limits=dict(max_steps=3)))
+        assert resp.status == HTTPStatus.OK
+        assert test_objective.limits == yaml.safe_load(path.read_text())['limits'] == dict(max_steps=3)
