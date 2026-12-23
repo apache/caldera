@@ -191,7 +191,7 @@ class TestDataOfPlugins:
         abilities, planners = data_svc().ram['abilities'], data_svc().ram['planners']
         named = {('Parser', 'parse', parser.module) for ability in abilities for executor in ability.executors for parser in executor.parsers}
         named |= {('Requirement', 'enforce', requirement.module) for ability in abilities for requirement in ability.requirements}
-        named |= {('LogicalPlanner', 'execute', planner.module) for planner in planners}
+        named |= {('LogicalPlanner', 'execute', planner.module) for planner in planners if planner.plugin}
         named |= {('Obfuscation', 'run', obfuscator.module) for obfuscator in data_svc().ram['obfuscators']}
         for kind in ('Parser', 'Requirement', 'LogicalPlanner', 'Obfuscation'):
             check_enough(kind, (plugin_of(module) for name, _, module in named if name == kind and module.startswith('plugins.')))

@@ -54,6 +54,11 @@ def _not_needed(folder: str, names: list[str]) -> list[str]:
     return [path.name for path in paths if path.name in ('node_modules', 'tests') or path.is_file() and path.stat().st_size > LARGE]
 
 
+def _own_data(folder: str, names: list[str]) -> list[str]:
+    """What the user of this computer has saved: it is not judged here. The planners stay, because core has one there too."""
+    return [name for name in names if name != '.gitkeep' and (Path(folder) / name).is_file() and Path(folder).name != 'planners']
+
+
 @pytest.fixture(scope='session')
 def plugin_names():
     """The plugins that can start here. `test_every_plugin_can_be_tried` shows a skip for each of the others."""
@@ -63,8 +68,8 @@ def plugin_names():
 @pytest.fixture
 def copy_of_caldera(plugin_names, tmp_path):
     """The plugins write into their folders when they start and when their pages are used, so each test gets folders of its own."""
-    for name in ('conf', 'data', 'plugins'):
-        shutil.copytree(ROOT / name, tmp_path / name, ignore=_not_needed)
+    for name, left_out in dict(conf=None, data=_own_data, plugins=_not_needed).items():
+        shutil.copytree(ROOT / name, tmp_path / name, ignore=left_out)
     (tmp_path / 'app').symlink_to(ROOT / 'app')
     yield tmp_path
     shutil.rmtree(tmp_path / 'plugins')
