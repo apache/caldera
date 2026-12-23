@@ -231,7 +231,7 @@ class RestService(RestServiceInterface, BaseService):
 
     async def display_objects(self, object_name, data):
         results = [o.display for o in await self.get_service('data_svc').locate(object_name, match=data)]
-        return await self._explode_display_results(object_name, results)
+        return await self._explode_display_results(object_name, results, data)
 
     async def display_result(self, data, access=None):
         """Takes {'link_id'} and the caller's access -> {link, output}; 404 unknown link, 403 not an owner."""
@@ -687,22 +687,26 @@ class RestService(RestServiceInterface, BaseService):
             self.log.debug('Could not find ability with id "{}" for property "{}"'.format(ability_id, prop_name))
         self.set_config(name='agents', prop=prop_name, value=abilities)
 
-    async def _explode_display_results(self, object_name, results):
+    async def _explode_display_results(self, object_name, results, search):
+        """Puts the abilities and the objective of an adversary in the place of their ids. If the search names an access, an
+        ability or objective that does not match it is treated like one that does not exist."""
         if object_name == 'adversaries':
+            access = {k: v for k, v in (search or {}).items() if k == 'access'}
             for adv in results:
                 adv['atomic_ordering'] = [entry for step in adv['atomic_ordering'] for entry in
-                                          await self._step_to_entries(step)]
+                                          await self._step_to_entries(step, access)]
                 if adv['objective']:
                     objectives = await self.get_service('data_svc').locate('objectives',
-                                                                           match=dict(id=adv['objective']))
+                                                                           match=dict(id=adv['objective'], **access))
                     if objectives:
                         adv['objective'] = objectives[0].display
         return results
 
-    async def _step_to_entries(self, step):
-        """Show a profile step as the ability it uses. A step object is added as it is, so that it can be saved again."""
+    async def _step_to_entries(self, step, access):
+        """Show a profile step as the ability it uses, if that matches the access. A step object is added as it is, so that
+        it can be saved again."""
         ability_id = step['ability_id'] if isinstance(step, dict) else step
-        abilities = await self.get_service('data_svc').locate('abilities', match=dict(ability_id=ability_id))
+        abilities = await self.get_service('data_svc').locate('abilities', match=dict(ability_id=ability_id, **access))
         if isinstance(step, dict):
             return [dict(ab.display, step=step) for ab in abilities or [Ability(ability_id=ability_id)]]
         return [ab.display for ab in abilities]
