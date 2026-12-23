@@ -69,6 +69,26 @@ class FileServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def append_record(self, path, record):
+        """
+        Add a list to a file that has one on each line, encrypted if file encryption is enabled
+        :param path:
+        :param record:
+        :raises OSError: the record could not be written
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def read_records(self, path):
+        """
+        Read what append_record wrote
+        :param path:
+        :return: a tuple (list of records, number of lines that cannot be read)
+        :raises OSError: the file could not be read
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def read_result_file(self, link_id, location):
         """
         Read a result file. If file encryption is enabled, this method will return the plaintext

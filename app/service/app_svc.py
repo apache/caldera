@@ -29,6 +29,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, time as dt_time, timezone
 from importlib import import_module
+from itertools import islice
 
 import aiohttp_jinja2
 import jinja2
@@ -38,7 +39,7 @@ import croniter
 
 from app.objects.c_agent import Agent
 from app.objects.c_plugin import Plugin
-from app.service.data_svc import COMMANDS_GIVEN
+from app.service.data_svc import COMMANDS_GIVEN, SERVED_AGENTS
 from app.service.interfaces.i_app_svc import AppServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.config_util import write_config_file
@@ -50,8 +51,7 @@ _plugin_application = ContextVar('plugin_application', default=None)
 Error = namedtuple('Error', ['name', 'msg', 'optional'])
 
 PLUGIN_STOP_TIMEOUT = 5  # seconds that each plugin gets to stop
-WAIT_LOG_PAUSE = 60  # seconds from one log line about new agents that wait to the next
-SAVE_PAUSE = 20  # after a save for a new agent, how many times as long as the save there is none for another one
+SERVED_AT_ONCE = 100  # agents that one record of SERVED_AGENTS has at most
 MAGMA_DIST = 'plugins/magma/dist'
 
 
@@ -81,10 +81,9 @@ class AppService(AppServiceInterface, BaseService):
         self._keeps_state = False  # not before the saved state is loaded: saving would lose the rest of it
         self._gives_commands = True  # until the state is saved for the last time: the next start would not know of a later command
         self._commands_given = False  # since the state was saved
-        self._saved_agents = set()  # the paws of the agents in the saved state
-        self._save_failed = False  # the last one
-        self._next_agent_save = 0  # not before this time does a new agent make the server save its state
-        self._next_wait_log = 0  # not before this time does the log say again that new agents wait
+        self._served = {}  # the agents that got commands of their own since then, but are not yet in SERVED_AGENTS -> the ids of the commands
+        self._note_failed = False  # the last time that it was to be written in COMMANDS_GIVEN or SERVED_AGENTS
+        self._served_before = set()  # the agents that got some before the server ended without saving, and have not come back
 
     async def start_sniffer_untrusted_agents(self):
         next_check = self.get_config(name='agents', prop='untrusted_timer')
@@ -216,8 +215,11 @@ class AppService(AppServiceInterface, BaseService):
 
         If the server ended while agents had commands that the saved state does not know of, the operations in it would
         give these commands again. So nothing goes on by itself then: operations pause, their open commands wait for
-        approval, and the open commands that an agent got without an operation are dropped."""
-        if os.path.exists(COMMANDS_GIVEN):
+        approval, and the open commands that an agent got without an operation are dropped. An agent that the saved state
+        does not know at all would be a new one when it comes back: was_served_before knows it."""
+        agents, killed = await self.get_service('data_svc').locate('agents'), os.path.exists(COMMANDS_GIVEN)
+        given, all_read = self._read_served_agents({agent.unique for agent in agents}, killed)
+        if killed:
             for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None)):
                 steps = 'Check it, then let it go on.'
                 try:
@@ -234,14 +236,13 @@ class AppService(AppServiceInterface, BaseService):
                     op.state = op.states['PAUSED']
                 self.log.warning('The server ended without saving its state. The operation %s (%s) waits, because it would run '
                                  'commands again that agents got since then. %s' % (op.name, op.id, steps))
-            for agent in await self.get_service('data_svc').locate('agents'):
-                for link in agent.links:
-                    if link.is_open():
-                        self.log.warning('The agent %s may have run the command %s already, it does not get it again.' % (agent.paw, link.id))
-                        link.status = link.states['DISCARD']
-        self._saved_agents = {agent.paw for agent in await self.get_service('data_svc').locate('agents')}
+        for agent in agents:
+            for link in agent.links:
+                if link.is_open() and (link.id in given or killed and not all_read):
+                    self.log.warning('The agent %s may have run the command %s already, it does not get it again.' % (agent.paw, link.id))
+                    link.status = link.states['DISCARD']
         self._keeps_state = True
-        if os.path.exists(COMMANDS_GIVEN):
+        if killed:
             await self.save_state()
 
     async def save_state(self):
@@ -250,56 +251,90 @@ class AppService(AppServiceInterface, BaseService):
         if not self._keeps_state:
             return
         try:
-            agents = {agent.paw for agent in await self.get_service('data_svc').locate('agents')}
             await self.get_service('knowledge_svc').save_state()
             await self._save_objects()
-            self._saved_agents, self._save_failed = agents, False
         except Exception as e:
-            self._save_failed = True
             self.log.error('Failed to save the state: %s: %s' % (type(e).__name__, e))
 
-    async def save_new_agent(self, agent: Agent) -> bool:
-        """Call it before an agent gets a command that belongs to no operation. A start that does not know the agent takes it
-        for a new one and gives it its first commands again, so it gets them only after the state is saved with the agent.
+    def was_served_before(self, agent: Agent) -> bool:
+        """Call it when an agent comes that the server does not know.
 
-        A pause follows each save made here, SAVE_PAUSE times
-        as long as the save took. An agent that comes in this pause gets its commands with a later beacon. When the last save
-        failed, no agent waits for the next one: this may take until somebody makes room on the disk.
-
-        :return: True if the agent can get the commands now
+        :return: True if it got its first commands before the server ended without saving its state. This counts once: an agent
+            that is deleted and comes back is a new one.
         """
-        if not self._keeps_state or agent.paw in self._saved_agents:
-            return True
-        start = time.monotonic()
-        if start < self._next_agent_save:
-            if not self._save_failed and start >= self._next_wait_log:
-                self._next_wait_log = start + WAIT_LOG_PAUSE
-                self.log.info('New agents, such as %s, get their first commands with a later beacon: they are saved first. The next '
-                              'save for them is in %d seconds or later.' % (agent.paw, self._next_agent_save - start + 1))
-            return self._save_failed
-        await self.save_state()
-        end = time.monotonic()
-        self._next_agent_save = end + SAVE_PAUSE * (end - start)
+        if agent.unique not in self._served_before:
+            return False
+        self._served_before.remove(agent.unique)
+        self.log.warning('The agent %s may have run its first commands already, it does not get them again.' % agent.paw)
         return True
 
-    def note_commands_given(self) -> bool:
-        """Call it before an agent gets a command.
+    def note_commands_given(self, agent: Agent, own_links: list) -> bool:
+        """Call it before an agent gets commands. own_links are those that belong to no operation.
 
-        :return: False if it must not get it, because the server is stopping
+        :return: False if it must not get them, because the server is stopping
         """
-        if self._gives_commands and self._keeps_state and not self._commands_given:
-            try:
+        if not (self._gives_commands and self._keeps_state):
+            return self._gives_commands
+        if own_links:
+            self._served.setdefault(agent.unique, []).extend(link.id for link in own_links)
+        try:
+            if not self._commands_given:
                 open(COMMANDS_GIVEN, 'w').close()
-                self._commands_given = True
-            except OSError as e:
-                self.log.error('Failed to note that agents have new commands: %s' % e)
-        return self._gives_commands
+            if self._served or not self._commands_given:  # the first record may name no agent, so a file without any was not written
+                self._write_served_agents()
+            self._commands_given, self._note_failed = True, False
+        except OSError as e:
+            if not self._note_failed:  # else each agent would add a line
+                self.log.error('Failed to note that agents have new commands: %s. If the server ends without saving its state, they get them again.' % e)
+            self._note_failed = True
+        return True
+
+    def _write_served_agents(self):
+        """A record has agents and the commands that they got. If it cannot be written, the next one has its agents as well, but
+        not more than SERVED_AT_ONCE: any agent may be the one that makes the server write it."""
+        agents = list(islice(reversed(self._served), SERVED_AT_ONCE))
+        self.get_service('file_svc').append_record(SERVED_AGENTS, [agents, [link_id for agent in agents for link_id in self._served[agent]]])
+        for agent in agents:
+            del self._served[agent]
+
+    def _read_served_agents(self, known, killed):
+        """known are the agents in the saved state. -> The ids of the commands that agents got since then, and whether these are all"""
+        try:
+            records, unreadable = self.get_service('file_svc').read_records(SERVED_AGENTS)
+        except OSError as e:
+            self.log.error('Failed to read %s: %s' % (SERVED_AGENTS, e))
+            records, unreadable = [], 1
+        noted = [record for record in records if self._is_note(record)]
+        all_read = not unreadable and len(noted) == len(records) and (bool(records) or not killed)
+        served = {agent for agents, _ in noted for agent in agents}
+        given = {link_id for _, links in noted for link_id in links}
+        self._served_before = served - known
+        if self._served_before:
+            self.log.warning('The server ended without saving %d agents that had their first commands. They do not get them again.' % len(self._served_before))
+        if not all_read:
+            self.log.warning('%s is not complete. Agents that the server does not know may get their first commands again.' % SERVED_AGENTS)
+        return given, all_read
+
+    @staticmethod
+    def _is_note(record):
+        """Whether it is a record that _write_served_agents writes."""
+        return len(record) == 2 and all(isinstance(ids, list) and all(isinstance(one_id, str) for one_id in ids) for ids in record)
 
     async def _save_objects(self):
         await self.get_service('data_svc').save_state()
         if os.path.exists(COMMANDS_GIVEN):
             os.remove(COMMANDS_GIVEN)
         self._commands_given = False
+        self._served.clear()
+        try:  # the saved state has all agents but those that got commands before the server ended and have not come back
+            if self._served_before:
+                record = json.dumps([sorted(self._served_before), []]).encode('utf-8')
+                await self.get_service('file_svc').save_file('new_served_agents_store', record, 'data')
+                os.replace('data/new_served_agents_store', SERVED_AGENTS)
+            elif os.path.exists(SERVED_AGENTS):
+                os.remove(SERVED_AGENTS)
+        except OSError as e:
+            self.log.error('Failed to shorten %s: %s' % (SERVED_AGENTS, e))
 
     async def load_plugins(self, plugins):
         def trim(p):

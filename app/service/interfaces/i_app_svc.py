@@ -79,19 +79,21 @@ class AppServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def save_new_agent(self, agent):
+    def was_served_before(self, agent):
         """
-        Save the state if it does not have this agent yet, but not too often
+        Tell if a new agent got commands before the server ended without saving its state
         :param agent:
-        :return: True if the agent can get commands that belong to no operation
+        :return: True if it is not to get its first commands again. Asked once more, the answer is False
         """
         raise NotImplementedError
 
     @abc.abstractmethod
-    def note_commands_given(self):
+    def note_commands_given(self, agent, own_links):
         """
-        Note that an agent gets a command that the saved state does not know of
-        :return: False if the agent must not get it, because the server is stopping
+        Note that an agent gets commands that the saved state does not know of
+        :param agent:
+        :param own_links: Those of the commands that belong to no operation
+        :return: False if the agent must not get them, because the server is stopping
         """
         raise NotImplementedError
 

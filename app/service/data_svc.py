@@ -50,6 +50,7 @@ DATA_BACKUP_DIR = "data/backup"
 OWNER_STORE = 'data/owner_store'
 NEW_OWNER_STORE = 'data/new_owner_store'
 COMMANDS_GIVEN = 'data/commands_given_store'  # an empty file, there while agents have commands that the saved state does not know of
+SERVED_AGENTS = 'data/served_agents_store'  # which agents got commands of their own that the saved state does not know of
 DATA_FILE_GLOBS = (
     'data/abilities/*',
     'data/adversaries/*',
@@ -62,10 +63,12 @@ DATA_FILE_GLOBS = (
     'data/object_store',
     'data/fact_store',
     OWNER_STORE,
-    'data/new_object_store',  # these three are left when the server ends while it saves its state or the team of a file
+    'data/new_object_store',  # these four are left when the server ends while it saves its state or the team of a file
     'data/new_fact_store',
+    'data/new_served_agents_store',
     NEW_OWNER_STORE,
     COMMANDS_GIVEN,
+    SERVED_AGENTS,
     'data/cookie_storage',
 )
 

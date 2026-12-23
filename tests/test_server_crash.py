@@ -32,9 +32,11 @@ import logging
 import pickle
 import shutil
 import signal
+import tarfile
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
+from fnmatch import fnmatch
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -197,17 +199,18 @@ class CrashingServer:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
 
-    def run(self, files, stop_after=None, user=False, saves=True, busy=False, end_after=None):
+    def run(self, files, stop_after=None, user=False, saves=True, busy=False, end_after=None, agents=KNOWN + NEW, all_moments=False):
         """Starts the server with these files. It is stopped when the agents have got as many commands as stop_after says, or
         else when nothing goes on any more. With user, somebody then does what the log says, until everything has ended. With
         saves=False, no save works, as on a full disk. With busy, each command that an agent got is followed by a save, as when
         users change something all the time. When the agents have got as many commands as end_after says, a user ends the
-        operation 'first', which saves the state. -> The Run"""
+        operation 'first', which saves the state. Only these agents come. all_moments keeps the moments
+        also with stop_after or user, where it takes most of the time. -> The Run"""
         self.write_files(files)
         self.port_is_open = False
-        result, real_sleep, real_save, late = Run(), asyncio.sleep, FileSvc.save_file, []
+        result, late, real_sleep, real_save, real_append = Run(), [], asyncio.sleep, FileSvc.save_file, FileSvc.append_record
         result.services = services = self._start_services()
-        add_moment = mock.Mock() if user or stop_after else result.add_moment  # it takes most of the time
+        add_moment = mock.Mock() if (user or stop_after) and not all_moments else result.add_moment
 
         class Clock(datetime):
             @classmethod
@@ -221,6 +224,11 @@ class CrashingServer:
             if filename.startswith('new_') and not saves:
                 raise OSError('mock error')
             await real_save(file_svc, filename, *args, **kwargs)
+
+        def append_record(file_svc, *args):
+            if not saves:
+                raise OSError('mock error')
+            real_append(file_svc, *args)
 
         async def beacon(paw):
             """-> True if the server is to be stopped now, and whether the agent got a command"""
@@ -246,10 +254,10 @@ class CrashingServer:
         async def be_the_agents():
             """They have no more to do when they got nothing in many turns: each wait of the server takes one turn or a few."""
             idle, stop = 0, False
-            for paw in itertools.chain.from_iterable([KNOWN + NEW] * MAX_TURNS):
+            for paw in itertools.chain.from_iterable([agents] * MAX_TURNS):
                 stop, got_commands = await beacon(paw)
                 idle = 0 if got_commands else idle + 1
-                if idle == IDLE_TURNS * len(KNOWN + NEW):
+                if idle == IDLE_TURNS * len(agents):
                     result.nothing_goes_on()
                     idle, stop = 0, not (user and result.do_what_the_log_says())
                 if stop or len(result.given) > 3 * len(COMMANDS):
@@ -288,8 +296,8 @@ class CrashingServer:
             patch.setattr(AppService, 'start_sniffer_untrusted_agents', mock.AsyncMock())
             patch.setattr(AppService, 'watch_ability_files', mock.AsyncMock())
             patch.setattr(FileSvc, 'save_file', save_file)
+            patch.setattr(FileSvc, 'append_record', append_record)
             patch.setattr('app.service.app_svc.datetime', Clock)
-            patch.setattr('app.service.app_svc.time', SimpleNamespace(monotonic=itertools.count().__next__))
             patch.setattr(asyncio, 'sleep', lambda seconds, *args: real_sleep(0))
             for name, value in dict(services, print_rich_banner=start_the_agents, start_server=mock.AsyncMock(),
                                     auth_svc=mock.Mock(set_login_handlers=mock.AsyncMock()),
@@ -383,7 +391,7 @@ class TestNoCommandTwice:
 
     def test_killed_at_any_moment(self, killed_runs):
         """Until a user does something, no command is given twice, and what had ended stays so."""
-        assert len(killed_runs) >= 77
+        assert len(killed_runs) >= 76
         problems = []
         for given, ended, again in killed_runs:
             twice = [command for command, count in Counter(given + again.given_alone).items() if count > 1]
@@ -425,23 +433,75 @@ class TestNoCommandTwice:
         assert [message for message in run.messages('ERROR') if 'mock error' not in message] == []
 
 
+class TestSeveralEnds:
+    """Commands that belong to no operation are given once, however often the server ends."""
+    OWN = Counter(COMMANDS - OF_OPERATIONS)
+
+    @staticmethod
+    def _own(*runs):
+        return Counter(command for given in runs for command in given if command not in OF_OPERATIONS)
+
+    def test_killed_once_more(self, crashing_server, whole_run):
+        """The first kill comes when all agents have their commands, the second one at any moment of the next run."""
+        before = next((given, files) for given, _, files in whole_run.moments if self._own(given) == self.OWN)
+        again = crashing_server.run(before[1], user=True, all_moments=True)
+        states = {pickle.dumps(sorted(files.items())): (given, files) for given, _, files in again.moments}
+        assert len(states) >= 5
+        problems = []
+        for given, files in states.values():
+            third = crashing_server.run(files)
+            if self._own(before[0], given, third.given) != self.OWN:
+                problems.append((given, third.given))
+        assert problems == []
+
+    def test_agents_that_stay_away(self, crashing_server, whole_run):
+        """The new agents get their commands, then the server is killed. They come back after a run without them that is stopped."""
+        given, files = next((given, files) for given, _, files in whole_run.moments if self._own(given) == self.OWN)
+        away = crashing_server.run(files, agents=KNOWN)
+        back = crashing_server.run(crashing_server.read_files())
+        assert self._own(given, away.given, back.given) == self.OWN
+        assert len(back.messages('WARNING', 'may have run its first commands')) == len(NEW)
+        last = crashing_server.run(crashing_server.read_files())
+        assert self._own(last.given) == {} and not last.messages('WARNING', 'may have run')
+
+
+class TestFilesInData:
+    def test_a_fresh_start_and_the_images_leave_them_out(self, crashing_server, whole_run):
+        """--fresh moves each file that a server writes in data/ to the backup. Neither git nor Docker takes one."""
+        moment = {path: content for _, _, files in whole_run.moments for path, content in files.items() if path.name != '.gitkeep'}
+        names = {path.relative_to(crashing_server.folder).as_posix() for path in moment}
+        assert {'data/object_store', 'data/fact_store', 'data/commands_given_store', 'data/served_agents_store'} <= names
+        for ignore_file in ('.gitignore', '.dockerignore'):
+            patterns = [line for line in (ROOT / ignore_file).read_text().splitlines() if line.startswith('data/')]
+            assert [name for name in names if not any(fnmatch(name, pattern) for pattern in patterns)] == [], ignore_file
+
+        crashing_server.write_files(moment)
+        in_backup = set()
+        for service in (DataService, KnowledgeService()):
+            asyncio.run(service.destroy())
+            for path in (crashing_server.folder / 'data' / 'backup').iterdir():
+                with tarfile.open(path) as backup:
+                    in_backup.update(backup.getnames())
+                path.unlink()
+        assert crashing_server.read_files() == {}
+        assert names <= in_backup
+
+
 class TestStartAfterAKill:
     def test_logs_no_error(self, killed_runs):
-        """This includes tasks that failed without anybody looking at them, for example an event that cannot be sent."""
-        assert [message for _, _, again in killed_runs for message in again.messages('ERROR')] == []
+        """This includes tasks that failed without anybody looking at them, for example an event that cannot be sent. No file
+        is incomplete."""
+        assert [message for _, _, again in killed_runs for message in again.messages('ERROR') + again.messages('WARNING', 'not complete')] == []
 
     def test_a_user_who_does_what_the_log_says_gets_everything_done(self, killed_runs):
-        """All operations end, and each of their commands was given. The log asks to let an operation go on only if it is
-        paused, and names an agent that does not get another command."""
+        """All operations end, and each command was given. The log asks to let an operation go on only if it is paused."""
         problems, waited = [], 0
         for given, _, again in killed_runs:
             missing = COMMANDS - {*given, *again.given}
-            unexplained = {(paw, command) for paw, command in missing
-                           if (paw, command) in OF_OPERATIONS or not again.messages('WARNING', 'The agent %s may' % paw)}
             states = {name: op.state for name, op in again.operations().items()}
             told = {op.id for op in again.operations().values() if 'let it go on' in again.warning(op)}
-            if unexplained or set(states.values()) != {'finished'} or told != again.paused_alone:
-                problems.append(dict(before=given, after=again.given, told=told, paused=again.paused_alone, unexplained=unexplained, states=states, log=again.messages('WARNING')))
+            if missing or set(states.values()) != {'finished'} or told != again.paused_alone:
+                problems.append(dict(before=given, after=again.given, told=told, paused=again.paused_alone, missing=missing, states=states, log=again.messages('WARNING')))
             waited += len(again.given) > len(again.given_alone)
         assert problems == []
         assert waited, 'No state has an operation that waits for a user.'

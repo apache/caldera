@@ -313,9 +313,48 @@ class FileSvc(FileServiceInterface, BaseService):
             return filename
         return '%s.xored' % filename
 
+    def append_record(self, path: str, record: list):
+        """Add a record to a file of records. Each has a line of its own, encrypted as other files are. It starts with the line
+        break, so a record that was cut off spoils no other one.
+
+        :param path: The file, which is made if it does not exist
+        :param record: Any list that JSON can hold
+        :raises OSError: the record could not be written
+        """
+        with open(path, 'ab') as f:
+            f.write(b'\n' + self._encrypt(json.dumps(record).encode('utf-8')))
+
+    def read_records(self, path: str) -> tuple:
+        """Read a file of records.
+
+        :param path: The file, which may be missing
+        :return: The records, and the number of lines that are not a record that this server can read
+        :raises OSError: the file could not be read
+        """
+        records, unreadable, flag = [], 0, FILE_ENCRYPTION_FLAG.encode('utf-8')
+        if not os.path.exists(path):
+            return records, unreadable
+        with open(path, 'rb') as f:
+            lines = [line for line in f.read().split(b'\n') if line]
+        for line in lines:
+            try:
+                record = json.loads(self.encryptor.decrypt(line[len(flag):]) if line.startswith(flag) else line)
+            except (InvalidToken, ValueError, RecursionError):
+                record = None
+            if isinstance(record, list):
+                records.append(record)
+            else:
+                unreadable += 1
+        return records, unreadable
+
+    def _encrypt(self, content):
+        if self.encryptor and self.encrypt_output:
+            return bytes(FILE_ENCRYPTION_FLAG, 'utf-8') + self.encryptor.encrypt(content)
+        return content
+
     def _save(self, filename, content, encrypt=True):
-        if encrypt and (self.encryptor and self.encrypt_output):
-            content = bytes(FILE_ENCRYPTION_FLAG, 'utf-8') + self.encryptor.encrypt(content)
+        if encrypt:
+            content = self._encrypt(content)
         with open(filename, 'wb') as f:
             f.write(content)
 

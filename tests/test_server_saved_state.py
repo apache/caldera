@@ -418,7 +418,7 @@ class TestSaveWhileStarting:
             if call == 'AppService.keep_state ':
                 loaded.append(saved_server.read_files())
             app_svc = BaseService.get_service('app_svc')
-            app_svc.note_commands_given()
+            app_svc.note_commands_given(SimpleNamespace(unique='agent'), [SimpleNamespace(id='command')])
             with pytest.raises(StopIteration):  # it never waits for anything, so it needs no event loop
                 app_svc.save_state().send(None)
             states.append((call, saved_server.read_files()))

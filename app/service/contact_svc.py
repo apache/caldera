@@ -121,11 +121,12 @@ class ContactService(ContactServiceInterface, BaseService):
         await self._add_agent_to_operation(agent)
         self.log.debug('First time %s beacon from %s' % (agent.contact, agent.paw))
         data_svc = self.get_service('data_svc')
-        await agent.bootstrap(data_svc)
-        if agent.deadman_enabled:
-            self.log.debug("Agent %s can accept deadman abilities. Will return any available deadman abilities." %
-                           agent.paw)
-            await agent.deadman(data_svc)
+        if not self.get_service('app_svc').was_served_before(agent):
+            await agent.bootstrap(data_svc)
+            if agent.deadman_enabled:
+                self.log.debug("Agent %s can accept deadman abilities. Will return any available deadman abilities." %
+                               agent.paw)
+                await agent.deadman(data_svc)
         await self.get_service('event_svc').fire_event(exchange='agent', queue='added', agent=agent.display)
         return agent, await self._get_instructions(agent)
 
@@ -253,11 +254,10 @@ class ContactService(ContactServiceInterface, BaseService):
             if operation.allows_link(link):
                 instructions.append(self._convert_link_to_instruction(link))
         # allows_link() may just have refused a link that is in both lists
-        links = [s_link for s_link in agent.links if s_link.is_open()]
-        if links and await self.get_service('app_svc').save_new_agent(agent):
-            for link in links:
-                instructions.append(self._convert_link_to_instruction(link))
-        if instructions and not self.get_service('app_svc').note_commands_given():
+        own_links = [s_link for s_link in agent.links if s_link.is_open()]
+        for link in own_links:
+            instructions.append(self._convert_link_to_instruction(link))
+        if instructions and not self.get_service('app_svc').note_commands_given(agent, own_links):
             return []
         return instructions
 

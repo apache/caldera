@@ -23,17 +23,12 @@ The routes that delete come from the app, and for the legacy API from the kinds 
 make or change an operation or a schedule come from the app too; CHANGES and LEGACY_CHANGES say what to send.
 """
 
-import errno
 import json
 import logging
 import os
 from datetime import datetime, timezone
-import pickle
-import sys
 from importlib import import_module
-from itertools import product
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -58,7 +53,7 @@ from app.objects.secondclass.c_relationship import Relationship
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService, HEADER_API_KEY
 from app.service.contact_svc import ContactService
-from app.service.data_svc import DataService
+from app.service.data_svc import COMMANDS_GIVEN, DataService, SERVED_AGENTS
 from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
@@ -292,113 +287,228 @@ class TestStateCannotBeSaved:
         assert self._logged(caplog) == failed_save.call_count > 0
 
 
-@pytest.fixture
-def clock(server, monkeypatch):
-    """Only requests and saves take time here, and it counts the saves, also those that fail."""
-    save_state, clock = AppService.save_state, SimpleNamespace(now=0, saves=0)
-
-    async def save(app_svc):
-        clock.now, clock.saves = clock.now + 1, clock.saves + 1
-        await save_state(app_svc)
-
-    monkeypatch.setattr(AppService, 'save_state', save)
-    monkeypatch.setattr('app.service.app_svc.time', SimpleNamespace(monotonic=lambda: clock.now))
-    return clock
-
-
 class TestFirstCommands:
-    """A new agent gets its first commands with its second beacon at the latest, whatever fails in a save, and however many
-    others are new at the same time."""
-    AGENTS = 20
-    OTHERS = 3  # false agents that a client sends before each beacon of an agent, always new ones
-    WORK = 0.1  # the time that a beacon takes, as a part of the time that a save takes
-    ERRORS = [OSError(errno.ENOSPC, 'mock error'), PermissionError('mock error'), pickle.PicklingError('mock error'), MemoryError('mock error'), RecursionError('mock error')]
+    """A new agent gets its first commands with its first beacon, and once, also if the server is killed after it. What it got is
+    in a file that may be broken, or impossible to write."""
+    FILE = Path(SERVED_AGENTS)
+    ALL = ('one', 'two', 'three')
+    LINES = [b'[]', b'{}', b'null', b'1', b'"one"', b'[1, 2]', b'[[], [], []]', b'[["one"], 1]', b'[[["one"]], []]', b'\0' * 100, b'\xff\xfe',
+             b'[' * 100000, b'%encrypted%', b'%encrypted%one']  # instead of a record
 
     @pytest.fixture
-    def watch(self, clock, monkeypatch):
-        """watch.call is told each call that the app makes in a save. An error that it raises comes from this call."""
-        save_state, watch = AppService.save_state, SimpleNamespace(call=mock.Mock())
-
-        def tell(frame, event, called):
-            code = frame.f_code
-            if event in ('call', 'c_call') and code.co_filename.startswith(str(ROOT / 'app')) and (event, code.co_qualname) != ('call', 'AppService.save_state'):
-                watch.call('%s %s' % (code.co_qualname, getattr(called, '__qualname__', '')))
-
-        async def save(app_svc):
-            sys.setprofile(tell)
-            try:
-                await save_state(app_svc)
-            finally:
-                sys.setprofile(None)
-
-        monkeypatch.setattr(AppService, 'save_state', save)
-        return watch
-
-    @pytest.fixture
-    async def agents(self, server, clock, caplog):
-        """Sends one beacon of each agent, with those of the others in between. -> The agents that got no command"""
-        async def beacon(paw):
-            clock.now += self.WORK
-            return (await server.services['contact_svc'].handle_heartbeat(paw=paw, platform='linux', executors=['sh']))[1]
-
-        async def agents(names):
-            waiting = []
-            for number, name in enumerate(names):
-                for other in range(self.OTHERS):
-                    await beacon('false-%s-%s-%s' % (clock.now, number, other))
-                if not await beacon(name):
-                    waiting.append(name)
-            return waiting
+    async def beacon(self, server, caplog):
+        """Sends one beacon of each agent. -> Those that got a command"""
+        async def beacon(*paws):
+            instructions = [(await server.services['contact_svc'].handle_heartbeat(paw=paw, platform='linux', executors=['sh']))[1] for paw in paws]
+            return [paw for paw, commands in zip(paws, instructions) if commands]
 
         caplog.set_level(logging.INFO)
-        await server.services['data_svc'].store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
-        return agents
+        await self._store_obfuscator(server)
+        return beacon
 
     @staticmethod
-    def _log(caplog):
-        return [record.getMessage() for record in caplog.records if 'later beacon' in record.getMessage()]
+    async def _store_obfuscator(server):
+        await server.services['data_svc'].store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
 
-    async def test_one_save_is_enough_for_all_that_wait(self, clock, agents, caplog):
-        """The first agent that comes makes the server save, and the first one after the pause does it for all others. The log
-        says that they wait, but not for each of them."""
-        waiting = await agents(['agent-%d' % number for number in range(self.AGENTS)])
-        assert len(waiting) == self.AGENTS and len(self._log(caplog)) == 1
-        clock.now += 1000
-        assert await agents(waiting) == []
-        assert clock.saves == 2
+    async def _kill(self, server):
+        """The server ends without saving, and starts again."""
+        await server.crash()
+        await self._store_obfuscator(server)
+        await server.services['app_svc'].keep_state()
 
-    async def test_whatever_fails_in_a_save(self, server, clock, watch, agents, caplog):
-        """Each call that a save makes fails in turn, always the same one until all agents have been there twice."""
-        steps, problems = [], {}
-        watch.call = steps.append
+    @staticmethod
+    def _logged(caplog, level, text=''):
+        return [record.getMessage() for record in caplog.records if record.levelno == level and text in record.getMessage()]
+
+    async def test_each_agent_gets_them_once(self, server, beacon, caplog):
+        """An agent that comes back after two kills, with a save between them, is told from a new one. The log names it."""
+        assert await beacon(*self.ALL) == list(self.ALL)
+        await self._kill(server)
+        assert await beacon('one', 'four') == ['four']
         await server.services['app_svc'].save_state()
-        steps = list(dict.fromkeys(steps))
-        assert len(steps) >= 15, steps
-        for number, (step, error) in enumerate(product(steps, self.ERRORS)):
-            def fail(call, failing_step=step, error=error):
-                if call == failing_step:
-                    raise error
+        await self._kill(server)
+        assert await beacon(*self.ALL, 'four', 'five') == ['five']
+        assert ['The agent %s may' % paw in text for paw, text in zip(self.ALL, self._logged(caplog, logging.WARNING, 'may have run its first'))] == [True] * 3
+        assert self._logged(caplog, logging.ERROR) == []
 
-            clock.now += 1000
-            watch.call = mock.Mock()
-            waiting = await agents(['first'])  # it comes in the pause after a save that works
-            assert waiting == ['first']
-            watch.call, saves = fail, clock.saves
-            caplog.clear()
-            names = [*waiting, *('agent-%d-%d' % (number, count) for count in range(self.AGENTS))]
-            waiting = await agents(names)
-            clock.now += 1000
-            waiting = await agents(waiting)
-            failed = sum('Failed to save the state' in record.getMessage() for record in caplog.records)
-            if waiting or failed != clock.saves - saves or not failed:
-                problems[step, error] = waiting, failed, clock.saves - saves
-            server.services['data_svc'].ram['agents'].clear()
-        assert problems == {}
+    async def test_a_deleted_agent_is_a_new_one(self, server, beacon):
+        """Also one that was deleted before a kill, and one that has come back after a kill."""
+        await beacon(NAME, 'one')
+        await server.delete('DELETE /agents/{paw}')
+        assert await beacon(NAME) == [NAME]
+        await server.delete('DELETE /agents/{paw}')
+        await self._kill(server)
+        assert await beacon(NAME) == [NAME]
+        await self._kill(server)
+        assert await beacon(NAME) == []
+        await server.services['app_svc'].save_state()
+        server.services['data_svc'].ram['agents'].clear()
+        assert await beacon(NAME) == [NAME]
+
+    @staticmethod
+    async def _save_with_a_command(server, *paws):
+        """The saved state knows these agents, and that each has a command of its own that it has not fetched."""
+        data_svc = server.services['data_svc']
+        for paw in paws:
+            agent, = await data_svc.locate('agents', dict(paw=paw))
+            await agent.task(await data_svc.locate('abilities'), obfuscator='plain-text')
+        await server.services['app_svc'].save_state()
+
+    async def test_a_command_that_nobody_got_stays(self, server, beacon):
+        """Of two agents that the saved state knows, one fetches its command before a kill."""
+        await beacon('one', 'two')
+        await self._save_with_a_command(server, 'one', 'two')
+        assert await beacon('one') == ['one']
+        await self._kill(server)
+        assert not self.FILE.exists()
+        assert await beacon('one', 'two') == ['two']
+
+    @pytest.mark.parametrize('content', [None, b'', b'\n[["agent"]', b'\n[]'])
+    async def test_if_unsure_a_known_agent_gets_no_command_again(self, server, beacon, content):
+        """The file cannot tell whether the agent has fetched its command."""
+        await beacon('one')
+        await self._save_with_a_command(server, 'one')
+        assert await beacon('one') == ['one']
+        self.FILE.unlink() if content is None else self.FILE.write_bytes(content)
+        await self._kill(server)
+        assert await beacon('one') == []
+
+    async def _after(self, damage, server, beacon, caplog):
+        """The file is damaged before a start. -> The agents that get their commands again. If there are any, the log says why, and
+        the server works on."""
+        assert await beacon(*self.ALL) == list(self.ALL)
+        damage()
+        caplog.clear()
+        await self._kill(server)
+        again = await beacon(*self.ALL)
+        assert not again or self._logged(caplog, logging.WARNING, 'is not complete')
+        assert await beacon('new-1', *self.ALL) == ['new-1']
+        await self._kill(server)
+        assert await beacon('new-1', 'new-2') == ['new-2']
+        await server.services['app_svc'].save_state()
+        await self._kill(server)
+        assert await beacon(*self.ALL, 'new-1', 'new-2', 'new-3') == ['new-3']
+        await server.services['app_svc'].save_state()
+        assert not self.FILE.exists()
+        return again
+
+    @pytest.mark.parametrize('line', LINES, ids=range(len(LINES)))
+    async def test_a_broken_line_spoils_no_other(self, server, beacon, caplog, line):
+        def damage():
+            lines = self.FILE.read_bytes().split(b'\n')
+            assert len(lines) == 1 + len(self.ALL)
+            self.FILE.write_bytes(b'\n'.join([*lines[:2], line, lines[3]]))
+
+        assert await self._after(damage, server, beacon, caplog) == ['two']
+
+    async def test_cut_off_anywhere(self, server, beacon, caplog):
+        """Records that are complete stay in use."""
+        store = Path('data/object_store').read_bytes()
+        await beacon('one')
+        size = len(self.FILE.read_bytes())
+        await beacon('two')
+        content, problems = self.FILE.read_bytes(), []
+        for length in range(len(content)):
+            self.FILE.write_bytes(content[:length])
+            Path('data/object_store').write_bytes(store)
+            Path(COMMANDS_GIVEN).write_text('')
+            await self._kill(server)
+            again = await beacon('one', 'two')
+            if again != (['one', 'two'] if length < size else ['two']):
+                problems.append((length, again))
+        assert len(content) > 200
+        assert problems == []
+
+    @pytest.mark.parametrize('damage', ['missing', 'empty', 'not readable', 'other key'])
+    async def test_a_file_that_cannot_be_read(self, server, beacon, caplog, monkeypatch, damage):
+        def do_damage():
+            if damage == 'missing':
+                self.FILE.unlink()
+            elif damage == 'empty':
+                self.FILE.write_bytes(b'')
+            elif damage == 'not readable':
+                self.FILE.chmod(0)
+            else:
+                self.FILE.write_bytes(b'\n%encrypted%' + Fernet(Fernet.generate_key()).encrypt(b'[["one"], []]'))
+
+        again = await self._after(do_damage, server, beacon, caplog)
+        assert again == list(self.ALL) or damage == 'not readable' and again == []  # some users may read everything
+
+    async def test_a_folder_in_its_place(self, server, beacon, caplog):
+        """The agents get their commands and the state is saved. The log has the reason once for all agents, and at each save."""
+        self.FILE.mkdir()
+        assert await beacon(*self.ALL) == list(self.ALL)
+        assert len(self._logged(caplog, logging.ERROR)) == 1
+        await server.services['app_svc'].save_state()
+        assert ['Failed to shorten' in text for text in self._logged(caplog, logging.ERROR)] == [False, True]
+        await self._kill(server)
+        assert await beacon(*self.ALL) == []
+
+    async def test_a_saved_agent_is_not_written_later(self, server, beacon, monkeypatch):
+        """It could not be written before the save."""
+        with monkeypatch.context() as patch:
+            patch.setattr(FileSvc, 'append_record', mock.Mock(side_effect=OSError('mock error')))
+            await beacon('one')
+        await server.services['app_svc'].save_state()
+        await beacon('two')
+        two, = await server.services['data_svc'].locate('agents', dict(paw='two'))
+        assert server.services['file_svc'].read_records(SERVED_AGENTS) == ([[[two.unique], [two.links[0].id]]], 0)
+
+    @pytest.mark.parametrize('path, mode', [('data', 0o555), (SERVED_AGENTS, 0o444), (COMMANDS_GIVEN, 0o444)])
+    async def test_a_file_that_cannot_be_written(self, server, beacon, caplog, path, mode):
+        """The agents get their commands, the log says it once, and when the file can be written again it gets all of them, though
+        not all at once."""
+        if path != 'data':
+            Path(path).write_text('')
+        os.chmod(path, mode)
+        if os.access(path, os.W_OK):
+            pytest.skip('This user may write everything')
+        paws = ['agent-%d' % number for number in range(250)]
+        assert await beacon(*paws) == paws
+        assert len(self._logged(caplog, logging.ERROR)) == 1
+        os.chmod(path, 0o755)
+        assert await beacon('one', 'two', 'three') == ['one', 'two', 'three']
+        assert len(self._logged(caplog, logging.ERROR)) == 1
+        records, unreadable = server.services['file_svc'].read_records(SERVED_AGENTS)
+        assert [len(agents) for agents, _ in records] == [100, 100, 53] and not unreadable
+        await self._kill(server)
+        assert await beacon(*paws, 'one', 'two', 'three', 'new') == ['new']
+
+    @pytest.mark.parametrize('encrypted', [True, False])
+    async def test_encrypted_as_the_other_files(self, server, beacon, encrypted):
+        server.services['file_svc'].encrypt_output = encrypted
+        await beacon('one')
+        agent = (await server.services['data_svc'].locate('agents', dict(paw='one')))[0]
+        contents = [self.FILE.read_bytes()]
+        await self._kill(server)
+        server.services['file_svc'].encrypt_output = encrypted
+        await server.services['app_svc'].save_state()
+        contents.append(self.FILE.read_bytes())
+        assert [agent.unique.encode() in content for content in contents] == [not encrypted] * 2
+        assert [content.strip().startswith(b'%encrypted%') for content in (*contents, Path('data/object_store').read_bytes())] == [encrypted] * 3
+        assert await beacon('one') == []
+
+    async def test_the_file_stays_small(self, server, beacon):
+        """A line for each agent that comes, and nothing after a save but the agents that were lost in a kill and stay away."""
+        paws = ['agent-%d' % number for number in range(300)]
+        await beacon(*paws)
+        assert self.FILE.stat().st_size < 300 * len(paws)
+        await server.services['app_svc'].save_state()
+        assert not self.FILE.exists()
+        server.services['data_svc'].ram['agents'].clear()
+        await server.services['app_svc'].save_state()
+        await beacon(*paws)
+        await self._kill(server)
+        sizes = []
+        for paw in paws[:3]:
+            assert await beacon(paw) == []
+            await server.services['app_svc'].save_state()
+            sizes.append(self.FILE.stat().st_size)
+        assert sizes == sorted(sizes, reverse=True) and sizes[0] < 60 * len(paws)
 
 
 class TestAgentCalls:
     REQUESTS = 30  # of each kind, to each route
-    WORK = 0.1  # the time that a request takes, as a part of the time that a save takes
 
     @staticmethod
     def _bodies(name):
@@ -408,9 +518,10 @@ class TestAgentCalls:
                    dict(paw=NAME, results=[dict(result, id=name)])]
         return [BaseWorld.encode_string(json.dumps(beacon)) for beacon in beacons]
 
-    async def test_saves_take_little_of_the_time(self, server, clock):
-        """Many requests of all kinds, one after the other, to each route of the app: no more than one save, and then a
-        twentieth of the time."""
+    async def test_none_saves_the_state(self, server, monkeypatch):
+        """The calls of agents, to each route of the app, do not save the state of the server."""
+        save_state = mock.AsyncMock()
+        monkeypatch.setattr(AppService, 'save_state', save_state)
         await server.services['data_svc'].store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
         app = server.services['app_svc'].application
         routes = {(method, route.resource.canonical) for route in app.router.routes()
@@ -418,15 +529,14 @@ class TestAgentCalls:
         client, problems, reached = test_utils.TestClient(server.client.server), {}, set()
         await client.start_server()
         for number, (method, path) in enumerate(sorted(routes)):
-            clock.now, clock.saves = clock.now + 1000, 0
-            start, agents = clock.now, len(server.services['data_svc'].ram['agents'])
+            save_state.reset_mock()
+            agents = len(server.services['data_svc'].ram['agents'])
             for body in (body for count in range(self.REQUESTS) for body in self._bodies('new-%s-%s' % (number, count))):
                 async with client.request(method, path.replace('{', '').replace('}', ''), data=body, allow_redirects=False):
-                    clock.now += self.WORK
-            if clock.saves > 1 + (clock.now - start) / 20:
-                problems[method, path] = clock.saves
+                    pass
+            if save_state.await_count:
+                problems[method, path] = save_state.await_count
             if len(server.services['data_svc'].ram['agents']) > agents:
                 reached.add(path)
-                assert clock.saves, 'A new agent got its first commands without a save: %s' % path
         assert problems == {}
         assert len(routes) >= 145 and len(reached) >= 2
