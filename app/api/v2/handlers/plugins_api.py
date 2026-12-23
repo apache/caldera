@@ -62,7 +62,8 @@ class PluginApi(BaseObjectApi):
                           summary='Turn a plugin on or off',
                           description='Turns a plugin on or off while the server runs, and saves the choice for the next start. Only the '
                           'choice is saved when `live` of the plugin does not list the change; `state` is then `needs_restart` and '
-                          '`reasons` says why. For red users only. A plugin that is in use is not turned off (409).',
+                          '`reasons` says why. For red users only. A plugin that is in use is not turned off (409). One that does not '
+                          'list `on` and that the settings file did not name is not turned on (409): its start may install software.',
                           parameters=[PLUGIN_NAME, body_of(PluginUpdateSchema)])
     @aiohttp_apispec.response_schema(PluginChangeResultSchema, 200, description='The plugin after the change.')
     async def update_plugin(self, request: web.Request):

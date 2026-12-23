@@ -21,6 +21,7 @@ import errno
 import gc
 import glob
 import inspect
+import itertools
 import os
 import pickle
 import socket
@@ -366,6 +367,34 @@ def shape(app_svc):
     return make
 
 
+REFUSED = None  # a list while a test wants to know; Python cannot take an audit hook away again
+
+
+def _audit(event, args):
+    if REFUSED is None:
+        return
+    if event in ('subprocess.Popen', 'os.system', 'os.posix_spawn', 'os.exec', 'os.fork', 'os.forkpty'):
+        what = 'runs %s' % (args[:1],)
+    elif event == 'socket.getaddrinfo' and args[0] not in (None, '', 'localhost', '127.0.0.1', '::1'):
+        what = 'looks for %s' % args[0]
+    elif event == 'socket.connect' and isinstance(args[1], tuple) and args[1][0] not in ('127.0.0.1', '::1'):
+        what = 'connects to %s' % args[1][0]
+    else:
+        return
+    REFUSED.append(what)
+    raise PermissionError('a change made on a web page %s' % what)
+
+
+sys.addaudithook(_audit)
+
+
+@pytest.fixture
+def outside(monkeypatch):
+    """What was refused in the test, because it runs a program or leaves this machine, as every download and installation does."""
+    monkeypatch.setattr(sys.modules[__name__], 'REFUSED', [])
+    return REFUSED
+
+
 def changes(before, after):
     return {part: (before[part], after[part]) for part in before if before[part] != after[part]}
 
@@ -385,7 +414,7 @@ async def get(client, path):
 
 
 class TestOnOffReload:
-    async def test_everything_leaves_and_comes_back(self, api_v2_client, plugin_svc, add_plugin, shape, settings):
+    async def test_everything_leaves_and_comes_back(self, api_v2_client, plugin_svc, add_plugin, shape, settings, outside):
         demo = await add_plugin(on=False, **FILES)
         off = shape()
         await plugin_svc.switch(demo, True)
@@ -405,6 +434,7 @@ class TestOnOffReload:
         assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
         assert (demo.state, changes(on, shape())) == ('on', {})
         assert sys.modules['plugins.demo.app.parts'] is not parts
+        assert outside == []
 
     async def test_after_off_no_service_reaches_its_code(self, plugin_svc, demo):
         parts = sys.modules['plugins.demo.app.parts']
@@ -449,8 +479,9 @@ class TestOnOffReload:
         assert changes(before, shape()) == {}
         assert others == (sys.modules['plugins.demo.app.parts'], settings.stat().st_mtime_ns)
 
-    async def test_plugins_on_disk_keep_their_word(self, request, plugin_svc, shape, monkeypatch):
-        """Every shipped plugin that says it can change while the server runs: off, on, reload, and the state can be saved."""
+    async def test_plugins_on_disk_keep_their_word(self, request, plugin_svc, shape, monkeypatch, outside):
+        """Every shipped plugin that says it can change while the server runs: off, on, reload, and the state can be saved.
+        None of that runs a program or leaves this machine."""
         monkeypatch.chdir(request.config.rootpath)
         monkeypatch.setattr(PluginService, 'HOOK_LIMIT', 60)
         data_svc, plugins = BaseService.get_service('data_svc'), []
@@ -465,6 +496,8 @@ class TestOnOffReload:
         for plugin in plugins:
             before = shape()
             await plugin_svc.switch(plugin, True)
+            await asyncio.sleep(0.5)  # its own tasks may do that a moment later
+            assert outside == [], plugin.name
             on = shape()
             assert on['routes'], plugin.name
             for _ in range(2):
@@ -478,6 +511,7 @@ class TestOnOffReload:
                 assert changes(on, shape()) == {}, plugin.name
             pickle.loads(pickle.dumps({k: v for k, v in data_svc.ram.items() if k not in data_svc.NOT_SAVED}))
             await plugin_svc.switch(plugin, False)
+            assert outside == [], plugin.name
         print('\n%d plugins checked: %s' % (len(plugins), ', '.join(p.name for p in plugins)))
 
 
@@ -576,11 +610,14 @@ class TestNoLiveSupport:
     async def test_only_the_choice_is_saved(self, plugin_svc, add_plugin, shape, settings, line):
         plugin = await add_plugin(on=False, **dict(FILES, **{'hook.py': HOOK.replace("live = ('on', 'off', 'reload')", line)}))
         before = shape()
-        for enabled, state, reasons in ((True, 'needs_restart', 1), (False, 'off', 0)):
+        plugin.enabled = True  # as after the start of a server that has it in its settings
+        BaseWorld.set_config('main', 'plugins', ['other', 'demo'])
+        plugin_svc = PluginService(config_path=str(settings))
+        for enabled, state, reasons in ((False, 'needs_restart', 1), (True, 'on', 0)):
             answer = await plugin_svc.switch(plugin, enabled)
             assert (answer['saved'], len(answer['reasons']), plugin.state) == (True, reasons, state)
             assert ('demo' in yaml.safe_load(settings.read_text())['plugins']) == enabled
-            assert (changes(before, shape()), plugin.enabled) == ({}, False)
+            assert (changes(before, shape()), plugin.enabled) == ({}, True)
         with pytest.raises(PluginChangeRefused):
             await plugin_svc.reload(plugin)
 
@@ -594,6 +631,41 @@ class TestNoLiveSupport:
         assert demo.state == 'on'
         with pytest.raises(PluginChangeRefused):
             await plugin_svc.reload(demo)
+
+
+class TestSoftwareThatNobodyAtTheServerChose:
+    """A start may install software. So no change makes Caldera start a plugin, now or next time, that did not promise to
+    leave that and that the settings file did not name when Caldera started."""
+
+    LINES = [live for size in range(len(Plugin.LIVE_ACTIONS) + 1) for live in itertools.combinations(Plugin.LIVE_ACTIONS, size)]
+
+    @pytest.mark.parametrize('live_enabled', [True, False, None])
+    @pytest.mark.parametrize('line, promised', [*(('live = %r' % (live,), 'on' in live) for live in LINES),
+                                                ('', False), ("live = 'on'", False), ("live = ['on', 1]", False)])
+    async def test_every_live_line(self, plugin_svc, add_plugin, start_server, shape, settings, line, promised, live_enabled):
+        BaseWorld.set_config('main', 'plugins.live.enabled', live_enabled)
+        files = dict(FILES, **{'hook.py': HOOK.replace("live = ('on', 'off', 'reload')", line)})
+        plugin, saved, before = await add_plugin(on=False, **files), settings.read_text(), shape()
+        if promised:
+            await plugin_svc.switch(plugin, True)
+            assert 'demo' in yaml.safe_load(settings.read_text())['plugins']
+            return
+        with pytest.raises(PluginChangeRefused) as e:
+            await plugin_svc.switch(plugin, True)
+        assert 'Someone at the server' in e.value.details['reasons'][0]
+        assert (plugin.state, plugin.enabled_next_start, settings.read_text(), changes(before, shape())) == ('off', False, saved, {})
+        # The same plugin when the settings file named it: a user may take back the choice "off", also after a failed start
+        for steps in (0, 3):
+            BaseWorld.set_config('main', 'demo.steps', steps)
+            plugin = await start_server()
+            plugin_svc._named_at_start = frozenset(BaseWorld.get_config('plugins'))
+            assert plugin.enabled == (not steps)
+            for enabled in (False, True):
+                assert (await plugin_svc.switch(plugin, enabled))['saved']
+                assert plugin.enabled_next_start == enabled
+            if plugin.started:
+                await plugin.get_hook('destroy')(BaseService.get_services())
+                plugin.started = False
 
 
 def by_ability(**kwargs):

@@ -23,7 +23,9 @@ class PluginServiceInterface(abc.ABC):
     def switch(self, plugin, enabled):
         """
         Turn a plugin on or off while the server runs, and save the choice for the next start. A plugin whose hook.py
-        does not say `live = ('on', 'off')` is left as it is; then only the choice is saved.
+        does not say `live = ('on', 'off')` is left as it is; then only the choice is saved. Without 'on' it is not
+        turned on for the next start either, unless the settings file named it when Caldera started: its start may
+        install software, which only somebody at the server may decide.
 
         What a plugin promises with that line, and what it has to undo itself in its destroy(services) hook:
         - 'on': it registers only inside enable and expansion, raises when it cannot start, and its start neither

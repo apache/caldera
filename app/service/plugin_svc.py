@@ -82,6 +82,7 @@ class PluginService(PluginServiceInterface, BaseService):
     def __init__(self, config_path: str = None):
         self.log = self.add_service('plugin_svc', self)
         self._config_path = config_path
+        self._named_at_start = frozenset(self.get_config('plugins') or ())  # what the settings file asked for
         self._core_services = tuple(self.get_services())  # so create this one after the other services of core
         self._lock = asyncio.Lock()
         self._changing = None  # name of the plugin that is changing
@@ -131,7 +132,9 @@ class PluginService(PluginServiceInterface, BaseService):
         await asyncio.shield(task)
 
     async def _switch(self, plugin, enabled):
-        if not enabled:
+        if enabled:
+            self._refuse_for(self._needs_someone_at_the_server(plugin), 'The plugin cannot be turned on from a web page')
+        else:
             self._refuse_for(self._must_stay_on(plugin), 'The plugin must stay on')
         if enabled and not plugin.enabled and 'on' in plugin.live:
             await self._turn_on(plugin)
@@ -357,6 +360,13 @@ class PluginService(PluginServiceInterface, BaseService):
             return ['it is the web interface itself']
         if plugin_of(self.get_config('auth.login.handler.module')) == plugin.name:
             return ['logins go through it (setting auth.login.handler.module)']
+
+    def _needs_someone_at_the_server(self, plugin):
+        """A plugin may download, install or run software when it starts, unless its `live` line promises that it does not."""
+        if 'on' in plugin.supports or plugin.name in self._named_at_start or plugin.enabled_next_start:
+            return []
+        return ['its start may download, install or run software. Someone at the server has to add it to `plugins` in '
+                'the settings file and restart Caldera']
 
     def _in_use(self, plugin):
         """Why the plugin cannot be turned off now. Does not wait, so nothing can start between this and _stop()."""
