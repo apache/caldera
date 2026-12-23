@@ -32,6 +32,7 @@ from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.service.data_svc import DataService
 from app.utility.base_world import BaseWorld
 
@@ -394,6 +395,16 @@ class TestDataService:
         path.write_text(yaml.dump([entry]))
         await data_svc.load_ability_file(str(path), BaseWorld.Access.RED)
         assert len(await data_svc.locate('abilities', dict(ability_id=ability_id))) == 1
+
+    async def test_remove_records_nothing_on_what_belongs_to_no_object(self, data_svc, knowledge_svc, fire_event_mock):
+        """An agent chooses its paw, also the text that facts without a source have as their source."""
+        agent, fact = Agent(paw=WILDCARD_STRING, sleep_min=1, sleep_max=2, watchdog=0), Fact('trait', 'value', source=WILDCARD_STRING)
+        agent.access = BaseWorld.Access.RED
+        await data_svc.store(agent)
+        await knowledge_svc.add_fact(fact)
+        await data_svc.remove('agents', dict(paw=WILDCARD_STRING))
+        assert await data_svc.locate('agents', dict(paw=WILDCARD_STRING)) == []
+        assert fact.access == BaseWorld.Access.APP
 
     def test_get_plugin_name(self, data_svc):
         assert 'test' == data_svc._get_plugin_name('plugins/test')

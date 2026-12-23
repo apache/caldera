@@ -34,6 +34,7 @@ from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
+from app.objects.secondclass.c_fact import WILDCARD_STRING
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_parser import Parser
 from app.objects.secondclass.c_requirement import Requirement, RequirementSchema
@@ -182,8 +183,9 @@ class DataService(DataServiceInterface, BaseService):
         stored = {source.id: source for source in await self.locate('sources')}
         for op, access, name in restored:
             if op.source and any(source.belongs_to_other_team(access) for source in (op.source, stored.get(op.source.id, op.source))):
-                op.source = Source(name='not available')
+                saved_source, op.source = op.source, Source(name='not available')
                 op.source.access = access
+                await self._record_access_of_facts({saved_source.id}, saved_source.access)
                 self.log.warning('The %s has an empty fact source now: its team cannot use the one it was saved with.' % name)
 
     async def apply(self, collection):
@@ -217,9 +219,32 @@ class DataService(DataServiceInterface, BaseService):
 
     async def remove(self, object_name, match):
         try:
+            removed = [obj for obj in self.ram[object_name] if obj.match(match)]
             self.ram[object_name][:] = [obj for obj in self.ram[object_name] if not obj.match(match)]
+            for obj in removed:
+                await self._keep_access_of_facts(object_name, obj)
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
+
+    async def _keep_access_of_facts(self, object_name, removed):
+        """The facts and relationships that belong to a removed object stay with its team."""
+        if object_name == 'agents':
+            await self._record_access_of_facts({removed.paw, *(link.id for link in removed.links)}, removed.access)
+        elif object_name == 'operations':
+            # it has a copy of its fact source, which may be deleted
+            await self._record_access_of_facts({removed.id, *([removed.source.id] if removed.source else [])}, removed.access)
+        elif object_name == 'sources':
+            await self._record_access_of_facts({removed.id}, removed.access)
+
+    async def _record_access_of_facts(self, source_ids, access):
+        """Record the access on the facts and relationships of these sources, except of those that still belong to an
+        operation or fact source, and of what belongs to no operation."""
+        knowledge_svc = self.get_service('knowledge_svc')
+        if knowledge_svc:
+            operations = await self.locate('operations')
+            in_use = {obj.id for obj in (*operations, *await self.locate('sources'))}
+            in_use.update(operation.source.id for operation in operations if operation.source)
+            await knowledge_svc.record_access(source_ids - in_use - {WILDCARD_STRING}, access)
 
     async def load_ability_file(self, filename, access):
         try:

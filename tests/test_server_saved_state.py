@@ -336,6 +336,11 @@ class TestEndAtAnyMoment:
         saved_server.run()
         assert saved_server.lost() == []
 
+    def test_the_facts_are_loaded_before_the_objects(self, moments):
+        """Loading the objects records on the facts which team they belong to."""
+        steps = list(moments)  # in the order of their first call
+        assert steps.index('KnowledgeService.restore_state ') < steps.index('DataService.restore_state ')
+
     @pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')  # Python drops one in a generator that ends
     def test_a_stop_at_any_moment_loses_nothing(self, saved_server, moments):
         """The signal comes when the app makes the call for the first or for the last time. During the normal stop at

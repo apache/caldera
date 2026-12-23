@@ -17,6 +17,7 @@
 
 import abc
 from app.service.interfaces.i_object_svc import ObjectServiceInterface
+from app.utility.base_world import BaseWorld
 
 
 class KnowledgeServiceInterface(ObjectServiceInterface):
@@ -83,6 +84,17 @@ class KnowledgeServiceInterface(ObjectServiceInterface):
         :param fact: The fact to check for
         :param listing: Optional specific listing to examine
         :return: Bool indicating whether or not the fact is already present
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    async def record_access(self, source_ids: set, access: BaseWorld.Access):
+        """
+        Record the access on the facts and relationships of these sources that have none recorded. They keep it, also
+        when the operation, fact source or agent that they belong to is deleted.
+
+        :param source_ids: the ids that the facts have as their source and the relationships as their origin
+        :param access: the access of the operation, fact source or agent
         """
         raise NotImplementedError
 

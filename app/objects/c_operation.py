@@ -456,6 +456,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
         # seed knowledge_svc with source facts
         if self.source:
             knowledge_svc_handle = BaseService.get_service('knowledge_svc')
+            stored = await BaseService.get_service('data_svc').locate('sources', match=dict(id=self.source.id))
+            if any(source.belongs_to_other_team(self.access) for source in stored):
+                return  # what is stored by this id belongs to the other team, see all_facts()
+            if not stored:
+                # the fact source was deleted: what is left of it belongs to the operation
+                for item in (*self.source.facts, *self.source.relationships):
+                    item.access = self.access
             for f in self.source.facts:
                 f.origin_type = OriginType.SEEDED
                 f.source = self.source.id

@@ -78,8 +78,8 @@ async def _restart(data_svc, start):
     await data_svc.save_state()
     await data_svc.get_service('knowledge_svc').save_state()
     data_svc = start()
-    await data_svc.restore_state()
     await data_svc.get_service('knowledge_svc').restore_state()
+    await data_svc.restore_state()
     return data_svc
 
 
@@ -173,6 +173,23 @@ class TestRestoredFactSource:
             assert problems == set()
             assert found == set(saved)
             assert [_shown(source) for source in data_svc.ram['sources']] == stored
+
+    @pytest.mark.parametrize('team, other', [TEAMS, TEAMS[::-1]], ids=lambda access: access.name)
+    async def test_what_an_operation_stored_of_a_deleted_one_stays_with_its_team(self, start, team, other):
+        """The operation gets an empty fact source, so the team is recorded on the facts and relationships."""
+        data_svc, source = start(), _source(other, 'deleted')
+        operation = _saved(Operation, ('source',), source, 'deleted', (team,))
+        await data_svc.store(operation)
+        knowledge_svc = data_svc.get_service('knowledge_svc')
+        fact = Fact(trait='host', value='deleted', source=source.id)
+        await knowledge_svc.add_fact(fact)
+        await knowledge_svc.add_relationship(Relationship(source=fact, edge='has', origin=source.id))
+
+        data_svc = await _restart(data_svc, start)
+
+        knowledge_svc = data_svc.get_service('knowledge_svc')
+        [fact], [relationship] = await knowledge_svc.get_facts(None), await knowledge_svc.get_relationships(None)
+        assert [fact.access, relationship.access, relationship.source.access] == [other] * 3
 
 
 @pytest.mark.parametrize('team, other', [TEAMS, TEAMS[::-1]], ids=lambda access: access.name)

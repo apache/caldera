@@ -104,6 +104,20 @@ class BaseKnowledgeService(BaseService):
 
         return None, None  # Default return value
 
+    async def _record_access(self, source_ids, access):
+        """
+        Record the access on the facts and relationships of these sources that have none recorded, also on the facts
+        within relationships
+        :param source_ids: the ids that the facts have as their source and the relationships as their origin
+        :param access: the access to record
+        """
+        relationships = self.fact_ram['relationships']
+        ends = [end for item in relationships for end in (item.source, item.target) if isinstance(end, Fact)]
+        for item in (*self.fact_ram['facts'], *ends, *relationships):
+            belongs_to = item.origin if isinstance(item, Relationship) else item.source
+            if belongs_to in source_ids and item.access == self.Access.APP:
+                item.access = access
+
     # -- Relationships API --
 
     async def _get_relationships(self, criteria, restrictions=None):

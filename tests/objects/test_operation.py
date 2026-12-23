@@ -722,7 +722,7 @@ class TestOperation:
         result = op._resolve_fact(stub, fact_list)
         assert result is stub
 
-    async def test_init_source_seeds_relationship_with_resolved_facts(self, knowledge_svc, fire_event_mock, adversary):
+    async def test_init_source_seeds_relationship_with_resolved_facts(self, data_svc, knowledge_svc, fire_event_mock, adversary):
         """Relationships in a fact source that use trait-only fact references should be seeded
         with the resolved (non-null) fact values from the source's fact list. Regression test
         for issue #2988."""
@@ -748,3 +748,18 @@ class TestOperation:
         assert seeded_rel.target.value == 's3cr3t', (
             'Relationship target fact value should be resolved from the source fact list, not None'
         )
+
+    @pytest.mark.parametrize('stored, saved', [(None, ['RED']), ('RED', ['APP']), ('APP', ['APP']), ('BLUE', [])])
+    async def test_init_source_when_the_source_was_deleted(self, data_svc, knowledge_svc, fire_event_mock, adversary, stored, saved):
+        """What is left of a deleted fact source belongs to the operation. If the other team has a fact source with its id by
+        now, the operation saves nothing by that id."""
+        fact = Fact(trait='host', value='value')
+        source = Source(id='source-%s' % stored, name='source', facts=[fact], relationships=[Relationship(source=fact, edge='has')])
+        if stored:
+            now = Source(id=source.id, name='stored', facts=[])
+            now.access = BaseWorld.Access[stored]
+            await data_svc.store(now)
+        await Operation(name='test', agents=[], adversary=adversary, source=source, access=BaseWorld.Access.RED)._init_source()
+
+        assert [fact.access.name for fact in await knowledge_svc.get_facts(dict(source=source.id))] == saved
+        assert [item.access.name for item in await knowledge_svc.get_relationships(dict(origin=source.id))] == saved

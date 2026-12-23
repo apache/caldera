@@ -23,6 +23,7 @@ from app.objects.secondclass.c_rule import Rule
 from app.service.interfaces.i_knowledge_svc import KnowledgeServiceInterface
 from app.utility.base_knowledge_svc import BaseKnowledgeService
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 
 class KnowledgeService(KnowledgeServiceInterface, BaseService):
@@ -69,6 +70,9 @@ class KnowledgeService(KnowledgeServiceInterface, BaseService):
         if results:
             return True
         return False
+
+    async def record_access(self, source_ids: set, access: BaseWorld.Access):
+        return await self.__loaded_knowledge_module._record_access(source_ids, access)
 
     # -- Relationships --
 
