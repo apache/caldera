@@ -199,6 +199,7 @@ class RestService(RestServiceInterface, BaseService):
             op_id = str(operation.id)
             link_ids = {str(link.id) for link in operation.chain}
             await data_svc.remove('operations', dict(id=op_id))
+            await self._delete_facts_of_operation(operation)
             # a source with the operation's id belongs to it only when it has the operation's access
             if any(s.access == operation.access for s in await data_svc.locate('sources', match=dict(id=op_id))):
                 await data_svc.remove('sources', dict(id=op_id))
@@ -210,6 +211,17 @@ class RestService(RestServiceInterface, BaseService):
                 if os.path.basename(f) == '%s.yml' % op_id:
                     os.remove(f)
         return 'Delete action completed'
+
+    async def _delete_facts_of_operation(self, operation):
+        """Deletes the facts and relationships of a removed operation, not what else a search for its id finds: that
+        of other teams, and that of no operation."""
+        knowledge_svc = self.get_service('knowledge_svc')
+        found = await knowledge_svc.get_facts(criteria=dict(source=operation.id))
+        own = tuple(f._knowledge_id for f in found if f.source == operation.id and f.access == operation.access)
+        await knowledge_svc.delete_fact(criteria=dict(_knowledge_id=own))
+        found = await knowledge_svc.get_relationships(criteria=dict(origin=operation.id))
+        own = tuple(r._knowledge_id for r in found if r.origin == operation.id and r.access == operation.access)
+        await knowledge_svc.delete_relationship(criteria=dict(_knowledge_id=own))
 
     async def display_objects(self, object_name, data):
         results = [o.display for o in await self.get_service('data_svc').locate(object_name, match=data)]

@@ -147,7 +147,7 @@ def event_svc(contact_svc, init_base_world):
 
 
 @pytest.fixture
-async def rest_svc():
+async def rest_svc(knowledge_svc):
     async def _init_rest_svc():
         return RestService()
 

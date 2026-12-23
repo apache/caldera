@@ -30,7 +30,9 @@ from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_relationship import Relationship
 from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
 
@@ -68,9 +70,10 @@ KINDS = {
 
 
 @pytest.fixture
-async def rest(init_base_world, data_svc, file_svc):
+async def rest(init_base_world, data_svc, file_svc, knowledge_svc):
     svc = RestService()
     svc.add_service('data_svc', data_svc)
+    svc.add_service('knowledge_svc', knowledge_svc)
     svc.add_service('file_svc', file_svc)
     yield svc
 
@@ -203,3 +206,28 @@ async def test_delete_removes_the_file_of_its_own_type(rest, data_svc):
                     os.remove(path)
             await _cleanup(data_svc, ram_key, [shared])
             await _cleanup(data_svc, other_key, [shared])
+
+
+@pytest.mark.parametrize('access', [RED, None], ids=['caller-access', 'trusted'])
+async def test_delete_operation_removes_only_its_own_facts(rest, data_svc, knowledge_svc, fire_event_mock, access):
+    """Its facts and relationships are those with its id and its team, or with no team as earlier versions saved them.
+    What was added without an operation, or belongs to another team or operation, stays."""
+    op_id = await _store(data_svc, 'operations', A.RED)
+    items = {}
+    for name, source, team in (('without a team', op_id, A.APP), ('of the team', op_id, A.RED), ('of the other team', op_id, A.BLUE),
+                               ('of no operation', WILDCARD_STRING, A.RED), ('of another operation', 'another', A.RED)):
+        fact = Fact(trait=name, value='value', source=source)
+        relationship = Relationship(source=fact, edge=name, origin=source)
+        fact.access = relationship.access = team
+        await knowledge_svc.add_fact(fact)
+        await knowledge_svc.add_relationship(relationship)
+        items[name] = fact, relationship
+    try:
+        await rest.delete_operation(dict(id=op_id), access)
+        kept = {'of the other team', 'of no operation', 'of another operation'}
+        assert {fact.trait for fact in await knowledge_svc.get_facts(None)} & set(items) == kept
+        assert {relationship.edge for relationship in await knowledge_svc.get_relationships(None)} & set(items) == kept
+    finally:
+        for fact, relationship in items.values():
+            await knowledge_svc.delete_fact(dict(_knowledge_id=fact._knowledge_id))
+            await knowledge_svc.delete_relationship(dict(_knowledge_id=relationship._knowledge_id))
