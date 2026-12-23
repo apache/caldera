@@ -628,11 +628,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await self.close(services)
 
     async def _execute_planner(self, planner):
-        """Execute the planner until it is done or a limit ends the operation, even if the planner waits for a step or is
-        paused."""
+        """Execute the planner until it is done, the operation is stopped or a limit ends it, even if the planner waits for a
+        step or is paused."""
         execution = asyncio.ensure_future(planner.execute())
         try:
-            while not execution.done() and not self.is_ended_by_limit():
+            while not (execution.done() or self.state in self.get_finished_states() or self.is_ended_by_limit()):
                 await asyncio.wait([execution], timeout=5)
             if execution.done():
                 execution.result()  # Raises what the planner raised.
