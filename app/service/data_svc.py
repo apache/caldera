@@ -498,6 +498,8 @@ class DataService(DataServiceInterface, BaseService):
         if not [plugin for plugin in plugins if plugin.data_dir == 'data']:
             plugins.append(Plugin(data_dir='data'))
 
+        if self._owners is None:
+            self._owners = self._read_owners()
         self._loading = True
         try:
             for plug in plugins:
