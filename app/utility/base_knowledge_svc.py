@@ -19,17 +19,13 @@ import copy
 import os
 import pickle
 import shutil
-import tarfile
 import uuid
-
-from datetime import datetime
 
 import app.service.data_svc
 from app.utility.base_service import BaseService
 from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_relationship import Relationship
 
-DATA_BACKUP_DIR = app.service.data_svc.DATA_BACKUP_DIR
 FACT_STORE_PATH = f"data{os.path.sep}fact_store"
 
 
@@ -274,35 +270,18 @@ class BaseKnowledgeService(BaseService):
                 if constraint in k_ids]
 
     @staticmethod
-    def _delete_file(path):
-        if not os.path.exists(path):
-            return
-        elif os.path.isdir(path):
-            shutil.rmtree(path)
-        else:
-            os.remove(path)
-
-    @staticmethod
     def _destroy():
         """
         Reset the caldera data directory and server state.
 
         This creates a gzipped tarball backup of the data files tracked by caldera.
         Paths are preserved within the tarball, with all files having "data/" as the
-        root.
+        root. The data service has done both already when the server starts afresh.
 
         :return: None
         """
-        if not os.path.exists(DATA_BACKUP_DIR):
-            os.mkdir(DATA_BACKUP_DIR)
-
-        timestamp = datetime.utcnow().strftime('%Y%m%d%H%M%S')
-        tarball_path = os.path.join(DATA_BACKUP_DIR, f'backup-{timestamp}.tar.gz')
-
-        with tarfile.open(tarball_path, 'w:gz') as tarball:
-            if os.path.isfile(FACT_STORE_PATH):
-                tarball.add(FACT_STORE_PATH)
-                BaseKnowledgeService._delete_file(FACT_STORE_PATH)
+        if os.path.isfile(FACT_STORE_PATH):
+            app.service.data_svc.DataService._back_up_and_delete([FACT_STORE_PATH])
 
     async def _save_state(self):
         """

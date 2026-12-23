@@ -19,7 +19,8 @@
 
 run_tasks of server.py starts and stops here with the real services that load and save. Stand-ins take the place of
 what opens a port. The moments to end it at are the calls that the app makes meanwhile. They are found by watching it,
-so a new step of the start or the stop is tested without a change here.
+so a new step of the start or the stop is tested without a change here. A fresh start (--fresh) is watched the same way: at
+any moment, each file is still there or in a complete backup.
 
 The settings in conf/ are covered by tests/utility/test_config_files.py.
 """
@@ -28,7 +29,10 @@ import asyncio
 import shutil
 import signal
 import sys
+import tarfile
 from collections import Counter
+from contextlib import contextmanager
+from datetime import datetime
 from itertools import cycle
 from pathlib import Path
 from types import SimpleNamespace
@@ -150,10 +154,6 @@ class SavedServer:
         def stop_when_ready():
             asyncio.get_event_loop().call_soon(signal.raise_signal, signal.SIGTERM)
 
-        def tell(frame, event, called):
-            if event != 'return' and frame.f_code.co_filename.startswith(str(ROOT)) and frame.f_code.co_filename != __file__:
-                watch('%s %s' % (frame.f_code.co_qualname, getattr(called, '__qualname__', '')))
-
         self.write_files(self.files if files is None else files)
         data_svc, knowledge_svc = self._services()
         app_svc = AppService(web.Application())
@@ -166,12 +166,43 @@ class SavedServer:
                                 args=SimpleNamespace(environment='default', plugins=[])).items():
             self.monkeypatch.setattr(server, name, value, raising=False)
         try:
-            sys.setprofile(watch and tell)
-            server.run_tasks(app_svc.get_services())
+            with self._watched(watch):
+                server.run_tasks(app_svc.get_services())
         except KeyboardInterrupt:  # before the server is prepared for it, or once more after it has stopped
             pass
+
+    def start_afresh(self, watch=None):
+        """What server.py does for --fresh before it starts the server."""
+        data_svc, knowledge_svc = self._services()
+        with self._watched(watch):
+            self._do(data_svc.destroy)
+            self._do(knowledge_svc.destroy)
+
+    @staticmethod
+    @contextmanager
+    def _watched(watch):
+        """Meanwhile, watch is told each call of the app."""
+        def tell(frame, event, called):
+            if event != 'return' and frame.f_code.co_filename.startswith(str(ROOT)) and frame.f_code.co_filename != __file__:
+                watch('%s %s' % (frame.f_code.co_qualname, getattr(called, '__qualname__', '')))
+
+        sys.setprofile(watch and tell)
+        try:
+            yield
         finally:
             sys.setprofile(None)
+
+    def backups(self):
+        """The files in each complete backup."""
+        found = {}
+        for path in (self.folder / 'data' / 'backup').glob('*'):
+            try:
+                with tarfile.open(path) as tarball:
+                    found[path.name] = {self.folder / member.name: tarball.extractfile(member).read()
+                                        for member in tarball if member.isfile()}
+            except (tarfile.TarError, EOFError):  # not complete
+                pass
+        return found
 
 
 @pytest.fixture(scope='module')
@@ -323,3 +354,68 @@ class TestEndAtAnyMoment:
             if lost:
                 problems[moment] = lost
         assert problems == {}
+
+
+class TestFreshStart:
+    @pytest.fixture
+    def all_files(self, saved_server):
+        """The files of a server that ended while it saved its state, with one more in each folder that data/ has."""
+        files = {}
+        saved_server.run(lambda call: files.update(saved_server.read_files()))
+        assert len(files) > len(saved_server.files)  # among them those that are there only while it saves
+        folders = [path for path in (ROOT / 'data').iterdir() if path.is_dir() and path.name != 'backup']
+        assert len(folders) >= 7
+        files.update({saved_server.folder / 'data' / path.name / 'of a user.txt': path.name.encode() for path in folders})
+        files = {path: content for path, content in files.items() if path.parts[len(saved_server.folder.parts)] == 'data'}
+        saved_server.write_files(files)
+        return files
+
+    def test_one_backup_holds_all_that_is_deleted(self, saved_server, all_files):
+        saved_server.start_afresh()
+        (backup,) = saved_server.backups().values()
+        left = {path: content for path, content in saved_server.read_files().items() if path.parent.name != 'backup'}
+        assert {**left, **backup} == all_files
+        assert not left.keys() & backup.keys()
+        assert {path.parent.name for path in left} == {'planners'}  # these stay, as they always did
+
+    def test_each_backup_has_a_name_of_its_own(self, saved_server, all_files):
+        """All are made in the same second."""
+        with mock.patch('app.service.data_svc.datetime') as clock:
+            clock.datetime.utcnow.return_value = datetime(2026, 1, 1)
+            for number in range(1, 4):
+                saved_server.start_afresh()
+                assert len(saved_server.backups()) == number
+                for path, content in all_files.items():
+                    path.write_bytes(content)
+        assert all(backup == saved_server.backups()['backup-20260101000000.tar.gz'] for backup in saved_server.backups().values())
+
+    def test_a_failed_backup_deletes_nothing(self, saved_server, all_files):
+        """It fails at each of the files in turn."""
+        def add_or_fail(tarball, name):
+            added.append(name)
+            if len(added) == number:
+                raise OSError('mock error')
+            add(tarball, name)
+
+        add, to_back_up = tarfile.TarFile.add, [path for path in all_files if path.parent.name != 'planners']
+        for number in range(1, len(to_back_up) + 1):
+            added = []
+            with mock.patch.object(tarfile.TarFile, 'add', add_or_fail), pytest.raises(OSError, match='mock error'):
+                saved_server.start_afresh()
+            assert saved_server.read_files() == all_files
+
+    def test_an_end_at_any_moment_loses_nothing(self, saved_server, all_files):
+        """The files that are there at each call are those that a kill at this moment would leave."""
+        def watch(call):
+            files = {path: content for path, content in saved_server.read_files().items() if path.parent.name != 'backup'}
+            gone = all_files.items() - files.items()
+            if gone:
+                gone_at.append(len(gone))
+                kept = {item for backup in saved_server.backups().values() for item in backup.items()}
+                if gone - kept:
+                    problems[call] = sorted(path.name for path, _ in gone - kept)
+
+        gone_at, problems = [], {}
+        saved_server.start_afresh(watch)
+        assert problems == {}
+        assert len(set(gone_at)) >= 9  # it was watched while the files went one by one

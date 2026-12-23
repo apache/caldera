@@ -53,6 +53,9 @@ DATA_FILE_GLOBS = (
     'data/results/*',
     'data/sources/*',
     'data/object_store',
+    'data/fact_store',
+    'data/new_object_store',  # these two are left when the server ends while it saves its state
+    'data/new_fact_store',
     'data/cookie_storage',
 )
 
@@ -102,16 +105,32 @@ class DataService(DataServiceInterface, BaseService):
         Paths are preserved within the tarball, with all files having "data/" as the
         root.
         """
-        if not os.path.exists(DATA_BACKUP_DIR):
-            os.mkdir(DATA_BACKUP_DIR)
+        DataService._back_up_and_delete(DataService._iter_data_files())
 
-        timestamp = datetime.datetime.utcnow().strftime('%Y%m%d%H%M%S')
-        tarball_path = os.path.join(DATA_BACKUP_DIR, f'backup-{timestamp}.tar.gz')
+    @staticmethod
+    def _back_up_and_delete(file_paths):
+        """Move files to a new backup. They are deleted when the backup is complete; if it fails, all of them stay."""
+        file_paths = list(file_paths)
+        if not file_paths:
+            return
+        os.makedirs(DATA_BACKUP_DIR, exist_ok=True)
+        name = datetime.datetime.utcnow().strftime('backup-%Y%m%d%H%M%S')
+        tarball_path = os.path.join(DATA_BACKUP_DIR, f'{name}.tar.gz')
+        number = 1
+        while os.path.lexists(tarball_path):
+            number += 1
+            tarball_path = os.path.join(DATA_BACKUP_DIR, f'{name}-{number}.tar.gz')
 
-        with tarfile.open(tarball_path, 'w:gz') as tarball:
-            for file_path in DataService._iter_data_files():
-                tarball.add(file_path)
-                DataService._delete_file(file_path)
+        tarball = tarfile.open(tarball_path, 'x:gz')
+        try:
+            with tarball:
+                for file_path in file_paths:
+                    tarball.add(file_path)
+        except BaseException:
+            DataService._delete_file(tarball_path)
+            raise
+        for file_path in file_paths:
+            DataService._delete_file(file_path)
 
     async def save_state(self):
         await self._prune_non_critical_data()
