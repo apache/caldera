@@ -16,8 +16,8 @@
 # under the License.
 
 """Every service takes the parameters that its interface declares, in the same order and of the same kind, and what the interface
-lets a caller leave out can be left out. So a caller written against the interface binds its arguments to the intended ones.
-The services and the interfaces are found in the code."""
+lets a caller leave out can be left out. What a service takes beyond its interface can be left out too. So a caller written against
+the interface binds its arguments to the intended ones. The services and the interfaces are found in the code."""
 
 import importlib
 import inspect
@@ -39,6 +39,7 @@ KNOWN = {
     'FileSvc.save_multipart_file_upload': 'the service can also be told not to encrypt',
     'LearningService.learn': 'the service can also be told the operation',
 }
+COLLECTS = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 
 
 def subclasses(cls: type) -> set[type]:
@@ -76,13 +77,16 @@ class TestInterfaces:
         assert {name for name in KNOWN if shapes[name][0] == shapes[name][1]} == set(), 'No longer needed: take it off the list'
 
     def test_every_service_takes_every_call_that_its_interface_allows(self, methods):
-        required = {}
+        """Also the methods that are KNOWN to have more parameters: a caller has to be able to leave those out."""
+        wrong = {}
         for name, (declared, own) in methods.items():
-            optional = {parameter.name for parameter in parameters(own) if parameter.default is not parameter.empty}
-            missing = [parameter.name for parameter in parameters(declared) if parameter.default is not parameter.empty and parameter.name not in optional]
-            if missing:
-                required[name] = missing
-        assert required == {}
+            given, asked = ({parameter.name for parameter in parameters(method) if parameter.default is parameter.empty and parameter.kind not in COLLECTS}
+                            for method in (declared, own))
+            can_be_left_out = {parameter.name for parameter in parameters(own)} - asked
+            optional = {parameter.name for parameter in parameters(declared) if parameter.default is not parameter.empty}
+            if asked - given or optional - can_be_left_out:
+                wrong[name] = sorted(asked - given | optional - can_be_left_out)
+        assert wrong == {}
 
     def test_update_operation_takes_access_by_keyword_only(self):
         for cls in (RestServiceInterface, RestService):
