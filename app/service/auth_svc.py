@@ -38,6 +38,7 @@ from app.utility.config_util import each_user, verify_hash
 
 HEADER_API_KEY = 'KEY'
 COOKIE_SESSION = 'API_SESSION'
+COOKIE_PATH = os.path.join('data', 'cookie_storage')
 CONFIG_API_KEY_RED = 'api_key_red'
 CONFIG_API_KEY_BLUE = 'api_key_blue'
 CONFIG_AUTH_LOGIN_HANDLER = 'auth.login.handler.module'
@@ -92,38 +93,41 @@ class AuthService(AuthServiceInterface, BaseService):
         for group, username, password in each_user(users):
             await self.create_user(username, password, group)
         app.user_map = self.user_map
-        cookie_file = 'cookie_storage'
         expiration_days = self.get_config('session_expiration_days')
-        file_svc = self.get_service('file_svc')
-        cookie_path = os.path.join('data', cookie_file)
 
         # Safely calculate max_age in seconds, allowing for fractional days
         try:
             max_age = int(float(expiration_days) * 86400) if expiration_days else None
         except (ValueError, TypeError):
             max_age = None
-        try:
-            if os.path.exists(cookie_path):
-                secret_key = file_svc._read(cookie_path)
-                self.log.debug('Loaded persistent session key from data/cookie_storage')
-            else:
-                # Generate a new random 32-byte key for AES encryption if no valid key is found in the config or data folder
-                secret_key = os.urandom(32)
-                file_svc._save(cookie_path, secret_key, encrypt=True)
-                self.log.debug('Generated and saved new persistent session key.')
-        except Exception as e:
-            # Fallback if file operations fail
-            self.log.warning('Could not manage persistent key file, falling back to ephemeral: %s', e)
-            secret_key = os.urandom(32)
-        if len(secret_key) != 32:
-            secret_key = os.urandom(32)
-            self.log.warning('Loaded session key is not 32 bytes long. Generating new key.')
+        secret_key = self._load_login_key()
 
         # Pass max_age to the storage initializer
         storage = EncryptedCookieStorage(secret_key, cookie_name=COOKIE_SESSION, max_age=max_age)
         setup_session(app, storage)
         policy = SessionIdentityPolicy()
         setup_security(app, policy, DictionaryAuthorizationPolicy(self.user_map))
+
+    def _load_login_key(self):
+        """The key that protects the logins. It is kept in data/cookie_storage, so that they outlast a restart. A key
+        that cannot be read is replaced by a new one."""
+        file_svc = self.get_service('file_svc')
+        if os.path.exists(COOKIE_PATH):
+            try:
+                secret_key = file_svc._read(COOKIE_PATH)
+                if len(secret_key) == 32:
+                    return secret_key
+                problem = 'it is not 32 bytes long'
+            except (Exception, SystemExit) as e:  # _read ends the server if the file was saved with another key
+                problem = repr(e)
+            self.log.warning('A new %s was made, because the old one could not be read: %s. Everybody has to log in again. '
+                             'Nothing else is lost, and --fresh is not needed for this.', COOKIE_PATH, problem)
+        secret_key = os.urandom(32)
+        try:
+            file_svc._save(COOKIE_PATH, secret_key, encrypt=True)
+        except Exception as e:
+            self.log.warning('Could not save %s, so all logins end when the server stops: %s', COOKIE_PATH, e)
+        return secret_key
 
     async def create_user(self, username, password, group):
         """Adds the user with the permissions (group, 'app'). A group that names the APP access, in any letter case,
