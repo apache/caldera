@@ -397,8 +397,8 @@ class RestService(RestServiceInterface, BaseService):
     async def apply_potential_link(self, link, access=None):
         """Takes a Link and the caller's access -> adds it to the operation holding its id; returns the link id.
 
-        404 if no operation holds the id. Unless access is None (the trusted in-process path), 403 when the
-        caller's access is empty, the operation does not match it, or the link's paw does not name an existing
+        404 if no operation holds the id, 400 if the link has no ability or no executor. Unless access is None (the
+        trusted in-process path), 403 when the caller's access is empty, the operation does not match it, or the link's paw does not name an existing
         agent that matches it (every agent with that paw must match, as for link owners in _get_authorized_link).
         """
         operation = await self.get_service('app_svc').find_op_with_link(link.id)
@@ -409,6 +409,9 @@ class RestService(RestServiceInterface, BaseService):
             if not access.get('access') or not operation.match(access) or not targets or \
                     not all(agent.match(access) for agent in targets):
                 raise web.HTTPForbidden(body='Cannot apply link due to insufficient permissions')
+        missing = [part for part in ('ability', 'executor') if not getattr(link, part)]
+        if missing:
+            raise ma.ValidationError({part: ['A link needs this part.'] for part in missing})
         refusal = operation.get_refusal(link)
         if refusal:
             raise ma.ValidationError(refusal)

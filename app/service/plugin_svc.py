@@ -442,8 +442,10 @@ class PluginService(PluginServiceInterface, BaseService):
 
         def check_links(links, label, *named):
             for link in links:
-                if waits(link) and (needs(link.ability) or any(map(serves, link.executor.payloads))):
-                    add('%s: waiting step "%s"' % (label, link.ability.name), *named, link.ability, abilities.get(link.ability.ability_id))
+                ability, payloads = link.ability, link.executor.payloads if link.executor else ()  # a stored link may lack both
+                if waits(link) and (needs(ability) or any(map(serves, payloads))):
+                    add('%s: waiting step "%s"' % (label, ability.name if ability else link.id), *named, ability,
+                        abilities.get(ability.ability_id if ability else None))
 
         def check(operation, label, *named):
             planner = operation.planner

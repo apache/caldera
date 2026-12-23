@@ -55,6 +55,7 @@ from app.objects.secondclass.c_parser import Parser
 from app.objects.secondclass.c_requirement import Requirement
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.plugin_svc import PluginChangeFailed, PluginChangeRefused, PluginService
+from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -1055,6 +1056,22 @@ IN_USE = {
         ram['agents'].append(Agent(paw='paw')), ram['agents'][-1].links.append(link(stored_ability(ram)))),
 }
 
+
+def held_objects(things):
+    """Every object of core below these things, once."""
+    found, todo = [], [things]
+    while todo:
+        thing = todo.pop()
+        if isinstance(thing, dict):
+            todo += thing.values()
+        elif isinstance(thing, (list, tuple, set)):
+            todo += thing
+        elif isinstance(thing, BaseObject) and not any(thing is obj for obj in found):
+            found.append(thing)
+            todo += vars(thing).values()
+    return found
+
+
 NOT_IN_USE = {
     'finished operation': lambda ram: (
         ram['operations'].append(operation(steps=[ABILITY])), setattr(ram['operations'][-1], 'finish', 'now')),
@@ -1086,6 +1103,42 @@ class TestInUse:
     async def test_can_be_turned_off(self, plugin_svc, demo, user):
         NOT_IN_USE[user](BaseService.get_service('data_svc').ram)
         assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[])
+
+    async def test_objects_without_an_optional_part(self, plugin_svc, demo):
+        """Whatever a stored object can be made without, the look at what uses the plugin copes with it."""
+        ram, tried = BaseService.get_service('data_svc').ram, set()
+        for user in IN_USE.values():
+            before = {kind: list(objects) for kind, objects in core_objects().items()}
+            user(ram)
+            for obj in held_objects(core_objects()):
+                parameters = inspect.signature(type(obj).__init__).parameters.values()
+                bare = type(obj)(**{p.name: getattr(obj, p.name, None) for p in list(parameters)[1:]
+                                    if p.default is p.empty and p.kind is not p.VAR_KEYWORD})
+                for name in {p.name for p in parameters if p.default is not p.empty} & set(vars(obj)) & set(vars(bare)):
+                    value = getattr(obj, name)
+                    setattr(obj, name, getattr(bare, name))
+                    assert isinstance(plugin_svc._in_use(demo), list)
+                    setattr(obj, name, value)
+                    tried.add((type(obj).__name__, name))
+            for kind, objects in before.items():
+                ram[kind][:] = objects
+        assert {('Link', 'ability'), ('Link', 'executor'), ('Operation', 'adversary'), ('Operation', 'planner')} <= tried
+        assert len(tried) >= 100
+
+    @pytest.mark.parametrize('left_out, reason', [
+        (dict(ability=None, executor=None), None), (dict(executor=None), 'Demo ability'), (dict(ability=None), 'waiting')])
+    async def test_waiting_link_without_a_part(self, plugin_svc, demo, left_out, reason):
+        ram = BaseService.get_service('data_svc').ram
+        parts = dict(ability=stored_ability(ram), executor=Executor(name='sh', platform='linux', payloads=['built']))
+        ram['operations'].append(operation())
+        ram['operations'][0].chain.append(Link(id='waiting', command='', paw='paw', **{**parts, **left_out}))
+        if reason:
+            with pytest.raises(PluginChangeRefused) as e:
+                await plugin_svc.switch(demo, False)
+            assert e.value.details['reasons'] == ['operation "op": waiting step "%s"' % reason]
+        else:
+            assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[])
+        assert not demo.leftovers
 
     async def test_nobody_can_start_to_use_it_while_its_data_goes(self, plugin_svc, demo):
         """Another task runs only where this one waits, and it never does."""

@@ -222,6 +222,23 @@ class TestRestApiTeams:
             assert resp.status == HTTPStatus.OK
             assert not await _stored(index, **match), index
 
+    @pytest.mark.parametrize('missing', [('ability',), ('executor',), ('ability', 'executor')])
+    @pytest.mark.parametrize('sent_as', ['left out', 'null'])
+    async def test_link_needs_an_ability_and_an_executor(self, api_v2_client, teams, missing, sent_as):
+        operation = teams['red']['operation']
+        operation.state = 'running'
+        own = operation.chain[0]
+        sent = {name: value for name, value in own.display.items() if name in ('id', 'paw', 'command', 'ability', 'executor')}
+        incomplete = {name: value for name, value in sent.items() if name not in missing}
+        if sent_as == 'null':
+            incomplete.update(dict.fromkeys(missing))
+        resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(index='link', **incomplete))
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        assert set((await resp.json())) == set(missing)
+        assert operation.chain == [own]
+        resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(index='link', **sent))
+        assert (resp.status, len(operation.chain)) == (HTTPStatus.OK, 2)
+
 
 @pytest.fixture
 async def data_svc_with_profile(api_v2_client):
