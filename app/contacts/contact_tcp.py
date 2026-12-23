@@ -168,7 +168,9 @@ class TcpSessionHandler(BaseWorld):
         """Send a command to the agent of a session -> the status, folder, output and time that the agent reports.
 
         This waits until the whole answer is there or the connection ends. `timeout` does not end the wait: the agent
-        still sends its answer after that time, and it would be read as the answer to the next command.
+        still sends its answer after that time, and it would be read as the answer to the next command. For the same
+        reason the answer is read to its end when the caller stops waiting. Commands to one session run one at a time, in
+        the order in which they were sent.
         """
         try:
             try:
@@ -178,7 +180,13 @@ class TcpSessionHandler(BaseWorld):
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
 
-            command = str.encode('%s\n' % cmd)
+            return await asyncio.shield(self._run_command(session, str.encode('%s\n' % cmd)))
+        except Exception as e:
+            self.log.exception(e)
+            return 1, '~$ ', str(e), ''
+
+    async def _run_command(self, session, command):
+        async with session.lock:
             try:
                 session.write_bytes(command)
                 answers = await self._read_answers(session, command.count(b'\n'))
@@ -188,13 +196,10 @@ class TcpSessionHandler(BaseWorld):
                 msg = f'Failed to read data from session {session.id}: {e}'
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
-            last = answers[-1]
-            return (last.get('status', 1), last.get('pwd', '~$ '),
-                    ''.join(str(answer.get('response', 'No response provided')) for answer in answers),
-                    answers[0].get('agent_reported_time', ''))
-        except Exception as e:
-            self.log.exception(e)
-            return 1, '~$ ', str(e), ''
+        last = answers[-1]
+        return (last.get('status', 1), last.get('pwd', '~$ '),
+                ''.join(str(answer.get('response', 'No response provided')) for answer in answers),
+                answers[0].get('agent_reported_time', ''))
 
     @staticmethod
     async def _handshake(reader):

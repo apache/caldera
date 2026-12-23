@@ -249,6 +249,25 @@ class TestTcpSessionHandler:
         assert await tcp_c2.tcp_handler.send(123456, 'a\nb\nc') == (0, '/', 'one\ntwo\nthree\n', 'first')
         assert (await tcp_c2.tcp_handler.send(123456, 'd'))[2] == 'next'
 
+    async def test_commands_sent_at_the_same_time_get_their_own_output(self, tcp_c2):
+        """A caller that stops waiting, before or after its command was sent, changes nothing for the others."""
+        reader, writer = asyncio.StreamReader(), _MockWriter()
+        tcp_c2.tcp_handler.sessions.append(TCPSession(id=123456, paw='testpaw', reader=reader, writer=writer))
+        sent = {name: asyncio.ensure_future(tcp_c2.tcp_handler.send(123456, name)) for name in 'abcde'}
+        for number, name in enumerate('abcde'):
+            await asyncio.sleep(0.01)
+            assert writer.written == [b'%s\n' % other.encode() for other in 'abcde'[:number + 1]]
+            if name == 'b':
+                sent['b'].cancel()
+                sent['d'].cancel()
+                await asyncio.sleep(0.01)
+            reader.feed_data(_answer('output of ' + name))
+
+        shown = await asyncio.wait_for(asyncio.gather(*sent.values(), return_exceptions=True), 5)
+
+        assert [text[2] for text in shown if isinstance(text, tuple)] == ['output of ' + name for name in 'ace']
+        assert sent['b'].cancelled() and sent['d'].cancelled()
+
     async def test_fields_that_an_agent_leaves_out_have_a_value(self, tcp_c2):
         tcp_c2.tcp_handler.sessions.append(_session(_stream(b'{}')))
         assert await tcp_c2.tcp_handler.send(123456, 'whoami') == (1, '~$ ', 'No response provided', '')

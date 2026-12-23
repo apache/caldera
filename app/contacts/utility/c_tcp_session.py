@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
+
 from app.utility.base_object import BaseObject
 
 
@@ -28,6 +30,7 @@ class TCPSession(BaseObject):
         super().__init__()
         self.id = id
         self.paw = paw
+        self.lock = asyncio.Lock()  # held from the sending of a command until its answer is complete
         self._reader = reader
         self._writer = writer
 
