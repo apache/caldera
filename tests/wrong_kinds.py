@@ -49,6 +49,7 @@ EXAMPLES = {
     ('ConfigUpdateSchema', 'value'): '60',
     ('ExecutorSchema', 'name'): 'sh',
     ('LinkSchema', 'paw'): STORED,
+    ('OperationSchema', 'adversary'): dict(adversary_id=STORED),  # The other parts of an object inside another one are made too.
     ('OperationSchema', 'jitter'): '2/8',
     ('OperationSchema', 'obfuscator'): 'plain-text',
     ('OperationSchema', 'state'): Operation.States.RUNNING.value,
@@ -165,6 +166,8 @@ def make_example(field):
         return {key: make_example(_get_field(field, key)) for key in _get_part_names(field)}
     known = EXAMPLES.get((type(field.parent).__name__, field.name), field.metadata.get('example'))
     choices = [choice for check in field.validators if isinstance(check, ma.validate.OneOf) for choice in check.choices]
+    if known and isinstance(field, ma.fields.Nested):
+        return dict(make_example(field.schema), **known)
     if known or choices:
         return copy.deepcopy(known or choices[0])
     if hasattr(field, 'enum'):

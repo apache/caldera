@@ -29,6 +29,7 @@ from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 from app.utility.rule_set import RuleAction
 
 V2_PARTS = dict(adversary=dict(adversary_id='full'), planner=dict(id='full'), source=dict(id='full'))
@@ -48,6 +49,22 @@ OLD_WAYS = {
 LOST_IN_V2 = {
     ('adversary', 'has_repeatable_abilities'): 'the schema does not read it, so the copy says no; an operation does not use it',
     }
+
+# Where a request can have the id of a profile. Beside the profile it is not used, so it is refused if there is no other.
+PLACES = {
+    'adversary_id': lambda given: dict(adversary=dict(adversary_id=given)),
+    'id': lambda given: dict(adversary=dict(id=given)),
+    'beside nothing': lambda given: dict(adversary_id=given),
+    'beside an empty one': lambda given: dict(adversary_id=given, adversary=dict(adversary_id='')),
+    'beside another': lambda given: dict(adversary_id=given, adversary=dict(adversary_id='APP'))}
+
+
+def given_profiles(team):
+    """Every place and id of a profile, and the profile that an operation of the team gets; None if the request is refused."""
+    for place in PLACES:
+        for given in ('', 'ad-hoc', 'gone', *BaseWorld.Access.__members__):
+            usable = given in (team, 'APP') and place in ('adversary_id', 'id')
+            yield place, given, 'APP' if place == 'beside another' else given if usable else 'ad-hoc' if given in ('', 'ad-hoc') else None
 
 
 def make_parts():
@@ -118,3 +135,34 @@ class TestPartsOfAnOperation:
                 if resp.status != HTTPStatus.OK or shown(getattr(made[0], name), field) != shown(part, field):
                     lost[way].add((name, field))
         assert lost == {**{way: set(LOST_IN_V2) for way in V2_WAYS}, **{way: set() for way in OLD_WAYS}}
+
+    async def test_a_given_profile_is_used_or_refused(self, api_v2_client, monkeypatch):
+        """Whichever v2 request makes an operation, for each team, each owner of a profile and each place of the id."""
+        monkeypatch.setattr(Operation, 'run', AsyncMock())
+        assert requests_that_make_operations(api_v2_client.app) == set(V2_WAYS), 'Add the body for the new route'
+        data_svc = BaseService.get_service('data_svc')
+        parts = make_parts()
+        for part in (Objective(id=DEFAULT_OBJECTIVE_ID, name='default'), parts['planner'][0], parts['source'][0]):
+            await data_svc.store(part)
+        for owner in BaseWorld.Access:
+            profile = Adversary(adversary_id=owner.name, name=owner.name)
+            profile.access = owner
+            await data_svc.store(profile)
+        wrong, refusals = [], {}
+        for (method, path), (body, collection) in V2_WAYS.items():
+            for team, key in (('RED', 'ADMIN123'), ('BLUE', 'BLUEADMIN123')):
+                for place, given, adversary in given_profiles(team):
+                    data_svc.ram[collection].clear()
+                    operation = {name: value for name, value in body.get('task', body).items() if name != 'adversary'}
+                    operation.update(PLACES[place](given))
+                    resp = await api_v2_client.request(method, path.format(id='new'), headers=dict(KEY=key),
+                                                       json=dict(body, task=operation) if 'task' in body else operation)
+                    made = [getattr(entry, 'task', entry).adversary.adversary_id for entry in data_svc.ram[collection]]
+                    if (resp.status, made) != ((HTTPStatus.OK, [adversary]) if adversary else (HTTPStatus.BAD_REQUEST, [])):
+                        wrong.append((method, path, team, place, given, resp.status, made))
+                    if not adversary:
+                        refusals.setdefault(place, set()).add(await resp.text())
+        assert not wrong
+        assert set(refusals) == set(PLACES) - {'beside another'}
+        assert all(len(texts) == 1 for texts in refusals.values()), 'Every refusal has the same text: %s' % refusals
+        assert all('adversary' in text for texts in refusals.values() for text in texts)

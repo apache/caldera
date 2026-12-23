@@ -67,7 +67,7 @@ def replaced_schedule_payload():
             'state': 'running',
             'name': 'replaced_op',
             'planner': {'id': '123'},
-            'adversary': {'adversary_id': '123', 'name': 'ad-hoc'},
+            'adversary': {'adversary_id': 'ad-hoc', 'name': 'ad-hoc'},
             'source': {'id': '123'}
         },
         'id': '123'

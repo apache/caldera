@@ -209,7 +209,7 @@ class TestOperationsApi:
 
     async def test_create_operation(self, api_v2_client, api_cookies):
         payload = dict(name='post_test', planner={'id': '123'},
-                       adversary={'adversary_id': '123', 'name': 'ad-hoc'}, source={'id': '123'})
+                       adversary={'adversary_id': 'ad-hoc', 'name': 'ad-hoc'}, source={'id': '123'})
         resp = await api_v2_client.post('/api/v2/operations', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.OK
         op_exists = await BaseService.get_service('data_svc').locate('operations', {'name': 'post_test'})
@@ -223,14 +223,14 @@ class TestOperationsApi:
 
     async def test_duplicate_create_operation(self, api_v2_client, api_cookies, test_operation):
         payload = dict(name='post_test', id=test_operation['id'], planner={'id': '123'},
-                       adversary={'adversary_id': '123'}, source={'id': '123'})
+                       adversary={'adversary_id': 'ad-hoc'}, source={'id': '123'})
         resp = await api_v2_client.post('/api/v2/operations', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.BAD_REQUEST
 
     async def test_create_operation_existing_relationships(self, api_v2_client, api_cookies,
                                                            test_source_existing_relationships):
         payload = dict(name='op_existing_relationships', id='456', planner={'id': '123'},
-                       adversary={'adversary_id': '123'},
+                       adversary={'adversary_id': 'ad-hoc'},
                        source=SourceSchema().dump(test_source_existing_relationships))
         resp = await api_v2_client.post('/api/v2/operations', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.OK
@@ -243,7 +243,7 @@ class TestOperationsApi:
 
     async def test_create_finished_operation(self, api_v2_client, api_cookies, test_operation):
         payload = dict(name='post_test', id='111', planner={'id': '123'},
-                       adversary={'adversary_id': '123'}, source={'id': '123'}, state='finished')
+                       adversary={'adversary_id': 'ad-hoc'}, source={'id': '123'}, state='finished')
         resp = await api_v2_client.post('/api/v2/operations', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.BAD_REQUEST
 
@@ -272,7 +272,7 @@ class TestOperationsApi:
 
     async def test_unauthorized_create_operation(self, api_v2_client):
         payload = dict(name='post_test', planner={'id': '123'},
-                       adversary={'adversary_id': '123'}, source={'id': '123'})
+                       adversary={'adversary_id': 'ad-hoc'}, source={'id': '123'})
         resp = await api_v2_client.post('/api/v2/operations', json=payload)
         assert resp.status == HTTPStatus.UNAUTHORIZED
 

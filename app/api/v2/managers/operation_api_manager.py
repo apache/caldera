@@ -218,7 +218,7 @@ class OperationApiManager(BaseApiManager):
         allowed = self._get_allowed_from_access(access)
         planner_id = data.pop('planner', {}).get('id', '')
         data['planner'] = await self._construct_and_dump_planner(planner_id, allowed)
-        adversary_id = data.pop('adversary', {}).get('adversary_id', '')
+        adversary_id = self._pop_adversary_id(data)
         data['adversary'] = await self._construct_and_dump_adversary(adversary_id, allowed)
         fact_source_id = data.pop('source', {}).get('id', '')
         data['source'] = await self._construct_and_dump_source(fact_source_id, allowed)
@@ -229,6 +229,15 @@ class OperationApiManager(BaseApiManager):
         operation.access = allowed
         await operation.update_operation_agents(self.services)
         return operation
+
+    @staticmethod
+    def _pop_adversary_id(data: dict) -> str:
+        """The id of the adversary, empty for an operation without one. An id in the wrong place is refused, not ignored."""
+        adversary = data.pop('adversary', {})
+        adversary_id = adversary.get('adversary_id') or adversary.get('id') or ''
+        if not adversary_id and data.get('adversary_id') not in (None, '', 'ad-hoc'):
+            raise JsonHttpBadRequest('Give the id of the adversary as "adversary": {"adversary_id": "..."}')
+        return adversary_id
 
     async def _construct_and_dump_planner(self, planner_id: str, access: BaseWorld.Access):
         usable = (access, self.Access.APP)
@@ -243,6 +252,8 @@ class OperationApiManager(BaseApiManager):
         usable = (access, self.Access.APP)
         adv = await self.services['data_svc'].locate('adversaries', match=dict(adversary_id=adversary_id, access=usable))
         if not adv:
+            if adversary_id not in ('', 'ad-hoc'):
+                raise JsonHttpBadRequest('Choose an adversary: there is none with the given id')
             adv = Adversary.load(dict(adversary_id='ad-hoc', name='ad-hoc', description='an empty adversary profile',
                                       atomic_ordering=[]))
         else:

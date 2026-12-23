@@ -115,7 +115,9 @@ class OperationApi(BaseObjectApi):
                           description='Create a new Caldera operation using the format provided in the '
                                       '`OperationSchema`. Required schema fields are as follows: "name", '
                                       '"adversary.adversary_id", "planner.id", and "source.id". An operation is '
-                                      'refused if the objective of its adversary does not exist or cannot be read.')
+                                      'refused if its adversary does not exist, or if the objective of the adversary '
+                                      'does not exist or cannot be read. Without an id of an adversary, or with '
+                                      '"ad-hoc", it starts with an empty profile.')
     @aiohttp_apispec.request_schema(OperationSchema)
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='The response is the newly-created operation report.')

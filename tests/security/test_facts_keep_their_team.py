@@ -127,6 +127,7 @@ class World:
 
     async def seed(self):
         for obj in (Objective(id='objective', name='default'), Planner(planner_id='planner', name='atomic', module='', params={}, description=''),
+                    Adversary(adversary_id='adversary', name='empty'),
                     Operation(id='shared', name='shared', state='finished'),
                     Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text')):
             await self._store(obj, Access.APP)
@@ -181,7 +182,7 @@ class World:
 
     def _operation(self, team, name, source):
         return Operation(id='%s-operation-%s' % (team.name, name), name=name, source=source, state='paused', access=team, group='',
-                         adversary=Adversary(adversary_id='', name=''), planner=self.data_svc.ram['planners'][0])
+                         adversary=self.data_svc.ram['adversaries'][0], planner=self.data_svc.ram['planners'][0])
 
     async def _store_source(self, access):
         source = await self._store(self._source(access, 'source'), access)
