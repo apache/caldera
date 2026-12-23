@@ -31,6 +31,7 @@ class PluginServiceInterface(abc.ABC):
         runs. So it has to be one plain line outside of any function, and `live` may not be set in a second place.
 
         What a plugin promises with that line, and what it has to undo itself in its destroy(services) hook:
+
         - 'on': it registers only inside enable and expansion, raises when it cannot start, and its start neither
           installs or downloads anything, nor starts a program, nor holds the server.
         - 'off': destroy undoes what core cannot see: threads, programs, open ports, files and connections, changes to

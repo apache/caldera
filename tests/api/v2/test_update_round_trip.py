@@ -81,6 +81,7 @@ class OtherType(AssertionError):
 
 EXEMPT_ROUTES = {
     'PATCH /config/main': 'sets one property by name, there is no object to send back',
+    'PATCH /plugins/{name}': 'turns a plugin on or off, there is no object to send back',
     'PUT /operations/{id}/links/{link_id}/detection': 'adds a mark to a link, there is no object to send back',
     'GET /contacts/{name}': 'answers only after an agent has reported through the contact',
 }

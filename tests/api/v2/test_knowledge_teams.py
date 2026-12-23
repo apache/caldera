@@ -590,13 +590,12 @@ class TestTwoTeamsAtWork:
                 for route in make_app(mock.MagicMock()).router.routes() if route.method in methods]
 
     def _routes_of_objects(self, *methods):
-        """[(route, name of the id, schema of the body)] of the routes for one object with the id that the user gives."""
+        """[(route, name of the id, schema of the body or None)] of the routes for one object with the id that the user gives."""
         for route, handler in self._handlers(*methods):
             api = getattr(handler, '__self__', None)
             if isinstance(api, BaseObjectApi) and not isinstance(api, FactApi) and \
                     route.split('/', 2)[2:] == ['{%s}' % api.id_property] * (not route.startswith('POST')):
-                [schema] = [s['schema'] for s in handler.__schemas__ if s['location'] == 'json']
-                yield route, api.id_property, schema
+                yield route, api.id_property, next((s['schema'] for s in handler.__schemas__ if s['location'] == 'json'), None)
 
     def _makers(self):
         """The routes that make an object."""

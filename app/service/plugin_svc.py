@@ -451,8 +451,7 @@ class PluginService(PluginServiceInterface, BaseService):
                 add('%s: planner "%s"' % (label, planner.name), *named, planner)
             if obfuscators.get(operation.obfuscator) == name:
                 add('%s: obfuscator "%s"' % (label, operation.obfuscator), *named)
-            for step in operation.adversary.atomic_ordering if operation.adversary else ():
-                ability = abilities.get(step if isinstance(step, str) else step.get('ability_id'))
+            for ability in map(abilities.get, operation.adversary.ability_ids if operation.adversary else ()):
                 if needs(ability):
                     add('%s: ability "%s"' % (label, ability.name), *named, ability)
             objective = objectives.get(operation.adversary.objective) if operation.adversary and not operation.objective else None

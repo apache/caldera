@@ -189,7 +189,7 @@ class TestEveryContactStops:
         before = asyncio.all_tasks()
         monkeypatch.chdir(tmp_path)
         with mock.patch.dict(BaseWorld._app_configuration, {'main': settings}), \
-                mock.patch.object(app_svc, 'application', web.Application()), \
+                mock.patch.object(app_svc, '_application', web.Application()), \
                 mock.patch.object(asyncio.base_events.BaseEventLoop, 'create_server', recording_create_server), \
                 mock.patch.object(asyncio.base_events.BaseEventLoop, 'create_datagram_endpoint',
                                   recording_create_datagram_endpoint):
