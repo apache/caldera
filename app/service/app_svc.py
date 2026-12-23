@@ -311,7 +311,8 @@ class AppService(AppServiceInterface, BaseService):
         given = {link_id for _, links in noted for link_id in links}
         self._served_before = served - known
         if self._served_before:
-            self.log.warning('The server ended without saving %d agents that had their first commands. They do not get them again.' % len(self._served_before))
+            self.log.warning('%d agents that had their first commands when the server ended without saving its state have not come back since. '
+                             'They do not get them again.' % len(self._served_before))
         if not all_read:
             self.log.warning('%s is not complete. Agents that the server does not know may get their first commands again.' % SERVED_AGENTS)
         return given, all_read

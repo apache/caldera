@@ -461,6 +461,8 @@ class TestSeveralEnds:
         back = crashing_server.run(crashing_server.read_files())
         assert self._own(given, away.given, back.given) == self.OWN
         assert len(back.messages('WARNING', 'may have run its first commands')) == len(NEW)
+        assert [len(run.messages('WARNING', '%d agents that had their first commands' % len(NEW))) for run in (away, back)] == [1, 1]
+        assert away.messages('WARNING', 'The server ended without') and not back.messages('WARNING', 'The server ended without')
         last = crashing_server.run(crashing_server.read_files())
         assert self._own(last.given) == {} and not last.messages('WARNING', 'may have run')
 
