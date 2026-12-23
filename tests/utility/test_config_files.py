@@ -207,8 +207,8 @@ def test_every_file_belongs_to_the_owner_of_the_folder(settings, may_give):
 
     def stat(*args, **kwargs):
         found = real_stat(*args, **kwargs)
-        return os.stat_result([*found[:4], *owners.get(found.st_ino, found[4:6]), *found[6:]],
-                              {name: getattr(found, name) for name in dir(found) if name.startswith('st_')})
+        more = found.__reduce__()[1][1]  # what is not in the sequence; Python 3.13 takes no name twice
+        return os.stat_result([*found[:4], *owners.get(found.st_ino, found[4:6]), *found[6:]], more)
 
     def chown(path, uid, gid, **kwargs):
         if not may_give:
