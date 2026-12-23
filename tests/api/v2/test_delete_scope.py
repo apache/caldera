@@ -68,7 +68,7 @@ from app.utility.base_world import BaseWorld
 Access = BaseWorld.Access
 CONF = os.path.join(os.path.dirname(os.path.abspath(inspect.getfile(BaseWorld))), '..', '..', 'conf')
 
-DELETED = ('one',)
+DELETED = ('one', 'o ne')
 OTHERS = ('one-2', 'not-one', 'o_ne')
 OF_THE_OTHER_TEAM = 'not-one'
 WITHOUT_AN_OBJECT = (WILDCARD_STRING, 'notes')

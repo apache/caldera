@@ -133,7 +133,7 @@ class AuthService(AuthServiceInterface, BaseService):
                 if len(secret_key) == 32:
                     return secret_key
                 problem = 'it is not 32 bytes long'
-            except (Exception, SystemExit) as e:  # _read ends the server if the file was saved with another key
+            except Exception as e:
                 problem = repr(e)
             self.log.warning('A new %s was made, because the old one could not be read: %s. Everybody has to log in again. '
                              'Nothing else is lost, and --fresh is not needed for this.', COOKIE_PATH, problem)
