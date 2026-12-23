@@ -152,12 +152,15 @@ class AppService(AppServiceInterface, BaseService):
                         sop.id = str(uuid.uuid4())
                         sop.name += f" ({datetime.now(timezone.utc).replace(microsecond=0).isoformat()})"
                         sop.set_start_details()
+                        usable = tuple({sop.access, self.Access.APP})  # each value once, as BaseObject.match counts them
                         if sop.adversary:
-                            full_adv = await self.get_service('data_svc').locate('adversaries', match=dict(adversary_id=sop.adversary.adversary_id))
+                            full_adv = await self.get_service('data_svc').locate('adversaries', match=dict(adversary_id=sop.adversary.adversary_id,
+                                                                                                           access=usable))
                             if full_adv:
                                 sop.adversary = copy.deepcopy(full_adv[0])
                         if sop.planner:
-                            full_planner = await self.get_service('data_svc').locate('planners', match=dict(planner_id=sop.planner.planner_id))
+                            full_planner = await self.get_service('data_svc').locate('planners', match=dict(planner_id=sop.planner.planner_id,
+                                                                                                            access=usable))
                             if full_planner:
                                 sop.planner = copy.deepcopy(full_planner[0])
                         start_error = sop.adversary.start_error(sop.planner) if sop.adversary and sop.planner else None
@@ -166,7 +169,7 @@ class AppService(AppServiceInterface, BaseService):
                             continue
                         if sop.source:
                             full_source = await self.get_service('data_svc').locate('sources', match=dict(id=sop.source.id,
-                                                                                                          access=(sop.access, self.Access.APP)))
+                                                                                                          access=usable))
                             if full_source:
                                 sop.source = copy.deepcopy(full_source[0])
                         await sop.update_operation_agents(self.get_services())

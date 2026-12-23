@@ -212,28 +212,33 @@ class OperationApiManager(BaseApiManager):
 
     async def setup_operation(self, data: dict, access: BaseWorld.Access):
         """Applies default settings to an operation if data is missing."""
+        allowed = self._get_allowed_from_access(access)
         planner_id = data.pop('planner', {}).get('id', '')
-        data['planner'] = await self._construct_and_dump_planner(planner_id)
+        data['planner'] = await self._construct_and_dump_planner(planner_id, allowed)
         adversary_id = data.pop('adversary', {}).get('adversary_id', '')
-        data['adversary'] = await self._construct_and_dump_adversary(adversary_id)
+        data['adversary'] = await self._construct_and_dump_adversary(adversary_id, allowed)
         fact_source_id = data.pop('source', {}).get('id', '')
-        data['source'] = await self._construct_and_dump_source(fact_source_id, self._get_allowed_from_access(access))
+        data['source'] = await self._construct_and_dump_source(fact_source_id, allowed)
         operation = OperationSchema().load(data)
         start_error = operation.adversary.start_error(operation.planner)
         if start_error:
             raise JsonHttpBadRequest(start_error)
-        operation.access = self._get_allowed_from_access(access)
+        operation.access = allowed
         await operation.update_operation_agents(self.services)
         return operation
 
-    async def _construct_and_dump_planner(self, planner_id: str):
-        planner = await self.services['data_svc'].locate('planners', match=dict(planner_id=planner_id))
+    async def _construct_and_dump_planner(self, planner_id: str, access: BaseWorld.Access):
+        usable = (access, self.Access.APP)
+        planner = await self.services['data_svc'].locate('planners', match=dict(planner_id=planner_id, access=usable))
         if not planner:
-            planner = await self.services['data_svc'].locate('planners', match=dict(name='atomic'))
+            planner = await self.services['data_svc'].locate('planners', match=dict(name='atomic', access=usable))
+        if not planner:
+            raise JsonHttpBadRequest('Choose a planner: there is none with the given id, and no default one named atomic')
         return PlannerSchema().dump(planner[0])
 
-    async def _construct_and_dump_adversary(self, adversary_id: str):
-        adv = await self.services['data_svc'].locate('adversaries', match=dict(adversary_id=adversary_id))
+    async def _construct_and_dump_adversary(self, adversary_id: str, access: BaseWorld.Access):
+        usable = (access, self.Access.APP)
+        adv = await self.services['data_svc'].locate('adversaries', match=dict(adversary_id=adversary_id, access=usable))
         if not adv:
             adv = Adversary.load(dict(adversary_id='ad-hoc', name='ad-hoc', description='an empty adversary profile',
                                       atomic_ordering=[]))

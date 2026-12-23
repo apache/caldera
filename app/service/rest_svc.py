@@ -563,15 +563,19 @@ class RestService(RestServiceInterface, BaseService):
     async def _build_operation_object(self, access, data):
         name = data.pop('name')
         group = data.pop('group', '')
-        planner = await self.get_service('data_svc').locate('planners', match=dict(name=data.get('planner', 'atomic')))
-        adversary = await self._construct_adversary_for_op(data.pop('adversary_id', ''))
+        allowed = self._get_allowed_from_access(access)
+        usable = (allowed, self.Access.APP)
+        planner = await self.get_service('data_svc').locate('planners', match=dict(name=data.get('planner', 'atomic'),
+                                                                                   access=usable))
+        if not planner:
+            raise web.HTTPBadRequest(body='Choose a planner: there is none with the given name')
+        adversary = await self._construct_adversary_for_op(data.pop('adversary_id', ''), usable)
         start_error = adversary.start_error(planner[0])
         if start_error:
             raise ma.ValidationError(start_error)
-        allowed = self._get_allowed_from_access(access)
         agents = await self.construct_agents_for_group(group, access=allowed)
         sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic'),
-                                                                                  access=(allowed, self.Access.APP)))
+                                                                                  access=usable))
 
         if 'obfuscator' in data:
             await self._check_obfuscator(data['obfuscator'])
@@ -620,8 +624,9 @@ class RestService(RestServiceInterface, BaseService):
         if new_stopping_conditions:
             return [{s.get('trait'): s.get('value')} for s in new_stopping_conditions]
 
-    async def _construct_adversary_for_op(self, adversary_id):
-        adv = await self.get_service('data_svc').locate('adversaries', match=dict(adversary_id=adversary_id))
+    async def _construct_adversary_for_op(self, adversary_id, usable):
+        """Takes an adversary id and the access values an operation may use -> a copy of the adversary, or an empty one."""
+        adv = await self.get_service('data_svc').locate('adversaries', match=dict(adversary_id=adversary_id, access=usable))
         if adv:
             return copy.deepcopy(adv[0])
         return Adversary.load(dict(adversary_id='ad-hoc', name='ad-hoc', description='an empty adversary profile',
