@@ -72,7 +72,7 @@ RUN pip3 install --break-system-packages --no-cache-dir -r requirements.txt
 RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: lxml==6.1.3
 
 # Install the training plugin's requirements.
-RUN pip3 install --break-system-packages --no-cache-dir -r plugins/training/requirements.txt
+RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: -r plugins/training/requirements.txt
 
 # For offline atomic (disable it by default in slim image)
 # Disable atomic if this is not downloaded
