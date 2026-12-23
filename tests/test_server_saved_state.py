@@ -413,13 +413,13 @@ class TestFreshStart:
         """It fails at each of the files in turn."""
         def add_or_fail(tarball, name):
             added.append(name)
-            if len(added) == number:
+            if len(added) == limit:
                 raise OSError('mock error')
             add(tarball, name)
 
         add, to_back_up = tarfile.TarFile.add, [path for path in all_files if path.parent.name != 'planners']
         for number in range(1, len(to_back_up) + 1):
-            added = []
+            added, limit = [], number
             with mock.patch.object(tarfile.TarFile, 'add', add_or_fail), pytest.raises(OSError, match='mock error'):
                 saved_server.start_afresh()
             assert saved_server.read_files() == all_files

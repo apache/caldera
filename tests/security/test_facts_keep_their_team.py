@@ -130,7 +130,7 @@ class World:
         for team in TEAMS:
             await self._store_objects(team, shared)
         self.protected = defaultdict(set)
-        for kind, objects in self.data_svc.ram.items():
+        for objects in self.data_svc.ram.values():
             for obj in objects:
                 for object_id in sorted(self._ids(obj)):
                     await self._store_knowledge(obj.access, object_id)

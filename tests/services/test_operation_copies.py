@@ -144,7 +144,9 @@ async def services(monkeypatch, init_base_world):
     monkeypatch.setattr(BaseService, '_services', {})
     BaseService._services.update(event_svc=mock.Mock(fire_event=mock.AsyncMock()), file_svc=mock.Mock())
     data_svc = DataService()
-    KnowledgeService(), RestService(), AppService(None)
+    KnowledgeService()
+    RestService()
+    AppService(None)
     facts = [Fact(trait='host.name', value='one'), Fact(trait='host.name', value='two')]
     for obj in (Source(id=ID, name=ID, facts=facts, rules=[Rule(action=RuleAction.DENY, trait='host.name', match='two')],
                        relationships=[Relationship(source=facts[0], edge='knows', target=facts[1])],

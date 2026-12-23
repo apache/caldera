@@ -149,7 +149,7 @@ async def test_a_delete_is_done_when_the_answer_says_so(web_client, known):
 
 
 async def test_a_file_that_is_gone_already_does_not_stop_a_delete(web_client):
-    for (api, kind), rest in (await _deletes(web_client)).items():
+    for api, kind in await _deletes(web_client):
         if KINDS[kind][1]:
             await _make(kind)
             for file in KINDS[kind][2]:
