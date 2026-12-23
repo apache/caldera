@@ -164,12 +164,14 @@ class TestRefusedWrites:
     @pytest.mark.parametrize('refuse', REFUSALS)
     @pytest.mark.parametrize('options, path', STARTS.items(), ids=STARTS.values())
     def test_the_server_starts_with_the_settings_it_has(self, installation, caplog, options, path, refuse):
-        """It works with them as usual, says which file it could not write, and writes it at the next start."""
+        """It works with them as usual, says which file it could not write, and writes it at the next start. Its exit code says that
+        the state was not saved."""
         installation.add_settings(path)
         before = installation.files()
-        with refuse(installation.folder):
+        with refuse(installation.folder), pytest.raises(SystemExit) as end:
             installation.run(*options)
         assert installation.settings, 'the server was not ready'
+        assert end.value.code == 1  # at the end it could not save its state
         assert installation.settings.keys() == yaml.safe_load(before[path]).keys()
         for option in HASHED_OPTIONS:
             assert verify_hash(installation.settings[option], SHIPPED[option])

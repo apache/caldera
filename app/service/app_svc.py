@@ -74,6 +74,7 @@ class AppService(AppServiceInterface, BaseService):
             application.router.register_resource(self.plugin_routes)
         self.log = self.add_service('app_svc', self)
         self._errors = []
+        self._saved_all = True  # until a part of the state cannot be saved when the server stops
         self._loaded_plugins = []  # all plugins that were loaded, including disabled ones
         self._plugin_applications = {}  # filled by the enable hook of a plugin, not yet served
         self._plugin_templates = []  # names of the plugins whose templates folder is in use
@@ -400,8 +401,11 @@ class AppService(AppServiceInterface, BaseService):
         self.log.debug('%s downloaded with hash=%s and name=%s' % (name, signature, display_name))
         return '%s-%s' % (name, platform), display_name
 
-    async def teardown(self, main_config_file='default'):
-        """Stop the server and save its state. Every step runs, whatever happens in the steps before it."""
+    async def teardown(self, main_config_file='default') -> bool:
+        """Stop the server and save its state. Every step runs, whatever happens in the steps before it.
+
+        :return: False if a part of the state could not be saved: settings, objects or facts. The log names it.
+        """
         with self._log_failure('wait for a running change of a plugin'):
             if self.get_service('plugin_svc'):
                 await self.get_service('plugin_svc').close()
@@ -410,15 +414,16 @@ class AppService(AppServiceInterface, BaseService):
         with self._log_failure('stop the contacts'):
             await self._deregister_contacts()
         self._gives_commands = False
-        with self._log_failure('save the settings'):
+        with self._log_failure('save the settings', saves=True):
             await self._save_configurations(main_config_file=main_config_file)
-        with self._log_failure('save the objects'):
+        with self._log_failure('save the objects', saves=True):
             await self._save_objects()
-        with self._log_failure('save the facts'):
+        with self._log_failure('save the facts', saves=True):
             await self._services.get('knowledge_svc').save_state()
         with self._log_failure('write the reports'):
             await self._write_reports()
         self.log.debug('[!] shutting down server...good-bye')
+        return self._saved_all
 
     async def register_contacts(self):
         contact_svc = self.get_service('contact_svc')
@@ -510,18 +515,20 @@ class AppService(AppServiceInterface, BaseService):
         return tuple(self._loaded_plugins)
 
     @contextmanager
-    def _log_failure(self, action):
-        """Log what fails in this block and go on after it, so that a server that stops saves all it can."""
+    def _log_failure(self, action, saves=False):
+        """Log what fails in this block and go on after it, so that a server that stops saves all it can. With saves=True the block
+        saves a part of the state, and teardown tells that this has failed."""
         try:
             yield
         except (Exception, asyncio.CancelledError, KeyboardInterrupt, SystemExit) as e:
             # Not only errors: a plugin may call exit() or wait for a task it cancelled, and a second Ctrl+C ends only
             # the wait for a plugin or for the contacts. Read as markup, a text such as [/data] would make the log call itself fail.
+            self._saved_all = self._saved_all and not saves
             self.log.error('Failed to %s: %s: %s' % (action, type(e).__name__, e), extra=dict(markup=False))
 
     async def _save_configurations(self, main_config_file='default'):
         for cfg_name, cfg_file in [('main', main_config_file), ('agents', 'agents'), ('payloads', 'payloads')]:
-            with self._log_failure('save conf/%s.yml' % cfg_file):
+            with self._log_failure('save conf/%s.yml' % cfg_file, saves=True):
                 write_config_file('conf/%s.yml' % cfg_file, yaml.dump(self.get_config(name=cfg_name)))
 
     async def _destroy_plugins(self):

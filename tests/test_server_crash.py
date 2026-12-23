@@ -315,8 +315,13 @@ class CrashingServer:
                                     RestApi=mock.Mock(return_value=mock.Mock(enable=mock.AsyncMock())),
                                     args=SimpleNamespace(environment='default', plugins=[])).items():
                 patch.setattr(server, name, value, raising=False)
+            exit_code = 0
             try:
-                server.run_tasks(services)
+                try:
+                    server.run_tasks(services)
+                except SystemExit as error:
+                    exit_code = error.code
+                assert exit_code == (0 if saves else 1)
                 self.agents_task.result()  # raises what went wrong in a request of an agent
                 late.clear()
                 gc.collect()  # a task that failed without anybody looking at it is logged when it goes

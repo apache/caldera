@@ -131,7 +131,12 @@ class AppServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def teardown(self):
+    def teardown(self, main_config_file='default'):
+        """
+        Stop the server and save its state
+        :param main_config_file: Name of the file in conf/ that the main settings are saved in, without its ending
+        :return: False if a part of the state could not be saved: settings, objects or facts
+        """
         raise NotImplementedError
 
     @abc.abstractmethod

@@ -571,7 +571,7 @@ def _log_a_leftover():
 @pytest.fixture
 def stopped_server(tmp_path, monkeypatch, caplog, init_base_world):
     """Starts and stops the services that save something, in a new folder each time. Returns the files that are there
-    after it and the errors that these services logged."""
+    after it, what the stop returned and the errors that these services logged."""
     async def _stopped_server(blocked=None, settings=None):
         folder = tmp_path / str(len(list(tmp_path.iterdir())))
         for name in ('conf', 'data'):
@@ -597,9 +597,9 @@ def stopped_server(tmp_path, monkeypatch, caplog, init_base_world):
             await data_svc.store(operation)
         caplog.clear()
         _log_a_leftover()
-        await app_svc.teardown()
+        saved = await app_svc.teardown()
         files = {path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()}
-        return SimpleNamespace(files=files, read=lambda name: (folder / name).read_text(),
+        return SimpleNamespace(files=files, saved=saved, read=lambda name: (folder / name).read_text(),
                                errors=[record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR and
                                        record.name in BaseService._services])
     return _stopped_server
@@ -688,14 +688,14 @@ class TestAStopLosesNothingElse:
                              ids=lambda error: type(error).__name__)
     @pytest.mark.parametrize('name', STEPS_OF_A_STOP)
     async def test_the_other_steps_run(self, monkeypatch, caplog, app_svc, name, error):
-        """Each step in turn ends with an error, as if it was cancelled, on Ctrl+C or with exit()."""
+        """Each step in turn ends with an error, as if it was cancelled, on Ctrl+C or with exit(). teardown tells if it was one that saves."""
         def run_step(step):
             steps.append(step)
             if step == name:
                 raise error
             return asyncio.sleep(0)
 
-        steps, came_out = [], None
+        steps, saved, came_out = [], None, None
         monkeypatch.setattr(BaseService, '_services', _AnyService())
         for step, (owner, method) in STEPS_OF_A_STOP.items():
             setattr(eval(owner, dict(self=app_svc)), method, lambda *args, _step=step, **kwargs: run_step(_step))
@@ -703,26 +703,27 @@ class TestAStopLosesNothingElse:
         app_svc.log.addHandler(console)
         _log_a_leftover()
         try:
-            await app_svc.teardown()
+            saved = await app_svc.teardown()
         except (KeyboardInterrupt, SystemExit, asyncio.CancelledError) as e:  # would end the run of the tests
             came_out = e
         finally:
             app_svc.log.removeHandler(console)
         assert sorted(steps) == sorted(STEPS_OF_A_STOP)
         assert came_out is None
+        assert saved == ('save' not in name)
         errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR and
                   record.name == app_svc.log.name]  # asyncio also logs what other tests leave behind
         assert len(errors) == 1 and '%s: %s' % (type(error).__name__, error) in errors[0]
 
     async def test_the_other_files_are_written(self, stopped_server):
-        """Each file that a stop writes in turn cannot be written. The log names it."""
+        """Each file that a stop writes in turn cannot be written. The log names it, and teardown tells if it is not only a report."""
         stop = await stopped_server()
         assert len(stop.files) >= 8, stop.files
-        assert stop.errors == []
+        assert stop.errors == [] and stop.saved
         problems = {}
         for name in stop.files:
             after = await stopped_server(blocked=name)
             missing = stop.files - after.files - {name}
-            if missing or not any(name.split('/')[-1] in text for text in after.errors):
-                problems[name] = dict(missing=missing, errors=after.errors)
+            if missing or after.saved != name.startswith('exfil/') or not any(name.split('/')[-1] in text for text in after.errors):
+                problems[name] = dict(missing=missing, saved=after.saved, errors=after.errors)
         assert problems == {}

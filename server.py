@@ -158,6 +158,7 @@ def run_tasks(services, run_vue_server=False):
     # e.g. asyncio.get_running_loop().create_task() inside a coroutine.
     asyncio.set_event_loop(loop)
     restored = False
+    state_saved = True  # or there is nothing new to save
     try:
         loop.create_task(app_svc.validate_requirements())
         # the facts first: restoring the objects records on them which team they belong to
@@ -212,6 +213,7 @@ def run_tasks(services, run_vue_server=False):
             teardown = loop.create_task(services.get("app_svc").teardown(main_config_file=args.environment))
             logging.info("Stopping the server and saving its state.")
             _run_until_done(loop, teardown)
+            state_saved = teardown.result()
         else:
             # The memory does not hold all of the saved state yet, so saving it would lose the rest.
             logging.info("Stopped before the saved state was loaded. The saved files stay as they are.")
@@ -238,6 +240,8 @@ def run_tasks(services, run_vue_server=False):
             signal.signal(signum, handler or signal.SIG_DFL)
         loop.close()
         asyncio.set_event_loop(None)
+    if not state_saved:
+        sys.exit(1)  # the log says what could not be saved
 
 
 def init_swagger_documentation(app):

@@ -133,6 +133,7 @@ class SavedServer:
         self.files = self.read_files()
         self.expected = self.found()
         self.new = Counter()  # what the server got in the last run
+        self.exit_code = 0  # of the last run
 
     @staticmethod
     def _do(work, *args):
@@ -229,7 +230,7 @@ class SavedServer:
 
         self.was_ready = False
         self.write_files(self.files if files is None else files)
-        self.new, tasks = Counter(), []
+        self.new, self.exit_code, tasks = Counter(), 0, []
         data_svc, knowledge_svc = self._services()
         app_svc = AppService(web.Application())
         ContactService()
@@ -243,6 +244,9 @@ class SavedServer:
         try:
             with self._watched(watch, everywhere):
                 server.run_tasks(app_svc.get_services())
+            return True
+        except SystemExit as error:
+            self.exit_code = error.code
             return True
         except KeyboardInterrupt:  # before the server is prepared for it, or once more after it has stopped
             return False
@@ -370,9 +374,8 @@ class TestStopWhileLoading:
         """The server ends and says what to do."""
         other_key = b'%encrypted%' + Fernet(Fernet.generate_key()).encrypt(b'saved')
         files = {path: other_key if path.name == name else content for path, content in saved_server.files.items()}
-        with pytest.raises(SystemExit) as end:
-            saved_server.run(files=files)
-        assert end.value.code == 1
+        saved_server.run(files=files)
+        assert saved_server.exit_code == 1
         assert '--fresh' in caplog.text
         assert saved_server.read_files() == files
 
@@ -398,6 +401,27 @@ class TestStopWhileSaving:
             patch.setattr(FileSvc, '_save', write_half)
             saved_server.run()
         assert saved_server.lost() == []
+        assert saved_server.exit_code == 1  # what is new since the last save is lost
+
+    def test_the_exit_code_tells_if_a_file_is_not_saved(self, monkeypatch, saved_server):
+        """Each file that a stop writes ends halfway in turn. The server ends with an error, unless it is only a report."""
+        def write(self, filename, content, encrypt=True):
+            written.add(filename)
+            if filename == broken:
+                Path(filename).write_bytes(content[:len(content) // 2])
+                raise OSError('mock error')
+            real_save(self, filename, content, encrypt)
+
+        real_save, broken, written, exit_codes = FileSvc._save, None, set(), {}
+        with monkeypatch.context() as patch:
+            patch.setattr(FileSvc, '_save', write)
+            saved_server.run()
+            assert saved_server.exit_code == 0
+            for broken in sorted(written):
+                saved_server.run()
+                exit_codes[broken] = saved_server.exit_code
+        assert exit_codes == {filename: int(filename.startswith('data/')) for filename in written}
+        assert sorted(exit_codes.values(), reverse=True)[:3] == [1, 1, 0], exit_codes
 
     def test_a_saved_file_keeps_its_permissions(self, saved_server):
         saved_server.write_files(saved_server.files)
@@ -465,8 +489,8 @@ class TestEndAtAnyMoment:
             for number in {1, times}:
                 ended = saved_server.run(_signal_at(moment, number, next(signals), sent))
                 lost = saved_server.lost(saved_server.new)
-                if lost:
-                    problems[moment, number] = lost
+                if lost or saved_server.exit_code != 0:
+                    problems[moment, number] = lost, saved_server.exit_code
                 if not ended:
                     not_ended.add(moment)
         assert problems == {}
@@ -497,8 +521,8 @@ class TestEndAtAnyMoment:
         for number in range(2, count, max(1, count // self.TWO_SIGNALS)):
             ended, _ = two_signals(number)
             lost = saved_server.lost(saved_server.new)
-            if lost or not ended:
-                problems[number] = ended, lost
+            if lost or not ended or saved_server.exit_code != 0:
+                problems[number] = ended, lost, saved_server.exit_code
         assert problems == {}
 
     def test_a_kill_at_any_moment_loses_nothing(self, saved_server):
@@ -703,6 +727,7 @@ class TestStopThatWaits:
         assert saved_server.run(in_request=add)
         assert len(stops) == 2
         assert saved_server.lost(saved_server.new) == []
+        assert saved_server.exit_code == 0
         assert what == 'task' or any('Failed to stop' in record.getMessage() and 'slow' in record.getMessage() for record in caplog.records)
 
     def test_a_task_that_does_not_end(self, monkeypatch, saved_server):
