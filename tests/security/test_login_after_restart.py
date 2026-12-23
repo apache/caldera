@@ -152,3 +152,44 @@ async def test_a_start_with_other_settings_stops_no_later_start(start, config, c
     cookie = await server.login('red')
     assert any('--fresh is not needed' in record.getMessage() for record in caplog.records)
     assert await (await start(config)).accepts(cookie)
+
+
+def _new_password(members, name):
+    members[name] = 'a new password'
+
+
+def _no_password(members, name):
+    members[name] = None
+
+
+def _removed(members, name):
+    del members[name]
+
+
+@pytest.mark.parametrize('change', [_new_password, _no_password, _removed])
+@pytest.mark.parametrize('group, name', USERS, ids=lambda text: text)
+async def test_a_login_ends_when_its_user_changes(start, config, group, name, change):
+    """The change is made in the configuration file while the server is stopped."""
+    cookie = await (await start(config)).login(name)
+    change(config['users'][group], name)
+    assert not await (await start(config)).accepts(cookie)
+
+
+async def test_a_login_ends_when_its_user_changes_teams(start, config):
+    cookie = await (await start(config)).login('blue')
+    config['users']['red']['blue'] = config['users']['blue'].pop('blue')
+    assert not await (await start(config)).accepts(cookie)
+
+
+@pytest.mark.parametrize('days', ['is missing', None, '', 0, -1, 'never', [], float('inf'), float('nan')], ids=str)
+async def test_every_login_ends_some_day(start, config, days):
+    """Without a usable number of days it is the one that a new installation has."""
+    shipped = config.pop('session_expiration_days')
+    if days != 'is missing':
+        config['session_expiration_days'] = days
+    assert (await start(config)).max_age == shipped * 86400
+
+
+async def test_the_number_of_days_is_used(start, config):
+    assert (await start(dict(config, session_expiration_days=0.5))).max_age == 43200
+    assert (await start(dict(config, session_expiration_days='3'))).max_age == 3 * 86400

@@ -17,6 +17,7 @@
 
 from collections import namedtuple
 from functools import partial
+import hmac
 from importlib import import_module
 import os
 
@@ -39,6 +40,7 @@ from app.utility.config_util import each_user, verify_hash
 HEADER_API_KEY = 'KEY'
 COOKIE_SESSION = 'API_SESSION'
 COOKIE_PATH = os.path.join('data', 'cookie_storage')
+DEFAULT_SESSION_DAYS = 7  # as in conf/default.yml
 CONFIG_API_KEY_RED = 'api_key_red'
 CONFIG_API_KEY_BLUE = 'api_key_blue'
 CONFIG_AUTH_LOGIN_HANDLER = 'auth.login.handler.module'
@@ -93,20 +95,30 @@ class AuthService(AuthServiceInterface, BaseService):
         for group, username, password in each_user(users):
             await self.create_user(username, password, group)
         app.user_map = self.user_map
-        expiration_days = self.get_config('session_expiration_days')
-
-        # Safely calculate max_age in seconds, allowing for fractional days
-        try:
-            max_age = int(float(expiration_days) * 86400) if expiration_days else None
-        except (ValueError, TypeError):
-            max_age = None
-        secret_key = self._load_login_key()
+        max_age = self._session_seconds(self.get_config('session_expiration_days'))
+        secret_key = self._login_key_for(users)
 
         # Pass max_age to the storage initializer
         storage = EncryptedCookieStorage(secret_key, cookie_name=COOKIE_SESSION, max_age=max_age)
         setup_session(app, storage)
         policy = SessionIdentityPolicy()
         setup_security(app, policy, DictionaryAuthorizationPolicy(self.user_map))
+
+    @staticmethod
+    def _session_seconds(days):
+        """How long a login lasts. Without a usable number of days, as in the settings of an older version, it is the
+        default."""
+        try:
+            seconds = int(float(days) * 86400)
+        except (ValueError, TypeError, OverflowError):
+            seconds = 0
+        return seconds if seconds > 0 else DEFAULT_SESSION_DAYS * 86400
+
+    def _login_key_for(self, users):
+        """The key that protects the logins with these users and passwords. It is another one when they change, so that a
+        login from before the change is no longer valid."""
+        credentials = repr(sorted(repr(user) for user in each_user(users)))
+        return hmac.digest(self._load_login_key(), credentials.encode(), 'sha256')
 
     def _load_login_key(self):
         """The key that protects the logins. It is kept in data/cookie_storage, so that they outlast a restart. A key
