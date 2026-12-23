@@ -89,7 +89,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             self.description = plugin.description
             self.address = plugin.address
             self.access = getattr(self._load_module(), 'access', self.Access.APP)
-            self.supports = self._read_live(plugin)
+            self.supports = self.read_live(getattr(plugin, 'live', ()))
             return True
         except Exception as e:
             self._log_error('loading', e)
@@ -137,8 +137,8 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             self._log_error('importing', e)
 
     @classmethod
-    def _read_live(cls, module):
-        live = getattr(module, 'live', ())
+    def read_live(cls, live) -> tuple:
+        """What a `live` line promises. Nothing when any part of it is wrong."""
         if not isinstance(live, (tuple, list)) or not all(action in cls.LIVE_ACTIONS for action in live):
             return ()
         # A reload is an off and an on

@@ -149,7 +149,7 @@ class DataService(DataServiceInterface, BaseService):
                 if existing is None:
                     await self.store(obj)
                 elif owner and owner != plugin.name:
-                    taken.append('%s "%s" belongs to plugin "%s"' % (type(obj).__name__.lower(), existing.name, owner))
+                    taken.append(existing)
         for adversary in [a for a in self.ram['adversaries'] if a.plugin == plugin.name]:
             adversary.verify(log=self.log, abilities=self.ram['abilities'], objectives=self.ram['objectives'])
         return taken

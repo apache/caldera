@@ -432,7 +432,7 @@ def plugin_on_disk(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.chdir(tmp_path)
     yield write
-    for module in [m for m in sys.modules if m.startswith(tuple('plugins.%s' % name for name in names))]:
+    for module in [m for m in list(sys.modules) if m.startswith(tuple('plugins.%s' % name for name in names))]:
         del sys.modules[module]
 
 

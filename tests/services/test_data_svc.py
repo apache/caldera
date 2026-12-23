@@ -398,7 +398,7 @@ class TestDataService:
         payloads = {'standard_payloads': {'mine.txt': {}}, 'special_payloads': {}, 'extensions': {}}
         with patch.dict(BaseWorld._app_configuration, payloads=payloads):
             for _ in range(2):
-                assert await data_svc.load_plugin_data(plugin) == ['source "of another" belongs to plugin "two"']
+                assert await data_svc.load_plugin_data(plugin) == [other]
                 planners = {p.name: p.description for p in data_svc.ram['planners'] if p.name in ('planner a', 'planner b')}
                 assert planners == {'planner a': 'own copy', 'planner b': 'of the plugin'}
                 assert {s.id: s.name for s in data_svc.ram['sources'] if s.id in ('c', 'd')} == {'c': 'of another', 'd': 'of the plugin'}

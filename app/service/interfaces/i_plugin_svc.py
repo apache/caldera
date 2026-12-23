@@ -27,12 +27,18 @@ class PluginServiceInterface(abc.ABC):
         turned on for the next start either, unless the settings file named it when Caldera started: its start may
         install software, which only somebody at the server may decide.
 
+        The line counts as it is in hook.py on disk when the change is asked for, and is read before any of that code
+        runs. So it has to be one plain line outside of any function, and `live` may not be set in a second place.
+
         What a plugin promises with that line, and what it has to undo itself in its destroy(services) hook:
         - 'on': it registers only inside enable and expansion, raises when it cannot start, and its start neither
           installs or downloads anything, nor starts a program, nor holds the server.
         - 'off': destroy undoes what core cannot see: threads, programs, open ports, files and connections, changes to
           core classes and to other plugins, ids added to core's settings. It copes with a start that stopped half-way,
           also when that was the start of Caldera, and is called at most once for each start.
+
+        An unfinished operation, a schedule or an agent that needs the plugin keeps it on, also when a step only needs
+        one of its payloads. The reasons are for a red user and name nothing of the other team.
 
         :param plugin:
         :param enabled: True or False

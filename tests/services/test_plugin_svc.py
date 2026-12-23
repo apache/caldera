@@ -20,13 +20,17 @@ import copy
 import errno
 import gc
 import glob
+import importlib
+import importlib.util
 import inspect
 import itertools
 import os
 import pickle
+import re
 import socket
 import stat
 import sys
+import types
 from unittest.mock import AsyncMock
 
 import pytest
@@ -41,11 +45,13 @@ from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
+from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_parser import Parser
 from app.objects.secondclass.c_requirement import Requirement
+from app.service.auth_svc import HEADER_API_KEY
 from app.service.plugin_svc import PluginChangeFailed, PluginChangeRefused, PluginService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -80,7 +86,7 @@ class DemoService(BaseService):
             await self.server.wait_closed()
 
     async def payload(self, headers):
-        return 'demo.sh', 'demo.sh'
+        return 'built', 'built'
 
 
 class DemoEncoder(DataEncoder):
@@ -91,8 +97,16 @@ async def page(request):
     return web.Response(text='version %d' % VERSION)
 
 
-async def payload(services, args):
-    return 'demo.bin', 'demo.bin'
+async def payload(*args):
+    return 'built', 'built'
+
+
+class Packer:
+    def __init__(self, file_svc):
+        pass
+
+    async def pack(self, path, contents):
+        return path, contents + b' packed'
 
 
 def on_event(event, **kwargs):
@@ -127,10 +141,11 @@ async def add_pages_of_its_own(services):
 
 async def add_payload(services):
     await services.get('file_svc').add_special_payload('demo.bin', payload)
+    await services.get('file_svc').add_special_payload('.demo', payload)
 
 
 async def add_packer(services):
-    services.get('file_svc').packers['demo'] = types.SimpleNamespace(Packer=DemoService, __module__=__name__)
+    services.get('file_svc').packers['demo'] = types.SimpleNamespace(Packer=Packer, __module__=__name__)
 
 
 async def add_websocket(services):
@@ -211,7 +226,11 @@ FILES = {
     'data/sources/demo.yml': 'id: demo-source\nname: Demo source\nfacts: [{trait: a.b, value: c}]\n',
     'data/planners/demo.yml': 'id: demo-planner\nname: Demo planner\ndescription: x\nmodule: plugins.demo.app.parts\n',
     'data/objectives/demo.yml': 'id: demo-objective\nname: Demo objective\ndescription: x\ngoals: []\n',
-    'data/payloads/demo.yml': 'standard_payloads: {demo.txt: {description: x}}\nspecial_payloads: {demo.sh: {service: demo_svc, function: payload}}\n',
+    'data/payloads/demo.yml': 'standard_payloads: {demo.txt: {id: b0000000-0000-4000-8000-000000000001}, mine: {id: b0000000-0000-4000-8000-000000000003}}\n'
+                              'special_payloads: {demo.sh: {id: b0000000-0000-4000-8000-000000000002, service: demo_svc, function: payload}}\n',
+    'data/payloads/demo.txt': 'text',
+    'payloads/built': 'program',
+    'payloads/deep/secret.exe.xored': 'program',
 }
 
 
@@ -395,6 +414,30 @@ def outside(monkeypatch):
     return REFUSED
 
 
+RED, BLUE = ({HEADER_API_KEY: key, 'Content-Type': 'application/json'} for key in ('ADMIN123', 'BLUEADMIN123'))  # of conf/default.yml
+
+
+def addresses(change):
+    routes = [(route.method, route.resource.canonical) for route in BaseService.get_service('app_svc').application.router.routes()
+              if re.search('/plugins(/|$)', route.resource.canonical) and route.method not in ('HEAD', 'OPTIONS')]
+    return [(method, path) for method, path in routes if (method != 'GET') == change]
+
+
+def change_addresses():
+    """Every address that changes a plugin, as the server has it, with each body that it accepts."""
+    found = [(method, path, body) for method, path in addresses(change=True)
+             for body in (['{}'] if path.endswith('/reload') else ['{"enabled": true}', '{"enabled": false}'])]
+    assert len(found) >= 3
+    return found
+
+
+def read_addresses(names):
+    found = [(method, path.replace('{name}', name), None) for method, path in addresses(change=False)
+             for name in (names if '{name}' in path else [''])]
+    assert len(found) >= 2
+    return found
+
+
 def changes(before, after):
     return {part: (before[part], after[part]) for part in before if before[part] != after[part]}
 
@@ -411,6 +454,10 @@ def edit(folder, path, old, new):
 async def get(client, path):
     async with client.get(path, allow_redirects=False) as resp:
         return resp.status, await resp.text()
+
+
+def demo_parts():
+    return sys.modules['plugins.demo.app.parts']
 
 
 class TestOnOffReload:
@@ -463,6 +510,130 @@ class TestOnOffReload:
         BaseWorld.set_config('main', 'demo.steps', 0)
         assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
         assert demo.state == 'on'
+
+    async def test_what_it_adds_at_the_last_moment(self, api_v2_client, plugin_svc, add_plugin, shape):
+        """Whatever a task, a request or its destroy hook still adds while the plugin is turned off is gone after that, or
+        the answer says that something is left behind."""
+        last = '''
+LAST = []
+
+
+async def add_last(services):
+    for step in LAST:
+        await step(services)
+
+
+async def wait_and_add(services):
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await add_last(services)
+
+
+async def add_waiting_task(services):
+    TASKS.append(asyncio.get_running_loop().create_task(wait_and_add(services)))
+
+
+async def add_waiting_page(services):
+    async def wait(request):
+        await wait_and_add(services)
+    services.get('app_svc').application.router.add_route('GET', '/plugin/demo/wait', wait)
+
+
+'''
+        files = dict(FILES, **{'app/parts.py': PARTS.replace('ENABLE = [', last + 'ENABLE = [add_waiting_task, add_waiting_page, ')})
+        files['hook.py'] = HOOK + "    if parts.BaseWorld.get_config('demo.last') == 'destroy':\n        await parts.add_last(services)\n"
+        demo = await add_plugin(on=False, **files)
+        off, clean, left = shape(), set(), set()
+        steps = [step.__name__ for step in (*demo_parts().ENABLE, *demo_parts().EXPAND)]
+        for moment, name in itertools.product(('task', 'request', 'destroy'), steps):
+            if demo.leftovers:  # as after a restart
+                demo_parts().LAST.clear()
+                plugin_svc._remove_services(demo)
+                assert await plugin_svc._end_tasks(demo) == 0
+                demo.leftovers = ()
+            if name in ('add_port', 'add_service'):  # only the plugin can close its port, and a second service hides the first one's
+                continue
+            BaseWorld.set_config('main', 'demo.last', moment)
+            await plugin_svc.switch(demo, True)
+            parts, request = demo_parts(), None
+            if moment != 'task':  # only one of them adds it
+                for task in parts.TASKS:
+                    task.cancel()
+                await asyncio.gather(*parts.TASKS, return_exceptions=True)
+            if moment == 'request':
+                request = asyncio.create_task(api_v2_client.get('/plugin/demo/wait'))
+                while not any(BaseService.get_service('app_svc').plugin_routes._requests.values()):
+                    await asyncio.sleep(0.01)
+            parts.LAST[:] = [getattr(parts, name)]
+            answer = await plugin_svc.switch(demo, False)
+            if request:
+                await asyncio.gather(request, return_exceptions=True)
+            different = changes(off, shape())
+            assert not different or answer['reasons'], (moment, name, different)
+            (left if answer['reasons'] else clean).add((moment, name))
+        assert len(clean) >= 30, left
+
+    async def test_objects_that_the_saved_state_brought_back(self, plugin_svc, demo, shape):
+        """A plugin starts with what its files say, not with what an earlier start has left in the store."""
+        on, services = shape(), BaseService.get_services()
+        ram = BaseService.get_service('data_svc').ram
+        old = {kind: [copy.copy(obj) for obj in objects if getattr(obj, 'plugin', None) == 'demo'] for kind, objects in core_objects().items()}
+        service = services['demo_svc']
+        await plugin_svc.switch(demo, False)
+        tried = 0
+        for kind, objects in old.items():
+            for obj in objects:
+                obj.name = 'of an earlier start'
+                ram[kind].append(obj)
+                tried += 1
+        assert tried >= 5
+        services['old_demo_svc'] = service
+        await plugin_svc.switch(demo, True)
+        assert changes(on, shape()) == {}
+        assert not [obj for objects in core_objects().values() for obj in objects if getattr(obj, 'name', '') == 'of an earlier start']
+
+    async def test_code_in_the_saved_state_is_not_read_again(self, plugin_svc, demo, tmp_path):
+        """Else the saved state would hold classes that no longer exist, and nothing could be saved any more."""
+        ram, parts = BaseService.get_service('data_svc').ram, demo_parts()
+        ram['sources'][0].extra = parts.DemoEncoder('x', '')
+        await plugin_svc.switch(demo, False)
+        edit(tmp_path / 'plugins/demo', 'app/parts.py', 'VERSION = 1', 'VERSION = 2')
+        assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        assert demo_parts() is parts
+        assert type(pickle.loads(pickle.dumps(ram['sources']))[0].extra) is parts.DemoEncoder
+
+    async def test_another_thread_that_imports_meanwhile(self, plugin_svc, demo, monkeypatch, shape):
+        """Python stops a walk over its table of modules when a module is added meanwhile. This name adds one whenever it is looked at."""
+        added = []
+
+        def add():
+            added.append('imported_meanwhile_%d' % len(added))
+            monkeypatch.setitem(sys.modules, added[-1], types.ModuleType(added[-1]))
+
+        class Name(str):
+            def __eq__(self, other):
+                add()
+                return str.__eq__(self, other)
+
+            __hash__ = str.__hash__
+
+            def startswith(self, *args):
+                add()
+                return str.startswith(self, *args)
+
+            def split(self, *args):
+                add()
+                return str.split(self, *args)
+        on = shape()
+        monkeypatch.setitem(sys.modules, Name('looked_at'), types.ModuleType('looked_at'))
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+        assert (demo.state, changes(on, shape())) == ('on', {})
+        BaseWorld.set_config('main', 'demo.steps', 3)
+        with pytest.raises(PluginChangeFailed) as e:
+            await plugin_svc.reload(demo)  # also puts the old modules back
+        assert set(e.value.details['reasons']) == {'ValueError: stopped after add_task'}
+        assert len(added) >= 5
 
     async def test_own_copy_and_unsaved_facts_stay(self, plugin_svc, demo):
         ram = BaseService.get_service('data_svc').ram
@@ -652,7 +823,8 @@ class TestSoftwareThatNobodyAtTheServerChose:
             return
         with pytest.raises(PluginChangeRefused) as e:
             await plugin_svc.switch(plugin, True)
-        assert 'Someone at the server' in e.value.details['reasons'][0]
+        # A running Caldera writes its own list over the file when it stops, so the order matters
+        assert re.search('Someone at the server .*stop Caldera.* add it .*settings file.* start Caldera$', e.value.details['reasons'][0])
         assert (plugin.state, plugin.enabled_next_start, settings.read_text(), changes(before, shape())) == ('off', False, saved, {})
         # The same plugin when the settings file named it: a user may take back the choice "off", also after a failed start
         for steps in (0, 3):
@@ -666,6 +838,105 @@ class TestSoftwareThatNobodyAtTheServerChose:
             if plugin.started:
                 await plugin.get_hook('destroy')(BaseService.get_services())
                 plugin.started = False
+
+
+class TestPromiseThatIsGone:
+    """The code of a plugin may run when a web page asks for it only while its file on disk still promises that this is
+    harmless. The old code in memory cannot promise it for new code."""
+
+    PROMISE = "live = ('on', 'off', 'reload')"
+    # Nothing of the new code runs, not even what stands outside of its functions
+    PLAIN = {
+        **{'live = %r' % (live,): 'live = %r' % (live,) for live in TestSoftwareThatNobodyAtTheServerChose.LINES if 'on' not in live},
+        'no line': '', 'a text': "live = 'on'", 'nothing': 'live = None', 'worked out': "live = tuple(['on', 'off', 'reload'])",
+        'taken back': PROMISE + '\ndel live', 'changed on a condition': PROMISE + '\nif name:\n    live = ()',
+        'changed by a loop': PROMISE + '\nfor live in [()]:\n    pass', 'in a function': 'def f():\n    ' + PROMISE,
+        'in a text': "'''\n%s\n'''" % PROMISE, 'in a comment': '# ' + PROMISE, 'not in the outer level': 'if name:\n    ' + PROMISE,
+        'broken file': PROMISE + '\nlive = (', 'no file': None,
+    }
+    # Only running it shows it, so its functions stay unused
+    HIDDEN = {
+        'hidden': PROMISE + "\nglobals().pop('live')", 'changed out of sight': PROMISE + "\nglobals().update({'live': ('off',)})",
+        'no address either': PROMISE + "\nglobals().pop('live')\ndel address",
+    }
+    RUNS = "open('ran', 'a').write('%s ')\n"
+    STATES = ('on', 'off', 'off, and the settings file named it', 'failed when Caldera started', 'failed', 'changes are turned off',
+              'old code without reload', 'saved state holds its code')
+
+    def new_code(self, line):
+        hook = HOOK.replace(self.PROMISE, line)
+        for name in ('enable', 'expansion', 'destroy'):
+            hook = hook.replace('async def %s(services):\n' % name, 'async def %s(services):\n    %s' % (name, self.RUNS % name))
+        return self.RUNS % 'import' + hook
+
+    async def bring(self, state, plugin_svc, add_plugin, start_server):
+        ram = BaseService.get_service('data_svc').ram
+        ram['plugins'].clear()
+        for name in [name for name in list(sys.modules) if name.startswith('plugins.demo')]:
+            del sys.modules[name]
+        plugin_svc._named_at_start = frozenset(['other'])
+        for prop, value in {'plugins': ['other'], 'plugins.live.enabled': True, 'demo.steps': 0}.items():
+            BaseWorld.set_config('main', prop, value)
+        files = dict(FILES)
+        if state == 'old code without reload':
+            files['hook.py'] = HOOK.replace(self.PROMISE, "live = ('on', 'off')")
+        if state == 'failed when Caldera started':
+            BaseWorld.set_config('main', 'demo.steps', 3)
+            demo = await start_server(**files)
+        else:
+            demo = await add_plugin(on=state in ('on', 'saved state holds its code'), **files)
+        if state == 'off, and the settings file named it':
+            plugin_svc._named_at_start = frozenset(['demo'])
+        elif state == 'changes are turned off':
+            BaseWorld.set_config('main', 'plugins.live.enabled', False)
+        elif state == 'saved state holds its code':
+            ram['sources'][0].extra = sys.modules['plugins.demo.app.parts'].on_event
+            await plugin_svc.switch(demo, False)
+        elif state == 'failed':
+            BaseWorld.set_config('main', 'demo.steps', 3)
+            with pytest.raises(PluginChangeFailed):
+                await plugin_svc.switch(demo, True)
+        BaseWorld.set_config('main', 'demo.steps', 0)
+        return demo
+
+    @pytest.mark.parametrize('state', STATES)
+    async def test_no_change_runs_the_new_code(self, api_v2_client, plugin_svc, add_plugin, start_server, settings, tmp_path, state):
+        hook, ran, answers = tmp_path / 'plugins/demo/hook.py', tmp_path / 'ran', set()
+        addresses = change_addresses()
+        for what, line in {**self.PLAIN, **self.HIDDEN}.items():
+            demo = await self.bring(state, plugin_svc, add_plugin, start_server)
+            was_on, chosen = demo.enabled, demo.enabled_next_start or 'demo' in plugin_svc._named_at_start
+            hook.unlink()
+            if line is not None:
+                hook.write_text(self.new_code(line))
+            for method, path, body in (*reversed(addresses), *addresses):
+                async with api_v2_client.request(method, path.replace('{name}', 'demo'), data=body, headers=RED) as resp:
+                    assert resp.status in (200, 409, 500), (what, path, body)
+                    answers.add(resp.status)
+                assert (ran.read_text() if ran.exists() else '').split() in ([], *([['import']] if what in self.HIDDEN else ())), (what, path, body)
+                ran.unlink(missing_ok=True)
+                was_on = was_on and demo.enabled
+                assert demo.enabled == was_on or what in self.HIDDEN, (what, path, body)
+                if what in self.PLAIN and not was_on and not chosen:
+                    assert 'demo' not in yaml.safe_load(settings.read_text())['plugins'], (what, path, body)
+            if demo.enabled:
+                await plugin_svc.switch(demo, False)
+            assert demo.leftovers == () or not demo.leftovers, what
+        assert len(self.PLAIN) >= 15 and 409 in answers
+
+    @pytest.mark.parametrize('line', [*PLAIN.values(), *HIDDEN.values()], ids=[*PLAIN, *HIDDEN])
+    async def test_old_code_stays_until_the_file_is_repaired(self, api_v2_client, plugin_svc, demo, shape, tmp_path, line):
+        before, hook = shape(), tmp_path / 'plugins/demo/hook.py'
+        hook.unlink()
+        if line is not None:
+            hook.write_text(self.new_code(line))
+        with pytest.raises((PluginChangeRefused, PluginChangeFailed)) as e:
+            await plugin_svc.reload(demo)
+        assert e.value.details['reasons']
+        assert (changes(before, shape()), demo.state, demo.live) == ({}, 'on', ['on', 'off', 'reload'])
+        assert await get(api_v2_client, '/plugin/demo/gui') == (200, 'version 1')
+        hook.write_text(HOOK)
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
 
 
 def by_ability(**kwargs):
@@ -697,6 +968,9 @@ IN_USE = {
         ram['operations'].append(operation(steps=['user']))),
     'requirement of a step': lambda ram: (
         ram['abilities'].append(by_ability(requirements=[Requirement('plugins.demo.app.parts', [])])),
+        ram['operations'].append(operation(steps=['user']))),
+    'payload of a step': lambda ram: (
+        ram['abilities'].append(by_ability(executors=[Executor(name='sh', platform='linux', payloads=['built'])])),
         ram['operations'].append(operation(steps=['user']))),
     'waiting link of an operation': lambda ram: (
         ram['operations'].append(operation()), ram['operations'][-1].chain.append(link(stored_ability(ram)))),
@@ -731,6 +1005,46 @@ class TestInUse:
     async def test_can_be_turned_off(self, plugin_svc, demo, user):
         NOT_IN_USE[user](BaseService.get_service('data_svc').ram)
         assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[])
+
+    async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, tmp_path):
+        """Whatever an agent can download only while the plugin is on keeps it on, for a step and for a waiting link."""
+        ram, file_svc = BaseService.get_service('data_svc').ram, BaseService.get_service('file_svc')
+        for name in ('mine', 'mine.exe'):
+            (tmp_path / 'data/payloads').mkdir(parents=True, exist_ok=True)
+            (tmp_path / 'data/payloads' / name).write_text('my own')
+        files = [file_svc.remove_xored_extension(f) for _, _, found in itertools.chain(*map(os.walk, ('plugins', 'data'))) for f in found]
+        ids = [entry['id'] for section in BaseWorld.get_config(name='payloads').values() for entry in (section or {}).values()]
+        names = {*files, *ids, *file_svc.special_payloads, *('any' + name for name in file_svc.special_payloads if name[0] == '.')}
+        names |= {'%s:%s' % (packer, name) for packer in file_svc.packers for name in ('mine', 'built')}
+
+        async def downloads():
+            found = {}
+            for name in names:
+                try:
+                    found[name] = (await file_svc.get_file(dict(file=name)))[1]
+                except Exception:  # it is not there
+                    pass
+            return found
+        on = await downloads()
+        await plugin_svc.switch(demo, False)
+        off = await downloads()
+        await plugin_svc.switch(demo, True)
+        only_from_it = {name for name in on if on[name] != off.get(name)}
+        assert len(only_from_it) >= 10 and {'mine', 'mine.exe'} <= set(off)
+        for name in sorted(on):
+            user = by_ability(executors=[Executor(name='sh', platform='linux', payloads=[name])])
+            ram['abilities'].append(user)
+            for use in (operation(steps=['user']), operation()):
+                if not use.adversary.atomic_ordering:
+                    use.chain.append(link(user))
+                ram['operations'].append(use)
+                if name in only_from_it:
+                    with pytest.raises(PluginChangeRefused, match='in use'):
+                        await plugin_svc.switch(demo, False)
+                else:
+                    assert plugin_svc._in_use(demo) == [], name
+                ram['operations'].remove(use)
+            ram['abilities'].remove(user)
 
     @pytest.mark.parametrize('line', ['from plugins.demo.app.parts import DemoService', 'from plugins.demo.app import parts', 'import plugins.demo.app.parts as x'])
     async def test_other_plugin_that_imported_its_code(self, plugin_svc, demo, add_plugin, line):
@@ -792,6 +1106,117 @@ class TestInUse:
             assert 'learning_svc' in e.value.details['reasons'][0]
         finally:
             BaseService._services['learning_svc'] = before
+
+
+SECRET = 'secret'  # is in every name, paw and id that the test gives to a team
+
+
+def every_first_class():
+    """One new object of every kind that core stores, without a team and a name."""
+    needed = {'schedule': lambda: '0 0 * * *', 'task': lambda: operation(), 'name': str, 'description': str, 'module': str}
+    todo, made = [FirstClassObjectInterface], []
+    app = os.path.dirname(os.path.dirname(inspect.getfile(Plugin)))
+    for path in (*glob.glob(app + '/objects/c_*.py'), *glob.glob(app + '/data_encoders/*.py')):
+        importlib.import_module('app.' + os.path.relpath(path, app)[:-3].replace(os.sep, '.'))
+    while todo:
+        cls = todo.pop()
+        todo += cls.__subclasses__()
+        if inspect.isabstract(cls) or not cls.__module__.startswith('app.'):
+            continue
+        parameters = list(inspect.signature(cls.__init__).parameters.values())[1:]
+        made.append(cls(**{p.name: needed[p.name]() for p in parameters if p.default is p.empty and p.kind is not p.VAR_KEYWORD}))
+    return made
+
+
+def give(objects, team):
+    """Give the objects, and what they hold, to a team, and put SECRET into everything that names them."""
+    names, seen, todo = {}, [], list(objects)
+    while todo:
+        obj = todo.pop()
+        if isinstance(obj, (list, tuple)):
+            todo += obj
+        elif isinstance(obj, (FirstClassObjectInterface, Link)) and not any(obj is s for s in seen) and getattr(obj, 'plugin', '') != 'demo':
+            seen.append(obj)
+            todo += vars(obj).values()
+    for obj in seen:
+        obj.access = team
+        for field, value in list(vars(obj).items()):
+            if (re.search('(^|_)(name|id|paw|host|description|username)$', field) and isinstance(value, (str, type(None)))
+                    and SECRET not in str(value) and value != ABILITY):
+                names[value] = '%s-%s' % (SECRET, value or field)
+                setattr(obj, field, names[value])
+    for obj in seen:
+        if getattr(obj, 'atomic_ordering', None):
+            obj.atomic_ordering = [names.get(s, s) if isinstance(s, str) else dict(s, ability_id=names.get(s['ability_id'], s['ability_id']))
+                                   for s in obj.atomic_ordering]
+
+
+def secret_plugin(ram):
+    ram['plugins'].append(Plugin(name='secret_plugin', description='secret text', address='/secret', enabled=True))
+    return ram['plugins'][-1]
+
+
+def imports_its_code(ram, monkeypatch):
+    module = types.ModuleType('plugins.secret_plugin.hook')
+    module.parts = sys.modules['plugins.demo.app.parts']
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    secret_plugin(ram)
+
+
+# More ways to an answer that speaks about something else than the plugin itself
+ANSWERS = {
+    **{'in use: ' + way: lambda ram, _, use=use: use(ram) for way, use in IN_USE.items()},
+    'in use: code imported by another plugin': imports_its_code,
+    'in use: parser of another plugin': lambda ram, _: (secret_plugin(ram), ram['abilities'].append(
+        by_ability(plugin='secret_plugin', executors=[Executor(name='sh', platform='linux', parsers=[Parser('plugins.demo.app.parts', [])])]))),
+    'in use: planner of another plugin': lambda ram, _: (secret_plugin(ram), ram['planners'].append(
+        Planner(name='x', module='plugins.demo.app.parts', plugin='secret_plugin'))),
+    'the saved state holds its code': lambda ram, _: (
+        ram['sources'].append(Source(name='x', facts=[Fact(trait='a', value='b')])),
+        setattr(ram['sources'][-1].facts[0], 'extra', sys.modules['plugins.demo.app.parts'].on_event)),
+    'its object is there': lambda ram, _: (secret_plugin(ram), ram['abilities'].append(
+        Ability(ability_id=ABILITY, name='x', plugin='secret_plugin', executors=[Executor(name='sh', platform='linux')]))),
+    'another change runs': lambda ram, _: asyncio.ensure_future(BaseService.get_service('plugin_svc')._one_at_a_time(
+        secret_plugin(ram), asyncio.Event().wait)),
+    'nothing': lambda ram, _: None,
+}
+
+
+class TestNothingOfTheOtherTeam:
+    """No answer from an address for plugins holds a name, a paw or an id of the team that the user is not in."""
+
+    WITHOUT_NAMES = {'nothing', 'the saved state holds its code'}  # these answers name nothing of the own team either
+
+    @pytest.mark.parametrize('way', ANSWERS)
+    async def test_every_answer(self, api_v2_client, plugin_svc, demo, monkeypatch, way):
+        ram = BaseService.get_service('data_svc').ram
+        if way == 'its object is there':
+            await plugin_svc.switch(demo, False)
+        before = {id(obj) for objects in core_objects().values() for obj in objects}
+        ANSWERS[way](ram, monkeypatch)
+        await asyncio.sleep(0)
+        for obj in every_first_class():
+            obj.store(ram)
+        made = {kind: [obj for obj in objects if id(obj) not in before] for kind, objects in core_objects().items()}
+        assert all(made.values()), [kind for kind in made if not made[kind]]
+        plugins = [plugin.name for plugin in ram['plugins']]
+        keys, asked, own = {BaseWorld.Access.RED: RED, BaseWorld.Access.BLUE: BLUE}, 0, False
+        for team in (BaseWorld.Access.BLUE, BaseWorld.Access.RED, BaseWorld.Access.HIDDEN):
+            give([obj for objects in made.values() for obj in objects], team)
+            plugins = [plugin.name for plugin in ram['plugins']]
+            for user, headers in keys.items():
+                for method, path, body in (*read_addresses(plugins), *reversed(change_addresses()), *change_addresses()):
+                    async with api_v2_client.request(method, path.replace('{name}', 'demo'), data=body, headers=headers) as resp:
+                        text = await resp.text()
+                    assert resp.status != 404 and (resp.status == 403) >= (user is BaseWorld.Access.BLUE and method != 'GET'), (path, text)
+                    shown = SECRET in text.replace(path.rsplit('/', 1)[1], '')  # the user has written this name
+                    assert not shown or user is team, (team, user, method, path, body, text)
+                    own = own or shown and method != 'GET'
+                    asked += 1
+        assert asked >= 30
+        assert own == (way not in self.WITHOUT_NAMES)  # else the test looks for something that no answer can hold
+        if plugin_svc._task:
+            plugin_svc._task.cancel()
 
 
 STUBBORN = '''
@@ -908,7 +1333,13 @@ class TestPluginsThatMisbehave:
 
 
 class TestReload:
+    @pytest.fixture(autouse=True)
+    def compiled_files(self, monkeypatch):
+        """Python writes them also when the environment of the test run says no, as the usual server does."""
+        monkeypatch.setattr(sys, 'dont_write_bytecode', False)
+
     async def test_runs_the_code_on_disk(self, api_v2_client, plugin_svc, demo, tmp_path):
+        assert os.path.exists(importlib.util.cache_from_source(sys.modules['plugins.demo.app.parts'].__file__))
         edit(tmp_path / 'plugins/demo', 'app/parts.py', 'VERSION = 1', 'VERSION = 2')
         await plugin_svc.reload(demo)
         assert await get(api_v2_client, '/plugin/demo/gui') == (200, 'version 2')

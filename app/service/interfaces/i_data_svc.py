@@ -39,7 +39,7 @@ class DataServiceInterface(ObjectServiceInterface):
         user's own copy wins, as it does when the server starts, and one of another plugin is reported.
 
         :param plugin:
-        :return: a list of texts, one for each object that belongs to another plugin
+        :return: a list of the stored objects that the plugin also has and that belong to another plugin
         """
         raise NotImplementedError
 

@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import ast
 import asyncio
 import functools
 import glob
@@ -85,7 +86,7 @@ class PluginService(PluginServiceInterface, BaseService):
         self._named_at_start = frozenset(self.get_config('plugins') or ())  # what the settings file asked for
         self._core_services = tuple(self.get_services())  # so create this one after the other services of core
         self._lock = asyncio.Lock()
-        self._changing = None  # name of the plugin that is changing
+        self._changing = None  # the plugin that is changing
         self._task = None  # the change that is running; asyncio itself does not keep it alive
         self._closing = False
         self._saved = True  # False while the settings file does not hold the choices made
@@ -103,17 +104,18 @@ class PluginService(PluginServiceInterface, BaseService):
         try:
             await asyncio.wait_for(self._lock.acquire(), self.SHUTDOWN_WAIT)
         except asyncio.TimeoutError:
-            self.log.warning('Shutting down while plugin=%s is still changing', self._changing)
+            self.log.warning('Shutting down while plugin=%s is still changing', self._changing and self._changing.name)
 
     async def _one_at_a_time(self, plugin, change):
         if self._closing:
             raise PluginChangeRefused('Caldera is shutting down', plugin=plugin.name)
         if self._lock.locked():
-            raise PluginChangeRefused('Another plugin change is running', plugin=self._changing)
+            raise PluginChangeRefused('Another plugin change is running',
+                                      **(dict(plugin=self._changing.name) if self._red_may_see(self._changing) else {}))
         if plugin.changing:
             raise PluginChangeRefused('The plugin is still starting', plugin=plugin.name)
         await self._lock.acquire()  # it is free, so this does not wait
-        self._changing, plugin.changing = plugin.name, True
+        self._changing, plugin.changing = plugin, True
 
         async def run():
             try:
@@ -136,7 +138,7 @@ class PluginService(PluginServiceInterface, BaseService):
             self._refuse_for(self._needs_someone_at_the_server(plugin), 'The plugin cannot be turned on from a web page')
         else:
             self._refuse_for(self._must_stay_on(plugin), 'The plugin must stay on')
-        if enabled and not plugin.enabled and 'on' in plugin.live:
+        if enabled and not plugin.enabled and 'on' in plugin.live and 'on' in self._supports_on_disk(plugin):
             await self._turn_on(plugin)
         elif not enabled and (plugin.enabled or plugin.started) and 'off' in plugin.live:
             self._refuse_for(self._in_use(plugin), 'The plugin is in use')
@@ -152,7 +154,10 @@ class PluginService(PluginServiceInterface, BaseService):
         self._refuse_for(self._must_stay_on(plugin), 'The plugin must stay on')
         self._refuse_for(self._in_use(plugin), 'The plugin is in use')
         self._refuse_for(self._held_by_saved_state(plugin), 'The plugin cannot be reloaded')
-        self._refuse_for(self._syntax_errors(plugin), 'The new code has an error')
+        self._refuse_for(self._syntax_errors(self._source_files(plugin)), 'The new code has an error')
+        if 'reload' not in self._supports_on_disk(plugin):
+            self._refuse_for(['its code on disk does not say any more that it can be reloaded while Caldera runs'],
+                             'The plugin cannot be reloaded')
 
         plugin.leftovers = await self._stop(plugin)
         if plugin.leftovers:
@@ -181,7 +186,7 @@ class PluginService(PluginServiceInterface, BaseService):
             self.log.warning('Starting plugin=%s with the code that was read before: %s' % (plugin.name, held[0]),
                              extra=dict(markup=False))
         if read_again:
-            self._refuse_for(self._syntax_errors(plugin), 'The new code has an error')
+            self._refuse_for(self._syntax_errors(self._source_files(plugin)), 'The new code has an error')
         if plugin.started:  # it failed while the server started, and nobody has cleaned up after it
             plugin.leftovers = self._replaced_core_services(plugin) or await self._stop(plugin)
             if plugin.leftovers:
@@ -206,7 +211,10 @@ class PluginService(PluginServiceInterface, BaseService):
 
         async def enable(services):
             importlib.import_module('plugins.%s.hook' % plugin.name)  # Plugin only logs what goes wrong here
-            plugin.load_plugin()
+            if not plugin.load_plugin():
+                raise PluginChangeFailed('its hook.py has no description or no address')
+            if 'on' not in plugin.supports:  # only now the code has run and can have changed what the file says
+                raise PluginChangeFailed('its code does not say that it can be turned on while Caldera runs')
             await plugin.enable(services)
 
         async def run(hook):
@@ -221,7 +229,10 @@ class PluginService(PluginServiceInterface, BaseService):
             await run(enable)
             taken = await data_svc.load_plugin_data(plugin)
             if taken:
-                raise PluginChangeFailed('it replaces what is already there: %s' % ', '.join(taken))
+                plugins = {p.name: p for p in data_svc.ram['plugins']}
+                raise PluginChangeFailed('it replaces what is already there: %s' % ', '.join(sorted({
+                    '%s "%s" belongs to plugin "%s"' % (type(obj).__name__.lower(), obj.name, obj.plugin)
+                    if self._red_may_see(obj, plugins.get(obj.plugin)) else 'something that you cannot see' for obj in taken})))
             await run(plugin.expand)
             await data_svc.create_or_update_everything_adversary()
             app_svc.use_plugin_templates(plugin.name, True)
@@ -241,7 +252,7 @@ class PluginService(PluginServiceInterface, BaseService):
 
     async def _stop(self, plugin):
         """Take the plugin away. Returns what is left behind; only a restart removes that."""
-        app_svc, leftovers = self.get_service('app_svc'), []
+        app_svc, leftovers, started = self.get_service('app_svc'), [], plugin.enabled or plugin.started
         application = app_svc.plugin_routes.application(plugin.name) or web.Application()
         # No other task runs from the check "in use" until swap() has taken the pages away and starts to wait
         await self._detach(plugin)
@@ -250,7 +261,7 @@ class PluginService(PluginServiceInterface, BaseService):
         if left:
             leftovers.append('%d of its requests did not end' % left)
         app_svc.use_plugin_templates(plugin.name, False)
-        destroy = plugin.get_hook('destroy')
+        destroy = plugin.get_hook('destroy') if started else None  # else its code has not been allowed to run
         if destroy:
             try:
                 await self._run_hook(destroy, application)
@@ -295,13 +306,7 @@ class PluginService(PluginServiceInterface, BaseService):
 
     async def _end_tasks(self, plugin):
         """End the tasks that run code of the plugin. Returns how many did not end."""
-        its_own, inside = set(), set()
-        for task in asyncio.all_tasks() - {asyncio.current_task()}:
-            modules = self._modules_running(task)
-            if modules and plugin_of(modules[0]) == plugin.name:
-                its_own.add(task)
-            elif plugin.name in map(plugin_of, modules):
-                inside.add(task)  # a task of core or of a library that is in the plugin's code now, such as a download
+        its_own, inside = self._tasks_of(plugin)
         for task in its_own:
             task.cancel()
         left = its_own | inside
@@ -310,8 +315,18 @@ class PluginService(PluginServiceInterface, BaseService):
         for task in left:
             task.cancel()
         if left:
-            _, left = await asyncio.wait(left, timeout=self.GRACE)
-        return len(left)
+            await asyncio.wait(left, timeout=self.GRACE)
+        return len(set().union(*self._tasks_of(plugin)))  # looked up again, because a task that ends may start another one
+
+    def _tasks_of(self, plugin):
+        its_own, inside = set(), set()
+        for task in asyncio.all_tasks() - {asyncio.current_task()}:
+            modules = self._modules_running(task)
+            if modules and plugin_of(modules[0]) == plugin.name:
+                its_own.add(task)
+            elif plugin.name in map(plugin_of, modules):
+                inside.add(task)  # a task of core or of a library that is in the plugin's code now, such as a download
+        return its_own, inside
 
     @staticmethod
     def _modules_running(task):
@@ -363,59 +378,111 @@ class PluginService(PluginServiceInterface, BaseService):
 
     def _needs_someone_at_the_server(self, plugin):
         """A plugin may download, install or run software when it starts, unless its `live` line promises that it does not."""
-        if 'on' in plugin.supports or plugin.name in self._named_at_start or plugin.enabled_next_start:
+        if plugin.name in self._named_at_start or plugin.enabled_next_start or 'on' in self._supports_on_disk(plugin):
             return []
-        return ['its start may download, install or run software. Someone at the server has to add it to `plugins` in '
-                'the settings file and restart Caldera']
+        return ['its start may download, install or run software. Someone at the server has to stop Caldera, add it to '
+                '`plugins` in the settings file, and then start Caldera']
+
+    def _supports_on_disk(self, plugin):
+        """What the `live` line in its hook.py promises now. The file is read, not run: nothing in it may run without that
+        promise. So only one plain line counts, and none when `live` is set in a second place or worked out."""
+        path = 'plugins/%s/hook.py' % plugin.name
+        self._refuse_for(self._syntax_errors([path]), 'The new code has an error')
+        with open(path, 'rb') as source, warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            tree = ast.parse(source.read(), path)
+        changed = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == 'live' and not isinstance(n.ctx, ast.Load)]
+        lines = [n.value for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and n.targets == changed]
+        try:
+            return Plugin.read_live(ast.literal_eval(lines[0])) if lines else ()
+        except ValueError:  # it is worked out
+            return ()
+
+    def _red_may_see(self, *objects):
+        """Only a red user may change a plugin, so an answer names nothing that belongs to the other team."""
+        return all(obj is None or obj.access in (self.Access.APP, self.Access.RED) for obj in objects)
 
     def _in_use(self, plugin):
         """Why the plugin cannot be turned off now. Does not wait, so nothing can start between this and _stop()."""
-        ram, name, reasons = self.get_service('data_svc').ram, plugin.name, set()
+        ram, name, reasons, unseen = self.get_service('data_svc').ram, plugin.name, set(), set()
         abilities = {a.ability_id: a for a in ram['abilities']}
+        plugins = {p.name: p for p in ram['plugins']}
         obfuscators = {o.name: plugin_of(o.module) for o in ram['obfuscators']}
+        serves = self._payloads_of(plugin)
+
+        def add(reason, *named):
+            (reasons if self._red_may_see(*named) else unseen).add(reason)
+
+        def runs_its_code(ability):
+            return name in {ability.plugin, *(plugin_of(r.module) for r in ability.requirements or ()),
+                            *(plugin_of(p.module) for e in ability.executors for p in e.parsers or ())}
 
         def needs(ability):
-            return ability is not None and name in {
-                ability.plugin, *(plugin_of(r.module) for r in ability.requirements or ()),
-                *(plugin_of(p.module) for e in ability.executors for p in e.parsers or ())}
+            return ability is not None and (runs_its_code(ability) or any(serves(p) for e in ability.executors for p in e.payloads))
 
-        def waits(link):
-            return not link.finish and not link.can_ignore() and needs(link.ability)
+        def check_links(links, label, *named):
+            for link in links:
+                if not link.finish and not link.can_ignore() and (needs(link.ability) or any(map(serves, link.executor.payloads))):
+                    add('%s: waiting step "%s"' % (label, link.ability.name), *named, link.ability, abilities.get(link.ability.ability_id))
 
-        def check(operation, label):
+        def check(operation, label, *named):
             planner = operation.planner
             if planner and name in (planner.plugin, plugin_of(planner.module)):
-                reasons.add('%s: planner "%s"' % (label, planner.name))
+                add('%s: planner "%s"' % (label, planner.name), *named, planner)
             if obfuscators.get(operation.obfuscator) == name:
-                reasons.add('%s: obfuscator "%s"' % (label, operation.obfuscator))
+                add('%s: obfuscator "%s"' % (label, operation.obfuscator), *named)
             for step in operation.adversary.atomic_ordering if operation.adversary else ():
                 ability = abilities.get(step if isinstance(step, str) else step.get('ability_id'))
                 if needs(ability):
-                    reasons.add('%s: ability "%s"' % (label, ability.name))
-            for link in operation.chain:
-                if waits(link):
-                    reasons.add('%s: waiting step "%s"' % (label, link.ability.name))
+                    add('%s: ability "%s"' % (label, ability.name), *named, ability)
+            check_links(operation.chain, label, *named)
 
         for operation in ram['operations']:
             if not operation.finish:
-                check(operation, 'operation "%s"' % operation.name)
+                check(operation, 'operation "%s"' % operation.name, operation)
         for schedule in ram['schedules']:
-            check(schedule.task, 'schedule "%s"' % schedule.task.name)
+            check(schedule.task, 'schedule "%s"' % schedule.task.name, schedule, schedule.task)
         for agent in ram['agents']:
-            reasons.update('agent %s: waiting step "%s"' % (agent.paw, link.ability.name)
-                           for link in agent.links if waits(link))
+            check_links(agent.links, 'agent %s' % agent.paw, agent)
 
         others = {p.name for p in ram['plugins'] if p.enabled} - {name}
-        reasons.update('plugin "%s": its abilities use code of it' % a.plugin for a in ram['abilities'] if a.plugin in others and needs(a))
-        reasons.update('plugin "%s": its planners use code of it' % p.plugin
-                       for p in ram['planners'] if p.plugin in others and plugin_of(p.module) == name)
+        for ability in ram['abilities']:
+            if ability.plugin in others and runs_its_code(ability):
+                add('plugin "%s": its abilities use code of it' % ability.plugin, plugins[ability.plugin])
+        for planner in ram['planners']:
+            if planner.plugin in others and plugin_of(planner.module) == name:
+                add('plugin "%s": its planners use code of it' % planner.plugin, plugins[planner.plugin])
         for module_name, module in list(sys.modules.items()):
             if plugin_of(module_name) in others and any(
                     plugin_of(value) == name for value in list(vars(module).values())
                     if inspect.isclass(value) or inspect.isfunction(value) or inspect.ismodule(value)):
-                reasons.add('plugin "%s" uses code of it' % plugin_of(module_name))
+                add('plugin "%s" uses code of it' % plugin_of(module_name), plugins[plugin_of(module_name)])
         reasons.update(self._replaced_core_services(plugin))
+        if unseen:  # somebody at the server can find out more
+            self.log.info('In use: plugin=%s, %s' % (name, '; '.join(sorted(unseen))), extra=dict(markup=False))
+            reasons.add('something that you cannot see uses it')
         return sorted(reasons)
+
+    def _payloads_of(self, plugin):
+        """A function that tells whether a payload would come from this plugin. It looks where file_svc.get_file() does."""
+        file_svc, name = self.get_service('file_svc'), plugin.name
+        files = {f for sub in ('', 'data') for _, _, found in os.walk(os.path.join('plugins', name, sub, 'payloads')) for f in found}
+        special = {key for key, function in file_svc.special_payloads.items() if plugin_of(function) == name}
+        endings = tuple(key for key in special if key.startswith('.'))
+        packers = {key for key, packer in file_svc.packers.items() if plugin_of(packer) == name}
+
+        def entries(config):
+            return [(key, entry['id']) for section in ('standard_payloads', 'special_payloads')
+                    for key, entry in (config.get(section) or {}).items() if isinstance(entry, dict) and entry.get('id')]
+        known = entries(self.get_config(name='payloads') or {})
+        own_ids = {number for _, number in entries(self.get_service('data_svc')._plugin_payloads.get(name, {}))}
+
+        def serves(payload):
+            packer, _, payload = str(payload).rpartition(':')
+            names = {payload, *(key for key, number in known if number == payload)}
+            return (packer in packers or payload in own_ids or bool(endings) and payload.endswith(endings)
+                    or any(n in special or n in files or file_svc.add_xored_extension(n) in files for n in names))
+        return serves
 
     def _replaced_core_services(self, plugin):
         return ['it replaced the core service "%s"' % name for name in self._core_services
@@ -448,9 +515,10 @@ class PluginService(PluginServiceInterface, BaseService):
     def _source_files(plugin):
         return [*glob.iglob('plugins/%s/*.py' % plugin.name), *glob.iglob('plugins/%s/app/**/*.py' % plugin.name, recursive=True)]
 
-    def _syntax_errors(self, plugin):
+    @staticmethod
+    def _syntax_errors(paths):
         errors = []
-        for path in self._source_files(plugin):
+        for path in paths:
             try:
                 with open(path, 'rb') as source, warnings.catch_warnings():
                     warnings.simplefilter('ignore')
@@ -464,7 +532,7 @@ class PluginService(PluginServiceInterface, BaseService):
     def _take_modules(self, plugin):
         """Forget the imported code of the plugin, so that the next import reads its files. Returns the old modules."""
         package = 'plugins.%s' % plugin.name
-        old = {name: module for name, module in sys.modules.items() if name == package or name.startswith(package + '.')}
+        old = {name: module for name, module in list(sys.modules.items()) if name == package or name.startswith(package + '.')}
         for name in old:
             del sys.modules[name]
         for path in self._source_files(plugin):  # Python takes a file of the same size and second for unchanged
@@ -477,7 +545,7 @@ class PluginService(PluginServiceInterface, BaseService):
 
     def _put_modules(self, plugin, old):
         package = 'plugins.%s' % plugin.name
-        for name in [n for n in sys.modules if n == package or n.startswith(package + '.')]:
+        for name in [n for n in list(sys.modules) if n == package or n.startswith(package + '.')]:
             del sys.modules[name]
         sys.modules.update(old)
         if package in old:
