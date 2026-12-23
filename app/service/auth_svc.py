@@ -302,14 +302,16 @@ class AuthService(AuthServiceInterface, BaseService):
         return ()
 
     async def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
-        """Who sends a request, as (name, type): the account, or the group of the API key that was used."""
+        """Who sends a request, as (name, type): the account, or the group of the API key that was used.
+
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
         username = await aiohttp_security_api.authorized_userid(request)
         if username:
             return username, 'account'
-        for group, option in (('red', CONFIG_API_KEY_RED), ('blue', CONFIG_API_KEY_BLUE)):
-            if verify_hash(self.get_config(option), request.headers.get(HEADER_API_KEY)):
-                return group, 'api_key'
-        return None, None
+        groups = {CONFIG_API_KEY_RED: 'red', CONFIG_API_KEY_BLUE: 'blue'}
+        api_key_name = await self._find_api_key(request)
+        return (groups[api_key_name], 'api_key') if api_key_name else (None, None)
 
     async def is_request_authenticated(self, request):
         """True for a request with a valid API key or the session of a user.

@@ -79,5 +79,6 @@ class AuthServiceInterface(abc.ABC):
         Tell who sends a request
         :param request:
         :return: (name, type); type is 'account' or 'api_key', the name of a key is its group
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
         """
         raise NotImplementedError

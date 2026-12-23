@@ -26,6 +26,8 @@ import inspect
 import re
 import threading
 import time
+from collections import ChainMap
+from functools import partial
 from unittest import mock
 
 import pytest
@@ -67,6 +69,24 @@ def compared():
 
     with mock.patch.object(PasswordHasher, 'verify', _verify):
         yield texts
+
+
+@pytest.fixture
+def methods_for_a_request(api_v2_client, auth_svc):
+    """Each public coroutine method of the authentication service that takes a request, by name. It is called with the API
+    key and the login form of a caller who is not signed in, and returns the refusal, if any."""
+    async def _call(method, parameters, key, form):
+        policy = mock.AsyncMock(identify=mock.AsyncMock(return_value=None))
+        request = mock.Mock(headers=key, post=mock.AsyncMock(return_value=form), app=api_v2_client.app,
+                            config_dict=ChainMap(dict(aiohttp_security_identity_policy=policy), api_v2_client.app))
+        try:
+            await method(**{name: request if name == 'request' else 'app' for name in parameters})
+        except web.HTTPException as refusal:
+            return refusal
+
+    methods = {name: (method, inspect.signature(method).parameters)
+               for name, method in inspect.getmembers(auth_svc, inspect.iscoroutinefunction) if not name.startswith('_')}
+    return {name: partial(_call, method, parameters) for name, (method, parameters) in methods.items() if 'request' in parameters}
 
 
 async def _status(client, key=None, path='/api/v2/planners'):
@@ -228,26 +248,36 @@ async def test_each_name_is_compared_once(api_v2_client, auth_svc, compared, unu
     assert logged_in == [(name, 'admin') for name in usable] != []
 
 
-async def test_each_method_that_may_be_busy_says_so(auth_svc, busy):
+@pytest.mark.parametrize('caller', [*CALLERS, 'blue'])
+async def test_no_method_compares_a_hash_on_the_event_loop(methods_for_a_request, auth_svc, caller):
+    """Also in the methods that a route only reaches with a right key. No key is recognized from an earlier request."""
+    def _verify(self, hash_val, text):
+        threads.append(threading.get_ident())
+        return verify(self, hash_val, text)
+
+    verify, on_the_loop, with_a_check = PasswordHasher.verify, [], []
+    with mock.patch.object(PasswordHasher, 'verify', _verify):
+        for name, call in methods_for_a_request.items():
+            threads = []
+            with mock.patch.dict(auth_svc._known_api_keys, clear=True):
+                await call(*CALLERS.get(caller, (BLUE, LOGIN)))
+            if threads:
+                with_a_check.append(name)
+            if threading.get_ident() in threads:
+                on_the_loop.append(name)
+    assert on_the_loop == []
+    assert len(methods_for_a_request) >= 9 and len(with_a_check) >= 5, (list(methods_for_a_request), with_a_check)
+
+
+async def test_each_method_that_may_be_busy_says_so(methods_for_a_request, busy):
     """The methods for a request in the authentication service. Plugins call them: the interface names the answer, or the
     method itself if it is not in the interface."""
-    request = mock.Mock(headers=CALLERS['right'][0], post=mock.AsyncMock(return_value=CALLERS['right'][1]),
-                        config_dict=dict(aiohttp_security_identity_policy=mock.AsyncMock(identify=mock.AsyncMock(return_value=None))))
-    may_be_busy = []
-    for name, method in inspect.getmembers(auth_svc, inspect.iscoroutinefunction):
-        parameters = inspect.signature(method).parameters
-        if name.startswith('_') or 'request' not in parameters:
-            continue
-        try:
-            await method(**{key: request if key == 'request' else 'app' for key in parameters})
-        except web.HTTPServiceUnavailable:
-            may_be_busy.append(name)
-        except web.HTTPException:
-            pass  # any other answer is not looked at here
+    may_be_busy = [name for name, call in methods_for_a_request.items()
+                   if isinstance(await call(*CALLERS['right']), web.HTTPServiceUnavailable)]
     unnamed = [name for name in may_be_busy
                if 'HTTPServiceUnavailable' not in (inspect.getdoc(getattr(AuthServiceInterface, name, getattr(AuthService, name))) or '')]
     assert unnamed == []
-    assert len(may_be_busy) >= 4, may_be_busy
+    assert len(may_be_busy) >= 5, may_be_busy
 
 
 async def test_the_login_page_gets_a_reason(api_v2_client, busy, caplog):
