@@ -622,6 +622,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             self.stopped_because = start_error
             self.state = self.states['FINISHED']
             self.finish = self.get_current_timestamp()
+            await services.get('app_svc').save_state()
             return
         await self._init_source()
         await self._load_objective(data_svc)
@@ -629,6 +630,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             if self.steps_at_start is None and not self.chain:
                 self.steps_at_start = await self._describe_steps(data_svc)
             await self.cede_control_to_planner(services)
+            await services.get('app_svc').save_state()
             await self.write_event_logs_to_disk(services.get('file_svc'), data_svc, output=True)
         except Exception as e:
             logging.error(e, exc_info=True)

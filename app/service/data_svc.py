@@ -147,9 +147,10 @@ class DataService(DataServiceInterface, BaseService):
             DataService._delete_file(file_path)
 
     async def save_state(self):
-        await self._prune_non_critical_data()
+        # The kinds that each start makes again are left out
+        ram = {kind: objects for kind, objects in self.ram.items() if kind not in self.NOT_SAVED}
         # Written beside the last saved state, which stays complete until the new one is
-        await self.get_service('file_svc').save_file('new_object_store', pickle.dumps(self.ram), 'data')
+        await self.get_service('file_svc').save_file('new_object_store', pickle.dumps(ram), 'data')
         if os.path.exists('data/object_store'):
             shutil.copymode('data/object_store', 'data/new_object_store')
         os.replace('data/new_object_store', 'data/object_store')
@@ -694,10 +695,6 @@ class DataService(DataServiceInterface, BaseService):
                           requirements=requirements, privilege=privilege, repeatable=repeatable, buckets=buckets,
                           access=access, singleton=singleton, plugin=plugin, **kwargs)
         return await self.store(ability)
-
-    async def _prune_non_critical_data(self):
-        for ram_key in self.NOT_SAVED:
-            self.ram.pop(ram_key)
 
     async def _apply_special_extension_hooks(self, special_extensions):
         for k, v in special_extensions.items():

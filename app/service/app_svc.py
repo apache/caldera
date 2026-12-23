@@ -74,6 +74,7 @@ class AppService(AppServiceInterface, BaseService):
         self._plugin_applications = {}  # filled by the enable hook of a plugin, not yet served
         self._plugin_templates = []  # names of the plugins whose templates folder is in use
         self._expansions_loaded = False
+        self._keeps_state = False  # not before the saved state is loaded: saving would lose the rest of it
 
     async def start_sniffer_untrusted_agents(self):
         next_check = self.get_config(name='agents', prop='untrusted_timer')
@@ -176,6 +177,7 @@ class AppService(AppServiceInterface, BaseService):
                         await sop.update_operation_agents(self.get_services())
                         s.last_run = due
                         await self._services.get('data_svc').store(sop)
+                        await self.save_state()
                         # Force the task onto the actively running asyncio loop instead of waiting for the next scheduler loop to run it
                         asyncio.get_running_loop().create_task(sop.run(self.get_services()))
                 except Exception as e:
@@ -198,6 +200,21 @@ class AppService(AppServiceInterface, BaseService):
             if op.id in restored_ids:
                 # Force the task onto the actively running asyncio loop
                 asyncio.get_running_loop().create_task(op.run(self.get_services()))
+
+    async def keep_state(self):
+        """Call it once, when the saved state is loaded and before anything runs. From here on, save_state saves."""
+        self._keeps_state = True
+
+    async def save_state(self):
+        """Save the objects and facts of a running server, so that what has ended or was stopped or deleted does not go on
+        if the server ends without a teardown. Call it after each such change. A failure is logged only."""
+        if not self._keeps_state:
+            return
+        try:
+            await self.get_service('knowledge_svc').save_state()
+            await self.get_service('data_svc').save_state()
+        except Exception as e:
+            self.log.error('Failed to save the state: %s: %s' % (type(e).__name__, e))
 
     async def load_plugins(self, plugins):
         def trim(p):

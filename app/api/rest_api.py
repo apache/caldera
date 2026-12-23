@@ -117,7 +117,10 @@ class RestApi(BaseWorld):
             if index not in options[request.method]:
                 search = {**data, **access}
                 return web.json_response(await self.rest_svc.display_objects(index, search))
-            return web.json_response(await options[request.method][index](data))
+            result = await options[request.method][index](data)
+            if request.method == 'DELETE' or index in ('operation', 'schedule', 'chain'):
+                await self.app_svc.save_state()
+            return web.json_response(result)
         except web.HTTPException:
             # Let handler-raised HTTP responses (e.g. 403/404 from access scoping) propagate
             # unchanged; only non-HTTP exceptions are converted to a 500 below.

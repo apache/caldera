@@ -227,6 +227,7 @@ class FactApi(BaseObjectApi):
         if fact_data:
             try:
                 store = await self._api_manager.delete_facts(fact_data, access)
+                await self.save_state()
                 resp = await self._api_manager.verify_fact_integrity(store)
                 return web.json_response(dict(removed=resp))
             except Exception as e:
@@ -248,6 +249,7 @@ class FactApi(BaseObjectApi):
         if relationship_data:
             try:
                 store = await self._api_manager.delete_relationships(relationship_data, access)
+                await self.save_state()
                 resp = await self._api_manager.verify_relationship_integrity(store)
                 return web.json_response(dict(removed=resp))
             except Exception as e:

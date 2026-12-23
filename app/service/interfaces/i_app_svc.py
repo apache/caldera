@@ -63,6 +63,22 @@ class AppServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def keep_state(self):
+        """
+        From now on, save the state while the server runs. The saved state is loaded
+        :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def save_state(self):
+        """
+        Save all objects and facts while the server runs
+        :return: None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def load_plugins(self, plugins):
         """
         Store all plugins in the data store

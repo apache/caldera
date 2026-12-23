@@ -141,6 +141,7 @@ class BaseObjectApi(BaseApi):
 
         await self._api_manager.remove_object_from_memory_by_id(identifier=obj_id, ram_key=self.ram_key,
                                                                 id_property=self.id_property)
+        await self.save_state()
 
     async def delete_on_disk_object(self, request: web.Request):
         await self.delete_object(request)

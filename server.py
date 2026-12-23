@@ -135,6 +135,7 @@ def run_tasks(services, run_vue_server=False):
         # the facts first: restoring the objects records on them which team they belong to
         loop.run_until_complete(knowledge_svc.restore_state())
         loop.run_until_complete(data_svc.restore_state())
+        loop.run_until_complete(app_svc.keep_state())
         restored = True
         # before the contacts and the jobs: a new agent, or an operation that starts at once, needs them
         loop.run_until_complete(

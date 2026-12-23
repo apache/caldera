@@ -141,6 +141,7 @@ class OperationApi(BaseObjectApi):
                                      description='The response is the updated operation, including user modifications.')
     async def update_operation(self, request: web.Request):
         operation = await self.update_object(request)
+        await self.save_state()
         return web.json_response(operation.display)
 
     @aiohttp_apispec.docs(tags=['operations'],
@@ -161,6 +162,7 @@ class OperationApi(BaseObjectApi):
         access = await self.get_request_permissions(request)
         await self._fact_api_manager.delete_facts(dict(source=request.match_info.get('id')), access)
         await self._fact_api_manager.delete_relationships(dict(origin=request.match_info.get('id')), access)
+        await self.save_state()
         return web.HTTPNoContent()
 
     @aiohttp_apispec.docs(tags=['operations'],
@@ -335,6 +337,7 @@ class OperationApi(BaseObjectApi):
         data = await request.json()
         link = await self._api_manager.update_operation_link(operation_id, link_id, data, access,
                                                              await self._auth_svc.get_requester(request))
+        await self.save_state()
         return web.json_response(link)
 
     @aiohttp_apispec.docs(tags=['operations'],
@@ -366,6 +369,7 @@ class OperationApi(BaseObjectApi):
         mark = await self.parse_json_body(request, DetectionSchema())
         requester = await self._auth_svc.get_requester(request)
         link = await self._api_manager.set_operation_link_detection(operation_id, link_id, mark, access, requester)
+        await self.save_state()
         return web.json_response(link)
 
     @aiohttp_apispec.docs(tags=['operations'],

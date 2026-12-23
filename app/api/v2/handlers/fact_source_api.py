@@ -125,4 +125,5 @@ class FactSourceApi(BaseObjectApi):
         access = await self.get_request_permissions(request)
         await self._fact_api_manager.delete_facts(dict(source=request.match_info.get('id')), access)
         await self._fact_api_manager.delete_relationships(dict(origin=request.match_info.get('id')), access)
+        await self.save_state()
         return web.HTTPNoContent()

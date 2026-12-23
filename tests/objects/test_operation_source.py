@@ -29,6 +29,7 @@ import asyncio
 import glob
 import inspect
 import os
+import pickle
 from importlib import import_module
 from unittest.mock import AsyncMock
 
@@ -48,6 +49,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship
+from app.service.app_svc import AppService
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
@@ -146,6 +148,7 @@ class Server:
     def start(self):
         self.data_svc = self.file_svc.data_svc = DataService()
         self.data_svc.add_service('file_svc', self.file_svc)
+        AppService(None)
         RestService()
         PlanningService()
         self.knowledge_svc = KnowledgeService()
@@ -153,10 +156,10 @@ class Server:
         self.services = self.data_svc.get_services()
 
     async def restart(self):
-        stored = dict(self.data_svc.ram)
         await self.data_svc.save_state()
         await self.knowledge_svc.save_state()
-        made_at_start = {kind: objects for kind, objects in stored.items() if kind not in self.data_svc.ram}
+        saved = pickle.loads((await self.file_svc.read_file('object_store', 'data'))[1])
+        made_at_start = {kind: objects for kind, objects in self.data_svc.ram.items() if kind not in saved}
         self.start()
         await self.data_svc.restore_state()
         await self.knowledge_svc.restore_state()

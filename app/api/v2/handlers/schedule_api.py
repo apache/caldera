@@ -74,6 +74,7 @@ class ScheduleApi(BaseObjectApi):
                                                                  'created Schedule object.')
     async def create_schedule(self, request: web.Request):
         schedule = await self.create_object(request)
+        await self.save_state()
         return web.json_response(schedule.display)
 
     @aiohttp_apispec.docs(tags=['schedules'], summary='Update Schedule',
@@ -92,6 +93,7 @@ class ScheduleApi(BaseObjectApi):
                                                                  'updated Schedule object.')
     async def update_schedule(self, request: web.Request):
         schedule = await self.update_object(request)
+        await self.save_state()
         return web.json_response(schedule.display)
 
     @aiohttp_apispec.docs(tags=['schedules'], summary='Replace Schedule',
@@ -109,6 +111,7 @@ class ScheduleApi(BaseObjectApi):
                                                                  'replaced Schedule object.')
     async def create_or_update_schedule(self, request: web.Request):
         schedule = await self.create_or_update_object(request)
+        await self.save_state()
         return web.json_response(schedule.display)
 
     @aiohttp_apispec.docs(tags=['schedules'], summary='Delete Schedule',

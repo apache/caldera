@@ -23,6 +23,7 @@ import marshmallow as ma
 from aiohttp import web
 
 from app.api.v2.errors import RequestUnparsableJsonError, RequestValidationError
+from app.utility.base_service import BaseService
 
 DEFAULT_LOGGER_NAME = 'rest_api'
 
@@ -42,6 +43,12 @@ class BaseApi(abc.ABC):
 
     async def get_request_permissions(self, request: web.Request):
         return dict(access=tuple(await self._auth_svc.get_permissions(request)))
+
+    @staticmethod
+    async def save_state():
+        """Call it when a user has deleted something, or has changed what runs: neither may come back if the server ends
+        without a teardown."""
+        await BaseService.get_service('app_svc').save_state()
 
     @staticmethod
     async def parse_json_body(request: web.Request, schema: ma.Schema):
