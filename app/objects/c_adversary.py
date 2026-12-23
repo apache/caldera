@@ -18,7 +18,7 @@
 import copy
 import json
 import uuid
-from collections import namedtuple
+from collections import Counter, namedtuple
 
 import marshmallow as ma
 
@@ -80,13 +80,16 @@ class StepSchema(ma.Schema):
     metadata = ma.fields.Nested(StepMetadataSchema)
 
 
+STEP_SCHEMA = StepSchema()  # made once, because a profile can have many steps
+
+
 class StepField(ma.fields.Raw):
     """A profile step: an ability id, or an object with an ability id and the values of this step."""
 
     def _deserialize(self, value, attr, data, **kwargs):
         if not isinstance(value, dict):
             return ma.fields.String().deserialize(value, attr, data, **kwargs)
-        step = StepSchema().load(copy.deepcopy(value))
+        step = STEP_SCHEMA.load(copy.deepcopy(value))
         try:
             json.dumps(step)
         except TypeError as e:
@@ -137,7 +140,7 @@ class AdversarySchema(ma.Schema):
     def validate_step_ids(self, steps, **_):
         step_ids = [step['metadata']['step_id'] for step in steps
                     if isinstance(step, dict) and 'step_id' in step.get('metadata', {})]
-        repeated = sorted(set(step_id for step_id in step_ids if step_ids.count(step_id) > 1))
+        repeated = sorted(step_id for step_id, count in Counter(step_ids).items() if count > 1)
         if repeated:
             raise ma.ValidationError('These step ids are used more than once: %s.' % ', '.join(repeated))
 
@@ -199,8 +202,8 @@ class Adversary(FirstClassObjectInterface, BaseObject):
         """Tell why this profile cannot be started with this planner; None if it can."""
         for position, step in enumerate(self.atomic_ordering, start=1):
             if isinstance(step, dict):
-                unknown = (set(step) - set(StepSchema().fields)) | \
-                          (set(step.get('metadata', {})) - set(StepMetadataSchema().fields))
+                unknown = (set(step) - set(STEP_SCHEMA.fields)) | \
+                          (set(step.get('metadata', {})) - set(STEP_SCHEMA.fields['metadata'].schema.fields))
                 if unknown:
                     return 'Step %d of the profile "%s" has fields that this version does not know: %s.' % (
                         position, self.name, ', '.join(sorted(map(str, unknown))))
