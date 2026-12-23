@@ -253,8 +253,10 @@ class ContactService(ContactServiceInterface, BaseService):
             if operation.allows_link(link):
                 instructions.append(self._convert_link_to_instruction(link))
         # allows_link() may just have refused a link that is in both lists
-        for link in [s_link for s_link in agent.links if s_link.is_open()]:
-            instructions.append(self._convert_link_to_instruction(link))
+        links = [s_link for s_link in agent.links if s_link.is_open()]
+        if links and await self.get_service('app_svc').save_new_agent(agent):
+            for link in links:
+                instructions.append(self._convert_link_to_instruction(link))
         if instructions:
             self.get_service('app_svc').note_commands_given()
         return instructions

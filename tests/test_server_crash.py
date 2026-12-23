@@ -15,19 +15,25 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""An agent gets no command twice, whenever the server ends: stopped, or killed without the time to save anything.
+"""An agent gets no command twice, whenever the server ends: stopped, or killed without the time to save anything. The start
+after it logs no error, and tells the user all that is needed for the operations to go on.
 
 run_tasks of server.py starts and stops here with the real services. Stand-ins take the place of what opens a port, of the
-waiting and of the clock. One agent fetches commands and answers them, from two operations, a schedule that is due and a
-command of its own. A kill leaves the files that are in data/ at that moment; each state of these files is found by looking
-after every step of the agent, so a new file or another moment to save is tested without a change here.
+waiting and of the clock. Two agents that the server knows and two new ones fetch commands and answer them, from two
+operations, a schedule that is due, and commands without an operation. A kill leaves the files that are in data/ at that
+moment; each state of these files is found by looking after every step of the agents, so a new file or another moment to save
+is tested without a change here.
 """
 
 import asyncio
+import gc
+import itertools
+import logging
 import pickle
 import shutil
 import signal
 from collections import Counter
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +57,7 @@ from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService
+from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.service.learning_svc import LearningService
@@ -61,10 +68,15 @@ from app.utility.base_world import BaseWorld
 
 ROOT = Path(server.__file__).resolve().parent
 SETTINGS = dict(main='default', agents='agents', payloads='payloads')
-PAW = 'agent'
+KNOWN, NEW = ('agent', 'other'), ('new-1', 'new-2')  # the agents, the second ones are not in the saved state
 STEPS = {'first': 3, 'second': 5, 'scheduled': 2}  # the operations, the last one from a schedule, and how many commands each has
-COMMANDS = {'%s %d' % (name, number) for name, count in STEPS.items() for number in range(count)} | {'undo first 0', 'of the agent'}
-MAX_TURNS = 400  # of the agent, far more than it needs
+MEMBERS = {'first': KNOWN, 'second': KNOWN[:1], 'scheduled': KNOWN}
+FIRST_COMMANDS = {'bootstrap_abilities': 'at the start', 'deadman_abilities': 'at the end'}  # by the setting that gives them to a new agent
+OF_OPERATIONS = {(paw, '%s %d' % (name, number)) for name, count in STEPS.items() for number in range(count) for paw in MEMBERS[name]} | \
+    {(paw, 'undo first 0') for paw in MEMBERS['first']}
+COMMANDS = OF_OPERATIONS | {('agent', 'of the agent')} | {(paw, command) for paw in NEW for command in FIRST_COMMANDS.values()}
+MAX_TURNS = 2000  # of the agents, far more than they need
+IDLE_TURNS = 60  # that many turns without a command: nothing goes on any more
 
 
 def _ability(name, cleanup=None):
@@ -73,11 +85,18 @@ def _ability(name, cleanup=None):
 
 
 class Run:
-    """What happened in one run of the server: the commands that the agent got, the moments of the run, and the services at its
-    end. A moment is the commands until then, the operations that had ended and the files in data/."""
+    """What happened in one run of the server: the commands that each agent got, the moments of the run, what was logged, and
+    the services at its end. A moment is the commands until then, the operations that had ended and the files in data/.
+    given_alone and paused_alone are the commands and the paused operations at the time when nothing went on by itself any more."""
 
     def __init__(self):
-        self.given, self.moments, self.services = [], [], {}
+        self.given, self.moments, self.log, self.services = [], [], [], {}
+        self.given_alone, self.paused_alone = None, None
+
+    def nothing_goes_on(self):
+        if self.given_alone is None:
+            self.given_alone = list(self.given)
+            self.paused_alone = {op.id for op in self.operations().values() if op.state == 'paused'}
 
     def add_moment(self, files):
         ended = {name for name, op in self.operations().items() if op.finish}
@@ -86,11 +105,40 @@ class Run:
     def operations(self):
         return {op.name.split(' ')[0]: op for op in self.services['data_svc'].ram['operations']}
 
+    def messages(self, level, text=''):
+        return [message for message_level, message in self.log if message_level == level and text in message]
+
+    def warning(self, op):
+        return ' '.join(self.messages('WARNING', '(%s)' % op.id))
+
+    def do_what_the_log_says(self):
+        """What a user does who knows no more than the warnings. -> True if there was something to do"""
+        done = False
+        for op in self.operations().values():
+            warning = self.warning(op)
+            if 'let it go on' in warning and op.state == 'paused':
+                op.state, done = 'running', True
+            for link in op.chain:
+                if 'approv' in warning and link.status == link.states['PAUSE']:
+                    link.status, done = link.states['EXECUTE'], True
+        return done
+
+
+class _KeepLog(logging.Handler):
+    def __init__(self, log):
+        super().__init__()
+        self.kept = log
+
+    def emit(self, record):
+        self.kept.append((record.levelname, record.getMessage()))
+
 
 class CrashingServer:
     def __init__(self, folder, monkeypatch):
         self.folder, self.monkeypatch = folder, monkeypatch
         monkeypatch.setattr(FileSvc, '_get_encryptor', mock.Mock(return_value=FileSvc().encryptor))  # each takes a second
+        monkeypatch.setattr('app.service.event_svc.websockets.connect', self._connect)
+        self.port_is_open = False
         self.minute = datetime.now().replace(second=10, microsecond=0)
         self._start_services()
         loop = asyncio.new_event_loop()
@@ -98,20 +146,28 @@ class CrashingServer:
         loop.close()
         self.files = self.read_files()
 
+    @asynccontextmanager
+    async def _connect(self, uri, **kwargs):
+        if not self.port_is_open:
+            raise ConnectionRefusedError('No port for %s' % uri)
+        yield mock.AsyncMock()
+
+    async def _open_port(self):
+        self.port_is_open = True
+
     def _start_services(self):
-        """New services, as in a new process."""
-        BaseService._services.clear()
-        BaseService._services['event_svc'] = mock.Mock(fire_event=mock.AsyncMock())
+        """New services, as in a new process. The ones of the last run stay as they are."""
+        self.monkeypatch.setattr(BaseService, '_services', {})
         AppService(web.Application())
-        for service in (ContactService, DataService, FileSvc, KnowledgeService, LearningService, PlanningService, RestService):
+        for service in (ContactService, DataService, EventService, FileSvc, KnowledgeService, LearningService, PlanningService, RestService):
             service()
         return BaseService.get_services()
 
     async def _save_objects(self):
         data_svc = BaseService.get_service('data_svc')
-        agent = Agent(paw=PAW, group='red', platform='linux', executors=['sh'])
-        agent.links.append(Link(command=BaseWorld.encode_string('of the agent'), paw=PAW, ability=_ability('of the agent'),
-                                executor=Executor(name='sh', platform='linux', command='of the agent'), id='of the agent'))
+        agents = {paw: Agent(paw=paw, group='red', platform='linux', executors=['sh']) for paw in KNOWN}
+        agents['agent'].links.append(Link(command=BaseWorld.encode_string('of the agent'), paw='agent', ability=_ability('of the agent'),
+                                          executor=Executor(name='sh', platform='linux', command='of the agent'), id='of the agent'))
         planner = Planner(planner_id='atomic', name='atomic', module='app.planners.atomic', params={})
         source = Source(id='basic', name='basic')
         objective = Objective(id='default', name='default', goals=[Goal()])
@@ -119,13 +175,14 @@ class CrashingServer:
         for name, count in STEPS.items():
             abilities = [_ability('%s %d' % (name, number), 'undo first 0' if name == 'first' and number == 0 else None) for number in range(count)]
             adversary = Adversary(adversary_id=name, name=name, atomic_ordering=[ability.ability_id for ability in abilities])
-            operations.append(Operation(id=name, name=name, adversary=adversary, planner=planner, source=source, group='red',
-                                        agents=[agent], jitter='0/0'))
+            operations.append(Operation(id=name, name=name, adversary=adversary, planner=planner, source=source,
+                                        group='red' if MEMBERS[name] == KNOWN else 'one', agents=[agents[paw] for paw in MEMBERS[name]], jitter='0/0'))
             for obj in (*abilities, adversary):
                 await data_svc.store(obj)
         for operation in operations[:-1]:
             operation.set_start_details()
-        for obj in (agent, planner, source, objective, *operations[:-1], Schedule('* * * * *', operations[-1], id='schedule')):
+        for obj in (*agents.values(), *map(_ability, FIRST_COMMANDS.values()), planner, source, objective, *operations[:-1],
+                    Schedule('* * * * *', operations[-1], id='schedule')):
             await data_svc.store(obj)
         await data_svc.save_state()
         await BaseService.get_service('knowledge_svc').save_state()
@@ -139,11 +196,13 @@ class CrashingServer:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
 
-    def run(self, files, stop_after=None):
-        """Starts the server with these files. It is stopped when the agent has got as many commands as stop_after says, or
-        else when nothing goes on any more. -> The Run"""
+    def run(self, files, stop_after=None, user=False, saves=True):
+        """Starts the server with these files. It is stopped when the agents have got as many commands as stop_after says, or
+        else when nothing goes on any more. With user, somebody then does what the log says, until everything has ended. With
+        saves=False, no save works, as on a full disk. -> The Run"""
         self.write_files(files)
-        result, real_sleep = Run(), asyncio.sleep
+        self.port_is_open = False
+        result, real_sleep, real_save = Run(), asyncio.sleep, FileSvc.save_file
         result.services = services = self._start_services()
 
         class Clock(datetime):
@@ -151,43 +210,66 @@ class CrashingServer:
             def now(cls, tz=None):
                 return self.minute.astimezone(tz) if tz else self.minute
 
-        async def be_the_agent():
-            """It has no more to do when it got nothing in many turns: each wait of the server takes one turn or a few."""
-            idle = 0
-            for _ in range(MAX_TURNS):
-                _, instructions = await services['contact_svc'].handle_heartbeat(paw=PAW)
-                for instruction in instructions:
-                    result.given.append(BaseWorld.decode_bytes(instruction.command))
+        async def register_contacts(app_svc):
+            await services['contact_svc'].register_contact(SimpleNamespace(name='websocket', start=self._open_port))
+
+        async def save_file(file_svc, filename, *args, **kwargs):
+            if filename.startswith('new_') and not saves:
+                raise OSError('mock error')
+            await real_save(file_svc, filename, *args, **kwargs)
+
+        async def beacon(paw):
+            """-> True if the server is to be stopped now, and whether the agent got a command"""
+            _, instructions = await services['contact_svc'].handle_heartbeat(paw=paw, group='new', platform='linux', executors=['sh'], deadman_enabled=True)
+            result.given.extend((paw, BaseWorld.decode_bytes(instruction.command)) for instruction in instructions)
+            result.add_moment(self.read_files())
+            if stop_after and len(result.given) >= stop_after:
+                return True, True
+            for instruction in instructions:
+                await services['contact_svc'].handle_heartbeat(paw=paw, results=[
+                    dict(id=instruction.id, output=BaseWorld.encode_string('done'), stderr='', exit_code='0', status='0', pid='1')])
                 result.add_moment(self.read_files())
-                if stop_after and len(result.given) >= stop_after:
-                    break
-                for instruction in instructions:
-                    await services['contact_svc'].handle_heartbeat(paw=PAW, results=[
-                        dict(id=instruction.id, output=BaseWorld.encode_string('done'), stderr='', exit_code='0', status='0', pid='1')])
-                    result.add_moment(self.read_files())
-                idle = 0 if instructions else idle + 1
-                if idle == 60 or len(result.given) > 2 * len(COMMANDS):
+            return False, bool(instructions)
+
+        async def be_the_agents():
+            """They have no more to do when they got nothing in many turns: each wait of the server takes one turn or a few."""
+            idle, stop = 0, False
+            for paw in itertools.chain.from_iterable([KNOWN + NEW] * MAX_TURNS):
+                stop, got_commands = await beacon(paw)
+                idle = 0 if got_commands else idle + 1
+                if idle == IDLE_TURNS * len(KNOWN + NEW):
+                    result.nothing_goes_on()
+                    idle, stop = 0, not (user and result.do_what_the_log_says())
+                if stop or len(result.given) > 3 * len(COMMANDS):
                     break
                 await real_sleep(0)
                 result.add_moment(self.read_files())
             asyncio.get_running_loop().call_soon(signal.raise_signal, signal.SIGTERM)
 
-        def start_the_agent():
-            self.agent_task = asyncio.get_event_loop().create_task(be_the_agent())
+        def start_the_agents():
+            self.agents_task = asyncio.get_event_loop().create_task(be_the_agents())
 
+        log = _KeepLog(result.log)
+        logging.getLogger().addHandler(log)
         with self.monkeypatch.context() as patch:
-            patch.setattr(AppService, 'register_contacts', mock.AsyncMock())
+            patch.setattr(AppService, 'register_contacts', register_contacts)
             patch.setattr(AppService, 'start_sniffer_untrusted_agents', mock.AsyncMock())
             patch.setattr(AppService, 'watch_ability_files', mock.AsyncMock())
+            patch.setattr(FileSvc, 'save_file', save_file)
             patch.setattr('app.service.app_svc.datetime', Clock)
+            patch.setattr('app.service.app_svc.time', SimpleNamespace(monotonic=itertools.count().__next__))
             patch.setattr(asyncio, 'sleep', lambda seconds, *args: real_sleep(0))
-            for name, value in dict(services, print_rich_banner=start_the_agent, start_server=mock.AsyncMock(),
+            for name, value in dict(services, print_rich_banner=start_the_agents, start_server=mock.AsyncMock(),
                                     auth_svc=mock.Mock(set_login_handlers=mock.AsyncMock()),
                                     learning_svc=mock.Mock(build_model=mock.AsyncMock()),
                                     RestApi=mock.Mock(return_value=mock.Mock(enable=mock.AsyncMock())),
                                     args=SimpleNamespace(environment='default', plugins=[])).items():
                 patch.setattr(server, name, value, raising=False)
-            server.run_tasks(services)
+            try:
+                server.run_tasks(services)
+                gc.collect()  # a task that failed without anybody looking at it is logged when it goes
+            finally:
+                logging.getLogger().removeHandler(log)
         return result
 
 
@@ -196,6 +278,7 @@ def crashing_server(tmp_path_factory):
     """A CrashingServer in a new folder. Everything it changes in this process is put back."""
     config = {name: BaseWorld.strip_yml(ROOT / 'conf' / (file + '.yml'))[0] for name, file in SETTINGS.items()}
     config['main'].update(exfil_dir='exfil', reports_dir='reports', requirements={}, plugins=[])
+    config['agents'].update({setting: [ability_id] for setting, ability_id in FIRST_COMMANDS.items()})
     policy, handlers = asyncio.get_event_loop_policy(), {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
     folder = tmp_path_factory.mktemp('server')
     with pytest.MonkeyPatch.context() as monkeypatch:
@@ -220,16 +303,33 @@ def whole_run(crashing_server):
     return crashing_server.run(crashing_server.files)
 
 
-def _waits(run):
-    """What waits for a user at the end of the run: paused operations, or commands to approve."""
-    return any(op.state == 'paused' or any(link.status == link.states['PAUSE'] for link in op.chain) for op in run.operations().values())
+@pytest.fixture(scope='module')
+def killed_runs(crashing_server, whole_run):
+    """For each state that the files had in the whole run: the last moment that has it, which is the hardest, and the run of a
+    server that starts with these files and has a user."""
+    states = {pickle.dumps(sorted(moment[2].items())): moment for moment in whole_run.moments}
+    return [(given, ended, crashing_server.run(files, user=True)) for given, ended, files in states.values()]
 
 
 class TestNoCommandTwice:
     def test_a_run_without_an_end_in_between(self, whole_run):
-        """The agent gets every command once, and all operations end."""
+        """Each agent gets every command once, and all operations end."""
         assert Counter(whole_run.given) == Counter(COMMANDS)
         assert {name: op.state for name, op in whole_run.operations().items()} == dict.fromkeys(STEPS, 'finished')
+        assert whole_run.messages('ERROR') == []
+
+    def test_the_settings_for_first_commands_are_found(self, monkeypatch, crashing_server):
+        """FIRST_COMMANDS has each setting that gives a new agent commands."""
+        asked, configured_abilities = set(), Agent._get_configured_abilities
+
+        def ask(agent, data_svc, setting):
+            asked.add(setting)
+            return configured_abilities(agent, data_svc, setting)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Agent, '_get_configured_abilities', ask)
+            crashing_server.run(crashing_server.files)
+        assert asked == set(FIRST_COMMANDS)
 
     def test_stopped_after_any_command(self, crashing_server):
         """The server goes on where it was."""
@@ -237,23 +337,47 @@ class TestNoCommandTwice:
         for number in range(1, len(COMMANDS)):
             first = crashing_server.run(crashing_server.files, stop_after=number)
             second = crashing_server.run(crashing_server.read_files())
-            if Counter(first.given + second.given) != Counter(COMMANDS):
-                problems[number] = first.given, second.given
+            if Counter(first.given + second.given) != Counter(COMMANDS) or second.messages('ERROR'):
+                problems[number] = first.given, second.given, second.messages('ERROR')
         assert problems == {}
 
-    def test_killed_at_any_moment(self, crashing_server, whole_run):
-        """The files are those of the moment. For each state of them, the last moment that has it is the hardest. What had
-        ended stays so."""
-        states = {pickle.dumps(sorted(files.items())): (given, ended, files) for given, ended, files in whole_run.moments}
-        assert len(states) >= 10
-        problems, waiting = [], 0
-        for given, ended, files in states.values():
-            again = crashing_server.run(files)
-            twice = [command for command, count in Counter(given + again.given).items() if count > 1]
-            missing = COMMANDS - {*given, *again.given}
+    def test_killed_at_any_moment(self, killed_runs):
+        """Until a user does something, no command is given twice, and what had ended stays so."""
+        assert len(killed_runs) >= 30
+        problems = []
+        for given, ended, again in killed_runs:
+            twice = [command for command, count in Counter(given + again.given_alone).items() if count > 1]
             not_ended = {name for name in ended if not again.operations()[name].finish}
-            if twice or not_ended or (missing and not _waits(again)):
-                problems.append(dict(before=given, after=again.given, twice=twice, missing=missing, not_ended=not_ended))
-            waiting += _waits(again)
+            if twice or not_ended:
+                problems.append(dict(before=given, after=again.given, twice=twice, not_ended=not_ended))
         assert problems == []
-        assert waiting, 'No state has an operation that waits for a user.'
+
+    def test_no_save_works(self, crashing_server):
+        """Everything goes on, and the log says that the state is not saved."""
+        run = crashing_server.run(crashing_server.files, saves=False)
+        assert Counter(run.given) == Counter(COMMANDS)
+        assert {name: op.state for name, op in run.operations().items()} == dict.fromkeys(STEPS, 'finished')
+        assert run.messages('ERROR', 'Failed to save the state')
+        assert [message for message in run.messages('ERROR') if 'mock error' not in message] == []
+
+
+class TestStartAfterAKill:
+    def test_logs_no_error(self, killed_runs):
+        """This includes tasks that failed without anybody looking at them, for example an event that cannot be sent."""
+        assert [message for _, _, again in killed_runs for message in again.messages('ERROR')] == []
+
+    def test_a_user_who_does_what_the_log_says_gets_everything_done(self, killed_runs):
+        """All operations end, and each of their commands was given. The log asks to let an operation go on only if it is
+        paused, and names an agent that does not get another command."""
+        problems, waited = [], 0
+        for given, _, again in killed_runs:
+            missing = COMMANDS - {*given, *again.given}
+            unexplained = {(paw, command) for paw, command in missing
+                           if (paw, command) in OF_OPERATIONS or not again.messages('WARNING', 'The agent %s may' % paw)}
+            states = {name: op.state for name, op in again.operations().items()}
+            told = {op.id for op in again.operations().values() if 'let it go on' in again.warning(op)}
+            if unexplained or set(states.values()) != {'finished'} or told != again.paused_alone:
+                problems.append(dict(before=given, after=again.given, told=told, paused=again.paused_alone, unexplained=unexplained, states=states, log=again.messages('WARNING')))
+            waited += len(again.given) > len(again.given_alone)
+        assert problems == []
+        assert waited, 'No state has an operation that waits for a user.'

@@ -36,6 +36,7 @@ import yaml
 from aiohttp import web
 import croniter
 
+from app.objects.c_agent import Agent
 from app.objects.c_plugin import Plugin
 from app.service.data_svc import COMMANDS_GIVEN
 from app.service.interfaces.i_app_svc import AppServiceInterface
@@ -49,6 +50,7 @@ _plugin_application = ContextVar('plugin_application', default=None)
 Error = namedtuple('Error', ['name', 'msg', 'optional'])
 
 PLUGIN_STOP_TIMEOUT = 5  # seconds that each plugin gets to stop
+SAVE_PAUSE = 20  # after a save for a new agent, how many times as long as the save there is none for another one
 MAGMA_DIST = 'plugins/magma/dist'
 
 
@@ -77,6 +79,8 @@ class AppService(AppServiceInterface, BaseService):
         self._expansions_loaded = False
         self._keeps_state = False  # not before the saved state is loaded: saving would lose the rest of it
         self._commands_given = False  # since the state was saved
+        self._saved_agents = set()  # the paws of the agents in the saved state
+        self._next_agent_save = 0  # not before this time does a new agent make the server save its state
 
     async def start_sniffer_untrusted_agents(self):
         next_check = self.get_config(name='agents', prop='untrusted_timer')
@@ -229,6 +233,7 @@ class AppService(AppServiceInterface, BaseService):
                     if link.is_open():
                         self.log.warning('The agent %s may have run the command %s already, it does not get it again.' % (agent.paw, link.id))
                         link.status = link.states['DISCARD']
+        self._saved_agents = {agent.paw for agent in await self.get_service('data_svc').locate('agents')}
         self._keeps_state = True
         if os.path.exists(COMMANDS_GIVEN):
             await self.save_state()
@@ -239,10 +244,31 @@ class AppService(AppServiceInterface, BaseService):
         if not self._keeps_state:
             return
         try:
+            agents = {agent.paw for agent in await self.get_service('data_svc').locate('agents')}
             await self.get_service('knowledge_svc').save_state()
             await self._save_objects()
+            self._saved_agents = agents
         except Exception as e:
             self.log.error('Failed to save the state: %s: %s' % (type(e).__name__, e))
+
+    async def save_new_agent(self, agent: Agent) -> bool:
+        """Call it before an agent gets a command that belongs to no operation. A start that does not know the agent takes it
+        for a new one and gives it its first commands again, so it gets them only after the state is saved with the agent.
+
+        A pause follows each save made here, SAVE_PAUSE times
+        as long as the save took. An agent that comes in this pause gets its commands with a later beacon.
+
+        :return: True if the agent can get the commands now
+        """
+        if not self._keeps_state or agent.paw in self._saved_agents:
+            return True
+        start = time.monotonic()
+        if start < self._next_agent_save:
+            return False
+        await self.save_state()
+        end = time.monotonic()
+        self._next_agent_save = end + SAVE_PAUSE * (end - start)
+        return True
 
     def note_commands_given(self):
         """Call it before an agent gets a command."""

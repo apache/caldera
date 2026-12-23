@@ -79,6 +79,15 @@ class AppServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def save_new_agent(self, agent):
+        """
+        Save the state if it does not have this agent yet, but not too often
+        :param agent:
+        :return: True if the agent can get commands that belong to no operation
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def note_commands_given(self):
         """
         Note that an agent gets a command that the saved state does not know of
