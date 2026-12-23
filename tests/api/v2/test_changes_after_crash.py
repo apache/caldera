@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 import pickle
 import sys
 from importlib import import_module
-from itertools import cycle
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -374,7 +374,7 @@ class TestFirstCommands:
         await server.services['app_svc'].save_state()
         steps = list(dict.fromkeys(steps))
         assert len(steps) >= 15, steps
-        for number, (step, error) in enumerate(zip(steps, cycle(self.ERRORS))):
+        for number, (step, error) in enumerate(product(steps, self.ERRORS)):
             def fail(call, failing_step=step, error=error):
                 if call == failing_step:
                     raise error
@@ -391,7 +391,7 @@ class TestFirstCommands:
             waiting = await agents(waiting)
             failed = sum('Failed to save the state' in record.getMessage() for record in caplog.records)
             if waiting or failed != clock.saves - saves or not failed:
-                problems[step] = waiting, failed, clock.saves - saves
+                problems[step, error] = waiting, failed, clock.saves - saves
             server.services['data_svc'].ram['agents'].clear()
         assert problems == {}
 

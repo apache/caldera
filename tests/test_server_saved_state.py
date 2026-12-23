@@ -76,7 +76,7 @@ ROOT = Path(server.__file__).resolve().parent
 SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SETTINGS = dict(main='default', agents='agents', payloads='payloads')
 NAMES = ('one', 'two', 'three')
-NEW = 'new'  # the name of the objects that a running server gets
+NEW = ('new', 'newest')  # the names of the objects that a running server gets
 PATIENCE = 20  # seconds, after which a test goes on that would have to wait forever
 MADE_AT_EACH_START = {'plugins', 'obfuscators', 'data_encoders'}  # kinds of objects that need not be saved
 
@@ -202,7 +202,7 @@ class SavedServer:
 
     async def _use(self, in_request):
         """New objects come to the running server. Then a request that has waited for something saves the state, while other
-        tasks wait for it, as in the web server. Then the server is stopped."""
+        tasks wait for it, as in the web server. More objects come, and the server is stopped."""
         async def request():
             await asyncio.sleep(0)
             in_request()
@@ -211,10 +211,12 @@ class SavedServer:
         async def wait_for(work):
             await asyncio.get_running_loop().create_task(work)
 
-        before = await self._in_memory()
-        await self._add_objects(NEW)
-        self.new = await self._in_memory() - before
-        await wait_for(wait_for(wait_for(request())))
+        for name in NEW:
+            before = await self._in_memory()
+            await self._add_objects(name)
+            self.new += await self._in_memory() - before
+            if name != NEW[-1]:
+                await wait_for(wait_for(wait_for(request())))
         asyncio.get_running_loop().call_soon(signal.raise_signal, signal.SIGTERM)
 
     def run(self, watch=None, files=None, everywhere=False, in_request=lambda: None, first_call=None):
