@@ -78,7 +78,7 @@ NEEDED = {
 
 
 def _example(schema):
-    """What the schema loads: NAME for every text."""
+    """What the schema loads: NAME for every text that may be anything."""
     def value(field):
         if isinstance(field, ma.fields.Nested):
             return _example(field.schema)
@@ -90,6 +90,9 @@ def _example(schema):
                               (ma.fields.DateTime, '2021-01-01T00:00:00Z')):
             if isinstance(field, kind):
                 return example
+        for validator in field.validators:
+            if isinstance(validator, ma.validate.OneOf):
+                return next(iter(validator.choices))
         return field.metadata.get('example', NAME)
 
     return {field.data_key or name: value(field) for name, field in schema.fields.items()
@@ -119,6 +122,7 @@ def _operation(access=Access.RED, learned='learned'):
     operation = Operation(name=NAME, access=access, adversary=_make(Operation).adversary, planner=_make(Operation).planner,
                           source=_make(Source))
     operation.planner.module = 'app.planners.atomic'
+    operation.adversary.objective = 'default'  # an operation starts only with an objective that exists
     operation.set_start_details()
     link = _make(Link)
     link.finish = BaseWorld.get_current_timestamp()
