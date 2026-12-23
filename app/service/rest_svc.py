@@ -147,7 +147,10 @@ class RestService(RestServiceInterface, BaseService):
         planner = found[0]
         planner_id = planner.planner_id
         file_path = await self._get_file_path(planner_id)
-        planner_dict = await self._read_from_yaml(file_path)
+        try:
+            planner_dict = await self._read_from_yaml(file_path)
+        except FileNotFoundError:  # The data of a planner without a file comes from memory, as in the v2 API.
+            planner_dict = Planner.load_schema.dump(planner)
         conditions = self._get_stopping_conditions(data)
         planner_dict['stopping_conditions'] = [dict(trait=fact.trait, value=fact.value) for fact in conditions]
         Planner.load(planner_dict)  # The file stays as it is if the next start could not read the new one.

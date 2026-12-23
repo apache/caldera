@@ -35,6 +35,7 @@ from aiohttp import web
 from app.api.rest_api import RestApi
 from app.api.v2 import make_app
 from app.api.v2.handlers.base_object_api import BaseObjectApi
+from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
@@ -475,6 +476,59 @@ class TestLegacyApiRoundTrip:
                     failed.add(kind)
         assert failed == set(self.CANNOT_SEND_BACK)
         assert not legacy_api.older_in_memory
+
+    @staticmethod
+    def _get_longer_lists(entries):
+        """Give a list one more entry: one that it has with another text, in one of its fields if it is an object, or else the same.
+        It is put behind the others and before them, because some lists, like the tags, are shown in an order of their own."""
+        others = []
+        for entry in reversed(entries):  # not only the last one: a step with an id of its own cannot be there twice
+            texts = [key for key, value in entry.items() if isinstance(value, str)] if isinstance(entry, dict) else []
+            others += [dict(entry, **{key: entry[key] + '2'}) for key in texts] + ([entry + '2'] if isinstance(entry, str) else []) + [entry]
+        return [longer for other in others for longer in ([*entries, other], [other, *entries])]
+
+    async def test_every_entry_of_a_list_is_kept(self, legacy_api):
+        """In every list of a file. The server has the longer list at once, and after its next start."""
+        lost, places = set(), 0
+        for kind in set(FILES) - set(self.CANNOT_SEND_BACK):
+            await legacy_api.reset()
+            shown = await legacy_api.show(kind)
+            for path in _get_paths(FILES[kind][1]):
+                if path[0] not in shown or len(path) > 1 and type(shown[path[0]]) is not type(FILES[kind][1][path[0]]):
+                    continue  # not shown, or shown in another form than in the file: then only the whole list is changed
+                try:
+                    entries = functools.reduce(lambda value, key: value[key], path, shown)
+                except LookupError:
+                    continue  # the values of a step are shown at another place than in the file
+                if not isinstance(entries, list) or not entries:
+                    continue
+                places += 1
+                for longer in self._get_longer_lists(entries):
+                    sent = _replace(shown, path, longer)
+                    kept = (await legacy_api.send('PUT', kind, sent))[0] == 200 and _covers(await legacy_api.show(kind), sent)
+                    legacy_api.older_in_memory.clear()
+                    kept = kept and not await legacy_api.get_lost_objects() and not legacy_api.older_in_memory
+                    await legacy_api.reset()
+                    if kept:
+                        break
+                else:
+                    lost.add((kind, path))
+        assert lost == set()
+        assert places >= 7, 'Fewer places than on the day this test was written.'
+
+    async def test_object_whose_file_is_gone_can_be_changed(self, legacy_api):
+        """Its new file has everything that the object had, and it is where the v2 API looks for it."""
+        manager = BaseApiManager(legacy_api.data_svc, legacy_api.data_svc.get_service('file_svc'))
+        for kind in set(FILES) - set(self.CANNOT_SEND_BACK):
+            await legacy_api.reset()
+            field, value = CHANGES.get(kind, ('name', 'new name'))
+            sent = {**await legacy_api.show(kind), field: value}
+            path = pathlib.Path(await manager._get_existing_object_file_path(sent['id'], kind))
+            path.unlink()
+            assert (await legacy_api.send('PUT', kind, sent))[0] == 200, kind
+            assert str(path) == await manager._get_existing_object_file_path(sent['id'], kind) and path.exists()
+            assert _covers(await legacy_api.show(kind), sent), kind
+            assert await legacy_api.get_lost_objects() == [] and not legacy_api.older_in_memory, kind
 
     @BOTH_FORMS
     async def test_refused_request_changes_nothing(self, legacy_api):
