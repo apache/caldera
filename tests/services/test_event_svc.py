@@ -168,6 +168,20 @@ class TestEventService:
         assert len(await observer.wait()) == 1
         assert 'Authorization' not in caplog.text
 
+    async def test_an_event_before_the_contacts_are_registered(self, monkeypatch):
+        """Nobody can listen at the port yet, so it goes only to the listeners in this process."""
+        monkeypatch.setattr(BaseWorld, '_app_configuration', copy.deepcopy(BaseWorld._app_configuration))
+        monkeypatch.setattr(BaseService, '_services', dict(BaseService._services))
+        BaseWorld.apply_config('main', {'app.contact.websocket': '127.0.0.1:%s' % _free_port()})
+        ContactService()
+        event_svc, seen = EventService(), []
+        await event_svc.register_global_event_listener(lambda event, **kwargs: seen.append(event))
+
+        await event_svc.fire_event(exchange='link', queue='completed')
+        await asyncio.sleep(0)
+
+        assert seen == ['link/completed']
+
     async def test_events_do_not_pass_through_a_proxy(self, start_events, monkeypatch):
         received = []
 

@@ -101,6 +101,8 @@ class EventService(EventServiceInterface, BaseService):
         if self.global_listeners:
             asyncio.get_event_loop().create_task(self.notify_global_event_listeners('/'.join([exchange, queue]),
                                                                                     **callback_kwargs))
+        if not any(contact.name == 'websocket' for contact in self.contact_svc.contacts):
+            return  # the server is about to start: nobody can listen yet, and there is no port to send to
         d = json.dumps(callback_kwargs)
         # an event goes to this server itself, so it never passes through a proxy
         async with websockets.connect(uri, additional_headers={'Authorization': self._authorization},
