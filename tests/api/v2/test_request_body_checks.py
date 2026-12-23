@@ -36,12 +36,19 @@ from app.objects.c_adversary import MAX_STEP_DEPTH, Adversary, AdversarySchema, 
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.rest_svc import RestService
 
-ENTRIES = 1000
+ENTRIES = 4000  # with fewer, the usual cost of an entry hides how the time grows
 
 # Lists and dictionaries that cannot have many entries. An entry has to go when its list can.
 WITHOUT_MANY_ENTRIES = {
     'StepMetadataSchema.executor_facts': 'takes one entry for each of the three systems',
     'PlannerLoadSchema.stopping_conditions': 'a planner with stopping conditions cannot be loaded',
+}
+
+# Lists that every request body throws away before they are checked. An entry has to go when its list is used.
+THROWN_AWAY = {
+    'LinkSchema.facts': 'a link in a body loses its facts',
+    'SourceSchema.adjustments': 'a body gives them as a dictionary, which has a test of its own',
+    'VisibilitySchema.adjustments': 'a link in a body loses its visibility',
 }
 
 
@@ -103,21 +110,31 @@ def _fields_from(field, name, body_with):
         yield from _fields_from(field.value_field, (*name, 'value'), lambda value: body_with({'linux': value}))
 
 
+def is_looked_at(schema, body_with):
+    """False if the schema throws the value away: then a value of a wrong kind is no error."""
+    try:
+        schema.load(body_with('no list or dictionary'))
+    except (ma.ValidationError, TypeError):
+        return True
+    return False
+
+
 def lists_of_any_length():
-    """Every list and dictionary that a body can hold, once: in the outermost body, so that the checks of all schemas
-    around it run too."""
+    """Every list and dictionary that a body can hold, once: in the outermost body that looks at it, so that the checks of all
+    schemas around it run too. None if no body does."""
     found = {}
     for schema in request_schemas().values():
         for name, field, body_with in fields_in(schema):
             limited = any(isinstance(v, ma.validate.Length) and v.max for v in field.validators)
             if isinstance(field, (ma.fields.List, ma.fields.Dict)) and not limited:
                 depth = str(body_with('here')).count('{')
-                if depth > found.get(name, (0,))[0]:
-                    found[name] = depth, schema, field, body_with
-    return {'.'.join(name): place[1:] for name, place in sorted(found.items())}
+                if depth > found.setdefault(name, (0, None))[0] and is_looked_at(schema, body_with):
+                    found[name] = depth, (schema, field, body_with)
+    return {'.'.join(name): place for name, (_, place) in sorted(found.items())}
 
 
-LISTS = lists_of_any_length()
+ALL_LISTS = lists_of_any_length()
+LISTS = {name: place for name, place in ALL_LISTS.items() if place}
 
 
 def body_with_entries(field, body_with, count):
@@ -127,8 +144,7 @@ def body_with_entries(field, body_with, count):
     return body_with([entry for value in values for entry in value])
 
 
-def seconds_for(schema, field, body_with, count):
-    body = body_with_entries(field, body_with, count)
+def seconds_to_load(schema, body):
     gc.collect()
     gc.disable()
     try:
@@ -139,25 +155,43 @@ def seconds_for(schema, field, body_with, count):
         gc.enable()
 
 
+def assert_time_grows_with(schema, body_of):
+    """Four times the entries do not take sixteen times as long."""
+    short, long = [], []
+    for _ in range(6):  # the shortest of a few runs, because a busy computer only makes a run longer
+        short.append(seconds_to_load(schema, body_of(ENTRIES)))
+        long.append(seconds_to_load(schema, body_of(4 * ENTRIES)))
+        if min(long) < 7 * min(short):
+            break
+    assert min(long) < 7 * min(short)
+
+
 class TestTimeGrowsWithTheBody:
     def test_the_lists_are_found(self):
-        assert len(LISTS) >= 45
+        assert len(LISTS) >= 42
+        assert set(ALL_LISTS) - set(LISTS) == set(THROWN_AWAY)
         assert {'AdversarySchema.atomic_ordering', 'StepMetadataSchema.executor_facts', 'ObjectiveSchema.goals'} <= set(LISTS)
 
     @pytest.mark.parametrize('name', WITHOUT_MANY_ENTRIES)
     def test_exceptions_are_still_needed(self, name):
+        schema, field, body_with = LISTS[name]
         with pytest.raises((AttributeError, ma.ValidationError)):
-            seconds_for(*LISTS[name], ENTRIES)
+            schema.load(body_with_entries(field, body_with, ENTRIES))
 
     @pytest.mark.parametrize('name', sorted(set(LISTS) - set(WITHOUT_MANY_ENTRIES)))
     def test_four_times_the_entries_do_not_take_sixteen_times_as_long(self, name):
-        short, long = [], []
-        for _ in range(6):  # the shortest of a few runs, because a busy computer only makes a run longer
-            short.append(seconds_for(*LISTS[name], ENTRIES))
-            long.append(seconds_for(*LISTS[name], 4 * ENTRIES))
-            if min(long) < 7 * min(short):
-                break
-        assert min(long) < 7 * min(short)
+        schema, field, body_with = LISTS[name]
+        assert_time_grows_with(schema, lambda count: body_with_entries(field, body_with, count))
+
+    @pytest.mark.parametrize('adjustments', [
+        lambda count: {'ability-%d' % n: dict(trait=[dict(value='a', offset=1)]) for n in range(count)},
+        lambda count: dict(ability={'trait-%d' % n: [dict(value='a', offset=1)] for n in range(count)}),
+        lambda count: dict(ability=dict(trait=[dict(value='value-%d' % n, offset=1) for n in range(count)]))],
+        ids=['abilities', 'traits', 'values'])
+    def test_adjustments_of_a_source(self, adjustments):
+        schema = request_schemas()['POST /sources']
+        assert len(schema.load(dict(name='source', adjustments=adjustments(3))).adjustments) == 3
+        assert_time_grows_with(schema, lambda count: dict(name='source', adjustments=adjustments(count)))
 
     @pytest.mark.parametrize('ids, named', [('abcd', []), ('abab', ['a', 'b']), ('ccca', ['c'])])
     def test_repeated_step_ids_are_named_once(self, ids, named):
