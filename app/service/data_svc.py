@@ -301,7 +301,9 @@ class DataService(DataServiceInterface, BaseService):
     async def remove_plugin_data(self, plugin: Plugin) -> None:
         for ram_key in self.schema:
             await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name])
-        self._remove_payload_entries(self.get_config(name='payloads'), self._plugin_payloads.pop(plugin.name, {}))
+        sections = self._plugin_payloads.pop(plugin.name, None)
+        if sections:
+            self._remove_payload_entries(self.get_config(name='payloads'), sections)
 
     async def remove_data_of_other_plugins(self, names: Iterable[str]) -> None:
         names, any_removed = {name.lower() for name in names}, False
