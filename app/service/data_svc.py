@@ -317,7 +317,7 @@ class DataService(DataServiceInterface, BaseService):
                 await self._load_sources(plug)
                 await self._load_packers(plug)
             except Exception as e:
-                self.log.debug(repr(e), exc_info=True)
+                self.log.exception(f'Failed to load all data of plugin {plug.name}: {e}')
 
         for task in async_tasks:
             try:
@@ -359,7 +359,10 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_sources(self, plugin):
         for filename in glob.iglob('%s/sources/*.yml' % plugin.data_dir, recursive=False):
-            await self.load_yaml_file(Source, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Source, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Failed to load source file %s: %s: %s', filename, type(e).__name__, e)
 
     async def _load_objectives(self, plugin):
         for filename in glob.iglob('%s/objectives/*.yml' % plugin.data_dir, recursive=False):
@@ -395,17 +398,20 @@ class DataService(DataServiceInterface, BaseService):
             extensions=dict(),
         )
         for filename in glob.iglob('%s/payloads/*.yml' % plugin.data_dir, recursive=False):
-            data = self.strip_yml(filename)
-            special_payloads = data[0].get(PAYLOADS_CONFIG_SPECIAL_KEY, dict())
-            extensions = data[0].get(PAYLOADS_CONFIG_EXTENSIONS_KEY, dict())
-            standard_payloads = data[0].get(PAYLOADS_CONFIG_STANDARD_KEY, dict())
-            payload_config[PAYLOADS_CONFIG_STANDARD_KEY].update(standard_payloads)
-            if special_payloads:
-                await self._apply_special_payload_hooks(special_payloads)
-                payload_config[PAYLOADS_CONFIG_SPECIAL_KEY].update(special_payloads)
-            if extensions:
-                await self._apply_special_extension_hooks(extensions)
-                payload_config[PAYLOADS_CONFIG_EXTENSIONS_KEY].update(extensions)
+            try:
+                data = self.strip_yml(filename)
+                special_payloads = data[0].get(PAYLOADS_CONFIG_SPECIAL_KEY, dict())
+                extensions = data[0].get(PAYLOADS_CONFIG_EXTENSIONS_KEY, dict())
+                standard_payloads = data[0].get(PAYLOADS_CONFIG_STANDARD_KEY, dict())
+                payload_config[PAYLOADS_CONFIG_STANDARD_KEY].update(standard_payloads)
+                if special_payloads:
+                    await self._apply_special_payload_hooks(special_payloads)
+                    payload_config[PAYLOADS_CONFIG_SPECIAL_KEY].update(special_payloads)
+                if extensions:
+                    await self._apply_special_extension_hooks(extensions)
+                    payload_config[PAYLOADS_CONFIG_EXTENSIONS_KEY].update(extensions)
+            except Exception as e:
+                self.log.error('Failed to load all of payload file %s: %s: %s', filename, type(e).__name__, e)
         self._update_payload_config(payload_config, plugin.name)
 
     def _update_payload_config(self, updates, curr_plugin_name):
@@ -438,7 +444,10 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_planners(self, plugin):
         for filename in glob.iglob('%s/planners/*.yml' % plugin.data_dir, recursive=False):
-            await self.load_yaml_file(Planner, filename, plugin.access)
+            try:
+                await self.load_yaml_file(Planner, filename, plugin.access)
+            except Exception as e:
+                self.log.error('Failed to load planner file %s: %s: %s', filename, type(e).__name__, e)
 
     async def _load_extensions(self):
         payload_config = self._app_configuration.get("payloads", {})
@@ -452,9 +461,12 @@ class DataService(DataServiceInterface, BaseService):
     async def _load_packers(self, plugin):
         plug_packers = dict()
         for module in glob.iglob('plugins/%s/app/packers/**.py' % plugin.name):
-            packer = import_module(module.replace('/', '.').replace('\\', '.').replace('.py', ''))
-            if await packer.check_dependencies(self.get_service('app_svc')):
-                plug_packers[packer.name] = packer
+            try:
+                packer = import_module(module.replace('/', '.').replace('\\', '.').replace('.py', ''))
+                if await packer.check_dependencies(self.get_service('app_svc')):
+                    plug_packers[packer.name] = packer
+            except Exception as e:
+                self.log.error('Failed to load packer file %s: %s: %s', module, type(e).__name__, e)
         self.get_service('file_svc').packers.update(plug_packers)
 
     async def _load_data_encoders(self, plugins):
@@ -462,12 +474,12 @@ class DataService(DataServiceInterface, BaseService):
                      ['plugins/%s/app/data_encoders/**.py' % plugin.name for plugin in plugins]
         for glob_path in glob_paths:
             for module_path in glob.iglob(glob_path):
-                imported_module = import_module(module_path.replace('/', '.').replace('\\', '.').replace('.py', ''))
                 try:
+                    imported_module = import_module(module_path.replace('/', '.').replace('\\', '.').replace('.py', ''))
                     encoder = imported_module.load()
                     await self.store(encoder)
                 except Exception as e:
-                    self.log.debug(f"Error loading data encoder at {glob_path}: {e}")
+                    self.log.error('Failed to load data encoder file %s: %s: %s', module_path, type(e).__name__, e)
 
     async def _create_ability(self, ability_id, name=None, description=None, tactic=None, technique_id=None,
                               technique_name=None, executors=None, requirements=None, privilege=None,

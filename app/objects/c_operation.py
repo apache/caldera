@@ -306,7 +306,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             return 'The operation did not start: the objective %s of the adversary "%s" does not exist.' % (
                 self.adversary.objective, self.adversary.name)
         if LimitsSchema().validate(objective.limits):
-            return 'The operation did not start: the limits of the objective "%s" cannot be read.' % objective.name
+            return 'The operation did not start: the objective "%s" cannot be read.' % objective.name
         return ''
 
     async def close(self, services):
