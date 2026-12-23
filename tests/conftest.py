@@ -102,12 +102,13 @@ def init_base_world():
 @pytest.fixture(scope='module')
 def own_config():
     """The settings that Caldera ships, whatever an earlier test file left behind. The services of a test read them, so this
-    fixture has the wider scope: it comes first."""
+    fixture has the wider scope: it comes first. Settings that were there before come back at the end, and new ones stay:
+    init_base_world makes them only once, for every later file too."""
     before = BaseWorld._app_configuration
     BaseWorld._app_configuration = {name: BaseWorld.strip_yml(os.path.join(CONFIG_DIR, file))[0]
                                     for name, file in dict(main='default.yml', agents='agents.yml', payloads='payloads.yml').items()}
     yield
-    BaseWorld._app_configuration = before
+    BaseWorld._app_configuration = {**BaseWorld._app_configuration, **before}
 
 
 @pytest.fixture(scope='session')
