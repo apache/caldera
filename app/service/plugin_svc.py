@@ -210,6 +210,9 @@ class PluginService(PluginServiceInterface, BaseService):
         application = web.Application()
 
         async def enable(services):
+            if 'plugins.%s.hook' % plugin.name not in sys.modules and 'on' not in self._supports_on_disk(plugin):
+                raise PluginChangeFailed('its code on disk was replaced and does not say any more that it can be turned on '
+                                         'while Caldera runs')  # what ran before may have taken a minute to end
             importlib.import_module('plugins.%s.hook' % plugin.name)  # Plugin only logs what goes wrong here
             if not plugin.load_plugin():
                 raise PluginChangeFailed('its hook.py has no description or no address')
@@ -239,7 +242,8 @@ class PluginService(PluginServiceInterface, BaseService):
             await run_with_limit(functools.partial(app_svc.plugin_routes.swap, plugin.name, application),
                                  self.HOOK_LIMIT, self.GRACE)
         except Exception as e:
-            reason = str(e) if isinstance(e, PluginChangeFailed) else '%s: %s' % (type(e).__name__, e)
+            reason = ('; '.join([str(e), *e.details.get('reasons', ())]) if isinstance(e, PluginChangeError)
+                      else '%s: %s' % (type(e).__name__, e))
             self.log.error('Error starting plugin=%s, %s' % (plugin.name, reason), extra=dict(markup=False))
             for table, old in zip(shared, before):
                 table.update(old)
@@ -388,14 +392,16 @@ class PluginService(PluginServiceInterface, BaseService):
         promise. So only one plain line counts, and none when `live` is set in a second place or worked out."""
         path = 'plugins/%s/hook.py' % plugin.name
         self._refuse_for(self._syntax_errors([path]), 'The new code has an error')
-        with open(path, 'rb') as source, warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            tree = ast.parse(source.read(), path)
-        changed = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == 'live' and not isinstance(n.ctx, ast.Load)]
-        lines = [n.value for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and n.targets == changed]
         try:
+            with open(path, 'rb') as source, warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                tree = ast.parse(source.read(), path)
+            changed = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == 'live' and not isinstance(n.ctx, ast.Load)]
+            lines = [n.value for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and n.targets == changed]
             return Plugin.read_live(ast.literal_eval(lines[0])) if lines else ()
-        except ValueError:  # it is worked out
+        except (ValueError, TypeError):  # it is worked out, or cannot be a value at all
+            return ()
+        except (OSError, SyntaxError):  # replaced since the look at its syntax
             return ()
 
     def _red_may_see(self, *objects):

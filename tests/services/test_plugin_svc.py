@@ -18,6 +18,7 @@
 import asyncio
 import copy
 import errno
+import functools
 import gc
 import glob
 import importlib
@@ -417,6 +418,9 @@ def outside(monkeypatch):
 RED, BLUE = ({HEADER_API_KEY: key, 'Content-Type': 'application/json'} for key in ('ADMIN123', 'BLUEADMIN123'))  # of conf/default.yml
 
 
+TURN_ON = '{"enabled": true}'
+
+
 def addresses(change):
     routes = [(route.method, route.resource.canonical) for route in BaseService.get_service('app_svc').application.router.routes()
               if re.search('/plugins(/|$)', route.resource.canonical) and route.method not in ('HEAD', 'OPTIONS')]
@@ -426,7 +430,7 @@ def addresses(change):
 def change_addresses():
     """Every address that changes a plugin, as the server has it, with each body that it accepts."""
     found = [(method, path, body) for method, path in addresses(change=True)
-             for body in (['{}'] if path.endswith('/reload') else ['{"enabled": true}', '{"enabled": false}'])]
+             for body in (['{}'] if path.endswith('/reload') else [TURN_ON, '{"enabled": false}'])]
     assert len(found) >= 3
     return found
 
@@ -852,6 +856,7 @@ class TestPromiseThatIsGone:
         'taken back': PROMISE + '\ndel live', 'changed on a condition': PROMISE + '\nif name:\n    live = ()',
         'changed by a loop': PROMISE + '\nfor live in [()]:\n    pass', 'in a function': 'def f():\n    ' + PROMISE,
         'in a text': "'''\n%s\n'''" % PROMISE, 'in a comment': '# ' + PROMISE, 'not in the outer level': 'if name:\n    ' + PROMISE,
+        'no value at all': 'live = {[]: 1}', 'no value inside': 'live = {[]}',
         'broken file': PROMISE + '\nlive = (', 'no file': None,
     }
     # Only running it shows it, so its functions stay unused
@@ -911,7 +916,8 @@ class TestPromiseThatIsGone:
                 hook.write_text(self.new_code(line))
             for method, path, body in (*reversed(addresses), *addresses):
                 async with api_v2_client.request(method, path.replace('{name}', 'demo'), data=body, headers=RED) as resp:
-                    assert resp.status in (200, 409, 500), (what, path, body)
+                    # What the file does not promise is refused before anything is touched
+                    assert resp.status in ((200, 409, 500) if what in self.HIDDEN else (200, 409)), (what, path, body)
                     answers.add(resp.status)
                 assert (ran.read_text() if ran.exists() else '').split() in ([], *([['import']] if what in self.HIDDEN else ())), (what, path, body)
                 ran.unlink(missing_ok=True)
@@ -924,6 +930,47 @@ class TestPromiseThatIsGone:
             assert demo.leftovers == () or not demo.leftovers, what
         assert len(self.PLAIN) >= 15 and 409 in answers
 
+    @pytest.mark.parametrize('new', ['no line', 'broken file', 'no file'])
+    @pytest.mark.parametrize('change', ['reload', 'on'])
+    async def test_file_replaced_during_the_change(self, plugin_svc, demo, shape, tmp_path, monkeypatch, change, new):
+        """Replaces the file before every single step that the service takes, from the first question to the last one."""
+        hook, ran, on, steps, replace_at = tmp_path / 'plugins/demo/hook.py', tmp_path / 'ran', shape(), [], None
+
+        def count(name, function):
+            @functools.wraps(function)
+            def step(*args, **kwargs):
+                if len(steps) == replace_at:
+                    hook.unlink()
+                    if self.PLAIN[new] is not None:
+                        hook.write_text(self.new_code(self.PLAIN[new]))
+                steps.append(name)
+                return function(*args, **kwargs)
+            return step
+
+        for name, function in inspect.getmembers(PluginService, inspect.isroutine):
+            if name in vars(PluginService) and not name.startswith('__'):
+                static = isinstance(vars(PluginService)[name], staticmethod)
+                monkeypatch.setattr(PluginService, name, staticmethod(count(name, function)) if static else count(name, function))
+        at, taken, refused = 0, [None], set()
+        while at < len(taken):
+            if change == 'on':
+                await plugin_svc.switch(demo, False)
+            steps.clear()
+            replace_at = at
+            try:
+                await (plugin_svc.reload(demo) if change == 'reload' else plugin_svc.switch(demo, True))
+            except (PluginChangeRefused, PluginChangeFailed) as e:
+                assert e.details['reasons']
+                refused.add(steps[at])
+            taken, replace_at = list(steps), None
+            assert not ran.exists(), (at, taken[at:at + 1], ran.read_text())
+            assert not demo.leftovers
+            hook.write_text(HOOK)
+            await plugin_svc.switch(demo, True)
+            assert (demo.state, changes(on, shape())) == ('on', {}), (at, taken[at:at + 1])
+            at += 1
+        assert at >= 20 and len(refused) >= 5, (at, refused)
+
     @pytest.mark.parametrize('line', [*PLAIN.values(), *HIDDEN.values()], ids=[*PLAIN, *HIDDEN])
     async def test_old_code_stays_until_the_file_is_repaired(self, api_v2_client, plugin_svc, demo, shape, tmp_path, line):
         before, hook = shape(), tmp_path / 'plugins/demo/hook.py'
@@ -933,6 +980,8 @@ class TestPromiseThatIsGone:
         with pytest.raises((PluginChangeRefused, PluginChangeFailed)) as e:
             await plugin_svc.reload(demo)
         assert e.value.details['reasons']
+        if line in (self.PLAIN['broken file'], self.PLAIN['no file']):  # not that the line is gone
+            assert 'plugins/demo/hook.py' in e.value.details['reasons'][0]
         assert (changes(before, shape()), demo.state, demo.live) == ({}, 'on', ['on', 'off', 'reload'])
         assert await get(api_v2_client, '/plugin/demo/gui') == (200, 'version 1')
         hook.write_text(HOOK)
@@ -972,6 +1021,9 @@ IN_USE = {
     'payload of a step': lambda ram: (
         ram['abilities'].append(by_ability(executors=[Executor(name='sh', platform='linux', payloads=['built'])])),
         ram['operations'].append(operation(steps=['user']))),
+    'payload of a waiting link': lambda ram: (
+        ram['operations'].append(operation()), ram['operations'][-1].chain.append(link(
+            by_ability(executors=[Executor(name='sh', platform='linux', payloads=['built'])])))),
     'waiting link of an operation': lambda ram: (
         ram['operations'].append(operation()), ram['operations'][-1].chain.append(link(stored_ability(ram)))),
     'waiting link of an agent': lambda ram: (
@@ -1006,12 +1058,14 @@ class TestInUse:
         NOT_IN_USE[user](BaseService.get_service('data_svc').ram)
         assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[])
 
-    async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, tmp_path):
+    async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, tmp_path, monkeypatch):
         """Whatever an agent can download only while the plugin is on keeps it on, for a step and for a waiting link."""
         ram, file_svc = BaseService.get_service('data_svc').ram, BaseService.get_service('file_svc')
         for name in ('mine', 'mine.exe'):
             (tmp_path / 'data/payloads').mkdir(parents=True, exist_ok=True)
             (tmp_path / 'data/payloads' / name).write_text('my own')
+        # Core's own list can also give an id to a file of the plugin
+        monkeypatch.setitem(BaseWorld.get_config(name='payloads')['standard_payloads'], 'built', dict(id='b0000000-0000-4000-8000-000000000004'))
         files = [file_svc.remove_xored_extension(f) for _, _, found in itertools.chain(*map(os.walk, ('plugins', 'data'))) for f in found]
         ids = [entry['id'] for section in BaseWorld.get_config(name='payloads').values() for entry in (section or {}).values()]
         names = {*files, *ids, *file_svc.special_payloads, *('any' + name for name in file_svc.special_payloads if name[0] == '.')}
@@ -1034,9 +1088,11 @@ class TestInUse:
         for name in sorted(on):
             user = by_ability(executors=[Executor(name='sh', platform='linux', payloads=[name])])
             ram['abilities'].append(user)
-            for use in (operation(steps=['user']), operation()):
+            waiting = [link(user), link(user)]
+            waiting[1].ability = by_ability()  # the ability was changed after the step was made
+            for use in (operation(steps=['user']), operation(), operation()):
                 if not use.adversary.atomic_ordering:
-                    use.chain.append(link(user))
+                    use.chain.append(waiting.pop())
                 ram['operations'].append(use)
                 if name in only_from_it:
                     with pytest.raises(PluginChangeRefused, match='in use'):
@@ -1128,9 +1184,8 @@ def every_first_class():
     return made
 
 
-def give(objects, team):
-    """Give the objects, and what they hold, to a team, and put SECRET into everything that names them."""
-    names, seen, todo = {}, [], list(objects)
+def with_what_they_hold(objects):
+    seen, todo = [], list(objects)
     while todo:
         obj = todo.pop()
         if isinstance(obj, (list, tuple)):
@@ -1138,6 +1193,12 @@ def give(objects, team):
         elif isinstance(obj, (FirstClassObjectInterface, Link)) and not any(obj is s for s in seen) and getattr(obj, 'plugin', '') != 'demo':
             seen.append(obj)
             todo += vars(obj).values()
+    return seen
+
+
+def give(objects, team):
+    """Give the objects, and what they hold, to a team, and put SECRET into everything that names them."""
+    names, seen = {}, with_what_they_hold(objects)
     for obj in seen:
         obj.access = team
         for field, value in list(vars(obj).items()):
@@ -1209,10 +1270,30 @@ class TestNothingOfTheOtherTeam:
                     async with api_v2_client.request(method, path.replace('{name}', 'demo'), data=body, headers=headers) as resp:
                         text = await resp.text()
                     assert resp.status != 404 and (resp.status == 403) >= (user is BaseWorld.Access.BLUE and method != 'GET'), (path, text)
+                    # It keeps the plugin on, whoever owns it
+                    assert resp.status in (403, 409) or not way.startswith('in use') or method == 'GET' or body == TURN_ON, (team, path, text)
                     shown = SECRET in text.replace(path.rsplit('/', 1)[1], '')  # the user has written this name
                     assert not shown or user is team, (team, user, method, path, body, text)
                     own = own or shown and method != 'GET'
                     asked += 1
+        # An object of the own team can hold, use or come from something of the other one
+        everything = [obj for objects in made.values() for obj in objects]
+        for kind, objects in made.items():
+            give(everything, BaseWorld.Access.RED)
+            hidden = {'hidden'}
+            for obj in with_what_they_hold(everything):
+                if type(obj) in map(type, objects):
+                    obj.access = BaseWorld.Access.BLUE
+                if isinstance(obj, Plugin):  # its objects and its code know it by this name
+                    hidden |= {obj.name} if kind == 'plugins' else set()
+                    continue
+                for field in {'name', 'paw'} & set(vars(obj)):
+                    setattr(obj, field, 'hidden' if obj.access is BaseWorld.Access.BLUE else 'own')
+            for method, path, body in change_addresses():
+                async with api_v2_client.request(method, path.replace('{name}', 'demo'), data=body, headers=RED) as resp:
+                    text = await resp.text()
+                assert not [name for name in hidden if name in text], (kind, method, path, body, text)
+                assert resp.status == 409 or not way.startswith('in use') or body == TURN_ON, (kind, path, body, text)
         assert asked >= 30
         assert own == (way not in self.WITHOUT_NAMES)  # else the test looks for something that no answer can hold
         if plugin_svc._task:
