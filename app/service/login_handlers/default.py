@@ -89,6 +89,7 @@ class DefaultLoginHandler(LoginHandlerInterface):
         try:
             import ldap3
             from ldap3.core.exceptions import LDAPException
+            from ldap3.utils.dn import escape_rdn
         except ImportError:
             self.log.error(LDAP_PACKAGE_MISSING)
             return False
@@ -97,10 +98,12 @@ class DefaultLoginHandler(LoginHandlerInterface):
         dn = self._ldap_config.get('dn')
         user_attr = self._ldap_config.get('user_attr') or 'uid'
         user_format_string = self._ldap_config.get("user_format") or "{user_attr}={user},{dn}"
+        # Only a path such as cn={user},{dn} has characters to escape, not another form such as DOMAIN\{user} or {user}@domain
+        is_path = '=' in user_format_string.partition('{user}')[0]
         try:
-            user_string = user_format_string.format(user_attr=user_attr, user=username, dn=dn)
+            user_string = user_format_string.format(user_attr=user_attr, user=escape_rdn(username) if is_path else username, dn=dn)
         except KeyError:
-            user_string = '%s=%s,%s' % (user_attr, username, dn)
+            user_string = '%s=%s,%s' % (user_attr, escape_rdn(username), dn)
 
         try:
             with ldap3.Connection(server, user=user_string, password=password) as conn:
@@ -117,12 +120,13 @@ class DefaultLoginHandler(LoginHandlerInterface):
 
     async def _ldap_get_group(self, connection, dn, username, user_attr):
         from ldap3.core.exceptions import LDAPAttributeError
+        from ldap3.utils.conv import escape_filter_chars
 
         group_attr = self._ldap_config.get('group_attr') or 'objectClass'
         red_group_name = self._ldap_config.get('red_group') or 'red'
 
         try:
-            connection.search(dn, '(%s=%s)' % (user_attr, username), attributes=[group_attr])
+            connection.search(dn, '(%s=%s)' % (user_attr, escape_filter_chars(username)), attributes=[group_attr])
         except LDAPAttributeError:
             self.log.error('Invalid group_attr in config: %s', group_attr)
             return 'blue'
