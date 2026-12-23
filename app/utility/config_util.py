@@ -47,7 +47,7 @@ Log into Caldera with the following admin credentials:
         PASSWORD: {{ users.blue.blue }}
     {%- endif %}
         API_TOKEN: {{ api_key_blue }}
-To modify these values, edit the {{ config_path }} file and restart Caldera.
+To modify these values, stop Caldera, edit the {{ config_path }} file and start Caldera again.
 """)
 LOCAL_CONF_PATH = 'conf/local.yml'
 SECRET_OPTIONS = ('api_key_blue', 'api_key_red', 'app.contact.ftp.pword', 'app.contact.tunnel.ssh.user_password',

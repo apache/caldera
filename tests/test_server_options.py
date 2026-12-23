@@ -14,17 +14,19 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Each start option leaves a server that answers as usual, also when the web interface is built already.
+"""Each start option leaves a server that answers as usual, also when the web interface is built already, and settings can be
+changed in the way that the server says.
 
 server.py runs here from its first line until it has stopped again, in a new folder. It opens one port that is free, npm is
 a stand-in, and of the contacts only the one that uses the port of the web pages runs. The options are found in the parser
-of server.py."""
+of server.py and the settings in the file that the server names."""
 
 import asyncio
 import base64
 import contextlib
 import json
 import logging
+import re
 import runpy
 import signal
 import subprocess
@@ -47,10 +49,14 @@ from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import verify_hash
 
 ROOT = Path(server.__file__).resolve().parent
 MAGMA = Path(server.MAGMA_PATH)
 VALUES = dict(environment='default', plugins='example', uiDevHost='localhost')  # of the options that take any value
+# Settings that this test cannot change: the first two take a free port, the next two are needed to read what was saved before,
+# the last one has to name a module.
+FIXED = {'host', 'port', 'encryption_key', 'crypt_salt', 'auth.login.handler.module'}
 
 
 def _options():
@@ -69,7 +75,7 @@ class Installation:
 
     def __init__(self, monkeypatch):
         self.monkeypatch = monkeypatch
-        self.answers, self.npm = {}, []  # of the last run
+        self.answers, self.settings, self.npm = {}, {}, []  # of the last run
         for name in ('conf', 'data', 'plugins', 'static'):
             Path(name).mkdir()
         for path in (ROOT / 'conf').glob('*.yml'):
@@ -118,8 +124,8 @@ class Installation:
                 except aiohttp.ClientError as error:
                     self.answers[name] = repr(error), None
 
-    def run(self, *options):
-        """Starts the server, asks it something and stops it."""
+    def run(self, *options, meanwhile=None):
+        """Starts the server, asks it something, calls meanwhile and stops it."""
         addresses, start, tasks = [], web.TCPSite.start, []
 
         async def note_address(site):
@@ -132,6 +138,9 @@ class Installation:
         async def use():
             try:
                 await self._ask(addresses[0])
+                self.settings = dict(BaseWorld.get_config())
+                if meanwhile:
+                    meanwhile()
             finally:
                 asyncio.get_event_loop().call_soon(stop)
 
@@ -219,3 +228,43 @@ class TestInterfaceDevelopment:
         installation.run('--uidev', 'localhost')
         assert installation.npm == []
         assert {origin for _, origin in installation.answers.values()} == {None}
+
+
+def _other(value):
+    """Another value of the same type. For a password or key that is stored as a hash it is a plain text."""
+    if isinstance(value, dict):
+        return {key: _other(part) for key, part in value.items()} or {'other': {}}
+    if str(value).startswith('$argon2'):
+        return 'another one'
+    return value + (['other'] if isinstance(value, list) else 'x' if isinstance(value, str) else 1)
+
+
+def _is(value, expected):
+    if isinstance(expected, dict):
+        return value.keys() == expected.keys() and all(_is(value[key], expected[key]) for key in expected)
+    return value == expected or verify_hash(value, expected)
+
+
+class TestChangedSettings:
+    def test_settings_are_changed_as_the_server_says(self, installation, capsys):
+        """The first start says what to do. That is done here, step by step, with every setting in the file."""
+        installation.run()
+        [advice] = [line for line in capsys.readouterr().out.splitlines() if line.startswith('To modify')]
+        [path] = map(Path, re.findall(r'conf/\w+\.yml', advice))
+        steps = re.findall(r'\b(stop|edit|restart|start)\b', advice.lower())
+        assert 'edit' in steps and steps[-1] in ('start', 'restart')
+        expected = {}
+
+        def edit():
+            config = yaml.safe_load(path.read_text())
+            expected.update({name: _other(value) for name, value in config.items() if name not in FIXED})
+            path.write_text(yaml.safe_dump({**config, **expected}))
+
+        while_it_runs = 'stop' not in steps[:steps.index('edit')]
+        installation.run(meanwhile=edit if while_it_runs else None)
+        if not while_it_runs:
+            edit()
+        installation.run()
+        assert len(expected) >= 25 and expected.keys() | FIXED == yaml.safe_load(Path('conf/default.yml').read_text()).keys()
+        for settings in (installation.settings, yaml.safe_load(path.read_text())):
+            assert [name for name in expected if not _is(settings.get(name), expected[name])] == []
