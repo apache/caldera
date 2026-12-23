@@ -86,6 +86,8 @@ def methods_for_a_request(api_v2_client, auth_svc):
 
     methods = {name: (method, inspect.signature(method).parameters)
                for name, method in inspect.getmembers(auth_svc, inspect.iscoroutinefunction) if not name.startswith('_')}
+    others = {name for name, (_, parameters) in methods.items() if 'request' not in parameters}
+    assert others == {'apply', 'create_user', 'load_module', 'set_login_handlers'}, 'Does a new one take a request? Then call it `request`.'
     return {name: partial(_call, method, parameters) for name, (method, parameters) in methods.items() if 'request' in parameters}
 
 
