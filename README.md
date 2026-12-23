@@ -195,7 +195,7 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
    grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
    ```
 1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
-1. Repeat [Install and start](#install-and-start), with `--build`. The release notes say what else a version needs.
+1. Repeat [Install and start](#install-and-start), with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. The release notes say what else a version needs.
 
 ## Docker Installation
 
