@@ -770,7 +770,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 for skipped in await self.get_skipped_steps_by_agent(data_svc) for paw, entries in skipped.items()
                 for entry in entries if entry['reason_id'] != self.Reason.OP_RUNNING.value}
 
-    async def _describe_objective(self, cleanup=True):
+    async def _describe_objective(self):
         """The objective, with the number of facts that meet each goal."""
         if not self.objective:
             return None
@@ -787,7 +787,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         except TypeError:
             return False
 
-    def _has_ended(self, cleanup=True):
+    def _has_ended(self):
         return self.state in [self.states['FINISHED'], self.states['OUT_OF_TIME']]
 
     @staticmethod
@@ -830,18 +830,22 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def _wait_for_open_links(self, cleanup=True):
         """Wait for the commands that the operation had already given or planned when the server stopped. A planner plans a
         command again as long as it has not ended. The result of one that ended while there was no server can be lost. So this
-        command counts as timed out when its agent has called again and has sent no result for a while. An agent that does not
+        command counts as timed out when its agent was deleted, or has called again, and has sent no result for a while. One that does not
         call any more loses its trust, and nothing of it is awaited then. An operation that was paused also waits for the
-        user, because one without a command left would start its cleanup. With cleanup=False it does not wait for cleanup
-        commands."""
+        user, because one without a command left would start its cleanup. An operation that has ended does not wait for an
+        agent that was deleted. One that runs does, because its planner would plan the command again. With cleanup=False it
+        does not wait for cleanup commands."""
         open_links = [link for link in self.chain if not link.finish and (cleanup or not link.cleanup)]
         cut_off = {link.id for link in open_links if link.is_finished()}  # the server stopped while it read their output
         waited = dict.fromkeys((link.id for link in open_links), 0)
         last_calls = {agent.paw: agent.last_seen for agent in self.agents}
         only_cleanup_left = await self._has_only_cleanup_left()
         while await self._has_only_cleanup_left() if only_cleanup_left else not await self.is_finished():
-            agents = {agent.paw: agent for agent in self.agents if agent.trusted}
-            open_links = [link for link in open_links if not (link.finish or link.can_ignore()) and link.paw in agents and
+            stored = {agent.paw: agent for agent in await BaseService.get_service('data_svc').locate('agents')}
+            trusted = {agent.paw for agent in self.agents if agent.trusted}
+            if only_cleanup_left:  # the operation still trusts an agent that was deleted, also when it is back as a new one
+                trusted &= {paw for paw, agent in stored.items() if agent.trusted}
+            open_links = [link for link in open_links if not (link.finish or link.can_ignore()) and link.paw in trusted and
                           (link.cleanup or not self.is_ended_by_limit())]
             if not open_links and not (self.chain and self.state == self.states['PAUSED']):
                 return
@@ -852,7 +856,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     logging.warning('Operation %s: agent %s has sent no result for link %s since the server started.', self.name, link.paw, link.id)
                     link.status = link.states['TIMEOUT']
                     link.finish = self.get_current_timestamp()
-                elif link.id in cut_off or agents[link.paw].last_seen > last_calls.setdefault(link.paw, agents[link.paw].last_seen):
+                elif link.id in cut_off or link.paw not in stored or \
+                        stored[link.paw].last_seen > last_calls.setdefault(link.paw, stored[link.paw].last_seen):
                     waited[link.id] += 5
             await asyncio.sleep(5)
 
