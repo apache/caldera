@@ -460,7 +460,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             if any(source.belongs_to_other_team(self.access) for source in stored):
                 return  # what is stored by this id belongs to the other team, see all_facts()
             if not stored:
-                # the fact source was deleted: what is left of it belongs to the operation
+                # the fact source was deleted: what is left of it belongs to the operation, which may share the object with others
+                self.source = deepcopy(self.source)
                 for item in (*self.source.facts, *self.source.relationships):
                     item.access = self.access
             for f in self.source.facts:

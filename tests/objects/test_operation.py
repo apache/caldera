@@ -763,3 +763,11 @@ class TestOperation:
 
         assert [fact.access.name for fact in await knowledge_svc.get_facts(dict(source=source.id))] == saved
         assert [item.access.name for item in await knowledge_svc.get_relationships(dict(origin=source.id))] == saved
+
+    async def test_operations_that_share_a_deleted_source_keep_their_own_facts(self, data_svc, knowledge_svc, fire_event_mock, adversary):
+        """Operations of the old API hold the same Source object. Each one records its own access."""
+        source = Source(id='source-shared', name='source', facts=[Fact(trait='host', value='value')])
+        for access in (BaseWorld.Access.RED, BaseWorld.Access.BLUE):
+            await Operation(name='test', agents=[], adversary=adversary, source=source, access=access)._init_source()
+
+        assert {fact.access.name for fact in await knowledge_svc.get_facts(dict(source=source.id))} == {'RED', 'BLUE'}

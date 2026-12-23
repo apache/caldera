@@ -200,10 +200,10 @@ class RestService(RestServiceInterface, BaseService):
             link_ids = {str(link.id) for link in operation.chain}
             self._remove_operation_files(op_id, link_ids)  # first: if it fails, the operation can be deleted again
             await data_svc.remove('operations', dict(id=op_id))
-            await self._delete_facts_of_operation(operation)
             # a source with the operation's id belongs to it only when it has the operation's access
             if any(s.access == operation.access for s in await data_svc.locate('sources', match=dict(id=op_id))):
                 await data_svc.remove('sources', dict(id=op_id))
+            await self._delete_facts_of_operation(operation)  # last: a source with the operation's id keeps them in use
         return 'Delete action completed'
 
     async def _delete_facts_of_operation(self, operation):

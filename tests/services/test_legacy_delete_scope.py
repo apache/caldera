@@ -208,11 +208,16 @@ async def test_delete_removes_the_file_of_its_own_type(rest, data_svc):
             await _cleanup(data_svc, other_key, [shared])
 
 
+@pytest.mark.parametrize('own_source', [False, True], ids=['no-source', 'source-with-its-id'])
 @pytest.mark.parametrize('access', [RED, None], ids=['caller-access', 'trusted'])
-async def test_delete_operation_removes_only_its_own_facts(rest, data_svc, knowledge_svc, fire_event_mock, access):
+async def test_delete_operation_removes_only_its_own_facts(rest, data_svc, knowledge_svc, fire_event_mock, access, own_source):
     """Its facts and relationships are those with its id and its team, or with no team as earlier versions saved them.
     What was added without an operation, or belongs to another team or operation, stays."""
     op_id = await _store(data_svc, 'operations', A.RED)
+    if own_source:
+        source = Source(id=op_id, name='own', facts=[])
+        source.access = A.RED
+        await data_svc.store(source)
     items = {}
     for name, source, team in (('without a team', op_id, A.APP), ('of the team', op_id, A.RED), ('of the other team', op_id, A.BLUE),
                                ('of no operation', WILDCARD_STRING, A.RED), ('of another operation', 'another', A.RED)):
