@@ -127,6 +127,14 @@ async def _report(operation, link, name):
     return json.loads(save.call_args.args[1]) if save.called else json.loads(json.dumps(shown))
 
 
+async def _results(operation, link):
+    """The result of a link from the old and the new API."""
+    services = BaseService.get_services()
+    return [(await services['rest_svc'].display_result(dict(link_id=link.id)))['output'],
+            (await OperationApiManager(services).get_operation_link_result(
+                operation.id, link.id, dict(access=(operation.access,))))['result']]
+
+
 class TestOutputIsShownAsItWasPrinted:
     def test_all_parts_that_show_an_output_are_found(self):
         assert _callers('read_result_file') == READERS, 'test each function that reads a result file below'
@@ -145,12 +153,19 @@ class TestOutputIsShownAsItWasPrinted:
     async def test_in_the_result_of_a_link(self, finished_link, text):
         operation, link = finished_link
         await _finish(link, text, 'error ' + text)
-        services = BaseService.get_services()
-        shown = [(await services['rest_svc'].display_result(dict(link_id=link.id)))['output'],
-                 (await OperationApiManager(services).get_operation_link_result(
-                     operation.id, link.id, dict(access=(operation.access,))))['result']]
-        for result in shown:
+        for result in await _results(operation, link):
             assert json.loads(base64.b64decode(result)) == dict(stdout=text, stderr='error ' + text, exit_code='0')
+
+    @pytest.mark.parametrize('stdout, stderr', [('text', ''), ('', 'text')])
+    async def test_an_empty_text_is_shown_as_well(self, finished_link, stdout, stderr):
+        """Most commands print nothing to one of the two."""
+        operation, link = finished_link
+        await _finish(link, stdout, stderr)
+        expected = dict(stdout=stdout, stderr=stderr, exit_code='0')
+        for name in _reports():
+            assert _outputs(await _report(operation, link, name)) == [expected], name
+        for result in await _results(operation, link):
+            assert json.loads(base64.b64decode(result)) == expected
 
     @pytest.mark.parametrize('name', _reports())
     async def test_a_link_without_its_file_has_no_output(self, finished_link, name):
