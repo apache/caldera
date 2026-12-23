@@ -157,10 +157,8 @@ class BaseApiManager(BaseWorld):
         await self._data_svc.remove(ram_key, {id_property: identifier})
 
     async def remove_object_from_disk_by_id(self, identifier: str, ram_key: str):
-        identifier = self._sanitize_id(identifier)
-        file_path = await self._get_existing_object_file_path(identifier, ram_key)
-
-        if os.path.exists(file_path):
+        _, file_path = await self._file_svc.find_file_path(f'{identifier}.yml', location=ram_key)
+        if file_path:
             os.remove(file_path)
 
     @staticmethod
@@ -183,11 +181,13 @@ class BaseApiManager(BaseWorld):
         return os.path.join('data', ram_key, f'{identifier}.yml')
 
     async def _get_existing_object_file_path(self, identifier: str, ram_key: str) -> str:
-        """Find file path for existing object (by id)"""
-        identifier = self._sanitize_id(identifier)
+        """Find file path for existing object (by id). The file is named after the id as it is, also when an earlier
+        version has saved it with characters that the id of a new object may not have."""
         _, file_path = await self._file_svc.find_file_path(f'{identifier}.yml', location=ram_key)
         if not file_path:
-            file_path = await self._get_new_object_file_path(identifier, ram_key)
+            if os.path.basename(identifier) != identifier:
+                raise DataValidationError(message='Invalid id: it cannot be the name of a file', name='id', value=identifier)
+            file_path = os.path.join('data', ram_key, f'{identifier}.yml')
         return file_path
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):

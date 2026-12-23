@@ -473,3 +473,34 @@ def test_sanitize_id_logs_warning_when_changed(caplog):
     assert sanitized == 'abcdefghi'
     # Ensure a warning was emitted that includes the sanitized ID
     assert any('Sanitized ID' in rec.getMessage() and sanitized in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.mark.parametrize('object_id', ['ab', 'a.b', 'a b'])
+async def test_existing_object_file_has_the_id_as_its_name(mocker, object_id):
+    """Also when the file is not there yet, and when a new object could not have this id."""
+    file_svc = mocker.Mock(find_file_path=AsyncMock(return_value=(None, None)))
+    manager = BaseApiManager(data_svc=mocker.Mock(), file_svc=file_svc)
+    assert await manager._get_existing_object_file_path(object_id, 'sources') == f'data/sources/{object_id}.yml'
+    file_svc.find_file_path.assert_awaited_once_with(f'{object_id}.yml', location='sources')
+
+
+async def test_existing_object_file_id_with_a_folder_is_refused(mocker):
+    manager = BaseApiManager(data_svc=mocker.Mock(),
+                             file_svc=mocker.Mock(find_file_path=AsyncMock(return_value=(None, None))))
+    with pytest.raises(DataValidationError):
+        await manager._get_existing_object_file_path('../adversaries/ab', 'sources')
+
+
+async def test_remove_object_from_disk_by_id_removes_only_its_own_file(mocker, tmp_path):
+    own, other = tmp_path / 'a.b.yml', tmp_path / 'ab.yml'
+    own.touch()
+    other.touch()
+
+    async def find_file_path(name, location=''):
+        return None, str(tmp_path / name) if (tmp_path / name).exists() else None
+
+    manager = BaseApiManager(data_svc=mocker.Mock(), file_svc=mocker.Mock(find_file_path=find_file_path))
+    await manager.remove_object_from_disk_by_id('a.b', 'sources')
+    assert not own.exists() and other.exists()
+    await manager.remove_object_from_disk_by_id('a.b', 'sources')
+    assert other.exists()

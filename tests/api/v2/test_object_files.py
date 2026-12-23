@@ -1,0 +1,248 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Changing or deleting one object leaves the files and the content of all others as they are, whatever the ids look like.
+
+The kinds of objects that have files, and the ways to change and delete them, come from the app: the routes of the v2 API
+with an id, and the persist and delete methods of the rest service. A new one is tested without a change here. There is
+an object for each sign that a new id may not have, because files of an earlier version and files written by hand can
+have such ids. The tables hold what the app cannot tell:
+
+- FILES: the content of a file of each kind.
+- TEXTS: the field that a request changes, if it is not the name.
+- BODIES: what a request sends besides that field, if it is not the content of the file.
+- REFUSED: the ways that do not accept an id with such a sign, and why.
+"""
+
+import glob
+import inspect
+import os
+import re
+import string
+from http import HTTPStatus
+from unittest import mock
+from urllib.parse import quote
+
+import pytest
+import yaml
+from aiohttp import web
+from yarl import URL
+
+from app.api.v2 import make_app
+from app.api.v2.handlers.base_object_api import BaseObjectApi
+from app.api.v2.managers.base_api_manager import BaseApiManager
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_objective import Objective
+from app.objects.c_planner import Planner
+from app.objects.c_source import Source
+from app.service.app_svc import AppService
+from app.service.contact_svc import ContactService
+from app.service.data_svc import DataService
+from app.service.event_svc import EventService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
+from app.service.learning_svc import LearningService
+from app.service.planning_svc import PlanningService
+from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
+
+Access = BaseWorld.Access
+CONF = os.path.join(os.path.dirname(os.path.abspath(inspect.getfile(BaseWorld))), '..', '..', 'conf')
+
+TECHNIQUE = dict(tactic='discovery', technique_id='T1033', technique_name='discovery')
+FILES = {
+    'abilities': (Ability, dict(TECHNIQUE, platforms=dict(linux=dict(sh=dict(command='whoami'))))),
+    'adversaries': (Adversary, dict(description='', atomic_ordering=[], objective='one')),
+    'objectives': (Objective, dict(description='', goals=[])),
+    'planners': (Planner, dict(description='', module='app.none', params={}, stopping_conditions=[])),
+    'sources': (Source, dict(facts=[])),
+}
+TEXTS = {'planners': 'description'}  # planners are told apart by their name
+BODIES = {
+    'PUT /abilities/{ability_id}': dict(TECHNIQUE, executors=[dict(name='sh', platform='linux', command='whoami')]),
+    'PATCH /abilities/{ability_id}': {},
+    'PATCH /adversaries/{adversary_id}': {},
+    'PATCH /objectives/{id}': {},
+    'PATCH /planners/{planner_id}': {},
+    'PATCH /sources/{id}': {},
+}
+_NEW_IDS_ONLY = 'saves only ids that a new object can have'
+REFUSED = {
+    'PUT /abilities/{ability_id}': _NEW_IDS_ONLY,
+    'PATCH /abilities/{ability_id}': _NEW_IDS_ONLY,
+    'persist_ability': _NEW_IDS_ONLY,
+    'persist_adversary': _NEW_IDS_ONLY,
+    'persist_objective': _NEW_IDS_ONLY,
+    'persist_source': _NEW_IDS_ONLY,
+}
+
+
+def _plural(name):
+    return name[:-1] + 'ies' if name.endswith('y') else name + 's'
+
+
+def _is_new_id(object_id):
+    return BaseApiManager._sanitize_id(object_id) == object_id
+
+
+ROUTES = {'%s %s' % (route.method, route.resource.canonical): route.handler
+          for route in make_app(mock.MagicMock()).router.routes()}
+ID_PROPERTIES = {handler.__self__.ram_key: handler.__self__.id_property for handler in ROUTES.values()
+                 if isinstance(getattr(handler, '__self__', None), BaseObjectApi)}
+KINDS = {name[len('_load_'):] for name, _ in inspect.getmembers(DataService, inspect.isfunction)
+         if name.startswith('_load_')} & set(ID_PROPERTIES)
+WAYS = {route: route.split('/')[1] for route in ROUTES if re.fullmatch(r'(PUT|PATCH|DELETE) /\w+/{\w+}', route)}
+WAYS.update({name: _plural(name.split('_', 1)[1]) for name, _ in inspect.getmembers(RestService, inspect.isfunction)
+             if name.startswith(('delete_', 'persist_'))})
+WAYS = {way: kind for way, kind in WAYS.items() if kind in KINDS}
+
+OF_THE_OTHER_TEAM = 'one'
+NEW_IDS = ('one-2', 'o_ne')
+OLD_IDS = tuple('o%sne' % sign for sign in string.punctuation + ' \u00e9' if not _is_new_id('o%sne' % sign))
+NOT_IN_A_ROUTE = {'{', '}'}  # aiohttp finds no route for a path with such a sign
+
+
+class Stored:
+    """The services, with an object of each kind for each id."""
+
+    def __init__(self):
+        self.app_svc = AppService(web.Application())
+        self.data_svc = DataService()
+        for service in (KnowledgeService, ContactService, FileSvc, LearningService, PlanningService):
+            service()
+        self.rest_svc = RestService()
+        EventService().fire_event = mock.AsyncMock()
+        self.access = (Access.RED, Access.APP)
+        self.app_svc.add_service('auth_svc', mock.Mock(is_request_authenticated=mock.AsyncMock(return_value=True),
+                                                       get_permissions=mock.AsyncMock(return_value=self.access)))
+        self.app_svc.register_subapp('/api/v2', make_app(self.app_svc.get_services()))
+
+    @staticmethod
+    def text_field(kind):
+        return TEXTS.get(kind, 'name')
+
+    @staticmethod
+    def path(kind, object_id):
+        """An id with a slash cannot be the name of a file, so that file has another name."""
+        folder = os.path.join('data', kind, FILES[kind][1].get('tactic', ''))
+        return os.path.join(folder, '%s.yml' % object_id.replace('/', ',,'))
+
+    async def seed(self, kinds):
+        for kind in kinds:
+            for object_id in (OF_THE_OTHER_TEAM, *NEW_IDS, *OLD_IDS):
+                path = self.path(kind, object_id)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                content = dict(FILES[kind][1], id=object_id, name=object_id)
+                content[self.text_field(kind)] = 'saved %s' % object_id
+                with open(path, 'w') as f:
+                    yaml.safe_dump([content] if kind == 'abilities' else content, f)
+                await self.load(self.data_svc, kind, path, Access.BLUE if object_id == OF_THE_OTHER_TEAM else Access.RED)
+        await self.data_svc.store(Objective(id='default', name='default'))
+
+    @staticmethod
+    async def load(data_svc, kind, path, access):
+        if kind == 'abilities':
+            await data_svc.load_ability_file(path, access)
+        else:
+            await data_svc.load_yaml_file(FILES[kind][0], path, access)
+
+    def everything(self):
+        """{(kind, id) or ('file', path): content} of all that is stored."""
+        found = {}
+        for path in glob.glob('data/**', recursive=True):
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    found['file', path] = f.read()
+        for kind in KINDS:
+            for obj in self.data_svc.ram[kind]:
+                if obj.name != 'Everything Bagel':  # has the ids of all abilities
+                    found[kind, getattr(obj, ID_PROPERTIES[kind])] = (str(obj.display), obj.access)
+        return found
+
+    @staticmethod
+    async def texts_after_restart(kind):
+        """(id, text) of the objects of this kind that a new start loads."""
+        data_svc = DataService()
+        for path in glob.glob('data/%s/**/*.yml' % kind, recursive=True):
+            await Stored.load(data_svc, kind, path, Access.RED)
+        found = sorted((getattr(obj, ID_PROPERTIES[kind]), getattr(obj, Stored.text_field(kind))) for obj in data_svc.ram[kind])
+        return [entry for entry in found if entry[1] != 'Everything Bagel']
+
+    async def request(self, client, way, kind, object_id):
+        """Change or delete one object, return whether that was accepted."""
+        body = dict(BODIES.get(way, FILES[kind][1]))
+        body[self.text_field(kind)] = 'changed %s' % object_id
+        if ' ' not in way:
+            data = {ID_PROPERTIES[kind]: object_id} if way.startswith('delete_') else dict(body, id=object_id)
+            arguments = dict(access=self.access)
+            try:
+                await getattr(self.rest_svc, way)(*((data, arguments) if way.startswith('delete_') else (arguments, data)))
+            except web.HTTPBadRequest:
+                return False
+            return True
+        method, route = way.split()
+        url = URL('/api/v2' + re.sub(r'{\w+}', lambda _: quote(object_id, safe=''), route), encoded=True)
+        answer = await client.request(method, url, json=None if method == 'DELETE' else body)
+        refused = HTTPStatus.NOT_FOUND if set(object_id) & NOT_IN_A_ROUTE else HTTPStatus.BAD_REQUEST
+        assert answer.status in (HTTPStatus.OK, HTTPStatus.NO_CONTENT, refused), (object_id, answer.status)
+        return answer.status != refused
+
+
+@pytest.fixture
+async def stored(tmp_path, monkeypatch):
+    services, config = dict(BaseService._services), dict(BaseWorld._app_configuration)
+    for name, file_name in dict(main='default.yml', agents='agents.yml', payloads='payloads.yml').items():
+        BaseWorld.apply_config(name, BaseWorld.strip_yml(os.path.join(CONF, file_name))[0])
+    monkeypatch.chdir(tmp_path)
+    yield Stored()
+    BaseWorld._app_configuration = config
+    BaseService._services.clear()
+    BaseService._services.update(services)
+
+
+class TestObjectFiles:
+    def test_tables_match_the_app(self):
+        assert KINDS == set(FILES) and len(KINDS) >= 5
+        assert len(WAYS) >= 18 and len(OLD_IDS) >= 32
+        assert set(BODIES) <= set(WAYS) and set(REFUSED) <= set(WAYS)
+
+    @pytest.mark.parametrize('way', WAYS)
+    async def test_only_the_named_object(self, stored, aiohttp_client, way):
+        kind = WAYS[way]
+        await stored.seed({kind, 'objectives'})
+        client = await aiohttp_client(stored.app_svc.application)
+        deletes = way.lower().startswith('delete')
+        expected = {object_id: 'saved %s' % object_id for object_id in (OF_THE_OTHER_TEAM, *NEW_IDS, *OLD_IDS)}
+        for object_id in (*NEW_IDS, *OLD_IDS):
+            own = {(kind, object_id), ('file', stored.path(kind, object_id))}
+            before = stored.everything()
+            assert own <= set(before)
+            accepted = await stored.request(client, way, kind, object_id)
+            after = stored.everything()
+            touched = {key for key in {*before, *after} if before.get(key) != after.get(key)}
+            if '/' in object_id:  # a file of another name is not found: it stays, and the object cannot be saved
+                assert touched == ({(kind, object_id)} if deletes else set()), object_id
+                continue
+            no_route = ' ' in way and set(object_id) & NOT_IN_A_ROUTE
+            assert accepted == (_is_new_id(object_id) or not (way in REFUSED or no_route)), object_id
+            assert touched == (own if accepted else set()), object_id
+            if accepted:
+                assert (own & set(after) == set()) == deletes, object_id
+                expected.pop(object_id) if deletes else expected.update({object_id: 'changed %s' % object_id})
+        assert await stored.texts_after_restart(kind) == sorted(expected.items())
