@@ -134,6 +134,9 @@ async def wait_until(condition):
 
 def rewind(operation, minutes):
     operation.start = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    for link in operation.chain:
+        if link.collect:
+            link.collect -= timedelta(minutes=minutes)
 
 
 def make_link(operation, **kwargs):

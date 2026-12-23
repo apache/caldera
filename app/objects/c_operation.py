@@ -24,7 +24,7 @@ import re
 import uuid
 from collections import defaultdict
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from importlib import import_module
 
@@ -45,7 +45,7 @@ from app.utility.base_service import BaseService
 
 NO_PREVIOUS_STATE = object()
 STOPPED = 'The operation was stopped before an agent got this command.'
-RESULT_DELAY = 60  # seconds that the result of a command may take after the timeout of the command, when a restart may have lost it
+RESULT_DELAY = 60  # seconds that the result of a command may take after the timeout of the command, when it may be lost
 
 
 class InvalidOperationStateError(Exception):
@@ -131,7 +131,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     steps_at_start = None  # the steps of the profile as they were when the operation started
     step_notes = None  # why a step gave an agent no command: {step key: {paw: {code, text, first_at, last_at}}}
     stopped_because = ''  # The limit or the error that ended the operation. Class default, for restored operations.
-    is_closing = False  # True once close() has begun. Class default, for restored operations.
+    is_closing = False  # True once close() waits for no command any more. Class default, for restored operations.
 
     @property
     def unique(self):
@@ -381,9 +381,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def close(self, services):
         if self.state not in self.get_finished_states() and not await self._is_objective_completed():
             self.stopped_because = self.stopped_because or self.limit_reached()
-        for link in self.chain:
-            if not link.collect and link.status in (link.states['EXECUTE'], link.states['PAUSE']):
-                self.allows_link(link)
+        await self._wait_for_running_commands()
         self.is_closing = True
         await self._cleanup_operation(services)
         await self._is_objective_completed()  # Facts of the last steps may have come in since.
@@ -397,6 +395,37 @@ class Operation(FirstClassObjectInterface, BaseObject):
         if self.state not in [self.states['FINISHED'], self.states['OUT_OF_TIME']]:
             self.state = self.states['FINISHED']
         self.finish = self.get_current_timestamp()
+
+    async def _wait_for_running_commands(self):
+        """Wait until no agent runs a command any more, so that no clean-up comes before the end of the command it is for, and
+        the answers are in what the operation saves at its end. Commands that may not be handed out any more are discarded."""
+        begin = datetime.now(timezone.utc)
+        self._discard_refused_links()
+        while any(self._may_still_answer(agent, begin) for agent in self.agents if agent.trusted):
+            await asyncio.sleep(3)
+            self._discard_refused_links()
+
+    def _discard_refused_links(self):
+        for link in self.chain:
+            if not link.collect and link.status in (link.states['EXECUTE'], link.states['PAUSE']):
+                self.allows_link(link)
+
+    def _may_still_answer(self, agent: Agent, begin: datetime) -> bool:
+        """True if the agent runs a command, or gets one with its next call, and there is still time for the answer. An answer
+        can be lost, so each command has only its own timeout, the longest time between two calls and RESULT_DELAY. An agent
+        that got several commands starts them one after the other, with the pause of each (its jitter) in between."""
+        def _get_collect_time(link):
+            return link.collect.replace(tzinfo=timezone.utc) if link.collect else begin
+
+        now, next_start = datetime.now(timezone.utc), datetime.min.replace(tzinfo=timezone.utc)
+        links = [link for link in self.chain if link.paw == agent.paw and (link.collect or link.is_open())]
+        for link in sorted(links, key=_get_collect_time):
+            start = max(next_start, _get_collect_time(link))
+            next_start = start + timedelta(seconds=link.jitter or 0)
+            seconds = int(link.executor.timeout or 0) + int(agent.sleep_max) + RESULT_DELAY
+            if not (link.cleanup or link.finish or link.can_ignore()) and now < start + timedelta(seconds=seconds):
+                return True
+        return False
 
     async def wait_for_completion(self):
         for member in self.agents:
@@ -885,7 +914,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
             for link in open_links:
                 if not link.collect or (link.is_finished() and link.id not in cut_off):
                     continue  # The agent has not got it yet, or its output is being read.
-                if waited[link.id] >= int(link.executor.timeout or 0) + RESULT_DELAY:
+                longest = int(link.executor.timeout or 0) + RESULT_DELAY
+                if link.cleanup:  # The cleanup has a time limit of its own, also when one of its commands may take longer.
+                    longest = min(longest, self.base_timeout + self.link_timeout)
+                if waited[link.id] >= longest:
                     logging.warning('Operation %s: agent %s has sent no result for link %s since the server started.', self.name, link.paw, link.id)
                     link.set_result(link.states['TIMEOUT'], link.exit_code)
                     link.finish = self.get_current_timestamp()

@@ -19,6 +19,7 @@ import asyncio
 import base64
 import json
 import os
+import sys
 from base64 import b64encode
 from collections import Counter
 from copy import copy
@@ -953,8 +954,17 @@ class TestTheEndAfterARestart:
             return real_select(0 if timeout else timeout)
 
         loop, skipped = asyncio.get_running_loop(), 0
-        real_time, real_select = loop.time, loop._selector.select
+        real_time, real_select, real_datetime = loop.time, loop._selector.select, datetime
+
+        class Moment(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return real_datetime.now(tz) + timedelta(seconds=skipped)
+
         monkeypatch.setattr(loop, 'time', lambda: real_time() + skipped)
+        for name, module in list(sys.modules.items()):
+            if (name == __name__ or name.startswith('app.')) and getattr(module, 'datetime', None) is real_datetime:
+                monkeypatch.setattr(module, 'datetime', Moment)
         monkeypatch.setattr(loop._selector, 'select', select)
         planner = Planner(planner_id='test', name='test', module='app.planners.atomic', params={})
         adversary = Adversary('test', 'test', '', ['0', '1'])
@@ -1053,7 +1063,9 @@ class TestTheEndAfterARestart:
         got = await self._run(operation, planning_svc, user) + ['do 1'] * (left == 'fetched')
         assert operation.finish
         assert max(Counter(got).values(), default=0) <= 1, got
-        if gone == 'comes back':
+        if gone == 'comes back' and left == 'open' and state in Operation.get_finished_states():
+            assert not got  # It had nothing to wait for, so it planned its cleanup at once, and none for an agent that was not there.
+        elif gone == 'comes back':
             assert {'undo 0', 'undo 1'} <= set(got) <= {'undo 0', 'undo 1', 'do 1'}
 
     async def test_a_user_ends_an_operation_that_waits(self, operation, planning_svc):

@@ -191,6 +191,8 @@ class TestOperationInEachStage:
         client.data_svc.ram['agents'].clear()
         client.data_svc.ram['abilities'].clear()
         assert await client.errors(operation) == {}, 'after its agent and ability were deleted'
+        for link in operation.chain:
+            link.finish = operation.get_current_timestamp()  # so the operation waits for nobody
         await operation.close(client.services)
         assert operation.finish
         assert await client.errors(operation) == {}, 'finished'

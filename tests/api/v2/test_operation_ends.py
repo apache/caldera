@@ -14,7 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""An operation ends when a user stops it, it does not wait for an agent that is gone, and a late answer is stored.
+"""An operation ends when a user stops it, it does not wait for an agent that is gone, and a late answer is stored. It cleans
+up after a command only when the command is done.
 
 The tests act as a user and an agent do: requests to the REST API, calls of an agent to the contact service, and the
 server's own watch for silent agents, with the settings of conf/agents.yml. Only the clock is made to run faster.
@@ -25,6 +26,7 @@ and the routes that delete an agent from the code, and put an operation into eac
 import asyncio
 import datetime as dt
 import itertools
+import json
 import pickle
 import pkgutil
 import re
@@ -44,8 +46,11 @@ from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_parser import Parser as ParserEntry
+from app.objects.secondclass.c_relationship import Relationship
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -55,6 +60,7 @@ STEPS = 3
 PLANNERS = {module.name: ('app.planners.%s' % module.name, {}) for module in pkgutil.iter_modules(app.planners.__path__)}
 PLANNERS['bucket'] = (__name__, {})
 STUCK = {'stuck': (__name__, dict(stuck=True))}
+BATCH = {'batch': (__name__, dict(batch=True))}
 FINISHED = Operation.get_finished_states()
 UNFINISHED = [state for state in Operation.get_states() if state not in FINISHED]
 SITUATIONS = list(itertools.product(UNFINISHED, Link().states.values(), (False, True)))  # of an operation with an open link
@@ -62,11 +68,11 @@ SITUATIONS = list(itertools.product(UNFINISHED, Link().states.values(), (False, 
 
 class LogicalPlanner:
     """Runs the tactic with exhaust_bucket() of the planning service, as the planners of the stockpile plugin do. A stuck one
-    waits for something of its own after that, and it never comes."""
+    waits for something of its own after that, and it never comes. With `batch` an agent gets all steps at once."""
 
-    def __init__(self, operation, planning_svc, stuck=False, stopping_conditions=()):
+    def __init__(self, operation, planning_svc, stuck=False, batch=False, stopping_conditions=()):
         self.operation, self.planning_svc, self.stopping_conditions = operation, planning_svc, stopping_conditions
-        self.stopping_condition_met, self.next_bucket, self.stuck = False, 'discovery', stuck
+        self.stopping_condition_met, self.next_bucket, self.stuck, self.batch = False, 'discovery', stuck, batch
 
     async def execute(self):
         if self.stuck:
@@ -76,8 +82,18 @@ class LogicalPlanner:
         await self.planning_svc.execute_planner(self)
 
     async def discovery(self):
-        await self.planning_svc.exhaust_bucket(self, 'discovery', self.operation)
+        await self.planning_svc.exhaust_bucket(self, 'discovery', self.operation, batch=self.batch)
         self.next_bucket = None
+
+
+class Parser:
+    """Finds one fact in each output."""
+
+    def __init__(self, parser_info):
+        pass
+
+    def parse(self, blob):
+        return [Relationship(source=Fact('host.answer', blob))]
 
 
 class Clock:
@@ -116,12 +132,13 @@ class Clock:
 
 
 class AgentProgram:
-    """Calls every 30 seconds, also while it runs a command, and sends each answer once, as sandcat does. It keeps its name when the
-    server does not know it any more."""
+    """Calls every 30 seconds, also while it runs a command, and sends each answer once, as sandcat does. Of several commands it
+    starts one after the other, with the pause that the server asks for. It keeps its name when the server does not know it any more."""
 
     def __init__(self, paw):
         self.paw, self.commands, self.loses, self.seconds, self.on = paw, [], (), 1, True
-        self.group = 'red'
+        self.pause, self.waiting = 30, None  # a list in `waiting` keeps each answer for the next call, as some programs do
+        self.group, self.done = 'red', []  # `done` has, for each command that is done, the commands that were started before that
 
     async def call(self, **kwargs):
         return await BaseService.get_service('contact_svc').handle_heartbeat(
@@ -134,16 +151,23 @@ class AgentProgram:
 
     async def work(self):
         while self.on:
+            while self.waiting:
+                await self.answer(self.waiting.pop())
             for instruction in (await self.call())[1]:
                 command = BaseWorld.decode_bytes(instruction.command)
                 self.commands.append(command)
                 asyncio.ensure_future(self.run(command, instruction))
-            await asyncio.sleep(30)
+                await asyncio.sleep(instruction.sleep)
+            await asyncio.sleep(self.pause)
 
     async def run(self, command, instruction):
         await asyncio.sleep(self.seconds)
+        self.done.append((command, list(self.commands)))
         if command not in self.loses and self.on:
-            await self.answer(instruction)
+            if self.waiting is None:
+                await self.answer(instruction)
+            else:
+                self.waiting.append(instruction)
 
 
 def running_operations():
@@ -251,7 +275,7 @@ def user(event_loop, api_v2_client, api_cookies, clock, monkeypatch, tmp_path):
                                        atomic_ordering=['a%d' % i for i in range(STEPS)]))
         await data_svc.store(Source(id='source', name='source', facts=[]))
         await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
-        for name, (module, params) in {**PLANNERS, **STUCK}.items():
+        for name, (module, params) in {**PLANNERS, **STUCK, **BATCH}.items():
             await data_svc.store(Planner(planner_id=name, name=name, module=module, params=params, description=name))
 
     event_loop.run_until_complete(_prepare())
@@ -280,6 +304,14 @@ def deploy():
         program.task = asyncio.ensure_future(program.work())
         return program
     return _deploy
+
+
+async def change_steps(**kwargs):
+    """Give the command of each step these values; a text gets the number of the step."""
+    for ability in await BaseService.get_service('data_svc').locate('abilities'):
+        for executor in ability.executors:
+            for name, value in kwargs.items():
+                setattr(executor, name, [text % ability.ability_id for text in value] if name == 'cleanup' else value)
 
 
 planners = pytest.mark.parametrize('planner', PLANNERS)
@@ -451,6 +483,147 @@ class TestStop:
         [run] = [run for step in (await (await user.find(operation)).steps_report(BaseService.get_service('data_svc')))['steps']
                  for run in step['runs']]
         assert (run['result']['state'], run['result']['reason']) == ('skipped', 'stopped_early')
+
+
+class TestRunningCommand:
+    """An operation that ends gives a command that is still running the time to end: only then it cleans up after it, and what it
+    saves at the end has the answer. This does not depend on what ends the operation."""
+
+    LONGEST = 3 * MINUTE  # what a command may take
+    WAYS = [*itertools.product(('set_state', 'stop_legacy'), FINISHED), ('time_is_up', None)]
+
+    async def end(self, user, operation, way, state):
+        if way == 'time_is_up':
+            (await user.find(operation)).objective.limits = dict(max_minutes=1)
+        else:
+            await getattr(user, way)(operation, state)
+
+    async def add(self, user, operation):
+        return await user.ask('POST', 'operations/%s/potential-links' % operation, json=dict(
+            paw='one', executor=dict(name='sh', platform='linux', command='added', cleanup=['undo added'])))
+
+    async def wait_for_the_last_step(self, user, agent):
+        """It runs for 5 more seconds after this, and the next call of the agent comes 10 seconds later."""
+        while len(agent.commands) < STEPS:
+            await user.clock.pass_time(1)
+        await user.clock.pass_time(14)
+
+    def saved_log(self, operation, folder):
+        [path] = folder.rglob('operation_%s.json' % operation)
+        return {BaseWorld.decode_bytes(BaseWorld.encode_string(entry['command'])): entry for entry in json.loads(path.read_text())}
+
+    @pytest.mark.parametrize('way, state', WAYS)
+    @pytest.mark.parametrize('planner', [*PLANNERS, *STUCK, *BATCH])
+    async def test_clean_up_waits_for_the_command(self, user, deploy, planner, way, state):
+        await change_steps(cleanup=['undo %s'], timeout=self.LONGEST)
+        agents = [await deploy('one', seconds=2 * MINUTE), await deploy('two', seconds=self.LONGEST)]
+        operation = await user.start(planner)
+        await user.clock.pass_time(MINUTE)
+        assert any(agent.commands for agent in agents) and not any(agent.done for agent in agents)
+        await self.end(user, operation, way, state)
+        await user.clock.pass_time(15 * MINUTE)
+        assert await user.has_ended(operation)
+        for agent in agents:
+            steps = [command for command in agent.commands if command.startswith('run')]
+            before = dict(agent.done)
+            assert not [command for step in steps for command in before[step] if command.startswith('undo')]
+            if (way, state) != ('stop_legacy', 'finished'):  # it sets the end time at once, and then nothing is handed out
+                assert sorted(agent.commands[len(steps):]) == ['undo a%s' % step[-1] for step in sorted(steps)]
+
+    @pytest.mark.parametrize('way, state', WAYS)
+    @planners
+    async def test_what_is_saved_at_the_end_has_the_answer(self, user, deploy, planner, way, state, tmp_path):
+        await change_steps(timeout=self.LONGEST, parsers=[ParserEntry(module=__name__, parserconfigs=[])])
+        await deploy(seconds=2 * MINUTE)
+        operation = await user.start(planner)
+        await user.clock.pass_time(MINUTE)
+        await self.end(user, operation, way, state)
+        await user.clock.pass_time(15 * MINUTE)
+        assert await user.has_ended(operation)
+        entry = self.saved_log(operation, tmp_path)['run 0']
+        assert entry['status'] == 0 and entry['finished_timestamp']
+        [source] = await BaseService.get_service('data_svc').locate('sources', dict(id=(await user.find(operation)).saved_source_id))
+        assert [fact.trait for fact in source.facts] == ['host.answer']
+
+    @pytest.mark.parametrize('restarted', [False, True])
+    @planners
+    async def test_lost_answer_does_not_keep_the_clean_up_waiting(self, user, deploy, planner, restarted):
+        """The agent goes on calling. It gets the clean-up when the command can not run any more."""
+        await change_steps(cleanup=['undo %s'], timeout=self.LONGEST)
+        agent = await deploy(loses=['run 0'])
+        operation = await user.start(planner)
+        await user.clock.pass_time(MINUTE)
+        await user.stop(operation)
+        if restarted:
+            await user.restart_the_server()
+        await user.clock.pass_time(self.LONGEST - 2 * MINUTE)
+        assert agent.commands == ['run 0']
+        await user.wait_for_end(operation, 10 * MINUTE)
+        assert agent.commands == ['run 0', 'undo a0']
+
+    async def test_lost_answer_of_long_ago_is_not_awaited_at_the_stop(self, user, deploy):
+        await deploy(loses=['run 0'])
+        operation = await user.start()
+        await user.clock.pass_time(10 * MINUTE)
+        await user.stop(operation)
+        assert await user.wait_for_end(operation, 4 * HOUR) <= MINUTE
+
+    async def test_pauses_between_the_commands_count(self, user, deploy, tmp_path):
+        """An agent that gets several commands at once starts the last one long after it got it."""
+        await change_steps(timeout=45)
+        agent = await deploy(seconds=40)
+        operation = await user.start('batch', jitter='100/101')
+        await user.clock.pass_time(MINUTE)
+        await user.stop(operation)
+        await user.clock.pass_time(20 * MINUTE)
+        steps = ['run %d' % i for i in range(STEPS)]
+        assert agent.commands == steps
+        assert [self.saved_log(operation, tmp_path)[step]['status'] for step in steps] == [0] * STEPS
+
+    async def test_time_between_two_calls_counts(self, user, deploy, tmp_path):
+        """The agent calls rarely, and it sends an answer only with its next call."""
+        await deploy(pause=5 * MINUTE - 10, waiting=[])
+        await user.ask('PATCH', 'agents/one', json=dict(sleep_min=4 * MINUTE, sleep_max=5 * MINUTE))
+        operation = await user.start()
+        while not (await user.links(operation) and (await user.links(operation))[0]['collect']):
+            await user.clock.pass_time(10)
+        await user.stop(operation)
+        await user.wait_for_end(operation, 10 * MINUTE)
+        assert self.saved_log(operation, tmp_path)['run 0']['status'] == 0
+
+    @pytest.mark.parametrize('stop', [False, True])
+    @planners
+    async def test_command_added_just_before_the_end(self, user, deploy, planner, stop):
+        """The operation ends by itself. The agent has not got the added command yet: it gets it, and its clean-up after that, unless
+        the user stops the operation before."""
+        await change_steps(cleanup=['undo %s'], timeout=self.LONGEST)
+        agent = await deploy(seconds=20)
+        operation = await user.start(planner)
+        await self.wait_for_the_last_step(user, agent)
+        await self.add(user, operation)
+        await user.clock.pass_time(11)
+        assert len(agent.done) == STEPS and 'added' not in agent.commands and await user.look(operation) == ('running', False)
+        if stop:
+            await user.stop(operation)
+        await user.wait_for_end(operation, 10 * MINUTE)
+        assert agent.commands.count('added') == (not stop)
+        assert stop or 'undo added' not in dict(agent.done)['added']
+        assert sorted(agent.commands[STEPS + (not stop):]) == ['undo a%d' % i for i in range(STEPS)] + ['undo added'] * (not stop)
+
+    async def test_added_command_that_is_approved_during_the_clean_up_is_handed_out(self, user, deploy):
+        """The operation ended by itself, nobody stopped it."""
+        await change_steps(cleanup=['undo %s'])
+        agent = await deploy(seconds=20)
+        operation = await user.start()
+        await self.wait_for_the_last_step(user, agent)
+        (await user.find(operation)).autonomous = 0
+        added = await self.add(user, operation)
+        while (await user.look(operation))[0] != 'cleanup':
+            await user.clock.pass_time(1)
+        assert added['status'] == -1 and not (await user.find(operation)).finish
+        await user.ask('PATCH', 'operations/%s/links/%s' % (operation, added['id']), json=dict(status=-3))
+        await user.clock.pass_time(MINUTE)
+        assert 'added' in agent.commands
 
 
 class TestAddedCommand:
