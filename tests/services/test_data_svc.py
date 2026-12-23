@@ -499,6 +499,36 @@ class TestDataService:
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities/collection/123.yml')
         assert '' == data_svc._get_plugin_name('/full/path/to/plugin/test/data/abilities/collection/123.yml')
 
+    async def test_data_of_one_plugin(self, data_svc, file_svc, plugin_on_disk):
+        """Loading it again does not touch anything else, and removing it leaves what belongs to others."""
+        planner = 'id: %s\nname: %s\ndescription: of the plugin\nmodule: app.planners.atomic\n'
+        source = 'id: %s\nname: of the plugin\nfacts: []\n'
+        plugin_on_disk('one', **{
+            'data/planners/a.yml': planner % ('a', 'planner a'),
+            'data/planners/b.yml': planner % ('b', 'planner b'),
+            'data/sources/c.yml': source % 'c',
+            'data/sources/d.yml': source % 'd',
+            'data/sources/broken.yml': 'id: [',
+            'data/payloads/one.yml': 'standard_payloads: {one.txt: {description: a}, two.txt: {description: b}}\n',
+        })
+        plugin = Plugin(name='one', data_dir='plugins/one/data')
+        own, other = Planner(name='planner a', planner_id='a', description='own copy'), Source(id='c', name='of another', plugin='two')
+        await data_svc.store(own)
+        await data_svc.store(other)
+        payloads = {'standard_payloads': {'mine.txt': {}}, 'special_payloads': {}, 'extensions': {}}
+        with patch.dict(BaseWorld._app_configuration, payloads=payloads):
+            for _ in range(2):
+                assert await data_svc.load_plugin_data(plugin) == [other]
+                planners = {p.name: p.description for p in data_svc.ram['planners'] if p.name in ('planner a', 'planner b')}
+                assert planners == {'planner a': 'own copy', 'planner b': 'of the plugin'}
+                assert {s.id: s.name for s in data_svc.ram['sources'] if s.id in ('c', 'd')} == {'c': 'of another', 'd': 'of the plugin'}
+                assert set(payloads['standard_payloads']) == {'mine.txt', 'one.txt', 'two.txt'}
+            payloads['standard_payloads']['two.txt'] = dict(description='changed by the user')
+            await data_svc.remove_plugin_data(plugin)
+            assert set(payloads['standard_payloads']) == {'mine.txt', 'two.txt'}
+        assert own in data_svc.ram['planners'] and other in data_svc.ram['sources']
+        assert not [o for kind in data_svc.schema for o in data_svc.ram[kind] if getattr(o, 'plugin', None) == 'one']
+
     async def test_a_refused_adversary_file_does_not_stop_the_others(self, data_svc, tmp_path):
         (tmp_path / 'adversaries').mkdir()
         contents = dict(a_good='atomic_ordering: ["1"]', b_shape='atomic_ordering: [{metadata: {}}]',

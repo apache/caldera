@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
+
 import pytest
 
 from app.api.v2 import errors
@@ -121,6 +123,22 @@ def test_update_main_config_throws_exception_on_sensitive_field(base_world, data
 
     with pytest.raises(ConfigUpdateNotAllowed):
         manager.update_main_config(prop='host', value='this is not allowed')
+
+
+def test_no_protected_setting_can_be_changed(base_world, data_svc):
+    manager = ConfigApiManager(data_svc, None)
+    protected = config_api_manager.SENSITIVE_CONFIG_PROPS | config_api_manager.PLUGIN_LIST_PROPS
+    assert {'users', 'plugins', 'plugin', 'plugins.live.enabled'} <= protected
+    before = copy.deepcopy(base_world.get_config(name='main'))
+    for prop in protected:
+        with pytest.raises(ConfigUpdateNotAllowed):
+            manager.update_main_config(prop=prop, value='new')
+    assert base_world.get_config(name='main') == before
+
+
+def test_list_of_plugins_is_still_shown(base_world, data_svc):
+    base_world.set_config('main', 'plugins', ['sandcat'])
+    assert ConfigApiManager(data_svc, None).get_filtered_config('main')['plugins'] == ['sandcat']
 
 
 async def test_update_global_agent_config(base_world, data_svc):

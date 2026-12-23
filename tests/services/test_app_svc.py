@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from aiohttp import web
 from rich.logging import RichHandler
 
 from app.objects.c_adversary import Adversary
@@ -172,6 +173,10 @@ class TestAppService:
                 assert not operation.untrusted_agents
 
 
+class _StopWatcher(Exception):
+    pass
+
+
 def _started_by_resume(running_loop, svc, during_wait):
     """Run resume_operations with Operation.run faked and during_wait as its wait; return the ids it started."""
     started = []
@@ -316,6 +321,8 @@ class TestOperationStartup:
         scheduled = started[0]
         assert scheduled.name.startswith('scheduled op (')
         assert scheduled.adversary.atomic_ordering == ['sched-ability']
+        adversary.atomic_ordering.append('ability of a plugin that is turned on later')
+        assert scheduled.adversary.atomic_ordering == ['sched-ability']
         assert scheduled.planner.module == 'app.planners.atomic'
         assert scheduled.source.name == 'scheduled source'
 
@@ -393,6 +400,90 @@ class TestOperationStartup:
             for op in started:
                 event_loop.run_until_complete(data_svc.remove('operations', dict(id=op.id)))
         assert [(op.access, op.source.name) for op in started] == [(data_svc.Access.RED, name)]
+
+
+SLOW_HOOK = '''
+import asyncio
+
+from aiohttp import web
+
+description = address = ''
+
+
+async def page(request):
+    return web.Response()
+
+
+async def enable(services):
+    await asyncio.sleep(0.05)
+    services.get('app_svc').application.router.add_route('GET', '/plugin/slow/gui', page)
+    if {fail}:
+        raise ValueError('no')
+
+
+async def expansion(services):
+    services.get('app_svc').application.router.add_route('GET', '/plugin/slow/more', page)
+'''
+
+
+class TestPluginsOfARunningServer:
+    async def _start(self, app_svc, data_svc, plugin_on_disk, monkeypatch, fail):
+        plugin_on_disk('slow', **{'hook.py': SLOW_HOOK.format(fail=fail)})
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(plugins=['slow']))
+        await app_svc.load_plugins(['slow'])
+        await app_svc.load_plugin_expansions(await data_svc.locate('plugins', dict(enabled=True)))
+        plugin = Plugin(name='slow')
+        assert not len(app_svc.plugin_routes)
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            plugin = next(iter(await data_svc.locate('plugins', dict(name='slow'))), plugin)
+            if plugin.state != 'off' and not plugin.changing:
+                break
+        await data_svc.remove('plugins', dict(name='slow'))
+        return plugin, sorted({route.resource.canonical for route in app_svc.plugin_routes})
+
+    @pytest.mark.parametrize('fail, state, pages', [
+        (False, 'on', ['/plugin/slow/gui', '/plugin/slow/more']),
+        (True, 'failed', []),
+    ])
+    async def test_plugin_that_outlasts_the_start(self, data_svc, plugin_on_disk, monkeypatch, fail, state, pages):
+        plugin, served = await self._start(AppService(web.Application()), data_svc, plugin_on_disk, monkeypatch, fail)
+        assert (plugin.state, served) == (state, pages)
+
+    async def test_watcher_leaves_the_files_of_a_plugin_that_is_off(self, data_svc, monkeypatch, tmp_path):
+        app_svc, plugin, rounds = AppService(None), Plugin(name='watched', enabled=True, data_dir=str(tmp_path)), []
+        (tmp_path / 'abilities').mkdir()
+        (tmp_path / 'abilities' / 'a.yml').write_text('')
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(ability_refresh=1000))
+        monkeypatch.setattr(data_svc, 'load_ability_file', mock.AsyncMock())
+        await data_svc.store(plugin)
+
+        async def sleep(seconds):
+            rounds.append(data_svc.load_ability_file.await_count)
+            plugin.enabled = len(rounds) < 2
+            if len(rounds) == 3:
+                raise _StopWatcher
+        with mock.patch('app.service.app_svc.asyncio.sleep', new=sleep):
+            with pytest.raises(_StopWatcher):
+                await app_svc.watch_ability_files()
+        await data_svc.remove('plugins', dict(name='watched'))
+        assert rounds[0] == 0 and rounds[1] == rounds[2] > 0
+
+    async def test_shutdown_ends_a_plugin_change_first(self, monkeypatch):
+        app_svc, order = AppService(None), []
+
+        def note(name):
+            async def step(*args, **kwargs):
+                order.append(name)
+            return step
+        steps = ('_destroy_plugins', '_deregister_contacts', '_save_configurations', '_write_reports')
+        for step in steps:
+            monkeypatch.setattr(app_svc, step, note(step))
+        services = {'plugin_svc': mock.Mock(close=note('close')), 'app_svc': app_svc,
+                    **{name: mock.Mock(save_state=note(name)) for name in ('data_svc', 'knowledge_svc')}}
+        monkeypatch.setattr(BaseService, '_services', services)
+        await app_svc.teardown()
+        assert order[0] == 'close' and set(steps) < set(order)
 
 
 class TestConstruction:

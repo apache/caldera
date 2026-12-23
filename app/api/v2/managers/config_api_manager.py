@@ -34,6 +34,7 @@ SENSITIVE_CONFIG_PROPS = frozenset([
     'crypt_salt',
     'encryption_key',
     'host',
+    'plugins.live.enabled',
     'port',
     'requirements',
     'users',
@@ -44,7 +45,7 @@ SENSITIVE_CONFIG_PROPS = frozenset([
 # changed in the configuration file while the server is stopped. These are shown, but not changed here:
 # - exfil_dir, reports_dir, app.contact.ftp.server.dir and app.contact.tunnel.ssh.host_key_file name a folder or file that
 #   the server reads or writes.
-# - plugins is a list; the property 'plugin' adds a plugin to it.
+# - plugins is changed through its own address, /api/v2/plugins.
 CHANGEABLE_CONFIG_PROPS = {
     'ability_refresh': partial(validation.check_whole_number, maximum=86400),  # seconds, up to a day
     'api_upload_max_size_mb': partial(validation.check_whole_number, maximum=1024),
@@ -118,16 +119,7 @@ class ConfigApiManager(BaseApiManager):
     def update_main_config(self, prop, value):
         validation.check_not_empty_string(prop, name='prop')
 
-        if prop == 'plugin':
-            self._check_name('plugins', value, prop)
-            enabled_plugins = self._config_interface.get_config(
-                name='main',
-                prop='plugins'
-            )
-
-            if value not in enabled_plugins:
-                enabled_plugins.append(value)
-        elif prop in CHANGEABLE_CONFIG_PROPS and prop in self._config_interface.get_config(name='main'):
+        if prop in CHANGEABLE_CONFIG_PROPS and prop in self._config_interface.get_config(name='main'):
             # A setting that is not in the configuration is not added: a contact without its address in the file stays off.
             self._config_interface.set_config(
                 name='main',

@@ -18,8 +18,10 @@
 import pytest
 import os
 from aiohttp import web
+from aiohttp.test_utils import make_mocked_request
 
 from app.api.v2 import security
+from app.api.v2.responses import JsonHttpForbidden
 from app.service.auth_svc import AuthService, HEADER_API_KEY, CONFIG_API_KEY_RED, COOKIE_SESSION
 from app.utility.base_world import BaseWorld
 
@@ -181,3 +183,27 @@ async def test_authentication_exempt_bound_method_returns_200(base_world, aiohtt
     client = await aiohttp_client(app)
     resp = await client.get('/public')
     assert resp.status == 200
+
+
+@pytest.mark.parametrize('same_site, headers', [
+    (True, {'Origin': 'http://caldera:8888'}),
+    (True, {'Origin': 'https://CALDERA:8888'}),
+    (True, {HEADER_API_KEY: 'abc123'}),
+    (False, {}),
+    (False, {'Origin': 'null'}),
+    (False, {'Origin': ''}),
+    (False, {'Origin': 'http://caldera:8889'}),
+    (False, {'Origin': 'http://caldera:8888.example.org'}),
+    (False, {'Origin': 'http://[::1'}),
+    (False, {'Origin': 'http://caldera:8888]'}),
+    (False, {'Origin': 'http://[caldera:8888]', HEADER_API_KEY: 'abc123'}),
+    (False, {'Origin': 'http://example.org', HEADER_API_KEY: 'abc123'}),
+    (False, {'Origin': 'http://caldera:8888', 'Content-Type': 'text/plain'})
+])
+def test_require_same_site(same_site, headers):
+    request = make_mocked_request('POST', '/', headers={'Host': 'caldera:8888', 'Content-Type': 'application/json', **headers})
+    if same_site:
+        security.require_same_site(request)
+    else:
+        with pytest.raises(JsonHttpForbidden):
+            security.require_same_site(request)

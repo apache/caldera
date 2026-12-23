@@ -15,6 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import inspect
+import json
+
 import pytest
 from aiohttp import web
 
@@ -96,3 +99,13 @@ async def test_middleware_transforms_json_decode_error(simple_webapp, aiohttp_cl
 
     json_body = await resp.json()
     assert 'error' in json_body
+
+
+def test_error_responses_are_json():
+    found = [c for _, c in inspect.getmembers(responses, inspect.isclass)
+             if issubclass(c, responses.JsonHttpErrorResponse) and issubclass(c, web.HTTPException)]
+    assert len(found) >= 5
+    for response in found:
+        error = response('no', dict(reasons=['a']))
+        assert error.content_type == 'application/json', response
+        assert json.loads(error.text) == dict(error='no', details=dict(reasons=['a'])), response

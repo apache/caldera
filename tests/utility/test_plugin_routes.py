@@ -1,0 +1,303 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+import asyncio
+
+import pytest
+from aiohttp import WSCloseCode, WSMsgType, web
+
+from app.service.auth_svc import check_authorization
+from app.utility.base_service import BaseService
+
+
+class DemoPages:
+    def __init__(self, services, version, static):
+        self.auth_svc = services.get('auth_svc')
+        self.version = version
+        self.static = static
+        self.hold = asyncio.Event()
+
+    @check_authorization
+    async def gui(self, request):
+        return web.Response(text=self.version)
+
+    @check_authorization
+    async def item(self, request):
+        return web.Response(text=request.match_info['name'])
+
+    @check_authorization
+    async def slow(self, request):
+        await self.hold.wait()
+        return web.Response(text=self.version)
+
+    @check_authorization
+    async def socket(self, request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for message in ws:
+            await ws.send_str(message.data)
+        return ws
+
+    def register(self, app):
+        app.router.add_static('/demo', self.static, append_version=True)
+        app.router.add_route('GET', '/plugin/demo/gui', self.gui)
+        app.router.add_route('GET', '/plugin/demo/item/{name}', self.item)
+        app.router.add_route('GET', '/plugin/demo/slow', self.slow)
+        app.router.add_route('GET', '/plugin/demo/socket', self.socket)
+
+
+GET_PATHS = {'/plugin/demo/gui': 'v1', '/plugin/demo/item/a%20b': 'a b', '/demo/a.js': 'js'}
+
+
+class DemoPlugin:
+    """Does what core does when a plugin is turned on and off, without the plugin."""
+
+    def __init__(self, app_svc, pages, name, enable, expansion):
+        self.app_svc, self.pages, self.name = app_svc, pages, name
+        self.hooks = [hook for hook in (enable or self.register, expansion) if hook]
+
+    async def register(self, services):
+        self.pages.register(services.get('app_svc').application)
+
+    async def on(self):
+        application = web.Application()
+        for hook in self.hooks:
+            await self.app_svc.run_plugin_hook(hook, application)
+        assert await self.app_svc.plugin_routes.swap(self.name, application) == 0
+
+    async def off(self):
+        return await self.app_svc.plugin_routes.swap(self.name)
+
+
+@pytest.fixture
+async def app_svc(api_v2_client):
+    app_svc = BaseService.get_service('app_svc')
+    app_svc.plugin_routes.drain_timeout = 0.2
+    # As in the running server. Here core's page packs come later than there and leave the router open.
+    await asyncio.sleep(0.01)
+    app_svc.application.router.freeze()
+    with pytest.raises(RuntimeError):
+        app_svc.application.router.add_route('GET', '/late', app_svc.start_sniffer_untrusted_agents)
+    return app_svc
+
+
+@pytest.fixture
+def make_plugin(app_svc, tmp_path):
+    (tmp_path / 'a.js').write_text('js')
+
+    def make(version='v1', name='demo', enable=None, expansion=None):
+        return DemoPlugin(app_svc, DemoPages(app_svc.get_services(), version, tmp_path), name, enable, expansion)
+    return make
+
+
+async def fetch(client, path, **kwargs):
+    async with client.get(path, allow_redirects=False, **kwargs) as resp:
+        return resp.status, await resp.text()
+
+
+async def test_every_page_follows_the_plugin(api_v2_client, api_cookies, app_svc, make_plugin):
+    async def pages():
+        return {path: await fetch(api_v2_client, path, cookies=api_cookies) for path in GET_PATHS}
+    before = await pages()
+    plugin = make_plugin()
+    await plugin.on()
+    assert await pages() == {path: (200, text) for path, text in GET_PATHS.items()}
+    assert await plugin.off() == 0
+    assert await pages() == before
+    await plugin.on()
+    await make_plugin('v2').on()
+    assert (await fetch(api_v2_client, '/plugin/demo/gui', cookies=api_cookies)) == (200, 'v2')
+
+
+async def test_pages_still_need_a_login(api_v2_client, app_svc, make_plugin):
+    await make_plugin().on()
+    api_v2_client.session.cookie_jar.clear()
+    async with api_v2_client.get('/plugin/demo/gui', allow_redirects=False) as resp:
+        assert (resp.status, resp.headers['Location']) == (302, '/login')
+
+
+async def test_root_router_is_not_touched(app_svc, make_plugin):
+    router = app_svc.application.router
+    before = list(router.resources())
+    plugin = make_plugin()
+    await plugin.on()
+    assert list(router.resources()) == before
+    assert len(app_svc.plugin_routes) > 0
+    await plugin.off()
+    assert len(app_svc.plugin_routes) == 0
+
+
+async def test_core_pages_win_over_plugin_pages(api_v2_client, api_cookies, app_svc, make_plugin):
+    async def steal(request):
+        return web.Response(text='stolen')
+
+    routes = {('GET' if route.method == '*' else route.method, route.resource.canonical)
+              for route in app_svc.application.router.routes()
+              if '{' not in route.resource.canonical and route.resource.canonical != '/'}
+    assert routes
+
+    async def enable(services):
+        for path in {path for _, path in routes}:
+            services.get('app_svc').application.router.add_route('*', path, steal)
+    await make_plugin(enable=enable).on()
+    for method, path in routes:
+        async with api_v2_client.request(method, path, allow_redirects=False, cookies=api_cookies) as resp:
+            assert 'stolen' not in await resp.text(), (method, path)
+
+
+@pytest.mark.parametrize('wait', [False, True])
+async def test_requests_in_flight(api_v2_client, api_cookies, app_svc, make_plugin, wait):
+    plugin = make_plugin()
+    await plugin.on()
+    request = asyncio.ensure_future(fetch(api_v2_client, '/plugin/demo/slow', cookies=api_cookies))
+    ws = await api_v2_client.ws_connect('/plugin/demo/socket')
+    await ws.send_str('hello')
+    assert await ws.receive_str() == 'hello'
+    if wait:
+        asyncio.get_running_loop().call_later(0.05, plugin.pages.hold.set)
+    assert await plugin.off() == 0
+    if wait:
+        assert await request == (200, 'v1')
+    else:
+        with pytest.raises(Exception):
+            await request
+    assert (await ws.receive(timeout=1)).type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR)
+
+
+async def test_plugin_closes_its_own_websockets(api_v2_client, api_cookies, app_svc, make_plugin):
+    sockets = set()
+
+    async def socket(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        sockets.add(ws)
+        async for _ in ws:
+            pass
+        return ws
+
+    async def close(app):
+        for ws in sockets:
+            await ws.close(code=WSCloseCode.GOING_AWAY)
+
+    async def enable(services):
+        application = services.get('app_svc').application
+        application.router.add_route('GET', '/plugin/demo/socket', socket)
+        application.on_shutdown.append(close)
+    plugin = make_plugin(enable=enable)
+    await plugin.on()
+    ws = await api_v2_client.ws_connect('/plugin/demo/socket')
+    off = asyncio.ensure_future(plugin.off())
+    assert (await ws.receive(timeout=1)).data == WSCloseCode.GOING_AWAY
+    assert await off == 0
+
+
+async def test_request_that_does_not_end_is_reported(api_v2_client, app_svc, make_plugin):
+    release = asyncio.Event()
+
+    async def stubborn(request):
+        while not release.is_set():
+            try:
+                await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                pass
+
+    async def enable(services):
+        services.get('app_svc').application.router.add_route('GET', '/plugin/demo/stubborn', stubborn)
+    plugin = make_plugin(enable=enable)
+    await plugin.on()
+    request = asyncio.ensure_future(fetch(api_v2_client, '/plugin/demo/stubborn'))
+    await asyncio.sleep(0.1)
+    assert await plugin.off() == 1
+    release.set()
+    await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_middleware_of_a_plugin_runs_on_its_pages_only(api_v2_client, api_cookies, app_svc, make_plugin):
+    @web.middleware
+    async def refuse(request, handler):
+        raise web.HTTPForbidden()
+
+    async def enable(services):
+        application = services.get('app_svc').application
+        application.middlewares.append(refuse)
+        plugin.pages.register(application)
+    plugin = make_plugin(enable=enable)
+    await plugin.on()
+    assert {(await fetch(api_v2_client, path))[0] for path in GET_PATHS} == {403}
+    assert (await fetch(api_v2_client, '/api/v2/health', cookies=api_cookies))[0] == 200
+
+
+async def test_application_that_cannot_start_changes_nothing(api_v2_client, api_cookies, app_svc, make_plugin):
+    ended = []
+
+    async def fail(app):
+        raise ValueError('not this time')
+
+    async def open_and_close(app):
+        yield
+        ended.append(app)
+
+    async def enable(services):
+        application = services.get('app_svc').application
+        application.cleanup_ctx.append(open_and_close)
+        application.on_startup.append(fail)
+    await make_plugin().on()
+    with pytest.raises(ValueError):
+        await make_plugin('v2', enable=enable).on()
+    assert len(ended) == 1
+    assert (await fetch(api_v2_client, '/plugin/demo/gui', cookies=api_cookies)) == (200, 'v1')
+
+
+async def test_shutdown_handler_that_does_not_end_is_reported(app_svc, make_plugin):
+    release = asyncio.Event()
+
+    async def stubborn(app):
+        while not release.is_set():
+            try:
+                await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                pass
+
+    async def enable(services):
+        services.get('app_svc').application.on_shutdown.append(stubborn)
+    plugin = make_plugin(enable=enable)
+    await plugin.on()
+    assert await plugin.off() == 1
+    release.set()
+
+
+async def test_hooks_running_together_keep_their_own_routes(api_v2_client, app_svc, make_plugin):
+    def enable_for(name):
+        async def page(request):
+            return web.Response(text=name)
+
+        async def enable(services):
+            await asyncio.sleep(0)
+            BaseService.get_service('app_svc').application.router.add_route('GET', '/plugin/%s/gui' % name, page)
+            await asyncio.sleep(0)
+
+        async def expansion(services):
+            api = web.Application()
+            api.router.add_route('GET', '/more', page)
+            services.get('app_svc').register_subapp('/plugin/%s/sub' % name, api)
+        return dict(enable=enable, expansion=expansion)
+    plugins = [make_plugin(name=name, **enable_for(name)) for name in ('one', 'two', 'three')]
+    await asyncio.gather(*(p.on() for p in plugins))
+    await plugins[1].off()
+    for page in ('gui', 'sub/more'):
+        answers = [await fetch(api_v2_client, '/plugin/%s/%s' % (p.name, page)) for p in plugins]
+        assert answers == [(200, 'one'), (404, '404: Not Found'), (200, 'three')]

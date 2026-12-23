@@ -60,7 +60,7 @@ FILE_ONLY = {
     'app.contact.ftp.server.dir': FOLDER_OR_FILE,
     'app.contact.tunnel.ssh.host_key_file': FOLDER_OR_FILE,
     'exfil_dir': FOLDER_OR_FILE,
-    'plugins': 'a list, the property "plugin" adds to it',
+    'plugins': 'changed through its own address, /api/v2/plugins',
     'reports_dir': FOLDER_OR_FILE,
 }
 
@@ -305,17 +305,15 @@ class TestConfigApi:
             assert resp.status == HTTPStatus.BAD_REQUEST, index
         assert BaseWorld.get_config() == before
 
-    async def test_update_main_config_adds_a_plugin_of_the_server(self, config_client):
+    @pytest.mark.parametrize('team', KEYS)
+    async def test_the_list_of_plugins_is_not_changed_here(self, config_client, team):
+        """Plugins are switched through /api/v2/plugins, which checks who asks and whether the plugin is in use."""
         plugins = list(BaseWorld.get_config('plugins'))
-        for _ in range(2):
-            resp = await config_client.patch('/config/main', headers=KEYS['red'],
-                                             json=dict(prop='plugin', value='config-api-plugin'))
-            assert resp.status == HTTPStatus.OK
-            assert (await resp.json())['plugins'] == [*plugins, 'config-api-plugin']
-        for unknown in ('no-such-plugin', '../config-api-plugin', ''):
-            resp = await config_client.patch('/config/main', headers=KEYS['red'], json=dict(prop='plugin', value=unknown))
-            assert resp.status == HTTPStatus.BAD_REQUEST
-        assert BaseWorld.get_config('plugins') == [*plugins, 'config-api-plugin']
+        for prop in ('plugin', 'plugins'):
+            for value in ('config-api-plugin', plugins[0], 'no-such-plugin', ''):
+                resp = await config_client.patch('/config/main', headers=KEYS[team], json=dict(prop=prop, value=value))
+                assert resp.status == HTTPStatus.FORBIDDEN, (prop, value)
+        assert BaseWorld.get_config('plugins') == plugins
 
     @pytest.mark.parametrize('team', ['red', 'blue'])
     async def test_no_answer_holds_a_secret(self, api_v2_client, config_client, monkeypatch, shipped_secrets, team):
