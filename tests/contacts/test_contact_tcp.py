@@ -232,6 +232,7 @@ class TestTcpSessionHandler:
             await accepting
 
         assert [session.paw for session in tcp_c2.tcp_handler.sessions] == (['testpaw'] if confirms else [])
+        assert writer.transport.abort.called is not confirms
         assert writer.written == [b'testpaw\n']
 
     async def test_command_is_sent_in_one_piece(self, tcp_c2):
@@ -368,7 +369,6 @@ class TestContact:
         with mock.patch.object(ContactService, 'handle_heartbeat', return_value=('dummy_paw', [dummy_instruction])):
             event_loop.run_until_complete(tcp_c2.handle_sessions())
         assert len(tcp_c2.tcp_handler.sessions) == 1
-
 
     @pytest.mark.parametrize('stays', [True, False], ids=['stays', 'leaves'])
     async def test_commands_given_with_the_greeting_are_sent_and_reported(self, tcp_c2, stays):

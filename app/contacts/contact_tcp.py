@@ -189,6 +189,7 @@ class TcpSessionHandler(BaseWorld):
             await self._greet(new_session)
         except Exception as e:
             self.log.debug('Agent %s did not confirm its name: %s', agent.paw, e)
+            new_session.end()
             return new_session, instructions
         # an agent has one connection and makes a new one when it has lost that, which may still look alive here
         for old_session in [s for s in self.sessions if s.paw == agent.paw]:
