@@ -27,7 +27,7 @@ from aiohttp.test_utils import make_mocked_request
 from app.service.auth_svc import COOKIE_SESSION
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from app.utility.config_util import CONTACT_SECRETS
+from app.utility.config_util import HASHED_OPTIONS, each_user
 from tests.all_plugins.ask_pages import RED, add_things, answers, ask, data_svc, pages, plugin_of_page, usual_requests
 from tests.all_plugins.plugin_files import ROOT, check_enough, plugin_of
 
@@ -98,19 +98,26 @@ class TestPluginsOnAServer:
         assert set(failed) == set(KNOWN) & set(pages()), failed
 
     @pytest.mark.usefixtures('quiet')
-    async def test_no_page_shows_a_secret_setting(self, server, monkeypatch, plugin_names):
-        """Whatever a page answers, also when it refuses: asked about things that exist, and then about things that do not."""
-        for number, name in enumerate(('app.contact.shown', *CONTACT_SECRETS)):
-            monkeypatch.setitem(BaseWorld._app_configuration['main'], name, 'setting-%d.' % number)
-        assert len(CONTACT_SECRETS) >= 5
+    async def test_no_page_shows_a_secret_setting(self, server, monkeypatch, plugin_names, shipped_secrets):
+        """Whatever a page answers, also when it refuses: asked about things that exist, and then about things that do not. The
+        secrets are those of core: its passwords, keys and tokens, and the passwords of its users."""
+        settings = BaseWorld.get_config()
+        used = {name: settings[name] for name in HASHED_OPTIONS}  # The login needs them, so they stay as they are.
+        used.update({'password of %s' % user: password for _, user, password in each_user(settings['users'])})
+        assert len(used) >= 4 and all(value.startswith('$argon2') for value in used.values())  # Else a page could have the same text.
+        marked = {name: 'setting-%d.' % number for number, name in enumerate(('app.contact.shown', *(name for name in shipped_secrets if name not in used)))}
+        assert len(marked) >= 8
+        users = {group: {user: 'password-of-%s.' % user for user in names} for group, names in settings['users'].items()}
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(settings, **marked, users=users))
+        secrets = {**used, **marked, 'users': 'password-of-'}
         await add_things()
         texts = [(page, text) for page in pages() for _, text in await answers(server, page)]
         texts += [(page, (await ask(server, *page, fields, RED))[1]) for page in pages() for fields in usual_requests(page, 'unknown')]
         check_enough('pages', map(plugin_of_page, {page for page, _ in texts}))
-        shown = {(*page, setting) for page, text in texts for setting in re.findall(r'setting-\d+\.', text)}
+        shown = {(*page, name) for page, text in texts for name, value in secrets.items() if value in text}
         if 'debrief' in plugin_names:
-            assert ('GET', '/plugin/debrief/graph', 'setting-0.') in shown  # the settings that are not secret
-        assert {setting for *_, setting in shown} <= {'setting-0.'}, shown
+            assert ('GET', '/plugin/debrief/graph', 'app.contact.shown') in shown  # the settings that are not secret
+        assert {name for *_, name in shown} <= {'app.contact.shown'}, shown
 
     async def test_every_address_that_a_page_uses_exists(self, server, copy_of_caldera, plugin_names):
         """`this.$api.post('/plugin/a/b')` and `apiV2('POST', '/plugin/a/b')` say how. For any other address one way to ask is enough."""
