@@ -198,12 +198,14 @@ class TestStartOptions:
 
     @pytest.mark.parametrize('options', _options(), ids=' '.join)
     def test_the_server_answers_as_without_the_option(self, installation, options):
-        """First without the web interface, then with it, and once more when it may be built."""
+        """First without the web interface, then with it, and then with it built."""
         installation.use_shipped_settings()
         seen = []
-        for step in ('no interface', 'interface', 'the same again'):
+        for step in ('no interface', 'interface', 'built interface'):
             if step == 'interface':
                 installation.add_interface()
+            elif step == 'built interface':
+                installation._build(['npm', 'run', 'build'])
             installation.run(*options)
             with_option = _statuses(installation.answers)
             built = (MAGMA / 'dist').exists()
@@ -212,7 +214,7 @@ class TestStartOptions:
             assert with_option['agent'] == 200 and with_option['nothing'] == 404
             assert not built or with_option['page'] == 200
             seen.append(built)
-        assert seen[0] is False and seen[1] == seen[2]
+        assert seen[0] is False and seen[2] is True
 
 
 class TestInterfaceDevelopment:
@@ -223,6 +225,14 @@ class TestInterfaceDevelopment:
             installation.run('--uidev', 'localhost')
             assert installation.npm == commands
             assert {origin for _, origin in installation.answers.values()} == {'http://localhost:3000'}
+
+    def test_the_server_runs_without_npm(self, installation, monkeypatch):
+        installation.use_shipped_settings()
+        installation.add_interface()
+        installation._build(['npm', 'run', 'build'])
+        monkeypatch.setattr(installation, '_dev_server', mock.AsyncMock(side_effect=FileNotFoundError('npm')))
+        installation.run('--uidev', 'localhost')
+        assert installation.answers['agent'][0] == installation.answers['page'][0] == 200
 
     def test_the_option_is_ignored_without_the_interface(self, installation):
         installation.run('--uidev', 'localhost')

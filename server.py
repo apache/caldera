@@ -223,9 +223,13 @@ async def enable_cors(request, response):
 
 
 async def start_vue_dev_server():
-    proc = await asyncio.create_subprocess_exec(
-        "npm", "run", "dev", stdout=sys.stdout, stderr=sys.stderr, cwd=MAGMA_PATH
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "npm", "run", "dev", stdout=sys.stdout, stderr=sys.stderr, cwd=MAGMA_PATH
+        )
+    except OSError as e:
+        logging.error("The VueJS development server could not be started: %s", e)
+        return
     logging.info("VueJS development server started (PID %s).", proc.pid)
 
 
