@@ -60,7 +60,6 @@ SERVER_MADE = {('adversaries', EVERYTHING), ('objectives', DEFAULT_OBJECTIVE_ID)
 # Older than this test: a change of these fields is refused or not the same later. The test fails once one of them works, so
 # that the entry goes away.
 KNOWN_ISSUES = {
-    ('adversaries', EVERYTHING): {'name', 'description', 'atomic_ordering', 'objective', 'tags'},  # Made again at each start.
     ('planners', 'ordinary'): {'ignore_enforcement_modules'},  # Used after the next start only.
     ('sources', 'ordinary'): {'facts', 'relationships',  # Accepted together with the id only.
                               'adjustments'},  # Used after the next start only.
