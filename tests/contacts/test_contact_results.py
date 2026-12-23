@@ -22,11 +22,15 @@ reaches it."""
 import asyncio
 import json
 import logging
+import re
+import socket
 from base64 import b64encode
+from contextlib import suppress
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 from dns import message as dns_message
 
 from app.contacts.utility.c_tcp_session import TCPSession
@@ -132,8 +136,78 @@ def shared_state():
     BaseWorld._app_configuration = settings
 
 
+def _ports(config):
+    """The settings of the contacts that name a port to listen on -> this port"""
+    found = {name: re.fullmatch(r'(?:[\d.]+:)?(\d+)', str(value)) for name, value in config.items()
+             if name.startswith('app.contact.')}
+    return {name: int(port[1]) for name, port in found.items() if port}
+
+
+def _bind(port, kind):
+    sock = socket.socket(type=kind)
+    try:
+        sock.bind(('0.0.0.0', port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def _free_ports(number):
+    """Different ports that are free for TCP and for UDP"""
+    ports, held = set(), []
+    while len(ports) < number:
+        held.append(_bind(0, socket.SOCK_STREAM))
+        port = held[-1].getsockname()[1]
+        with suppress(OSError):
+            held.append(_bind(port, socket.SOCK_DGRAM))
+            ports.add(port)
+    for sock in held:
+        sock.close()
+    return ports
+
+
+def _is_taken(port):
+    try:
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            _bind(port, kind).close()
+    except OSError:
+        return True
+    return False
+
+
 @pytest.fixture
-async def server(shared_state, api_v2_client, agent_profile, monkeypatch, tmp_path):
+def free_ports(monkeypatch):
+    """The contacts listen on free ports, because another program, or the test before, may still have the usual ones."""
+    apply_config = BaseWorld.apply_config
+
+    def apply_with_free_ports(name, config, **kwargs):
+        usual = _ports(config)
+        for (setting, port), free in zip(usual.items(), _free_ports(len(usual))):
+            config[setting] = free if config[setting] == port else config[setting].replace(':%d' % port, ':%d' % free)
+        apply_config(name, config, **kwargs)
+
+    monkeypatch.setattr(BaseWorld, 'apply_config', apply_with_free_ports)
+
+
+@pytest.fixture
+def usual_ports():
+    """The ports of the shipped settings. All of them are taken."""
+    ports = _ports(yaml.safe_load((Path(__file__).parents[2] / 'conf' / 'default.yml').read_text()))
+    held = []
+    for port in ports.values():
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            with suppress(OSError):  # another program has it
+                held.append(_bind(port, kind))
+                if kind == socket.SOCK_STREAM:
+                    held[-1].listen()
+    yield ports
+    for sock in held:
+        sock.close()
+
+
+@pytest.fixture
+async def server(shared_state, free_ports, api_v2_client, agent_profile, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setitem(BaseWorld._app_configuration['agents'], 'bootstrap_abilities', [])
     monkeypatch.setitem(BaseWorld._app_configuration['agents'], 'deadman_abilities', [])
@@ -205,6 +279,18 @@ SENDERS = dict(
     websocket=_by_websocket,
 )
 BRING_NO_RESULTS = {'websocket': 'brings no results of agents'}
+
+
+async def test_every_contact_listens_although_the_usual_ports_are_taken(usual_ports, server):
+    ports = _ports(BaseWorld.get_config())
+    assert len(usual_ports) >= 6 and ports.keys() == usual_ports.keys()
+    assert not set(ports.values()) & set(usual_ports.values())
+    for _ in range(600):
+        silent = [setting for setting, port in ports.items() if not _is_taken(port)]
+        if not silent:
+            break
+        await asyncio.sleep(0.05)
+    assert silent == []
 
 
 class TestResultsOfUnknownLinks:
