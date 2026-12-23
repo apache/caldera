@@ -38,7 +38,8 @@ OBJECTS = dict(
     sources=lambda: Source(id='unreadable', name='old', facts=[]),
 )
 HEALTHY = 'id: unreadable\nname: old\n'
-WRONG_VALUES = ({'wrong': 1}, ['wrong'], [None], [{}], None, 5)
+INCOMPLETE = ([{}], [{'wrong': 1}])  # A list with an object that lacks the fields it has to have.
+WRONG_VALUES = ({'wrong': 1}, ['wrong'], [None], *INCOMPLETE, None, 5)
 NO_MAPPING = ('[', '', 'text', '- entry')
 DAMAGED = (*NO_MAPPING, 'id: unreadable\nplugin: [wrong]\nlimits: wrong\n')
 
@@ -51,6 +52,11 @@ class TestUnreadableFiles:
     KNOWN_ISSUES = {'adversaries': list(NO_MAPPING),  # These three read the file without a check: the answer is an error 500.
                     'planners': list(NO_MAPPING),
                     'sources': list(NO_MAPPING)}
+
+    @staticmethod
+    def _has_required_fields(field):
+        schema = getattr(getattr(field, 'inner', field), 'schema', None)
+        return any(inner.required for inner in schema.load_fields.values()) if schema else False
 
     @staticmethod
     def _get_update_routes(client):
@@ -88,10 +94,10 @@ class TestUnreadableFiles:
 
     async def test_refused_value_changes_nothing(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
         """Every field of every kind gets values of another form. A refused one leaves the file and the object as they were, and
-        whatever the answer is, the next start can read the file."""
+        whatever the answer is, the next start can read the file. An object in a list needs all that it has to have."""
         monkeypatch.chdir(tmp_path)
         data_svc = BaseService.get_service('data_svc')
-        failed, refused = set(), 0
+        failed, refused, incomplete = set(), 0, set()
         for kind, url in self._get_update_routes(api_v2_client):
             path = pathlib.Path('data', kind, 'discovery' if kind == 'abilities' else '', 'unreadable.yml')
             path.parent.mkdir(parents=True)
@@ -102,9 +108,14 @@ class TestUnreadableFiles:
             path.write_text(HEALTHY)
             assert (await api_v2_client.patch(url, cookies=api_cookies, json=dict(name='old'))).status == 200
             first, before = path.read_text(), obj.display
-            for field in [field.data_key or name for name, field in obj.schema.load_fields.items()]:
+            fields = {field.data_key or name: field for name, field in obj.schema.load_fields.items()}
+            for field in fields:
                 for wrong in WRONG_VALUES:
                     status = (await api_v2_client.patch(url, cookies=api_cookies, json={field: wrong})).status
+                    if wrong in INCOMPLETE and self._has_required_fields(fields[field]):
+                        incomplete.add((kind, field))
+                        if status == 200:
+                            failed.add((kind, field, str(wrong)))
                     if status == 200:
                         data_svc.ram[kind].clear()
                     elif path.read_text() != first or [o.display for o in data_svc.ram[kind]] != [before]:
@@ -120,4 +131,4 @@ class TestUnreadableFiles:
                     await load(str(path), BaseWorld.Access.RED)
                     before = data_svc.ram[kind][0].display
         assert failed == set()
-        assert refused >= 206
+        assert refused >= 206 and len(incomplete) >= 3, (refused, incomplete)

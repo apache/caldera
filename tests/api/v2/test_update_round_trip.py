@@ -451,7 +451,8 @@ class Server:
         path = os.path.join('data', name, '%s-%d.yml' % (name, n))
         with open(path, 'w') as f:
             yaml.safe_dump(self.api.examples(schema, n), f)
-        await self.data_svc.load_yaml_file(mock.Mock(load=schema.load), path, BaseWorld.Access.RED)
+        reader = mock.Mock(load=schema.load, convert_file_data=obj_class.convert_file_data)
+        await self.data_svc.load_yaml_file(reader, path, BaseWorld.Access.RED)
 
     async def _seed_other(self, target, n):
         """Objects outside the collections are made at the path of their list or next to it, a configuration is set."""

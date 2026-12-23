@@ -551,7 +551,7 @@ class DataService(DataServiceInterface, BaseService):
     async def load_yaml_file(self, object_class, filename, access):
         access = self._get_owner(filename, access)
         for src in self.strip_yml(filename):
-            obj = object_class.load(src)
+            obj = object_class.load(object_class.convert_file_data(src))
             obj.access = access
             obj.plugin = self._get_plugin_name(filename)
             self._keep_owner(filename, await self.store(obj))

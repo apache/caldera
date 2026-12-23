@@ -16,6 +16,7 @@
 # under the License.
 
 import uuid
+from typing import Any
 
 import marshmallow as ma
 
@@ -70,19 +71,6 @@ class PlannerLoadSchema(PlannerSchema):
     planner_id = ma.fields.String(data_key='id')
     module = ma.fields.String()
 
-    @ma.pre_load
-    def fix_stopping_conditions(self, data, **_):
-        """Reads the conditions also in the forms in which earlier versions saved them: `trait: value`, and null for none."""
-        conditions = data.get('stopping_conditions')
-        if conditions is None:
-            return {name: value for name, value in data.items() if name != 'stopping_conditions'}
-        if not isinstance(conditions, list):
-            return data
-        fact_fields = FactSchema().fields
-        return dict(data, stopping_conditions=[
-            dict(trait=next(iter(each)), value=next(iter(each.values())))
-            if isinstance(each, dict) and len(each) == 1 and not fact_fields.keys() & each.keys() else each for each in conditions])
-
 
 class Planner(FirstClassObjectInterface, BaseObject):
 
@@ -127,6 +115,18 @@ class Planner(FirstClassObjectInterface, BaseObject):
 
     async def which_plugin(self):
         return self.plugin
+
+    @classmethod
+    def convert_file_data(cls, data: Any) -> Any:
+        """Reads the conditions also in the forms in which earlier versions saved them: `trait: value`, and null for none."""
+        if not isinstance(data, dict) or 'stopping_conditions' not in data:
+            return data
+        conditions = [] if data['stopping_conditions'] is None else data['stopping_conditions']
+        if isinstance(conditions, list):
+            fact_fields = FactSchema().fields
+            conditions = [dict(trait=next(iter(each)), value=next(iter(each.values())))
+                          if isinstance(each, dict) and len(each) == 1 and not fact_fields.keys() & each.keys() else each for each in conditions]
+        return dict(data, stopping_conditions=conditions)
 
     @staticmethod
     def _set_stopping_conditions(conditions):

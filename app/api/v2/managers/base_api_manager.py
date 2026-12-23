@@ -137,7 +137,7 @@ class BaseApiManager(BaseWorld):
         """The data in the file of an object. An object that the server makes itself has no file until somebody changes it, so
         its data comes from memory."""
         try:
-            return dict(self.strip_yml(file_path)[0])
+            return obj.convert_file_data(dict(self.strip_yml(file_path)[0]))
         except FileNotFoundError:
             schema = obj.load_schema or obj.schema
             loadable_keys = {field.data_key or name for name, field in schema.load_fields.items()}

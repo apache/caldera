@@ -32,7 +32,6 @@ SCHEMAS = {schema.__name__: schema for schema in find_schemas()}
 # its schema is repaired.
 KNOWN_FAULTS = {
     **dict.fromkeys(('InstructionSchema', 'ObfuscatorSchema', 'ResultSchema', 'StepValueSchema'), {}),  # no request loads them so
-    **dict.fromkeys(('PlannerSchema', 'PlannerLoadSchema'), dict(stopping_conditions=[dict(trait='text')])),
 }
 
 

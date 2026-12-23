@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Any
+
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import CONTACT_SECRETS
 
@@ -108,6 +110,12 @@ class BaseObject(BaseWorld):
                     var = '#{%s}' % k
                     decoded_test = decoded_test.replace(var, str(v).strip())
             return self.encode_string(decoded_test)
+
+    @classmethod
+    def convert_file_data(cls, data: Any) -> Any:
+        """Get the data from the file of an object in the form that `load` takes. A class whose files had another form in an
+        earlier version overrides this. Only files may have that form, not requests."""
+        return data
 
     @classmethod
     def load(cls, dict_obj):

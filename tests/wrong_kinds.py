@@ -59,7 +59,6 @@ REFUSED_FIELDS = {('AbilitySchema', 'access'), ('VisibilitySchema', 'adjustments
 # Known faults, older than these tests: a valid value in these fields ends in an error that is no refusal. The examples have none.
 # An entry has to go when its schema is repaired.
 FAULTY_FIELDS = {
-    ('PlannerSchema', 'stopping_conditions'), ('PlannerLoadSchema', 'stopping_conditions'),
     # The next schemas only show an object, no request loads them.
     ('OperationSchemaAlt', 'hosts'), ('PluginChangeResultSchema', 'not_loaded'), ('PluginChangeResultSchema', 'reasons'),
     ('PluginChangeResultSchema', 'saved'),

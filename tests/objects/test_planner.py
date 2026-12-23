@@ -17,9 +17,12 @@
 
 import marshmallow as ma
 import pytest
+import yaml
 
 from app.objects.c_planner import Planner
 from app.objects.secondclass.c_fact import Fact
+from app.utility.base_world import BaseWorld
+from tests.wrong_kinds import KINDS
 
 SHOWN = [dict(trait='a.b', value='1'), dict(trait='d', value='c')]
 SAVED_EARLIER = [{'a.b': 1}, {'d': 'c'}]
@@ -31,26 +34,55 @@ FORMS = {
     'none, as earlier versions saved it': (None, []),
 }
 
+# Every field of a file, each with a value of its own.
+CONTENT = dict(id='test', name='test', description='text', module='app.planners.atomic', params=dict(a=1), stopping_conditions=SHOWN,
+               ignore_enforcement_modules=['module'], allow_repeatable_abilities=True, supports_steps=True)
+
 
 def _conditions(planner):
     return [(fact.trait, fact.value) for fact in planner.stopping_conditions]
 
 
+@pytest.fixture
+def read_file(data_svc, tmp_path):
+    """Read a file with this content as the start of the server does, and get its planner."""
+    async def _read_file(content):
+        path = tmp_path / 'test.yml'
+        path.write_text(yaml.safe_dump(content))
+        data_svc.ram['planners'].clear()
+        await data_svc.load_yaml_file(Planner, str(path), BaseWorld.Access.RED)
+        return data_svc.ram['planners'].pop()
+    return _read_file
+
+
 class TestStoppingConditions:
     @pytest.mark.parametrize('conditions, expected', FORMS.values(), ids=FORMS)
-    def test_file_of_a_planner(self, conditions, expected):
-        content = dict(id='test', name='test', description='', stopping_conditions=conditions)
-        planner = Planner.load(content)
+    async def test_file_of_a_planner(self, read_file, conditions, expected):
+        """The form of the conditions changes nothing in the other fields."""
+        assert set(CONTENT) == {field.data_key or name for name, field in Planner.load_schema.load_fields.items()} - {'plugin'}
+        planner = await read_file(dict(CONTENT, stopping_conditions=conditions))
         assert _conditions(planner) == expected
-        assert content['stopping_conditions'] is conditions
-        assert _conditions(Planner.load(Planner.schema.dump(planner))) == _conditions(planner)
+        shown = Planner.load_schema.dump(planner)
+        assert {name: shown[name] for name in CONTENT if name != 'stopping_conditions'} == {
+            name: value for name, value in CONTENT.items() if name != 'stopping_conditions'}
+        assert _conditions(Planner.load(shown)) == expected
+
+    async def test_file_that_does_not_name_the_conditions(self, read_file):
+        assert _conditions(await read_file({name: value for name, value in CONTENT.items() if name != 'stopping_conditions'})) == []
+
+    @pytest.mark.parametrize('content', [value for kind, value in KINDS.items() if kind != 'object'], ids=repr)
+    async def test_file_that_has_no_object(self, read_file, content):
+        with pytest.raises(ma.ValidationError) as error:
+            await read_file(content)
+        assert error.value.messages == {'_schema': ['Invalid input type.']}
 
     @pytest.mark.parametrize('conditions', [[Fact('a.b', '1'), Fact('d', 'c')], SAVED_EARLIER])
     def test_planner_made_by_code(self, conditions):
         assert [(trait, str(value)) for trait, value in _conditions(Planner(name='test', stopping_conditions=conditions))] == READ
 
-    @pytest.mark.parametrize('wrong', ['a.b', dict(a=1), [5], [{}], [dict(value='b')], [dict(a=1, b=2)], [dict(trait='a', value='b'), dict(trait=None)]])
+    @pytest.mark.parametrize('wrong', [None, SAVED_EARLIER, 'a.b', dict(a=1), [5], [{}], [dict(value='b')], [dict(a=1, b=2)], [dict(trait='a', value='b'), dict(trait=None)]])
     def test_wrong_conditions_are_refused(self, wrong):
+        """Only a file may have the forms of earlier versions."""
         for schema in (Planner.schema, Planner.load_schema):
             with pytest.raises(ma.ValidationError):
                 schema.load(dict(name='test', stopping_conditions=wrong))
