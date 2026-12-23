@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import logging
 import os
 import re
@@ -217,7 +218,8 @@ class BaseApiManager(BaseWorld):
         return file_path
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
-        """Save data as YAML and reload from disk into memory"""
+        """Save data as YAML and reload from disk into memory. The file stays as it is if the new one could not be loaded."""
+        obj_type.load(copy.deepcopy(data))
         await self._file_svc.save_file(file_path, yaml.dump(data, encoding='utf-8', sort_keys=False), '', encrypt=False)
         await self._data_svc.load_yaml_file(obj_type, file_path, access)
 

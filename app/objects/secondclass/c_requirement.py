@@ -22,12 +22,12 @@ from app.utility.base_object import BaseObject
 
 class RequirementSchema(ma.Schema):
 
-    module = ma.fields.String()
-    relationship_match = ma.fields.List(ma.fields.Dict())
+    module = ma.fields.String(required=True)
+    relationship_match = ma.fields.List(ma.fields.Dict(), required=True)
 
     @ma.post_load()
-    def build_requirement(self, data, **_):
-        return Requirement(**data)
+    def build_requirement(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else Requirement(**data)
 
 
 class Requirement(BaseObject):

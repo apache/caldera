@@ -37,7 +37,8 @@ OBJECTS = dict(
     sources=lambda: Source(id='unreadable', name='old', facts=[]),
 )
 HEALTHY = 'id: unreadable\nname: old\n'
-DAMAGED = ('[', '', 'text', '- entry', 'id: unreadable\nplugin: [wrong]\nlimits: wrong\n')
+NO_MAPPING = ('[', '', 'text', '- entry')
+DAMAGED = (*NO_MAPPING, 'id: unreadable\nplugin: [wrong]\nlimits: wrong\n')
 
 
 class TestUnreadableFiles:
@@ -45,9 +46,9 @@ class TestUnreadableFiles:
     and a refused change leaves the file and the object as they were."""
 
     # Older than this test. The test fails once one of them is repaired, so that the entry goes away.
-    KNOWN_ISSUES = {'adversaries': [*DAMAGED],  # These three read the file without a check, and write it before they check it.
-                    'planners': [*DAMAGED, None],
-                    'sources': [*DAMAGED]}
+    KNOWN_ISSUES = {'adversaries': list(NO_MAPPING),  # These three read the file without a check: the answer is an error 500.
+                    'planners': list(NO_MAPPING),
+                    'sources': list(NO_MAPPING)}
 
     @staticmethod
     def _get_update_routes(client):

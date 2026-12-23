@@ -25,7 +25,7 @@ from app.objects.secondclass.c_variation import Variation, VariationSchema
 
 class ExecutorSchema(ma.Schema):
     name = ma.fields.String(load_default=None)
-    platform = ma.fields.String(load_default=None)
+    platform = ma.fields.String(required=True)
     command = ma.fields.String(load_default=None)
     code = ma.fields.String(load_default=None)
     language = ma.fields.String(load_default=None)
@@ -39,8 +39,8 @@ class ExecutorSchema(ma.Schema):
     additional_info = ma.fields.Dict(keys=ma.fields.String(), values=ma.fields.String())
 
     @ma.post_load
-    def build_executor(self, data, **_):
-        return Executor(**data)
+    def build_executor(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else Executor(**data)
 
 
 class Executor(BaseObject):

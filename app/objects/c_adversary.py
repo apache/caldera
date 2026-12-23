@@ -141,7 +141,8 @@ class AdversarySchema(ma.Schema):
         if 'atomic_ordering' in adversary:
             raise ma.ValidationError('atomic_ordering and phases cannot be used at the same time', 'phases', adversary)
         phases = adversary['phases']
-        if not isinstance(phases, dict) or not all(isinstance(phase, list) for phase in phases.values()):
+        if not isinstance(phases, dict) or not all(isinstance(phase, (list, tuple)) and all(isinstance(ab_id, (str, dict)) for ab_id in phase)
+                                                   for phase in phases.values()):
             raise ma.ValidationError('phases must be an object that has a list of ability ids for each phase', 'phases', adversary)
         adversary['atomic_ordering'] = [ab_id for phase in phases.values() for ab_id in phase]
         del adversary['phases']

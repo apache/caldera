@@ -16,8 +16,8 @@
 # under the License.
 
 """Finds the places in the core schemas where a value of the wrong kind can be put: a list in the place of an object, a text in
-the place of a list. The tests of the schemas and of the API share it. The schemas, their fields and the names that only a
-`pre_load` hook knows are read from the code."""
+the place of a list, an object without its parts. The tests of the schemas and of the API share it. The schemas, their fields and
+the names that only a `pre_load` hook knows are read from the code."""
 
 import importlib
 import pkgutil
@@ -46,17 +46,19 @@ def find_schemas():
 
 
 def get_hook_names(schema):
-    """The names in the code of the `pre_load` hooks of a schema that are not names of its fields, like `phases`."""
-    def names(code):
-        for constant in code.co_consts:
+    """The names in the code of the `pre_load` hooks of a schema that are not names of its fields, like `phases`. A name can be a
+    text inside the hook or a constant of its module. A name that the hook gets in another way, for example from an attribute or
+    from a function that it calls, is not found."""
+    def names(code, constants):
+        for constant in (*code.co_consts, *(constants.get(name) for name in code.co_names)):
             if isinstance(constant, CodeType):
-                yield from names(constant)
+                yield from names(constant, constants)
             else:
                 yield from (n for n in (constant if isinstance(constant, tuple) else [constant]) if isinstance(n, str) and n.isidentifier())
 
     hooks = [getattr(type(schema), hook[0]) for hook in schema._hooks.get('pre_load', [])]
     fields = {field.data_key or name for name, field in schema.load_fields.items()}
-    return sorted({name for hook in hooks for name in names(hook.__code__)} - fields)
+    return sorted({name for hook in hooks for name in names(hook.__code__, hook.__globals__)} - fields)
 
 
 def _is_ignored(schema, name):
@@ -84,12 +86,23 @@ def _get_wrong_values(field):
         yield from (KINDS['list'], KINDS['object'])
 
 
+def _get_incomplete_objects(field):
+    """Objects without the parts they need, for a field that holds an object or a list of objects: none, an unknown one, and each
+    single one. An object may need nothing, so they can be right."""
+    inner = field.inner if isinstance(field, ma.fields.List) else field
+    if isinstance(inner, ma.fields.Nested):
+        parts = [part.data_key or name for name, part in inner.schema.load_fields.items()]
+        for value in ({}, KINDS['object'], *({part: 'text'} for part in parts)):
+            yield value if inner is field and not field.many else [value]
+
+
 def get_places(schema):
     """Every place of a schema with each value of the wrong kind."""
     for kind, value in KINDS.items():
         if kind not in ('object', 'list'):  # the next line has the list
             yield Place(None, value, kind != 'null')
         yield Place(None, [value], True)
+    yield from (Place(None, value, False) for value in ({}, KINDS['object']))
     for name, field in schema.load_fields.items():
         name = field.data_key or name
         refused = not _is_ignored(schema, name)
@@ -97,6 +110,7 @@ def get_places(schema):
         yield from (Place(name, {name: value}, refused) for value in values)
         if not values:  # an enumeration, or a field with a function of its own
             yield from (Place(name, {name: value}, False) for kind, value in KINDS.items() if kind != 'null')
+        yield from (Place(name, {name: value}, False) for value in _get_incomplete_objects(field))
         if not field.allow_none:
             yield Place(name, {name: None}, False)
     for name in get_hook_names(schema):

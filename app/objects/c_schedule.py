@@ -32,7 +32,7 @@ class ScheduleSchema(ma.Schema):
 
     id = ma.fields.String()
     schedule = ma.fields.String(required=True, metadata={"example": "5 4 * * *"})
-    task = ma.fields.Nested(OperationSchema())
+    task = ma.fields.Nested(OperationSchema(), required=True)
 
     @ma.validates('schedule')
     def validate_schedule(self, value):

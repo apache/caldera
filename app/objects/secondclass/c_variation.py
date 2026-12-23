@@ -22,12 +22,12 @@ from app.utility.base_object import BaseObject
 
 class VariationSchema(ma.Schema):
 
-    description = ma.fields.String()
-    command = ma.fields.String()
+    description = ma.fields.String(required=True)
+    command = ma.fields.String(required=True)
 
     @ma.post_load
-    def build_variation(self, data, **_):
-        return Variation(**data)
+    def build_variation(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else Variation(**data)
 
 
 class Variation(BaseObject):

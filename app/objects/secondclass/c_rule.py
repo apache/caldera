@@ -29,8 +29,8 @@ class RuleSchema(ma.Schema):
     match = ma.fields.String()
 
     @ma.post_load
-    def build_rule(self, data, **_):
-        return Rule(**data)
+    def build_rule(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else Rule(**data)
 
 
 class Rule(BaseObject):

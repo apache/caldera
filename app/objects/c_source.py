@@ -93,7 +93,7 @@ class SourceSchema(ma.Schema):
         """
         def get_objects(name):
             value = input_data.get(name)
-            return [y for y in value if isinstance(y, dict)] if isinstance(value, list) else []
+            return [y for y in value if isinstance(y, dict)] if isinstance(value, (list, tuple)) else []
 
         ends = [y.get(end) for y in get_objects('relationships') for end in ('source', 'target')]
         facts = get_objects('facts') + [fact for fact in ends if isinstance(fact, dict)]

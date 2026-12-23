@@ -23,12 +23,12 @@ from app.utility.base_object import BaseObject
 
 class ParserSchema(ma.Schema):
 
-    module = ma.fields.String()
-    parserconfigs = ma.fields.List(ma.fields.Nested(ParserConfigSchema()))
+    module = ma.fields.String(required=True)
+    parserconfigs = ma.fields.List(ma.fields.Nested(ParserConfigSchema()), required=True)
 
     @ma.post_load()
-    def build_parser(self, data, **_):
-        return Parser(**data)
+    def build_parser(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else Parser(**data)
 
     @ma.post_dump()
     def prepare_parser(self, data, **_):

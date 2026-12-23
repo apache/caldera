@@ -25,7 +25,7 @@ class ParserConfigSchema(ma.Schema):
     class Meta:
         unknown = ma.INCLUDE
 
-    source = ma.fields.String()
+    source = ma.fields.String(required=True)
     edge = ma.fields.String(load_default=None)
     target = ma.fields.String(load_default=None)
     custom_parser_vals = ma.fields.Dict(keys=ma.fields.String(), values=ma.fields.String())
@@ -38,8 +38,8 @@ class ParserConfigSchema(ma.Schema):
         return in_data
 
     @ma.post_load()
-    def build_parserconfig(self, data, **_):
-        return ParserConfig(**data)
+    def build_parserconfig(self, data, **kwargs):
+        return None if kwargs.get('partial') is True else ParserConfig(**data)
 
     @ma.pre_dump()
     def remove_nones(self, data, **_):

@@ -26,11 +26,19 @@ from app.objects.c_source import Adjustment, Source, SourceSchema
 from tests.wrong_kinds import KINDS, find_schemas, get_hook_names, get_places
 
 SCHEMAS = {schema.__name__: schema for schema in find_schemas()}
+# Known faults, older than these tests: an object without its parts ends in an error that is no refusal. An entry has to go when
+# its schema is repaired.
+KNOWN_FAULTS = {
+    **dict.fromkeys(('AdjustmentSchema', 'InstructionSchema', 'ObfuscatorSchema', 'ResultSchema', 'StepValueSchema'), {}),  # no request loads them so
+    **dict.fromkeys(('PlannerSchema', 'PlannerLoadSchema'), dict(stopping_conditions=[dict(trait='text')])),
+}
 
 
 def _find_faults(schema):
     """Load a value of the wrong kind in every place of a schema. It has to end in an error that names the field."""
     for place in get_places(schema):
+        if place.body is not None and place.body == KNOWN_FAULTS.get(type(schema).__name__):
+            continue
         try:
             schema.load(copy.deepcopy(place.body))
         except ma.ValidationError as e:
@@ -49,7 +57,7 @@ class TestWrongKinds:
         """The numbers of the day this test was written; lower them only with a reason."""
         assert len(SCHEMAS) >= 68
         assert sum(bool(schema._hooks.get('pre_load')) for schema in SCHEMAS.values()) >= 14
-        assert sum(1 for schema in SCHEMAS.values() for _ in get_places(schema())) >= 2760
+        assert sum(1 for schema in SCHEMAS.values() for _ in get_places(schema())) >= 3440
         assert 'phases' in get_hook_names(AdversarySchema())
 
     @pytest.mark.parametrize('name', SCHEMAS)
@@ -58,6 +66,16 @@ class TestWrongKinds:
         """`partial` is how PUT and PATCH load an object."""
         faults = list(_find_faults(SCHEMAS[name](partial=partial)))
         assert not faults, '%d faults\n%s' % (len(faults), '\n'.join(faults))
+
+    @pytest.mark.parametrize('name', KNOWN_FAULTS)
+    def test_known_faults_are_still_there(self, name):
+        errors = []
+        for partial in (False, True):
+            try:
+                SCHEMAS[name](partial=partial).load(copy.deepcopy(KNOWN_FAULTS[name]))
+            except Exception as e:
+                errors.append(type(e))
+        assert set(errors) - {ma.ValidationError}, 'It is repaired: take it out of KNOWN_FAULTS.'
 
     @pytest.mark.parametrize('goal', [value for kind, value in KINDS.items() if kind != 'object'], ids=repr)
     def test_a_goal_has_to_be_an_object(self, goal):
@@ -73,6 +91,12 @@ class TestWrongKinds:
         """A text in the place of a list would become one step per letter."""
         with pytest.raises(ma.ValidationError) as error:
             Adversary.load(dict(id='1', name='test', phases=phases))
+        assert set(error.value.messages) == {'phases'}
+
+    @pytest.mark.parametrize('step', [value for kind, value in KINDS.items() if kind not in ('text', 'object')], ids=repr)
+    def test_a_wrong_step_in_a_phase_is_refused_by_the_name_that_was_sent(self, step):
+        with pytest.raises(ma.ValidationError) as error:
+            Adversary.load(dict(id='1', name='test', phases={'1': ['a', step]}))
         assert set(error.value.messages) == {'phases'}
 
     def test_phases_are_still_read(self):
@@ -103,6 +127,8 @@ class TestWrongKinds:
         facts = [*source.facts, *(fact for r in source.relationships for fact in (r.source, r.target) if fact.trait)]
         assert [(fact.trait, fact.source, fact.origin_type.name) for fact in facts] == [(trait, '1', 'IMPORTED') for trait in 'abcd']
         assert SourceSchema(partial=True).validate(make()) == {}
+        in_tuples = Source.load({name: tuple(value) if isinstance(value, list) else value for name, value in dict(make(), id='1', name='test').items()})
+        assert [fact.source for fact in in_tuples.facts] == ['1'] and in_tuples.relationships[0].source.source == '1'
         for name, value in make().items():
             assert SourceSchema().validate({name: value}) == {'id': ['A source with facts or relationships needs an id']}
 

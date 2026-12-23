@@ -19,6 +19,7 @@ from marshmallow.schema import SchemaMeta
 from typing import Any
 
 from app.api.v2.managers.operation_api_manager import OperationApiManager
+from app.api.v2.responses import JsonHttpBadRequest
 from app.utility.base_world import BaseWorld
 
 
@@ -47,6 +48,8 @@ class ScheduleApiManager(OperationApiManager):
         return super(OperationApiManager, self).create_object_from_schema(schema, data, access)
 
     async def validate_and_setup_task(self, data: dict, access: BaseWorld.Access):
+        if data is None:
+            raise JsonHttpBadRequest('A schedule needs a task: the operation that it starts')
         if data.get('state'):
             await self.validate_operation_state(data, None)
         self.validate_run_settings(data)

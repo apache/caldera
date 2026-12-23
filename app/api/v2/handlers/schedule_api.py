@@ -148,6 +148,6 @@ class ScheduleApi(BaseObjectApi):
     '''Private Methods'''
 
     async def _create_and_dump_schedule(self, data: dict, access: BaseWorld.Access):
-        operation = await self._api_manager.validate_and_setup_task(data['task'], access)
+        operation = await self._api_manager.validate_and_setup_task(data.get('task'), access)
         data['task'] = operation.schema.dump(operation)
         return self._api_manager.create_object_from_schema(self.schema, data, access)

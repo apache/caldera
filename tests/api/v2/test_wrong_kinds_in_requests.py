@@ -44,6 +44,8 @@ OBJECTS = dict(
 )
 FILES = {'objectives', 'adversaries', 'abilities', 'planners', 'sources'}
 SAVES = ('POST', 'PUT', 'PATCH')
+# A known fault, older than these tests: a planner cannot be loaded with stopping conditions. The entry has to go when it can.
+KNOWN_FAULTS = {('PATCH', '/api/v2/planners/{planner_id}', 'stopping_conditions', '[{"trait": "text"}]')}
 
 
 class Api:
@@ -109,21 +111,39 @@ async def refusal(api):
 class TestWrongKindsInRequests:
 
     async def test_a_value_of_the_wrong_kind_gets_the_refusal_of_any_wrong_value(self, api, refusal):
-        """Send a value of the wrong kind in every place of every request. The answer names the field and nothing is changed."""
-        routes, places, faults = list(api.get_routes()), 0, []
+        """Send a value of the wrong kind in every place of every request, and objects without the parts they need. The answer names
+        the field and nothing is changed."""
+        routes, places, faults, known = list(api.get_routes()), 0, [], set()
         before = api.get_state()
         for method, path, schema in routes:
             for place in get_places(schema):
                 places += 1
                 status, answer = await api.send(method, path, place.body)
                 after = api.get_state()
-                if status >= 500 or place.refused and (status != refusal or '"%s"' % (place.name or '_schema') not in answer):
+                case = (method, path, place.name, json.dumps(place.body[place.name] if place.name else place.body))
+                if status >= 500 and case in KNOWN_FAULTS and after == before:
+                    known.add(case)
+                elif status >= 500 or place.refused and (status != refusal or '"%s"' % (place.name or '_schema') not in answer):
                     faults.append('%s %s %s: %s %s' % (method, path, json.dumps(place.body), status, ' '.join(answer.split())[:80]))
                 elif status >= 400 and after != before:
                     faults.append('%s %s %s: %s, but it changed something' % (method, path, json.dumps(place.body), status))
                 before = after
-        assert len(routes) >= 34 and places >= 2565, 'Fewer than on the day this test was written: %d, %d' % (len(routes), places)
+        assert len(routes) >= 34 and places >= 3052, 'Fewer than on the day this test was written: %d, %d' % (len(routes), places)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
+        assert known == KNOWN_FAULTS
+
+    @pytest.mark.parametrize('method', ['PUT', 'PATCH'])
+    @pytest.mark.parametrize('field, value', [('facts', [dict(value='1')]), ('relationships', [dict(edge='has')]), ('rules', [{}])])
+    async def test_a_refused_change_of_a_source_leaves_its_file(self, api, refusal, method, field, value):
+        """The next change is taken again, and the next start finds the source as it was."""
+        before = api.get_state()
+        status, answer = await api.send(method, '/api/v2/sources/{id}', {'name': 'new', field: value})
+        assert status == refusal and list(json.loads(answer)['json']) == [field]
+        assert api.get_state() == before
+        assert (await api.send(method, '/api/v2/sources/{id}', dict(name='other')))[0] == 200
+        api.data_svc.ram['sources'].clear()
+        await api.data_svc.load_yaml_file(Source, 'data/sources/stored.yml', BaseWorld.Access.RED)
+        assert [source.name for source in api.data_svc.ram['sources']] == ['other']
 
     @pytest.mark.parametrize('method, path', [('POST', ''), ('PUT', '/{id}'), ('PUT', '/new'), ('PATCH', '/{id}')])
     async def test_goals_and_phases(self, api, refusal, method, path):
