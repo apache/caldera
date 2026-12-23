@@ -274,7 +274,12 @@ class OperationApiManager(BaseApiManager):
         if (hasattr(executor, 'HOOKS') and executor.HOOKS and
                 hasattr(executor, 'language') and executor.language and
                 executor.language in executor.HOOKS):
-            await executor.HOOKS[executor.language](ability, executor)
+            try:
+                await executor.HOOKS[executor.language](ability, executor)
+            except Exception as e:
+                self.log.error('The plugin for the language %s could not make a command: %s', executor.language, repr(e))
+                raise JsonHttpBadRequest(f"The plugin for the language '{executor.language}' could not make a command. "
+                                         'Check the code and the build target; the log of the server says more.')
 
     async def validate_operation_state(self, data: dict, existing: Operation = None):
         if not existing:

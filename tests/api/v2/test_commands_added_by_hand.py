@@ -104,6 +104,16 @@ class TestCommandsAddedByHand:
         assert await self._add(api_v2_client, api_cookies, dict(code='package main', language='go')) == \
             (HTTPStatus.BAD_REQUEST, dict(error=MISSING), [])
 
+    @pytest.mark.parametrize('error', [TypeError, KeyError, AttributeError, OSError, RuntimeError])
+    @pytest.mark.parametrize('executor', [dict(), dict(code='package main'), dict(build_target='built.exe'), dict(VALUES)], ids=' '.join)
+    async def test_a_hook_that_fails_adds_nothing_and_the_answer_says_so(self, api_v2_client, api_cookies, monkeypatch, executor, error):
+        async def fail(ability, executor):
+            raise error('text of the plugin')
+        monkeypatch.setattr(Executor, 'HOOKS', dict(go=fail))
+        status, answer, links = await self._add(api_v2_client, api_cookies, dict(executor, language='go'))
+        assert (status, links) == (HTTPStatus.BAD_REQUEST, [])
+        assert "'go'" in answer['error'] and 'text of the plugin' not in answer['error']
+
     @pytest.mark.parametrize('hook', HOOKS)
     async def test_by_hand_and_by_a_planner_give_the_same(self, api_v2_client, api_cookies, test_agent, register, hook):
         """Whatever an executor has and a hook does, an agent gets what a planner would give it, or the answer is clear."""
