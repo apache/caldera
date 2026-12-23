@@ -173,9 +173,14 @@ async def test_a_busy_server_says_so_on_every_route(api_v2_client):
 
     requests, with_a_check, problems = sorted(set(_requests(api_v2_client.app))), [], []
     for method, path in requests:
-        with mock.patch.object(PasswordHasher, 'verify', side_effect=VerifyMismatchError) as verify:
-            await _answers(method, path, *CALLERS['wrong'])
-        if verify.called:
+        times = []
+        for caller in ('wrong', 'unknown'):
+            with mock.patch.object(PasswordHasher, 'verify', side_effect=VerifyMismatchError) as verify:
+                await _answers(method, path, *CALLERS[caller])
+            times.append(verify.call_count)
+        if times[0] != times[1]:
+            problems.append((method, path, 'compared', times))
+        if any(times):
             with_a_check.append(path)
             with mock.patch('app.utility.config_util.HashChecker.MAX_WAITING', 0):
                 answers = [await _answers(method, path, *caller) for caller in CALLERS.values()]
@@ -183,6 +188,25 @@ async def test_a_busy_server_says_so_on_every_route(api_v2_client):
                 problems.append((method, path, [status for status, *_ in answers]))
     assert problems == []
     assert len(with_a_check) >= 100 and '/enter' in with_a_check, len(with_a_check)
+
+
+@pytest.mark.parametrize('unusable', [None, '', 12345])
+async def test_each_name_is_compared_once(api_v2_client, auth_svc, compared, unusable):
+    """Every user, one whose password in the settings cannot be used, and an unknown name. Only a user's own password is right."""
+    usable = list(auth_svc.user_map)
+    users = {'unusable': auth_svc.User('unusable', unusable, ('red', 'app')), **auth_svc.user_map}
+    times, logged_in = {}, []
+    with mock.patch.dict(auth_svc.user_map, users, clear=True):
+        for name in [*users, 'nobody']:
+            for password in ('admin', 'not the password'):
+                compared.clear()
+                api_v2_client.session.cookie_jar.clear()
+                answer = await api_v2_client.post('/enter', data=dict(username=name, password=password), allow_redirects=False)
+                times[name, password] = len(compared)
+                if answer.cookies:
+                    logged_in.append((name, password))
+    assert set(times.values()) == {1}, times
+    assert logged_in == [(name, 'admin') for name in usable] != []
 
 
 async def test_each_method_that_may_be_busy_says_so(auth_svc, busy):

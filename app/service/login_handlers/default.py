@@ -80,9 +80,9 @@ class DefaultLoginHandler(LoginHandlerInterface):
         if self._hash_checker.is_busy:  # before the user is looked up: the answer is the same for every name
             raise web.HTTPServiceUnavailable(text=BUSY_MESSAGE)
         user = user_map.get(username)
-        if not user:
-            return False
-        return await self._hash_checker.verify(user.password, password)
+        # Every name takes as long: one without a password to compare is compared with the one of another user, and refused.
+        compared = next((each for each in (user, *user_map.values()) if each and each.password and isinstance(each.password, str)), None)
+        return compared is not None and await self._hash_checker.verify(compared.password, password) and compared is user
 
     async def _ldap_login(self, username, password):
         try:
