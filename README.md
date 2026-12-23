@@ -178,12 +178,12 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
 
 ### Update an installation
 
-1. Stop the server and keep the whole old folder, here `../caldera-old`: it is your way back. If `caldera-old` is already there from an earlier update, rename it first; otherwise the new copy lands inside it. For a Git clone, make a copy in its parent folder: `cp -Rp caldera caldera-old`.
+1. Stop the server and keep the whole old folder, here `../caldera-old`: it is your way back. In the parent folder, copy it there: `mkdir caldera-old && cp -Rp caldera/. caldera-old`, with the name of your folder for `caldera`. If this says that `caldera-old` exists, rename that one first and run it again; otherwise step 5 brings back older data.
 1. In the old folder, list the abilities, profiles and settings that were changed in the plugins (`!!` marks a file or folder that Git ignores):
    ```Bash
    for p in plugins/*; do echo "$p"; git -C "$p" status --short --ignored -- conf data; done
    ```
-1. Source package: [get the new release](#get-a-release) in a new folder. Git clone: run this in the clone, with the new version for x.x.x:
+1. Source package: [get the new release](#get-a-release) in the same parent folder. Git clone: run this in the clone, with the new version for x.x.x:
    ```Bash
    git stash && git submodule foreach 'git stash'
    git fetch https://github.com/apache/caldera.git tag x.x.x
