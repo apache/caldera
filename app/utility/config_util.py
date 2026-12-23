@@ -76,6 +76,32 @@ def verify_hash(hash_val, target):
         return False
 
 
+def _names_in(setting, value):
+    if value and not isinstance(value, dict):
+        raise ValueError('The setting %s in the configuration file has to hold names, each with its value' % setting)
+    return (value or {}).items()
+
+
+def each_user(users):
+    """
+    Takes the setting users -> the group, name and password of each user. It may be empty, and so may a group.
+    """
+    for group, members in _names_in('users', users):
+        for username, password in _names_in('users.%s' % group, members):
+            yield group, username, password
+
+
+def _is_plain_credential(setting, val):
+    """
+    Only a text is a password or key. Nobody can log in with an empty or any other value, so it stays as it is.
+    """
+    if val is not None and not isinstance(val, str):
+        logging.warning('Nobody can log in with %s: its value in the configuration file is not a text. '
+                        'Put it in quotes.' % setting)
+        return False
+    return bool(val) and not _is_hashed(val)
+
+
 def hash_config_creds(config):
     """
     Hashes the red/blue API keys and any user passwords in the config dictionary.
@@ -85,19 +111,14 @@ def hash_config_creds(config):
     ph = PasswordHasher()
     any_hashed = False
     for option in HASHED_OPTIONS:
-        val = config.get(option, '')
-
-        # Skip any values that are already hashed
-        if val and not _is_hashed(val):
-            config[option] = ph.hash(val)
+        if _is_plain_credential(option, config.get(option)):
+            config[option] = ph.hash(config[option])
             any_hashed = True
 
-    # Hash credentials
-    for group_name, group_dict in config.get('users', dict()).items():
-        for username, val in group_dict.items():
-            if not _is_hashed(val):
-                config['users'][group_name][username] = ph.hash(val)
-                any_hashed = True
+    for group, username, password in list(each_user(config.get('users'))):
+        if _is_plain_credential('users.%s.%s' % (group, username), password):
+            config['users'][group][username] = ph.hash(password)
+            any_hashed = True
 
     return any_hashed
 

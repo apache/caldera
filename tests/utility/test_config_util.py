@@ -85,6 +85,16 @@ class TestConfigUtil:
         assert verify_hash(config['users']['group1']['user1'], 'testpassword1')
         assert verify_hash(config['users']['group2']['user2'], 'testpassword2')
 
+    @pytest.mark.parametrize('value', [None, '', 12345678])
+    def test_only_a_text_is_hashed(self, value):
+        """Any other password stays as it is and fits nothing, and so does a list of users that is empty."""
+        config = dict(api_key_red=value, users=dict(red=dict(one=value, two='testpassword2'), blue=None))
+        assert hash_config_creds(config)
+        assert config['api_key_red'] == config['users']['red']['one'] == value
+        assert not verify_hash(value, str(value))
+        assert verify_hash(config['users']['red']['two'], 'testpassword2')
+        assert not hash_config_creds(dict(users=None))
+
     @mock.patch.object(PasswordHasher, 'hash', return_value='mockhash')
     @mock.patch.object(secrets, 'token_urlsafe', return_value='mocksecret')
     def test_ensure_local_config(self, mock_token_urlsafe, mock_hash, tmp_path, monkeypatch):

@@ -33,7 +33,7 @@ from app.service.interfaces.i_auth_svc import AuthServiceInterface
 from app.service.interfaces.i_login_handler import LoginHandlerInterface
 from app.service.login_handlers.default import DefaultLoginHandler
 from app.utility.base_service import BaseService
-from app.utility.config_util import verify_hash
+from app.utility.config_util import each_user, verify_hash
 
 
 HEADER_API_KEY = 'KEY'
@@ -89,11 +89,8 @@ class AuthService(AuthServiceInterface, BaseService):
         return self._default_login_handler
 
     async def apply(self, app, users):
-        if users:
-            for group, user in users.items():
-                self.log.debug('Created authentication group: %s', group)
-                for username, password in user.items():
-                    await self.create_user(username, password, group)
+        for group, username, password in each_user(users):
+            await self.create_user(username, password, group)
         app.user_map = self.user_map
         cookie_file = 'cookie_storage'
         expiration_days = self.get_config('session_expiration_days')
