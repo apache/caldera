@@ -24,6 +24,8 @@ import sys
 import yaml
 
 from unittest import mock
+
+import pytest
 from argon2 import PasswordHasher
 from rich.console import Console
 from rich.logging import RichHandler
@@ -84,35 +86,43 @@ class TestConfigUtil:
         assert verify_hash(config['users']['group2']['user2'], 'testpassword2')
 
     @mock.patch.object(PasswordHasher, 'hash', return_value='mockhash')
-    @mock.patch.object(yaml, 'safe_load', side_effect=lambda *a, **kw: copy.deepcopy(SENSITIVE_CONF))
-    @mock.patch.object(yaml, 'safe_dump')
     @mock.patch.object(secrets, 'token_urlsafe', return_value='mocksecret')
-    def test_ensure_local_config(self, mock_token_urlsafe, mock_safe_dump, mock_safe_load, mock_hashs):
-        with mock.patch.object(pathlib.Path, 'open', spec=open):
-            with mock.patch.object(pathlib.Path, 'exists', return_value=True):
-                ensure_local_config()
-                mock_safe_dump.assert_not_called()
-            with mock.patch.object(pathlib.Path, 'exists', return_value=False):
-                want_config = {
-                    'app.contact.http': '0.0.0.0',
-                    'plugins': ['sandcat', 'stockpile'],
-                    'api_key_blue': 'mockhash',
-                    'api_key_red': 'mockhash',
-                    'app.contact.ftp.pword': 'mocksecret',
-                    'app.contact.tunnel.ssh.user_password': 'mocksecret',
-                    'crypt_salt': 'mocksecret',
-                    'encryption_key': 'mocksecret',
-                    'users': {
-                        'red': {
-                            'red': 'mockhash',
-                        },
-                        'blue': {
-                            'blue': 'mockhash',
-                        },
-                    }
-                }
-                ensure_local_config()
-                mock_safe_dump.assert_called_once_with(want_config, mock.ANY, default_flow_style=False)
+    def test_ensure_local_config(self, mock_token_urlsafe, mock_hash, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        pathlib.Path('conf').mkdir()
+        pathlib.Path('conf/default.yml').write_text(yaml.safe_dump(SENSITIVE_CONF))
+        local = pathlib.Path('conf/local.yml')
+        ensure_local_config()
+        assert yaml.safe_load(local.read_text()) == {
+            'app.contact.http': '0.0.0.0',
+            'plugins': ['sandcat', 'stockpile'],
+            'api_key_blue': 'mockhash',
+            'api_key_red': 'mockhash',
+            'app.contact.ftp.pword': 'mocksecret',
+            'app.contact.tunnel.ssh.user_password': 'mocksecret',
+            'crypt_salt': 'mocksecret',
+            'encryption_key': 'mocksecret',
+            'users': {
+                'red': {
+                    'red': 'mockhash',
+                },
+                'blue': {
+                    'blue': 'mockhash',
+                },
+            }
+        }
+        local.write_text('my settings')
+        ensure_local_config()
+        assert local.read_text() == 'my settings'
+
+    def test_a_first_start_that_ends_early_leaves_no_settings(self, tmp_path, monkeypatch):
+        """It ends while the credentials are hashed, after they were shown. The next start makes new settings."""
+        monkeypatch.chdir(tmp_path)
+        pathlib.Path('conf').mkdir()
+        pathlib.Path('conf/default.yml').write_text(yaml.safe_dump(SENSITIVE_CONF))
+        with mock.patch.object(PasswordHasher, 'hash', side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+            ensure_local_config()
+        assert [path.name for path in pathlib.Path('conf').iterdir()] == ['default.yml']
 
     @mock.patch.object(yaml, 'safe_load', return_value={'app.contact.http': '0.0.0.0', 'plugins': ['sandcat']})
     def test_make_secure_config_shows_plaintext_then_hashes(self, mock_safe_load, capsys, monkeypatch):

@@ -15,7 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import contextlib
 import logging
+import os
 import pathlib
 import secrets
 
@@ -133,6 +135,23 @@ def make_secure_config():
     return config
 
 
+def write_config_file(path, content):
+    """
+    Writes the text of a settings file whole or not at all: beside the file first, then in its place.
+    """
+    new_path = os.path.join(os.path.dirname(path), 'new_' + os.path.basename(path))
+    try:
+        with open(new_path, 'w') as fle:
+            fle.write(content)
+            fle.flush()
+            os.fsync(fle.fileno())
+        os.replace(new_path, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(new_path)
+        raise
+
+
 def ensure_local_config():
     """
     Checks if a local.yml config file exists. If not, generates a new local.yml file using secure random values.
@@ -142,5 +161,4 @@ def ensure_local_config():
         return
 
     logging.info('Creating new secure config in %s' % local_conf_path)
-    with local_conf_path.open('w') as fle:
-        yaml.safe_dump(make_secure_config(), fle, default_flow_style=False)
+    write_config_file(LOCAL_CONF_PATH, yaml.safe_dump(make_secure_config(), default_flow_style=False))
