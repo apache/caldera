@@ -72,8 +72,10 @@ class PlannerLoadSchema(PlannerSchema):
 
     @ma.pre_load
     def fix_stopping_conditions(self, data, **_):
-        """Reads the conditions also as `trait: value`, the form in which earlier versions saved them."""
+        """Reads the conditions also in the forms in which earlier versions saved them: `trait: value`, and null for none."""
         conditions = data.get('stopping_conditions')
+        if conditions is None:
+            return {name: value for name, value in data.items() if name != 'stopping_conditions'}
         if not isinstance(conditions, list):
             return data
         fact_fields = FactSchema().fields
