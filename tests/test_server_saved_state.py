@@ -25,7 +25,9 @@ any moment, each file is still there or in a complete backup.
 The settings in conf/ are covered by tests/utility/test_config_files.py.
 """
 
+import ast
 import asyncio
+import inspect
 import shutil
 import signal
 import sys
@@ -150,8 +152,9 @@ class SavedServer:
         except (Exception, SystemExit) as error:
             return ['it does not start: %r' % error]
 
-    def run(self, watch=None, files=None):
-        """Starts the server with the saved state and stops it when it is ready. watch is told each call of the app."""
+    def run(self, watch=None, files=None, first_call=None):
+        """Starts the server with the saved state and stops it when it is ready. watch is told each call of the app. first_call
+        is what comes in as soon as the contacts listen."""
         def stop_when_ready():
             asyncio.get_event_loop().call_soon(signal.raise_signal, signal.SIGTERM)
 
@@ -159,7 +162,7 @@ class SavedServer:
         data_svc, knowledge_svc = self._services()
         app_svc = AppService(web.Application())
         ContactService()
-        self.monkeypatch.setattr(AppService, 'register_contacts', mock.AsyncMock())
+        self.monkeypatch.setattr(AppService, 'register_contacts', mock.AsyncMock(side_effect=first_call))
         for name, value in dict(data_svc=data_svc, knowledge_svc=knowledge_svc, app_svc=app_svc, print_rich_banner=stop_when_ready,
                                 auth_svc=mock.Mock(set_login_handlers=mock.AsyncMock()), start_server=mock.AsyncMock(),
                                 event_svc=BaseService.get_service('event_svc'), learning_svc=mock.Mock(build_model=mock.AsyncMock()),
@@ -436,3 +439,33 @@ class TestFreshStart:
         saved_server.start_afresh(watch)
         assert problems == {}
         assert len(set(gone_at)) >= 9  # it was watched while the files went one by one
+
+
+class TestJobs:
+    def test_the_jobs_find_what_the_start_makes(self, saved_server):
+        """A job can work before the server is ready, for example on a schedule that is due at once."""
+        started = {node.args[0].func.attr for node in ast.walk(ast.parse(inspect.getsource(server.run_tasks)))
+                   if isinstance(node, ast.Call) and ast.unparse(node.func) == 'loop.create_task'}
+        found, jobs = {}, started - {'validate_requirements'}  # that one only checks the installed programs
+
+        def watch(call):
+            name = call.split()[0].split('.')[-1]
+            if name in jobs | {'teardown'}:
+                found.setdefault(name, {(kind, obj.unique) for kind, objects in BaseService.get_service('data_svc').ram.items()
+                                        for obj in objects})
+        saved_server.run(watch)
+        ready = found.pop('teardown')
+        assert jobs - found.keys() == {'build_model'}  # a stand-in here; it reads the abilities
+        assert any(kind == 'obfuscators' for kind, _ in ready)
+        assert {name: ready - objects for name, objects in found.items() if ready - objects} == {}
+
+    def test_a_new_agent_is_served_while_the_server_starts(self, saved_server):
+        """The contacts listen before the plugins are loaded. An agent gets its first abilities only when it is new."""
+        async def call():
+            agent = Agent(paw='new', platform='linux', executors=['sh'])
+            await agent.bootstrap(BaseService.get_service('data_svc'))
+            served.append(agent)
+
+        served = []
+        saved_server.run(first_call=call)
+        assert len(served) == 1

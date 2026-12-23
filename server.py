@@ -122,6 +122,21 @@ def run_tasks(services, run_vue_server=False):
         loop.run_until_complete(knowledge_svc.restore_state())
         loop.run_until_complete(data_svc.restore_state())
         restored = True
+        # before the contacts and the jobs: a new agent, or an operation that starts at once, needs them
+        loop.run_until_complete(
+            data_svc.store(
+                Obfuscator(name='plain-text',
+                           description='Does no obfuscation to any command, instead running it in plain text',
+                           module='app.obfuscators.plain_text')
+            )
+        )
+        loop.run_until_complete(
+            data_svc.store(
+                Obfuscator(name='base64',
+                           description='Obfuscates commands in base64',
+                           module='app.obfuscators.base64_basic')
+            )
+        )
         loop.run_until_complete(app_svc.register_contacts())
         loop.run_until_complete(app_svc.load_plugins(args.plugins))
         loop.run_until_complete(
@@ -143,20 +158,6 @@ def run_tasks(services, run_vue_server=False):
         loop.create_task(app_svc.watch_ability_files())
         loop.run_until_complete(start_server())
         loop.run_until_complete(event_svc.fire_event(exchange="system", queue="ready"))
-        loop.run_until_complete(
-            data_svc.store(
-                Obfuscator(name='plain-text',
-                           description='Does no obfuscation to any command, instead running it in plain text',
-                           module='app.obfuscators.plain_text')
-            )
-        )
-        loop.run_until_complete(
-            data_svc.store(
-                Obfuscator(name='base64',
-                           description='Obfuscates commands in base64',
-                           module='app.obfuscators.base64_basic')
-            )
-        )
         if run_vue_server:
             loop.run_until_complete(start_vue_dev_server())
         logging.info("All systems ready.")
