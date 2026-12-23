@@ -349,10 +349,12 @@ if __name__ == "__main__":
     ))
     init_swagger_documentation(app_svc.application)
     if args.uiDevHost:
-        if not os.path.exists(f"{MAGMA_PATH}/dist") and (os.path.exists(f"{MAGMA_PATH}") and len(os.listdir(MAGMA_PATH)) > 0):
-            logging.info("Building VueJS front-end.")
-            subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
-            logging.info("VueJS front-end build complete.")
+        if os.path.exists(f"{MAGMA_PATH}") and len(os.listdir(MAGMA_PATH)) > 0:
+            if not os.path.exists(f"{MAGMA_PATH}/dist"):
+                logging.info("Building VueJS front-end.")
+                subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
+                logging.info("VueJS front-end build complete.")
+            app_svc.application.on_response_prepare.append(enable_cors)
         else:
             logging.warning(
                 f"[bright_yellow]The `--uidev` flag was supplied, but the Caldera v5 Vue UI is not present."
@@ -361,7 +363,6 @@ if __name__ == "__main__":
                 extra=COLORED,
             )
             args.uiDevHost = False
-        app_svc.application.on_response_prepare.append(enable_cors)
 
     if args.build:
         if os.path.exists(f"{MAGMA_PATH}") and len(os.listdir(MAGMA_PATH)) > 0:
