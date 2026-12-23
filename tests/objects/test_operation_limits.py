@@ -18,7 +18,7 @@
 import asyncio
 import pickle
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -34,9 +34,11 @@ from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 STEPS = 4
+REPORTED = [status for status in Link.states.fget(Link).values() if status >= 0]  # what an agent can say about a command
 
 
 class StuckPlanner:
@@ -219,6 +221,38 @@ class TestTimeLimit:
 class TestLostAnswers:
     """The answer of an agent can get lost, for example while the server is off. The agent goes on, so it stays trusted."""
 
+    @pytest.fixture
+    def leave_with_a_command(self, app_svc, services, make_operation, monkeypatch):
+        """Start an operation and let the agent call once, for its command. The next hour goes by without a call: the agent
+        sleeps, or the server is off."""
+        async def _leave(restart, planner=__name__):
+            operation = await make_operation(dict(max_steps=1), planner=planner)
+            run = asyncio.ensure_future(operation.run(services))
+            await wait_until(lambda: operation.chain)
+            assert len((await services['contact_svc'].handle_heartbeat(paw='paw'))[1]) == 1
+            if restart:
+                run.cancel()
+                services['data_svc'].ram = pickle.loads(pickle.dumps(services['data_svc'].ram))
+                [operation] = services['data_svc'].ram['operations']
+            hour, [agent] = timedelta(hours=1), operation.agents
+            agent.last_seen -= hour
+            agent.last_trusted_seen -= hour
+            operation.start -= hour
+            operation.chain[0].collect -= hour
+            if restart:
+                monkeypatch.setattr(app_svc, 'get_services', lambda: services)
+                await app_svc.resume_operations()
+            await self._keeps_running(operation)
+            operation.base_timeout = operation.link_timeout = 0  # Nobody runs the clean-up.
+            return operation, agent
+        return _leave
+
+    @staticmethod
+    async def _keeps_running(operation):
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+            assert not await operation.is_finished()
+
     @pytest.mark.parametrize('state', [state.value for state in Operation.States])
     @pytest.mark.parametrize('planner', ['app.planners.atomic', __name__])
     @pytest.mark.parametrize('limit', LimitsSchema().fields)
@@ -243,6 +277,41 @@ class TestLostAnswers:
         monkeypatch.setattr(app_svc, 'get_services', lambda: services)
         await app_svc.resume_operations()
         await wait_until(lambda: restored.finish)
+
+    @pytest.mark.parametrize('restart', [False, True])
+    @pytest.mark.parametrize('planner', ['app.planners.atomic', __name__])
+    @pytest.mark.parametrize('status', REPORTED)
+    async def test_answer_that_comes_with_the_next_call_counts(self, services, leave_with_a_command, monkeypatch, status,
+                                                               planner, restart):
+        """However late the agent calls, the operation waits for its answer and saves the facts in it."""
+        async def _learn(facts, link, *_):
+            await read.wait()
+            link.facts.append(Fact(trait='found', value='late'))
+
+        read = asyncio.Event()
+        monkeypatch.setitem(BaseService._services, 'learning_svc', Mock(learn=_learn))
+        monkeypatch.setitem(BaseService._services, 'file_svc', Mock())
+        operation, _ = await leave_with_a_command(restart, planner)
+        await services['contact_svc'].handle_heartbeat(paw='paw', results=[
+            dict(id=operation.chain[0].unique, output=operation.encode_string('late'), pid=1, status=status)])
+        await self._keeps_running(operation)
+        read.set()
+        await wait_until(lambda: operation.finish)
+        saved = services['rest_svc'].persist_source.await_args.args[1]
+        assert [fact['value'] for fact in saved['facts']] == ['late']
+        assert operation.chain[0].status == status and len(REPORTED) >= 3
+
+    @pytest.mark.parametrize('restart', [False, True])
+    @pytest.mark.parametrize('calls', [True, False])
+    async def test_agent_without_an_answer_is_not_awaited_for_ever(self, app_svc, services, leave_with_a_command, calls, restart):
+        """It calls without the answer, or it does not call any more and loses its trust."""
+        operation, agent = await leave_with_a_command(restart)
+        if calls:
+            await services['contact_svc'].handle_heartbeat(paw='paw')
+        watch = asyncio.ensure_future(app_svc.start_sniffer_untrusted_agents())
+        await wait_until(lambda: operation.finish)
+        watch.cancel()
+        assert bool(agent.trusted) == calls
 
     @pytest.mark.parametrize('timeouts, seconds', [([60], 60), ([3600], 3600), ([60, 3600, 60], 3720), ([None, '60'], 60)])
     async def test_answers_that_can_still_come_are_awaited(self, services, make_operation, timeouts, seconds):
