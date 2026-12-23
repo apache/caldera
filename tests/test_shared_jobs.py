@@ -64,6 +64,7 @@ from app.utility.base_world import BaseWorld
 ROOT = Path(app.__file__).resolve().parents[1]
 LEVELS = ('INFO', 'DEBUG')
 ROUNDS = 2  # that a job gets in a test
+TURNS = 500  # of the event loop between two rounds, for what a job has started and does not wait for
 TEXT = '[/x]'
 NO_DAY = '0 0 30 2 *'  # right as a cron text, but there is no such day
 ODD = (TEXT, NO_DAY, '', 5, None, [TEXT], {TEXT: 5})
@@ -165,7 +166,11 @@ class Agents(Feed):
 
 
 class Sessions(Feed):
+    """The first agent gets a command and does not answer while the job runs."""
+
     async def fill(self):
+        self._add_session(await self.beacon(**_beacon('slow')), 'slow', b'')
+        self.job.tcp_handler.sessions[0]._reader.read = self._read_nothing
         replies = _with_odd_values(dict(status=0, pwd='/', response='example', agent_reported_time='2026-01-01T00:00:00Z'))
         count = 0
         async for agent in self.agents():
@@ -184,6 +189,11 @@ class Sessions(Feed):
         self.services['contact_svc']._get_instructions = give_one
         assert count > len(replies)
         return count - 1 + len(ODD)
+
+    async def _read_nothing(self, size):
+        for _ in range(100 * TURNS):
+            await asyncio.sleep(0)
+        return b''
 
     def _add_session(self, agent, number, reply):
         writer = SimpleNamespace(write=lambda data: self.turns.append(data) if agent.paw == 'good' and data == b'ls\n' else None,
@@ -317,6 +327,8 @@ def run_job(job_services):
             nonlocal rounds
             if asyncio.current_task() is task and seconds:
                 rounds += 1
+                for _ in range(TURNS):
+                    await real_sleep(0)
                 if rounds > ROUNDS:
                     raise asyncio.CancelledError
             await real_sleep(0)

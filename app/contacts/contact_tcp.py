@@ -43,6 +43,7 @@ class Contact(BaseWorld):
         self.op_loop_task = None
         self.server = None
         self.jobs = set()  # tasks that give commands to agents
+        self.busy = set()  # the sessions whose agent runs the commands of a round of operation_loop()
         self.connections = weakref.WeakSet()  # the transport of each connection, whether it became a session or not
 
     async def start(self):
@@ -101,19 +102,27 @@ class Contact(BaseWorld):
         try:
             while True:
                 await self.tcp_handler.refresh()
-                await self.handle_sessions()
+                self._start_job(self.handle_sessions())
                 await asyncio.sleep(20)
         except asyncio.CancelledError:
             self.log.debug('Canceling TCP contact operation loop task.')
             raise
 
     async def handle_sessions(self):
-        for session in [s for s in self.tcp_handler.sessions if not s.ended]:
-            try:
-                _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
-                await self._run_instructions(session, instructions)
-            except Exception as e:
-                self.log.error('Serving the agent of session %s failed: %r', session.id, e)
+        """Give the agents the commands that wait for them, all agents at the same time. An agent that still runs commands
+        of an earlier round is left out, so a slow command holds up its own agent only."""
+        waiting = [s for s in self.tcp_handler.sessions if not s.ended and s.id not in self.busy]
+        self.busy.update(session.id for session in waiting)
+        await asyncio.gather(*(self._handle_session(session) for session in waiting))
+
+    async def _handle_session(self, session):
+        try:
+            _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
+            await self._run_instructions(session, instructions)
+        except Exception as e:
+            self.log.error('Serving the agent of session %s failed: %r', session.id, e)
+        finally:
+            self.busy.discard(session.id)
 
     async def _run_instructions(self, session, instructions):
         """Send these commands to an agent, one after the other, and save what it answers to each."""
