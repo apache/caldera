@@ -42,6 +42,7 @@ class Contact(BaseWorld):
         self.server_task = None
         self.op_loop_task = None
         self.server = None
+        self.jobs = set()  # tasks that give commands to agents
         self.connections = weakref.WeakSet()  # the transport of each connection, whether it became a session or not
 
     async def start(self):
@@ -57,7 +58,7 @@ class Contact(BaseWorld):
             # Python 3.12 waits for every open connection when a server stops. abort() ends one without waiting for the
             # client to read what was sent to it.
             transport.abort()
-        tasks_to_stop = [t for t in (self.server_task, self.op_loop_task) if t is not None]
+        tasks_to_stop = [t for t in (self.server_task, self.op_loop_task, *self.jobs) if t is not None]
         for t in tasks_to_stop:
             if t:
                 t.cancel()
@@ -87,7 +88,14 @@ class Contact(BaseWorld):
             writer.transport.abort()
             return
         self.connections.add(writer.transport)
-        await self.tcp_handler.accept(reader, writer)
+        session, instructions = await self.tcp_handler.accept(reader, writer)
+        if instructions and (not self.server or self.server.is_serving()):
+            self._start_job(self._run_instructions(session, instructions))
+
+    def _start_job(self, coroutine):
+        job = asyncio.get_running_loop().create_task(coroutine)
+        self.jobs.add(job)
+        job.add_done_callback(self.jobs.discard)
 
     async def operation_loop(self):
         try:
@@ -103,24 +111,26 @@ class Contact(BaseWorld):
         for session in [s for s in self.tcp_handler.sessions if not s.ended]:
             try:
                 _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
-                for instruction in instructions:
-                    try:
-                        self.log.debug('TCP instruction: %s' % instruction.id)
-                        status, _, response, agent_reported_time = await self.tcp_handler.send(
-                            session.id,
-                            self.decode_bytes(instruction.command),
-                            timeout=instruction.timeout
-                        )
-                        beacon = dict(paw=session.paw,
-                                      results=[dict(id=instruction.id, output=self.encode_string(response), status=status, agent_reported_time=agent_reported_time)])
-                        await self.contact_svc.handle_heartbeat(**beacon)
-                        await asyncio.sleep(instruction.sleep)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as e:
-                        self.log.debug('[-] operation exception: %s' % e)
+                await self._run_instructions(session, instructions)
             except Exception as e:
                 self.log.error('Serving the agent of session %s failed: %r', session.id, e)
+
+    async def _run_instructions(self, session, instructions):
+        """Send these commands to an agent, one after the other, and save what it answers to each."""
+        for instruction in instructions:
+            try:
+                self.log.debug('TCP instruction: %s' % instruction.id)
+                status, _, response, agent_reported_time = await self.tcp_handler.send(
+                    session.id,
+                    self.decode_bytes(instruction.command),
+                    timeout=instruction.timeout
+                )
+                beacon = dict(paw=session.paw,
+                              results=[dict(id=instruction.id, output=self.encode_string(response), status=status, agent_reported_time=agent_reported_time)])
+                await self.contact_svc.handle_heartbeat(**beacon)
+                await asyncio.sleep(instruction.sleep)
+            except Exception as e:
+                self.log.debug('[-] operation exception: %s' % e)
 
 
 class TcpSessionHandler(BaseWorld):
@@ -147,32 +157,36 @@ class TcpSessionHandler(BaseWorld):
         self.sessions = refreshed_sessions
 
     async def accept(self, reader, writer):
+        """Greet an agent and list its session -> the session and the commands that the agent is to run now. They count as
+        given, so the caller sends them, also when the agent has left before it was listed: then they are reported as
+        failed. For a client that is not an agent: None and no commands."""
         self.log.debug('Accepting connection.')
         try:
             profile = await self._handshake(reader)
         except Exception as e:
             writer.transport.abort()
             self.log.debug('Handshake failed: %s' % e)
-            return
+            return None, []
         try:
             profile['executors'] = [e for e in profile['executors'].split(',') if e]
             profile['contact'] = 'tcp'
-            agent, _ = await self.services.get('contact_svc').handle_heartbeat(**profile)
+            agent, instructions = await self.services.get('contact_svc').handle_heartbeat(**profile)
         except Exception as e:
             writer.transport.abort()
             self.log.error('Checking in a new client failed: %r', e)
-            return
+            return None, []
         new_session = TCPSession(id=secrets.randbelow(SESSION_ID_LIMIT), paw=agent.paw, reader=reader, writer=writer)
         try:
             await self._greet(new_session)
         except Exception as e:
             self.log.debug('Agent %s did not confirm its name: %s', agent.paw, e)
-            return
+            return new_session, instructions
         # an agent has one connection and makes a new one when it has lost that, which may still look alive here
         for old_session in [s for s in self.sessions if s.paw == agent.paw]:
             old_session.end()
             self.sessions.remove(old_session)
         self.sessions.append(new_session)
+        return new_session, instructions
 
     async def send(self, session_id: int, cmd: str, timeout: int = 60) -> Tuple[int, str, str, str]:
         """Send a command to the agent of a session -> the status, folder, output and time that the agent reports.

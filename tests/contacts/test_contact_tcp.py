@@ -370,6 +370,41 @@ class TestContact:
         assert len(tcp_c2.tcp_handler.sessions) == 1
 
 
+    @pytest.mark.parametrize('stays', [True, False], ids=['stays', 'leaves'])
+    async def test_commands_given_with_the_greeting_are_sent_and_reported(self, tcp_c2, stays):
+        """The service counts them as given. An agent that leaves before it is listed cannot run them any more."""
+        commands = [Instruction(id=name, sleep=0, command=BaseWorld.encode_string(name), executor='sh') for name in ('one', 'two')]
+        reader, writer = asyncio.StreamReader(), _MockWriter()
+        reader.feed_data(json.dumps(dict(executors='sh', platform='linux')).encode() + b'\n')
+        reported = {}
+
+        async def heartbeat(paw=None, results=(), **profile):
+            for result in results:
+                reported[result['id']] = (result['status'], BaseWorld.decode_bytes(result['output']))
+            return mock.Mock(paw='testpaw'), [] if results else commands
+
+        with mock.patch.object(ContactService, 'handle_heartbeat', side_effect=heartbeat):
+            accepting = asyncio.ensure_future(tcp_c2.accept(reader, writer))
+            await asyncio.sleep(0.01)
+            reader.feed_data(b'\n' if stays else b'')
+            if not stays:
+                reader.feed_eof()
+            await accepting
+            for name in ('one', 'two') if stays else ():
+                await asyncio.sleep(0.01)
+                reader.feed_data(_answer('output of ' + name))
+            await asyncio.wait_for(asyncio.gather(*tcp_c2.jobs), 5)
+            await asyncio.sleep(0)
+
+        assert list(reported) == ['one', 'two'] and not tcp_c2.jobs
+        if stays:
+            assert writer.written == [b'testpaw\n', b'one\n', b'two\n']
+            assert reported == dict(one=(0, 'output of one'), two=(0, 'output of two'))
+        else:
+            assert writer.written == [b'testpaw\n']
+            assert [status for status, _ in reported.values()] == [1, 1]
+
+
 class TestContactStop:
     """Stopping the contact ends every connection, whatever its client did: Python 3.12 waits for the open ones."""
 
@@ -384,7 +419,7 @@ class TestContactStop:
 
         async def recording_accept(reader, writer):
             writers.append(writer)
-            await accept(reader, writer)
+            return await accept(reader, writer)
 
         with mock.patch.dict(BaseWorld._app_configuration['main'], {'app.contact.tcp': '127.0.0.1:0'}), \
                 mock.patch.object(tcp_c2.tcp_handler, 'accept', recording_accept), \
