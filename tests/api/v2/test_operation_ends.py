@@ -14,13 +14,13 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""An operation ends when a user stops it.
+"""An operation ends when a user stops it, and it does not wait for an agent that is gone.
 
 The tests act as a user and an agent do: requests to the REST API, calls of an agent to the contact service, and the
 server's own watch for silent agents, with the settings of conf/agents.yml. Only the clock is made to run faster.
 
-What an operation can wait for is not listed here: the tests take the states of operations and links, and the
-planners of core from the code, and put an operation into each combination.
+What an operation can wait for is not listed here: the tests take the states of operations and links, the planners of core
+and the routes that delete an agent from the code, and put an operation into each combination.
 """
 import asyncio
 import datetime as dt
@@ -120,10 +120,11 @@ class AgentProgram:
 
     def __init__(self, paw):
         self.paw, self.commands, self.loses, self.seconds, self.on = paw, [], (), 1, True
+        self.group = 'red'
 
     async def call(self, **kwargs):
         return await BaseService.get_service('contact_svc').handle_heartbeat(
-            paw=self.paw, platform='linux', executors=['sh'], group='red', host='host-%s' % self.paw, username='user',
+            paw=self.paw, platform='linux', executors=['sh'], group=self.group, host='host-%s' % self.paw, username='user',
             privilege='User', contact='HTTP', server='http://127.0.0.1:8888', **kwargs)
 
     async def answer(self, instruction):
@@ -306,6 +307,21 @@ async def wait_until_all_ended(user, operations, limit):
         names[i] for i, operation in enumerate(operations) if not await user.has_ended(operation)])
 
 
+def routes_that_delete_an_agent(client):
+    paths = [route.resource.canonical for resource in client.app.router.resources() for route in resource
+             if route.method == 'DELETE' and '/agents/' in route.resource.canonical]
+    assert paths
+    return paths
+
+
+async def delete_agent(user, paw, way):
+    if way == 'legacy':
+        assert await user.ask_legacy('DELETE', 'agents', paw=paw)
+    else:
+        [path] = routes_that_delete_an_agent(user.client)
+        await user.ask('DELETE', path.replace('{paw}', paw).replace('/api/v2/', '', 1))
+
+
 class TestTheTestItself:
     """The clock, the agent and the watch for silent agents work as in real use."""
 
@@ -465,3 +481,138 @@ class TestAddedCommand:
         await user.clock.pass_time(MINUTE)
         assert await asyncio.wait_for(request, 10) is False
         assert await user.links(operation) == []
+
+
+class TestDeletedAgent:
+    """An agent that is not on the server any more gets no new steps, and it is awaited only as long as any silent agent."""
+
+    @pytest.mark.parametrize('way', ['v2', 'legacy'])
+    @pytest.mark.parametrize('planner', PLANNERS)
+    async def test_operation_ends_without_the_agent_in_each_situation(self, user, deploy, planner, way):
+        agent = await deploy(seconds=NEVER)
+        operations = await make_each_situation(user, planner)
+        await user.clock.pass_time(MINUTE)
+        agent.on = False
+        await delete_agent(user, 'one', way)
+        before = [len(await user.links(operation)) for operation in operations]
+        for operation in operations:  # A paused one goes on only when the user says so.
+            await user.set_state(operation, 'running')
+        await wait_until_all_ended(user, operations, HOUR)
+        assert [len(await user.links(operation)) for operation in operations] == before
+
+    @planners
+    async def test_agent_is_deleted_while_it_is_awaited(self, user, deploy, planner):
+        agent = await deploy(loses=['run 0'])
+        operation = await user.start(planner)
+        await user.clock.pass_time(2 * MINUTE)
+        agent.on = False
+        await user.ask('DELETE', 'agents/one')
+        await user.wait_for_end(operation, 4 * HOUR)
+
+    async def test_deleted_agent_is_not_awaited_after_a_restart(self, user, deploy):
+        agent = await deploy(loses=['run 0'])
+        operation = await user.start()
+        await user.clock.pass_time(2 * MINUTE)
+        agent.on = False
+        await user.ask('DELETE', 'agents/one')
+        await user.restart_the_server()
+        await user.wait_for_end(operation, 4 * HOUR)
+
+    @planners
+    async def test_killed_agent_is_shown_as_dead_and_removed(self, user, deploy, planner):
+        """The usual way to get rid of an agent: "Kill agent", then "Remove dead agents" once it is shown as dead."""
+        agent = await deploy()
+        operation = await user.start(planner)
+        for _ in range(20):
+            if agent.commands:
+                break
+            await user.clock.pass_time(2)
+        await user.ask('POST', 'agents/kill/one')
+        for _ in range(60):
+            if (await user.ask('GET', 'agents/one'))['status'] == 'dead':
+                break
+            await user.clock.pass_time(2)
+        agent.on = False
+        shown = await user.ask('GET', 'agents/one')
+        assert shown['status'] == 'dead' and shown['trusted']
+        await user.ask('DELETE', 'agents/one')
+        await user.wait_for_end(operation, 4 * HOUR)
+
+    @planners
+    async def test_deleted_agent_gets_no_new_steps(self, user, deploy, planner):
+        """Every answer has arrived, so nothing is awaited when the agent is deleted."""
+        agent = await deploy()
+        operation = await user.start(planner)
+        await user.clock.pass_time(10)
+        await user.set_state(operation, 'paused')
+        await user.clock.pass_time(5 * MINUTE)
+        agent.on = False
+        await user.ask('DELETE', 'agents/one')
+        before = await user.links(operation)
+        assert before and all(link['finish'] for link in before)
+        await user.set_state(operation, 'running')
+        await user.clock.pass_time(10 * MINUTE)
+        assert len(await user.links(operation)) == len(before)
+        await user.wait_for_end(operation, 4 * HOUR)
+
+    @pytest.mark.parametrize('group', ['red', 'moved'])
+    async def test_deleted_agent_that_still_runs_goes_on_with_its_steps(self, user, deploy, group):
+        """It calls again under the same name, so it is on the server again and the operation gets all its answers, also if the
+        user had moved the agent to the group of the operation, which the program does not know."""
+        agent = await deploy(seconds=5 * MINUTE)
+        await user.ask('PATCH', 'agents/one', json=dict(group=group))
+        operation = await user.start(group=group)
+        await user.clock.pass_time(2 * MINUTE)
+        await user.ask('DELETE', 'agents/one')
+        await user.wait_for_end(operation, 4 * HOUR)
+        assert agent.commands == ['run %d' % i for i in range(STEPS)]
+
+    @pytest.mark.parametrize('stop', [False, True])
+    async def test_new_agent_joins_after_another_one_was_deleted(self, user, deploy, stop):
+        """The operation then takes its list of agents anew, and the deleted one is not in it any more."""
+        await deploy('first', seconds=5 * MINUTE)
+        gone = await deploy('gone', loses=['run 0'])
+        operation = await user.start()
+        await user.clock.pass_time(2 * MINUTE)
+        gone.on = False
+        await user.ask('DELETE', 'agents/gone')
+        await deploy('new')
+        await user.clock.pass_time(10 * MINUTE)
+        if stop:
+            await user.stop(operation)
+        await user.wait_for_end(operation, 4 * HOUR)
+
+    async def test_program_of_the_other_team_with_the_same_name_is_not_the_deleted_agent(self, user, deploy):
+        """It goes on calling, but the operation does not wait for it and gives it nothing."""
+        agent = await deploy(loses=['run 0'])
+        operation = await user.start()
+        await user.clock.pass_time(2 * MINUTE)
+        agent.on = False
+        await user.ask('DELETE', 'agents/one')
+        other = await deploy(group='blue')
+        await user.wait_for_end(operation, HOUR)
+        assert other.commands == [] and other.task and not other.task.done()
+
+    async def test_agent_that_left_the_group_is_still_awaited(self, user, deploy):
+        """Also when the operation takes its list of agents anew, because another one joins."""
+        agent = await deploy(seconds=HOUR)
+        operation = await user.start()
+        await user.clock.pass_time(2 * MINUTE)
+        await user.ask('PATCH', 'agents/one', json=dict(group='moved'))
+        await deploy('new')
+        await user.clock.pass_time(HOUR // 2)
+        assert await user.look(operation) == ('running', False)
+        await user.clock.pass_time(HOUR)
+        assert agent.commands[0] == 'run 0' and (await user.links(operation))[0]['status'] == 0
+        await user.wait_for_end(operation, 4 * HOUR)
+
+    async def test_other_agents_go_on(self, user, deploy):
+        """One of two agents is deleted; the other one still gets all its steps."""
+        gone, other = await deploy('gone', loses=['run 0']), await deploy('other')
+        operation = await user.start()
+        await user.clock.pass_time(2 * MINUTE)
+        gone.on = False
+        await user.ask('DELETE', 'agents/gone')
+        await user.clock.pass_time(4 * HOUR)
+        assert other.commands == ['run %d' % i for i in range(STEPS)]
+        assert [link['command'] for link in await user.links(operation) if link['paw'] == 'gone'] == ['run 0']

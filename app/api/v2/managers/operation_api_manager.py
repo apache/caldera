@@ -202,7 +202,7 @@ class OperationApiManager(BaseApiManager):
         if refusal:
             raise JsonHttpForbidden(refusal)
         if await operation.apply(link) is None:
-            raise JsonHttpForbidden(operation.get_refusal(link))
+            raise JsonHttpForbidden(operation.get_refusal(link) or f'Agent {agent.paw} was deleted.')
         return link.display
 
     async def get_potential_links(self, operation_id: str, access: dict, paw: str = None):

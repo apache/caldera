@@ -91,10 +91,10 @@ class AppService(AppServiceInterface, BaseService):
         try:
             while True:
                 await asyncio.sleep(next_check + 1)
-                trusted_agents = await self.get_service('data_svc').locate('agents', match=dict(trusted=1))
+                trusted_agents = await self._get_trusted_agents()
                 next_check = self.get_config(name='agents', prop='untrusted_timer')
-                for a in trusted_agents:
-                    silence_time = (datetime.now(timezone.utc) - a.last_trusted_seen).total_seconds()
+                for a, last_seen in trusted_agents:
+                    silence_time = (datetime.now(timezone.utc) - last_seen).total_seconds()
                     if silence_time > (self.get_config(name='agents', prop='untrusted_timer') + int(a.sleep_max)):
                         self.log.debug('Agent (%s) now untrusted. Last seen %s sec ago' % (a.paw, int(silence_time)))
                         a.trusted = 0
@@ -106,6 +106,22 @@ class AppService(AppServiceInterface, BaseService):
                 await asyncio.sleep(15)
         except Exception as e:
             self.log.error(repr(e), exc_info=True)
+
+    async def _get_trusted_agents(self):
+        """The trusted agents, each with the time of its last call. An operation keeps an agent that was deleted. It counts
+        here like the others, because its program may still run: then it calls again soon, and the server has a new agent
+        with the same paw. An agent of the other team that calls itself the same is not that program."""
+        data_svc = self.get_service('data_svc')
+        on_server = {agent.paw: agent for agent in await data_svc.locate('agents')}
+        found = {id(agent): (agent, agent.last_trusted_seen) for agent in on_server.values() if agent.trusted}
+        for op in await data_svc.locate('operations', match=dict(finish=None)):
+            for agent in op.agents:
+                if agent.trusted and id(agent) not in found:
+                    current = on_server.get(agent.paw)
+                    if not current or current.access != agent.access:
+                        current = agent
+                    found[id(agent)] = (agent, max(agent.last_trusted_seen, current.last_trusted_seen))
+        return list(found.values())
 
     async def update_operations_with_untrusted_agent(self, untrusted_agent):
         all_operations = await self.get_service('data_svc').locate('operations')

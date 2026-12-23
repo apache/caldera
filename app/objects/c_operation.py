@@ -301,15 +301,25 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def apply(self, link):
         """Add a link as soon as the state of the operation allows it. Returns its id, or None if the operation was stopped or
-        has ended: the link is not added then."""
+        has ended, or if the agent was deleted and has not called since: the link is not added then."""
         while self.state not in (self.states['RUNNING'], self.states['RUN_ONE_LINK']):
             if self.state in self.get_finished_states():
                 return None
             await asyncio.sleep(15)
+        if not await self.is_agent_on_server(link.paw):
+            return None
         self.add_link(link)
         if self.state == self.states['RUN_ONE_LINK']:
             self.state = self.states['PAUSED']
         return link.id
+
+    async def is_agent_on_server(self, paw: str) -> bool:
+        """False if the agent was deleted and has not called since. The operation may still have it in its list."""
+        match = dict(paw=paw)
+        for agent in self.agents:
+            if agent.paw == paw:
+                match['access'] = agent.access  # A program of the other team can call itself the same.
+        return bool(await BaseService.get_service('data_svc').locate('agents', match=match))
 
     def limit_reached(self) -> str:
         """Tell which limit of the objective is reached; empty if none is. Limits that cannot be read allow no new steps."""
@@ -386,14 +396,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def wait_for_completion(self):
         for member in self.agents:
-            if not member.trusted:
+            if not self._awaits_agent(member.paw):
                 for link in await self._unfinished_links_for_agent(member.paw):
                     if link.set_agent_lost():
                         link.status = link.states['UNTRUSTED']
                 continue
             while len(await self._unfinished_links_for_agent(member.paw)) > 0:
                 await asyncio.sleep(3)
-                if not member.trusted:
+                if not self._awaits_agent(member.paw):
                     for link in await self._unfinished_links_for_agent(member.paw):
                         link.set_agent_lost()
                     break
@@ -413,14 +423,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 continue
             if link.can_ignore():
                 self.add_ignored_link(link.id)
-            member = [member for member in self.agents if member.paw == link.paw][0]
             while not (link.finish or link.can_ignore()):
                 await asyncio.sleep(5)
-                if not member.trusted:
+                if not self._awaits_agent(link.paw):
                     link.set_agent_lost()
                     break
         if is_missing:
             await asyncio.sleep(5)
+
+    def _awaits_agent(self, paw):
+        """False if the agent lost its trust, or if the operation does not have it any more. The list can change while the
+        operation waits: a deleted agent that calls again is a new object."""
+        return any(agent.trusted for agent in self.agents if agent.paw == paw)
 
     async def is_closeable(self):
         return await self.is_finished() or self.auto_close
@@ -1020,7 +1034,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await services.get('rest_svc').persist_source(dict(access=[access]), data)
 
     async def update_operation_agents(self, services):
-        self.agents = await services.get('rest_svc').construct_agents_for_group(self.group, access=self.access)
+        """Take the agents of the group from the server. An agent that is not among them any more stays as long as the
+        operation waits for one of its commands."""
+        agents = await services.get('rest_svc').construct_agents_for_group(self.group, access=self.access)
+        paws = {agent.paw for agent in agents}
+        self.agents = agents + [agent for agent in self.agents if agent.paw not in paws and agent.trusted and
+                                await self._unfinished_links_for_agent(agent.paw)]
 
     async def _unfinished_links_for_agent(self, paw):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]

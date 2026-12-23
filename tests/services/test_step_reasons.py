@@ -239,6 +239,8 @@ async def operation(data_svc, knowledge_svc, planning_svc, file_svc, fire_event_
     steps += [dict(ability_id=WITH_COMMAND, metadata={'step_id': 'step with ' + name, name: value}) for name, value in STEP_VALUES.items()]
     operation = Operation(name='test', agents=[Agent(paw=platform, platform=platform, executors=['sh'], privilege='User') for platform in STEP_PLATFORMS],
                           adversary=Adversary(name='profile', atomic_ordering=steps), planner=Planner(name='test'), source=Source(id='source', name='source'))
+    for agent in operation.agents:
+        await data_svc.store(agent)
     operation.objective = Objective(name='test', goals=[Goal()])
     operation.set_start_details()
     return operation
@@ -263,3 +265,14 @@ class TestEveryStepHasACommandOrAReason:
                       for paw in [one.paw for one in ([agent] if agent else operation.agents)]
                       if (key, paw) not in given and operation.step_notes.get(key, {}).get(paw, {}).get('code') not in CODES]
             assert silent == []
+
+    async def test_every_step_of_a_deleted_agent_says_so(self, operation, planning_svc, data_svc):
+        """The operation still has a deleted agent in its list. The agent gets no command, and each step has that reason."""
+        steps = {operation._step_key(step.step_id, step.ability_id) for step in operation.adversary.steps}
+        for gone in operation.agents:
+            await data_svc.remove('agents', dict(paw=gone.paw))
+            for agent in (None, gone):
+                operation.step_notes = None
+                links = await planning_svc.get_links(operation, agent=agent)
+                assert gone.paw not in [link.paw for link in links]
+                assert {key: operation.step_notes.get(key, {}).get(gone.paw, {}).get('code') for key in steps} == dict.fromkeys(steps, 'agent_lost')

@@ -106,6 +106,8 @@ async def make(api_v2_client, clock, fire_event_mock, monkeypatch):
     async def start(name, steps, facts=(), rules=(), objective=None, computers=1):
         agents = [Agent(paw='%s-%d' % (name, number), host='lab-ws-%d' % number, platform='linux', executors=['sh'], pid=1)
                   for number in range(1, computers + 1)]
+        for agent in agents:
+            await data_svc.store(agent)
         source = await store_source(name, facts, rules)
         operation = Operation(name=name, id='operation-%s' % name, agents=agents, source=Source.load(Source.schema.dump(source)),
                               adversary=Adversary(adversary_id='profile-%s' % name, name=name, atomic_ordering=steps),

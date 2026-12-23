@@ -255,14 +255,16 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :rtype: list(Links)
         """
         agent_links = []
-        if agent.trusted:
+        on_server = await operation.is_agent_on_server(agent.paw)
+        if agent.trusted and on_server:
             agent_links = await self._generate_new_links(operation, agent, abilities, operation.link_status(), notes)
             await self._apply_adjustments(operation, agent_links)
             if trim:
                 agent_links = await self.trim_links(operation, agent_links, agent, notes)
         else:
             for ability, step in map(self._split_entry, abilities):
-                self._note(notes, step, ability, agent, 'agent_lost', 'The agent stopped answering')
+                self._note(notes, step, ability, agent, 'agent_lost',
+                           'The agent stopped answering' if on_server else 'The agent was deleted')
         return agent_links
 
     async def check_stopping_conditions(self, stopping_conditions, operation):
@@ -351,7 +353,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         return False
 
     async def _check_and_generate_cleanup_links(self, agent, operation):
-        """Generate cleanup links if agent is trusted
+        """Generate cleanup links if agent is trusted and was not deleted
 
         Links will be generated with a status based on the operation
         link status.
@@ -364,7 +366,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :rtype: list(Link)
         """
         agent_cleanup_links = []
-        if agent.trusted:
+        if agent.trusted and await operation.is_agent_on_server(agent.paw):
             agent_cleanup_links = await self._generate_cleanup_links(operation=operation,
                                                                      agent=agent,
                                                                      link_status=operation.link_status())

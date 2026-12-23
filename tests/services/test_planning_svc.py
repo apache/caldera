@@ -18,6 +18,7 @@
 import pytest
 import asyncio
 import base64
+import inspect
 from unittest.mock import MagicMock, AsyncMock
 
 from app.objects.c_adversary import Adversary
@@ -27,6 +28,7 @@ from app.objects.c_agent import Agent
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_requirement import Requirement
+from app.service.interfaces.i_planning_svc import PlanningServiceInterface
 from app.utility.base_world import BaseWorld
 
 
@@ -104,6 +106,7 @@ async def setup_planning_test(executor, ability, agent, operation, data_svc, kno
 
     await data_svc.store(tability)
     await data_svc.store(cability)
+    await data_svc.store(tagent)
 
     await data_svc.store(
         Obfuscator(name='plain-text',
@@ -332,6 +335,23 @@ class TestPlanningService:
                                               executor=next(link_ability.executors), status=0)))
         links = list(await planning_svc.get_cleanup_links(operation=operation, agent=agent))
         assert sorted(link.cleans for link in links) == [['one', 'two'], ['three']]
+
+    async def test_deleted_agent_gets_no_links(self, setup_planning_test, planning_svc, data_svc):
+        """Whichever method of the service makes the links. The operation still has the agent in its list."""
+        ability, agent, operation, _ = setup_planning_test
+        operation.adversary.atomic_ordering = [ability.ability_id]
+        operation.add_link(Link.load(dict(command='', paw=agent.paw, ability=ability, executor=next(ability.executors), status=0)))
+        values = dict(operation=operation, agent=agent, abilities=[ability])
+        makers = {name: signature.parameters for name, method in inspect.getmembers(PlanningServiceInterface, inspect.isfunction)
+                  if name.endswith('_links') for signature in [inspect.signature(method)] if 'agent' in signature.parameters}
+        assert len(makers) >= 3
+        for deleted in (False, True):
+            if deleted:
+                await data_svc.remove('agents', dict(paw=agent.paw))
+            assert agent.trusted and agent in operation.agents
+            for name, parameters in makers.items():
+                links = list(await getattr(planning_svc, name)(**{key: value for key, value in values.items() if key in parameters}))
+                assert bool(links) != deleted, name
 
     async def test_generate_and_trim_links(self, setup_planning_test, planning_svc):
         ability, agent, operation, _ = setup_planning_test

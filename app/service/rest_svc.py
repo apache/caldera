@@ -482,7 +482,7 @@ class RestService(RestServiceInterface, BaseService):
         link.change_status(link.status, (None, None))  # a link that comes with its result also gets the time of it
         link_id = await operation.apply(link)
         if link_id is None:
-            raise ma.ValidationError(operation.get_refusal(link))
+            raise ma.ValidationError(operation.get_refusal(link) or 'The agent %s was deleted.' % link.paw)
         return link_id
 
     async def add_manual_command(self, access, data):
