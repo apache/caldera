@@ -16,35 +16,20 @@
 # under the License.
 
 import asyncio
-import glob
 import importlib
-import os
-import re
 import socket
 import sys
 from unittest import mock
 
 import pytest
-import yaml
 
 from aiohttp import web
 
 from app.utility.base_world import BaseWorld
+from tests.contacts.contact_settings import CONTACTS, TUNNELS, LocalSettings
 
-CONTACT_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'app', 'contacts')
-SHIPPED_SETTINGS = os.path.join(os.path.dirname(__file__), '..', '..', 'conf', 'default.yml')
 STOP_LIMIT = 2  # seconds; contact_svc gives all contacts 5 together, which is only the last resort
-HOST_PORT = re.compile(r'^[\w.\-]+:\d+$')
 CLIENTS = ['none', 'silent', 'left', 'late-silent', 'late-left']
-
-
-def _names_in(*folder):
-    """The modules in a folder below app/contacts. The server loads each of them (app_svc), so each is checked here: one that
-    leaves something open when the server stops fails, whether it has a stop step or not."""
-    return sorted(os.path.basename(path)[:-3] for path in glob.glob(os.path.join(CONTACT_DIR, *folder, '*.py')))
-
-
-CONTACTS, TUNNELS = _names_in(), _names_in('tunnels')
 
 
 def _known(reason, condition=True):
@@ -65,49 +50,6 @@ KNOWN = {
 }
 CASES = [pytest.param(name, client, marks=KNOWN.get((name, client), ()), id='%s-%s' % (name, client))
          for name in CONTACTS + TUNNELS for client in CLIENTS]
-
-
-def _free_port():
-    """A port that is free for TCP and for UDP: the settings do not say which of them a contact uses."""
-    for _ in range(100):
-        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
-            tcp.bind(('127.0.0.1', 0))
-            try:
-                udp.bind(tcp.getsockname())
-            except OSError:
-                continue  # taken for UDP
-            return tcp.getsockname()[1]
-    pytest.fail('Found no port that is free for TCP and for UDP')
-
-
-class _LocalSettings(dict):
-    """The settings the server ships with, each place where a contact listens moved to this machine and a free port, and each
-    folder a contact names to one folder in the test's own temporary folder (contacts take folders relative to where the
-    server runs). Read from the file, so tests that ran before and changed the settings do not matter.
-
-    `places` are the settings that say where to listen, `read` the settings somebody asked for."""
-
-    def __init__(self):
-        with open(SHIPPED_SETTINGS) as f:
-            super().__init__(yaml.safe_load(f))
-        self.places, self.read = set(), set()
-        for name, value in [item for item in self.items() if item[0].startswith('app.contact.')]:
-            if isinstance(value, str) and HOST_PORT.match(value):
-                self[name] = '127.0.0.1:%d' % _free_port()
-            elif name.endswith('.host'):
-                self[name] = '127.0.0.1'
-            elif name.endswith('.port'):
-                self[name] = _free_port()
-            elif name.endswith('.dir'):
-                self[name] = 'contact_files'
-                continue
-            else:
-                continue
-            self.places.add(name)
-
-    def get(self, name, default=None):
-        self.read.add(name)
-        return super().get(name, default)
 
 
 class _WatchedProtocol(asyncio.Protocol):
@@ -165,12 +107,13 @@ class _WatchedProtocol(asyncio.Protocol):
 
 class TestEveryContactStops:
     """Whatever its clients do, and whenever they connect, a contact stops in a few seconds the way the server stops it
-    (contact_svc, then the cancelling of what is left), and nothing of it stays open or running."""
+    (contact_svc, then the cancelling of what is left), and nothing of it stays open or running. One that leaves something
+    open fails, whether it has a stop step or not."""
 
     def test_contacts_are_found(self):
         assert len(CONTACTS) >= 9, 'found only %s' % CONTACTS
         assert len(TUNNELS) >= 1, 'found only %s' % TUNNELS
-        assert len(_LocalSettings().places) >= 7, 'found only %s' % _LocalSettings().places
+        assert len(LocalSettings().places) >= 7, 'found only %s' % LocalSettings().places
 
     @pytest.mark.parametrize('name, client', CASES)
     async def test_contact_stops(self, init_base_world, app_svc, contact_svc, data_svc, file_svc, tmp_path, monkeypatch,
@@ -192,7 +135,7 @@ class TestEveryContactStops:
             endpoints.append(transport)
             return transport, protocol
 
-        settings = _LocalSettings()
+        settings = LocalSettings()
         before = asyncio.all_tasks()
         monkeypatch.chdir(tmp_path)
         with mock.patch.dict(BaseWorld._app_configuration, {'main': settings}), \
