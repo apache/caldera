@@ -24,6 +24,7 @@ import pathlib
 import secrets
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Iterator, Optional, Tuple, Union
 
 import jinja2
 import yaml
@@ -90,11 +91,11 @@ class HashChecker:
         self._waiting = 0
 
     @property
-    def is_busy(self):
+    def is_busy(self) -> bool:
         """True if so many wait that a caller should be refused, because they come in faster than they are compared."""
         return self._waiting >= self.MAX_WAITING
 
-    async def verify(self, hash_val, target):
+    async def verify(self, hash_val: Optional[str], target: str) -> bool:
         """verify_hash for code that runs on the event loop"""
         self._waiting += 1
         try:
@@ -109,7 +110,7 @@ def _names_in(setting, value):
     return (value or {}).items()
 
 
-def each_user(users):
+def each_user(users: Optional[dict]) -> Iterator[Tuple[str, str, Any]]:
     """
     Takes the setting users -> the group, name and password of each user. It may be empty, and so may a group.
     """
@@ -188,7 +189,7 @@ def make_secure_config():
     return config
 
 
-def write_config_file(path, content):
+def write_config_file(path: Union[str, os.PathLike], content: str) -> None:
     """
     Writes the text of a settings file whole or not at all: beside the file first, then in its place. The file keeps
     its owner and its access rights, and a link stays a link. Only the owner of the folder can read a new file. A file
