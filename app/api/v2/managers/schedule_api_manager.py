@@ -38,6 +38,7 @@ class ScheduleApiManager(OperationApiManager):
             # drop whatever the client sent for it and let the merge below
             # backfill the schedule's existing planner.
             task_data.pop('planner', None)
+            self.validate_run_settings(task_data)
         dumped_obj = obj.schema.dump(obj)
         data = self._merge_dictionaries(dumped_obj, self._filter_loadable_fields(data, type(obj)))
         return self.replace_object(obj, data)
@@ -48,6 +49,7 @@ class ScheduleApiManager(OperationApiManager):
     async def validate_and_setup_task(self, data: dict, access: BaseWorld.Access):
         if data.get('state'):
             await self.validate_operation_state(data, None)
+        self.validate_run_settings(data)
         return await self.setup_operation(data, access)
 
     def _merge_dictionaries(self, dict1, dict2):

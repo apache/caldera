@@ -61,6 +61,7 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpBadRequest(f'The id is in use already, choose another one for the operation: {data["id"]}')
         if data.get('state'):
             await self.validate_operation_state(data, existing_operation)
+        self.validate_run_settings(data)
         operation = await self.setup_operation(data, access)
         start_error = await operation.get_start_error(self._data_svc)
         if start_error:
@@ -77,6 +78,7 @@ class OperationApiManager(BaseApiManager):
 
     async def update_object(self, obj: Any, data: dict):
         await self.validate_operation_state(data, obj)
+        self.validate_run_settings(data)
         # An operation's planner is fixed at creation time and isn't part of
         # what this PATCH is meant to change (see setup_operation, which
         # always re-derives it server-side rather than trusting a client
@@ -266,6 +268,13 @@ class OperationApiManager(BaseApiManager):
                 raise JsonHttpBadRequest('This operation has already finished.')
             elif 'state' in data and data.get('state') not in Operation.get_states():
                 raise JsonHttpBadRequest('state must be one of {}'.format(Operation.get_states()))
+
+    def validate_run_settings(self, data: dict):
+        """Refuse an obfuscator and a jitter with which no command could be made."""
+        if 'obfuscator' in data and not self.find_object('obfuscators', dict(name=data['obfuscator'])):
+            raise JsonHttpBadRequest('obfuscator must be one of {}'.format([o.name for o in self.find_objects('obfuscators')]))
+        if 'jitter' in data and not Operation.is_valid_jitter(data['jitter']):
+            raise JsonHttpBadRequest('jitter must be two whole numbers of seconds, such as 2/8')
 
     def search_operation_for_link(self, operation: Operation, link_id: str):
         for link in operation.chain:

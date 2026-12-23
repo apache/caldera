@@ -145,6 +145,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def get_finished_states(cls):
         return [cls.States.OUT_OF_TIME.value, cls.States.FINISHED.value, cls.States.CLEANUP.value]
 
+    @staticmethod
+    def is_valid_jitter(jitter: str) -> bool:
+        return isinstance(jitter, str) and bool(re.fullmatch('[0-9]+/[0-9]+', jitter))
+
     @property
     def state(self):
         return self._state

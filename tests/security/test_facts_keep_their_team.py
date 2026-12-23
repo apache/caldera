@@ -50,6 +50,7 @@ from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
@@ -126,7 +127,8 @@ class World:
 
     async def seed(self):
         for obj in (Objective(id='objective', name='default'), Planner(planner_id='planner', name='atomic', module='', params={}, description=''),
-                    Operation(id='shared', name='shared', state='finished')):
+                    Operation(id='shared', name='shared', state='finished'),
+                    Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text')):
             await self._store(obj, Access.APP)
         shared = await self._store_source(Access.APP)
         for team in TEAMS:

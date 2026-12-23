@@ -18,7 +18,8 @@
 """An operation that the server has accepted can be worked with: none of its routes ends in a server error, from the
 moment it is created until it is finished.
 
-The routes come from the v2 API, so a new one is tested without a change here.
+The routes come from the v2 API and the fields of an operation from their schemas, so a new one is tested without a change
+here.
 """
 
 import asyncio
@@ -27,6 +28,7 @@ import re
 from http import HTTPStatus
 from unittest import mock
 
+import marshmallow as ma
 import pytest
 from aiohttp import test_utils, web
 
@@ -39,6 +41,7 @@ from app.objects.c_agent import Agent
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.service.app_svc import AppService
@@ -57,6 +60,36 @@ OPERATION = dict(name='new', adversary=dict(adversary_id='adversary'), planner=d
 ROUTES = sorted({(route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()
                  if route.resource.canonical.startswith('/operations') and route.method not in ('HEAD', 'DELETE')}
                 - {('POST', '/operations')})
+UNKNOWN = ('unknown', '')
+
+
+def _text_fields(schema, path=()):
+    """The text fields that a request may set, each as a path of names."""
+    for field in schema.load_fields.values():
+        here = (*path, field.data_key or field.name)
+        if isinstance(field, ma.fields.Nested) and not field.many:
+            yield from _text_fields(field.schema, here)
+        elif isinstance(field, ma.fields.String):
+            yield here
+
+
+def _saving_routes():
+    """The routes that save an operation, also as the task of a schedule, and the text fields each one takes."""
+    routes = {}
+    for route in make_app(mock.MagicMock()).router.routes():
+        if route.resource.canonical in ('/operations', '/operations/{id}', '/schedules', '/schedules/{id}'):
+            for schema in [s['schema'] for s in getattr(route.handler, '__schemas__', []) if s['location'] == 'json']:
+                routes[route.method, route.resource.canonical] = sorted(_text_fields(schema))
+    return routes
+
+
+def _with(body, path, value):
+    """A copy of a request with one value replaced."""
+    body = holder = copy.deepcopy(body)
+    for name in path[:-1]:
+        holder = holder.setdefault(name, {})
+    holder[path[-1]] = value
+    return body
 
 
 class Client:
@@ -161,3 +194,62 @@ class TestOperationInEachStage:
         await operation.close(client.services)
         assert operation.finish
         assert await client.errors(operation) == {}, 'finished'
+
+
+class TestTextsInARequest:
+    def test_the_routes_that_save_an_operation_are_found(self):
+        routes = _saving_routes()
+        assert len(routes) >= 5, routes
+        assert all(any('obfuscator' in path for path in fields) for fields in routes.values())
+
+    @pytest.mark.parametrize('method, path', _saving_routes())
+    async def test_an_unknown_value_is_refused_or_works(self, client, method, path):
+        """An object that a request names and that does not exist, or a text in the wrong form."""
+        problems, accepted, collection = {}, [], path.split('/')[1]
+        body = {} if method == 'PATCH' else OPERATION if collection == 'operations' else dict(schedule='0 0 1 1 *', task=OPERATION)
+        for field, value in [(field, value) for field in _saving_routes()[method, path] for value in UNKNOWN]:
+            client.data_svc.ram['operations'].clear()
+            operation = await client.create()
+            client.data_svc.ram['schedules'][:] = [Schedule('0 0 1 1 *', copy.deepcopy(operation), id=operation.id)]
+            status, text = await client.request(method, path.replace('{id}', operation.id), _with(body, field, value))
+            if status == HTTPStatus.OK:
+                accepted.append(field)
+                saved = client.data_svc.ram[collection][-1]
+                saved = saved.task if collection == 'schedules' else saved
+                saved.set_start_details()  # and its agents, as the scheduler does
+                await saved.update_operation_agents(client.services)
+                client.data_svc.ram['operations'][:] = [saved]
+                errors = await client.errors(saved)
+                if errors:
+                    problems[field, value] = sorted(errors)
+            elif status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                problems[field, value] = status
+        assert problems == {}
+        assert accepted or method == 'PATCH', 'the request has to work with valid values'
+
+    @pytest.mark.parametrize('name, value', [('obfuscator', 'unknown'), ('jitter', '2-8')])
+    async def test_a_refusal_says_what_to_send(self, client, name, value):
+        operation = await client.create()
+        for method, path, body in [('POST', '/operations', {**OPERATION, name: value}),
+                                   ('POST', '/schedules', dict(schedule='0 0 1 1 *', task={**OPERATION, name: value}))]:
+            status, text = await client.request(method, path, body)
+            assert status == HTTPStatus.BAD_REQUEST and {'obfuscator': 'plain-text', 'jitter': '2/8'}[name] in text
+        assert client.data_svc.ram['operations'] == [operation] and not client.data_svc.ram['schedules']
+
+    @pytest.mark.parametrize('name, value', [('obfuscator', 'unknown'), ('obfuscator', ''), ('jitter', '2-8')])
+    async def test_the_legacy_api_refuses_it_too(self, client, name, value):
+        rest_svc, data = client.services['rest_svc'], dict(name='new', adversary_id='adversary')
+        with pytest.raises(web.HTTPBadRequest):
+            await rest_svc.create_operation(ACCESS, {**data, name: value})
+        with pytest.raises(web.HTTPBadRequest):
+            await rest_svc.create_schedule(ACCESS, dict(operation={**data, name: value}, schedule=dict(hour=0, minute=0)))
+        assert not client.data_svc.ram['operations'] and not client.data_svc.ram['schedules']
+
+    async def test_the_legacy_api_changes_nothing_with_an_unknown_obfuscator(self, client):
+        rest_svc, operation = client.services['rest_svc'], await client.create()
+        with pytest.raises(web.HTTPBadRequest):
+            await rest_svc.update_operation(operation.id, state='paused', obfuscator='unknown')
+        assert (operation.state, operation.obfuscator) == ('running', 'plain-text')
+        with pytest.raises(web.HTTPBadRequest):
+            await rest_svc.task_agent_with_ability('agent', 'ability', 'unknown')
+        assert not client.data_svc.ram['agents'][0].links

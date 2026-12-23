@@ -453,6 +453,7 @@ class RestService(RestServiceInterface, BaseService):
     async def task_agent_with_ability(self, paw, ability_id, obfuscator, facts=(), access=None):
         if self._names_no_group(access):
             return []
+        await self._check_obfuscator(obfuscator)
         new_links = []
         agent_search = {'paw': paw, **(access or {})}
         ability_search = {'ability_id': ability_id, **(access or {})}
@@ -502,6 +503,8 @@ class RestService(RestServiceInterface, BaseService):
             raise web.HTTPNotFound(body='Operation not found')
         if self._names_no_group(access) or (access is not None and not operation[0].match(access)):
             raise web.HTTPForbidden(body='Cannot modify operation due to insufficient permissions')
+        if obfuscator:
+            await self._check_obfuscator(obfuscator)
         if state:
             await validate(operation)
             operation[0].state = state
@@ -570,12 +573,22 @@ class RestService(RestServiceInterface, BaseService):
         sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic'),
                                                                                   access=(allowed, self.Access.APP)))
 
+        if 'obfuscator' in data:
+            await self._check_obfuscator(data['obfuscator'])
+        if 'jitter' in data and not Operation.is_valid_jitter(data['jitter']):
+            raise web.HTTPBadRequest(body='jitter must be two whole numbers of seconds, such as 2/8')
+
         return Operation(name=name, planner=planner[0], agents=agents, adversary=adversary,
                          group=group, jitter=data.pop('jitter', '2/8'), source=next(iter(sources), None),
                          state=data.pop('state', 'running'), autonomous=int(data.pop('autonomous', 1)), access=allowed,
                          obfuscator=data.pop('obfuscator', 'plain-text'),
                          auto_close=bool(int(data.pop('auto_close', 0))), visibility=int(data.pop('visibility', '50')),
                          use_learning_parsers=bool(int(data.pop('use_learning_parsers', 0))))
+
+    async def _check_obfuscator(self, name):
+        obfuscators = await self.get_service('data_svc').locate('obfuscators')
+        if name not in [obfuscator.name for obfuscator in obfuscators]:
+            raise web.HTTPBadRequest(body='obfuscator must be one of {}'.format([obfuscator.name for obfuscator in obfuscators]))
 
     def _get_allowed_from_access(self, access):
         if self.Access.HIDDEN in access['access']:
