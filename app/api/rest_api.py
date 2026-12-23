@@ -32,6 +32,9 @@ from app.objects.secondclass.c_link import Link
 from app.service.auth_svc import check_authorization
 from app.utility.base_world import BaseWorld
 
+CHANGES_WHAT_RUNS = {('PUT', 'operations'), ('POST', 'operation'), ('PUT', 'chain'), ('PUT', 'link'), ('PUT', 'manual_command'),
+                     ('PUT', 'schedule')}
+
 
 class RestApi(BaseWorld):
 
@@ -118,7 +121,7 @@ class RestApi(BaseWorld):
                 search = {**data, **access}
                 return web.json_response(await self.rest_svc.display_objects(index, search))
             result = await options[request.method][index](data)
-            if request.method == 'DELETE' or index in ('operation', 'schedule', 'chain'):
+            if request.method == 'DELETE' or (request.method, index) in CHANGES_WHAT_RUNS:
                 await self.app_svc.save_state()
             return web.json_response(result)
         except web.HTTPException:

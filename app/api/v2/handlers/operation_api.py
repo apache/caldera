@@ -121,6 +121,7 @@ class OperationApi(BaseObjectApi):
                                      description='The response is the newly-created operation report.')
     async def create_operation(self, request: web.Request):
         operation = await self.create_object(request)
+        await self.save_state()
         return web.json_response(operation.display)
 
     @aiohttp_apispec.docs(tags=['operations'],
@@ -392,6 +393,7 @@ class OperationApi(BaseObjectApi):
         access = await self.get_request_permissions(request)
         data = await request.json()
         potential_link = await self._api_manager.create_potential_link(operation_id, data, access)
+        await self.save_state()
         return web.json_response(potential_link)
 
     @aiohttp_apispec.docs(tags=['operations'],
