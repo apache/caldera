@@ -89,7 +89,17 @@ FILES = {
     'data/objectives/demo.yml': '{id: demo, name: demo, description: x, goals: []}',
     'data/planners/demo.yml': '{id: demo, name: demo, description: x, module: plugins.demo.hook}',
     'data/sources/demo.yml': '{id: demo, name: demo, facts: [{trait: a.b, value: c}]}',
-    'data/payloads/demo.yml': 'standard_payloads: {demo.txt: {id: b0000000-0000-4000-8000-000000000001}}',
+    'data/payloads/demo.yml': '''
+id: demo
+name: Demo Payloads
+standard_payloads:
+  demo.txt: {description: x, id: b0000000-0000-4000-8000-000000000001}
+special_payloads:
+  demo.go: {description: x, id: b0000000-0000-4000-8000-000000000002, service: file_svc, function: find_file_path}
+extensions:
+  .demo: plugins.demo.hook.page
+''',
+    'data/payloads/empty.yml': 'id: empty\nname: No Payloads\nstandard_payloads:\nspecial_payloads:\nextensions:\n',
 }
 FROM_FILES = {'abilities': 'ability_id', 'adversaries': 'adversary_id', 'objectives': 'id', 'planners': 'planner_id', 'sources': 'id'}
 MADE_BY_USERS = {'agents', 'operations', 'schedules'}  # kinds of objects that no file of a plugin holds
@@ -133,6 +143,7 @@ class Installation:
                      for kind, objects in ram.items() if kind != 'plugins'},
             pages=sorted(route.resource.canonical for route in app_svc.plugin_routes),
             payloads={section: sorted(entries or ()) for section, entries in BaseWorld.get_config(name='payloads').items()},
+            special_payloads=sorted(BaseService.get_service('file_svc').special_payloads),
         )
 
     def set_choice(self, chosen):
@@ -235,7 +246,9 @@ def test_the_subjects_are_found(new_server):
     assert (off['plugin'], on['plugin']) == ([(False, 'off', False)], [(True, 'on', True)])
     kinds = {kind for kind in on['objects'] if on['objects'][kind] != off['objects'][kind]}
     assert kinds == set(on['objects']) - MADE_BY_USERS, 'Give the plugin of this test an object of each kind.'
-    assert off['pages'] == [] != on['pages'] and off['payloads'] != on['payloads']
+    assert off['pages'] == [] != on['pages'] and off['special_payloads'] != on['special_payloads']
+    assert len(on['payloads']) >= 3
+    assert [section for section in on['payloads'] if on['payloads'][section] == off['payloads'][section]] == []
 
 
 async def _make_change(session, number, was):

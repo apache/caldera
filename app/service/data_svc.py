@@ -78,6 +78,7 @@ DATA_FILE_GLOBS = (
 PAYLOADS_CONFIG_STANDARD_KEY = 'standard_payloads'
 PAYLOADS_CONFIG_SPECIAL_KEY = 'special_payloads'
 PAYLOADS_CONFIG_EXTENSIONS_KEY = 'extensions'
+PAYLOADS_CONFIG_SECTIONS = (PAYLOADS_CONFIG_STANDARD_KEY, PAYLOADS_CONFIG_SPECIAL_KEY, PAYLOADS_CONFIG_EXTENSIONS_KEY)
 
 OBJECT_IDS = ('ability_id', 'adversary_id', 'planner_id', 'id')  # each object in a file has one of them
 
@@ -318,7 +319,7 @@ class DataService(DataServiceInterface, BaseService):
             any_removed = any_removed or bool(removed)
         for filename in [filename for folder in others for filename in glob.glob('%s/payloads/*.yml' % folder)]:
             try:
-                self._remove_payload_entries(self.get_config(name='payloads'), self.strip_yml(filename)[0])
+                self._remove_payload_entries(self.get_config(name='payloads'), self._read_payload_sections(filename))
             except Exception as e:
                 self.log.warning('Cannot tell which payload settings are from %s: %s: %s', filename, type(e).__name__, e)
         if any_removed:
@@ -342,12 +343,17 @@ class DataService(DataServiceInterface, BaseService):
         """The ids of the objects of this kind that have a file in one of the folders: a file is named after the id."""
         return {pathlib.PurePath(path).stem for folder in folders for path in glob.iglob('%s/%s/**/*.yml' % (folder, ram_key), recursive=True)}
 
+    def _read_payload_sections(self, filename):
+        """The payload settings in a data file, which also has an id and a name. A section can be missing or empty."""
+        data = self.strip_yml(filename)[0]
+        return {section: data.get(section) or {} for section in PAYLOADS_CONFIG_SECTIONS}
+
     @staticmethod
     def _remove_payload_entries(config, sections):
         """Take the entries of these sections out of the payload settings, except those that have another value there."""
         for section, entries in sections.items():
             current = config.get(section) or {}
-            for name in [name for name, value in (entries or {}).items() if current.get(name) == value]:
+            for name in [name for name, value in entries.items() if current.get(name) == value]:
                 del current[name]
 
     async def store(self, c_object):
@@ -708,10 +714,7 @@ class DataService(DataServiceInterface, BaseService):
         )
         for filename in glob.iglob('%s/payloads/*.yml' % plugin.data_dir, recursive=False):
             try:
-                data = self.strip_yml(filename)
-                special_payloads = data[0].get(PAYLOADS_CONFIG_SPECIAL_KEY, dict())
-                extensions = data[0].get(PAYLOADS_CONFIG_EXTENSIONS_KEY, dict())
-                standard_payloads = data[0].get(PAYLOADS_CONFIG_STANDARD_KEY, dict())
+                standard_payloads, special_payloads, extensions = self._read_payload_sections(filename).values()
                 payload_config[PAYLOADS_CONFIG_STANDARD_KEY].update(standard_payloads)
                 if special_payloads:
                     await self._apply_special_payload_hooks(special_payloads)
