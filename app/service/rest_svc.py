@@ -908,7 +908,7 @@ class RestService(RestServiceInterface, BaseService):
     def _to_yaml(object_class, item):
         """Get the content of the file of an item. An item that could not be loaded again from that content is refused."""
         content = yaml.dump(item, encoding='utf-8', sort_keys=False)
-        errors = (object_class.load_schema or object_class.schema).validate(yaml.load(content, Loader=yaml.FullLoader))
+        errors = (object_class.load_schema or object_class.schema).validate(yaml.load(content, Loader=yaml.FullLoader))  # nosec B506
         if errors:
             raise ma.ValidationError(errors)
         return content

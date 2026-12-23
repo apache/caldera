@@ -532,8 +532,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         links = [link for link in self.chain if not link.cleanup]
         cleanup_links = [link for link in self.chain if link.cleanup]
         cleaners = defaultdict(list)
-        for link_id, cleanup in [(link_id, cleanup) for cleanup in cleanup_links for link_id in cleanup.cleans]:
-            cleaners[link_id].append(cleanup)
+        for cleanup in cleanup_links:
+            for link_id in cleanup.cleans:
+                cleaners[link_id].append(cleanup)
         # An older version did not record what a clean-up link cleans
         unclear = set(cleanup.paw for cleanup in cleanup_links if not cleanup.cleans)
         places = self._place_links(links, steps, recorded)

@@ -18,7 +18,7 @@
 import asyncio
 
 import pytest
-from aiohttp import WSCloseCode, WSMsgType, web
+from aiohttp import ClientConnectionError, WSCloseCode, WSMsgType, web
 
 from app.service.auth_svc import check_authorization
 from app.utility.base_service import BaseService
@@ -151,8 +151,8 @@ async def test_core_pages_win_over_plugin_pages(api_v2_client, api_cookies, app_
     assert routes
 
     async def enable(services):
-        for path in {path for _, path in routes}:
-            services.get('app_svc').application.router.add_route('*', path, steal)
+        for core_path in {path for _, path in routes}:
+            services.get('app_svc').application.router.add_route('*', core_path, steal)
     await make_plugin(enable=enable).on()
     for method, path in routes:
         async with api_v2_client.request(method, path, allow_redirects=False, cookies=api_cookies) as resp:
@@ -173,7 +173,7 @@ async def test_requests_in_flight(api_v2_client, api_cookies, app_svc, make_plug
     if wait:
         assert await request == (200, 'v1')
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(ClientConnectionError):
             await request
     assert (await ws.receive(timeout=1)).type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR)
 

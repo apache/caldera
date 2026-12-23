@@ -726,8 +726,9 @@ class TestStepsReport:
         words, collected = {}, datetime.datetime.now(datetime.timezone.utc)
         for state in operation.get_states():
             operation.state = state
-            for name, link._status in link.states.items():
-                for link.collect, link.finish in ((None, None), (collected, None), (collected, link.get_current_timestamp())):
+            for name, status in link.states.items():
+                for collect, finish in ((None, None), (collected, None), (collected, link.get_current_timestamp())):
+                    link._status, link.collect, link.finish = status, collect, finish
                     report = await report_of(operation, data_svc)
                     result = report['steps'][0]['runs'][0]['result']
                     words.setdefault(result['state'], set()).add((name, bool(link.collect), bool(link.finish)))
