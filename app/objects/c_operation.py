@@ -813,15 +813,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """Wait for the commands that the operation had already given or planned when the server stopped. A planner plans a
         command again as long as it has not ended. The result of one that ended while there was no server can be lost. So this
         command counts as timed out when its agent has called again and has sent no result for a while. An agent that does not
-        call any more loses its trust, and nothing of it is awaited then."""
+        call any more loses its trust, and nothing of it is awaited then. An operation that was paused also
+        waits for the user, because one without a command left would start its cleanup."""
         open_links = [link for link in self.chain if not link.finish]
         cut_off = {link.id for link in open_links if link.is_finished()}  # the server stopped while it read their output
         waited = dict.fromkeys((link.id for link in open_links), 0)
         last_calls = {agent.paw: agent.last_seen for agent in self.agents}
-        while not await self.is_finished():
+        only_cleanup_left = self.state in self.get_finished_states()
+        while self.state in self.get_finished_states() if only_cleanup_left else not await self.is_finished():
             agents = {agent.paw: agent for agent in self.agents if agent.trusted}
-            open_links = [link for link in open_links if not (link.finish or link.can_ignore()) and link.paw in agents]
-            if not open_links:
+            open_links = [link for link in open_links if not (link.finish or link.can_ignore()) and link.paw in agents and
+                          (link.cleanup or not self.is_ended_by_limit())]
+            if not open_links and not (self.chain and self.state == self.states['PAUSED']):
                 return
             for link in open_links:
                 if not link.collect or (link.is_finished() and link.id not in cut_off):

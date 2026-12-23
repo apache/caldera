@@ -768,6 +768,7 @@ class TestOperation:
         assert (op.state, op.autonomous) == (state_after, autonomous)
         assert [link.status for link in op.chain] == [-3, -3, -1, -2]
 
+    @pytest.mark.parametrize('state', ['running', 'cleanup'])
     @pytest.mark.parametrize('collected, status, trusted, done, waits', [
         (True, -3, True, None, 26),       # the agent calls without a result: 60 seconds for the command and as many for the result
         (True, -3, True, 3, 3),           # the result comes
@@ -775,7 +776,7 @@ class TestOperation:
         (False, -1, True, 100, 100),      # a user has to approve it
         (True, -3, False, None, 0),       # nobody waits for an agent that is not trusted
         (False, -2, True, None, 0)])      # a user has discarded it
-    async def test_an_operation_waits_for_the_commands_of_before_the_restart(self, fire_event_mock, operation_agent, make_test_link,
+    async def test_an_operation_waits_for_the_commands_of_before_the_restart(self, fire_event_mock, operation_agent, make_test_link, state,
                                                                              collected, status, trusted, done, waits):
         async def sleep(_seconds):
             operation_agent.last_seen = datetime.now(timezone.utc) + timedelta(seconds=1)
@@ -785,7 +786,7 @@ class TestOperation:
         operation_agent.trusted = trusted
         link = make_test_link(1, link_paw=operation_agent.paw, link_status=status)
         link.collect = datetime.now(timezone.utc) if collected else None
-        op = Operation(name='test', agents=[operation_agent])
+        op = Operation(name='test', agents=[operation_agent], state=state)
         op.chain = [link]
         with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
             await op._wait_for_open_links()
@@ -808,6 +809,20 @@ class TestOperation:
         with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
             await op._wait_for_open_links()
         assert (sleeps.await_count, bool(link.finish)) == {'lost trust': (100, False), 'timed out': (25, True)}[ends]
+
+    async def test_a_paused_operation_waits_for_the_user_after_a_restart(self, fire_event_mock, make_test_link):
+        """It has no command left, so it would start its cleanup."""
+        async def sleep(_seconds):
+            if sleeps.await_count == 3:
+                op.state = 'running'
+
+        link = make_test_link(1)
+        link.collect, link.finish = datetime.now(timezone.utc), 'now'
+        op = Operation(name='test', state='paused')
+        op.chain = [link]
+        with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock(side_effect=sleep)) as sleeps:
+            await op._wait_for_open_links()
+        assert sleeps.await_count == 3
 
     # -- Tests for issue #2988: fact source relationships should be resolved against source facts --
 

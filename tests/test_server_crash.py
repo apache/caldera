@@ -76,7 +76,7 @@ OF_OPERATIONS = {(paw, '%s %d' % (name, number)) for name, count in STEPS.items(
     {(paw, 'undo first 0') for paw in MEMBERS['first']}
 COMMANDS = OF_OPERATIONS | {('agent', 'of the agent')} | {(paw, command) for paw in NEW for command in FIRST_COMMANDS.values()}
 MAX_TURNS = 2000  # of the agents, far more than they need
-IDLE_TURNS = 60  # that many turns without a command: nothing goes on any more
+IDLE_TURNS = 30  # that many turns without a command: nothing goes on any more
 
 
 def _ability(name, cleanup=None):
@@ -98,9 +98,9 @@ class Run:
             self.given_alone = list(self.given)
             self.paused_alone = {op.id for op in self.operations().values() if op.state == 'paused'}
 
-    def add_moment(self, files):
+    def add_moment(self, server):
         ended = {name for name, op in self.operations().items() if op.finish}
-        self.moments.append((list(self.given), ended, files))
+        self.moments.append((list(self.given), ended, server.read_files()))
 
     def operations(self):
         return {op.name.split(' ')[0]: op for op in self.services['data_svc'].ram['operations']}
@@ -196,14 +196,16 @@ class CrashingServer:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
 
-    def run(self, files, stop_after=None, user=False, saves=True):
+    def run(self, files, stop_after=None, user=False, saves=True, busy=False):
         """Starts the server with these files. It is stopped when the agents have got as many commands as stop_after says, or
         else when nothing goes on any more. With user, somebody then does what the log says, until everything has ended. With
-        saves=False, no save works, as on a full disk. -> The Run"""
+        saves=False, no save works, as on a full disk. With busy, each command that an agent got is followed by a save, as when
+        users change something all the time. -> The Run"""
         self.write_files(files)
         self.port_is_open = False
         result, real_sleep, real_save = Run(), asyncio.sleep, FileSvc.save_file
         result.services = services = self._start_services()
+        add_moment = mock.Mock() if user or stop_after else result.add_moment  # it takes most of the time
 
         class Clock(datetime):
             @classmethod
@@ -222,13 +224,16 @@ class CrashingServer:
             """-> True if the server is to be stopped now, and whether the agent got a command"""
             _, instructions = await services['contact_svc'].handle_heartbeat(paw=paw, group='new', platform='linux', executors=['sh'], deadman_enabled=True)
             result.given.extend((paw, BaseWorld.decode_bytes(instruction.command)) for instruction in instructions)
-            result.add_moment(self.read_files())
+            add_moment(self)
             if stop_after and len(result.given) >= stop_after:
                 return True, True
+            if instructions and busy:
+                await services['app_svc'].save_state()
+                add_moment(self)
             for instruction in instructions:
                 await services['contact_svc'].handle_heartbeat(paw=paw, results=[
                     dict(id=instruction.id, output=BaseWorld.encode_string('done'), stderr='', exit_code='0', status='0', pid='1')])
-                result.add_moment(self.read_files())
+                add_moment(self)
             return False, bool(instructions)
 
         async def be_the_agents():
@@ -243,7 +248,7 @@ class CrashingServer:
                 if stop or len(result.given) > 3 * len(COMMANDS):
                     break
                 await real_sleep(0)
-                result.add_moment(self.read_files())
+                add_moment(self)
 
         def start_the_agents():
             self.agents_task = asyncio.get_event_loop().create_task(be_the_agents())
@@ -306,9 +311,10 @@ def whole_run(crashing_server):
 
 @pytest.fixture(scope='module')
 def killed_runs(crashing_server, whole_run):
-    """For each state that the files had in the whole run: the last moment that has it, which is the hardest, and the run of a
-    server that starts with these files and has a user."""
-    states = {pickle.dumps(sorted(moment[2].items())): moment for moment in whole_run.moments}
+    """For each state that the files had in the whole run and in one with many saves: the last moment that has it, which is
+    the hardest, and the run of a server that starts with these files and has a user."""
+    moments = whole_run.moments + crashing_server.run(crashing_server.files, busy=True).moments
+    states = {pickle.dumps(sorted(files.items())): (given, ended, files) for given, ended, files in moments}
     return [(given, ended, crashing_server.run(files, user=True)) for given, ended, files in states.values()]
 
 
@@ -333,18 +339,19 @@ class TestNoCommandTwice:
         assert asked == set(FIRST_COMMANDS)
 
     def test_stopped_after_any_command(self, crashing_server):
-        """The server goes on where it was."""
+        """The server goes on where it was, and all operations end."""
         problems = {}
         for number in range(1, len(COMMANDS)):
             first = crashing_server.run(crashing_server.files, stop_after=number)
             second = crashing_server.run(crashing_server.read_files())
-            if Counter(first.given + second.given) != Counter(COMMANDS) or second.messages('ERROR'):
-                problems[number] = first.given, second.given, second.messages('ERROR')
+            not_ended = {name for name, op in second.operations().items() if not op.finish}
+            if Counter(first.given + second.given) != Counter(COMMANDS) or not_ended or second.messages('ERROR'):
+                problems[number] = first.given, second.given, not_ended, second.messages('ERROR')
         assert problems == {}
 
     def test_killed_at_any_moment(self, killed_runs):
         """Until a user does something, no command is given twice, and what had ended stays so."""
-        assert len(killed_runs) >= 30
+        assert len(killed_runs) >= 77
         problems = []
         for given, ended, again in killed_runs:
             twice = [command for command, count in Counter(given + again.given_alone).items() if count > 1]
