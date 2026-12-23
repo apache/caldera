@@ -27,7 +27,7 @@ from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.managers.plugin_api_manager import PluginApiManager
 from app.api.v2.responses import JsonHttpBadRequest
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
-from app.api.v2.schemas.plugin_schemas import PluginChangeResultSchema, PluginReloadSchema, PluginUpdateSchema
+from app.api.v2.schemas.plugin_schemas import PluginChangeResultSchema, PluginDisplaySchema, PluginReloadSchema, PluginUpdateSchema
 from app.api.v2.security import require_same_site
 from app.objects.c_plugin import Plugin, PluginSchema
 
@@ -54,12 +54,12 @@ class PluginApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['plugins'],
                           summary='Retrieve all plugins',
-                          description='Returns a list of all available plugins in the system, including directory, description,'
-                          'and active status. Supply fields from the `PluginSchema` to the include and exclude fields of the '
-                          '`BaseGetAllQuerySchema` in the request body to filter retrieved plugins.')
+                          description='Returns a list of all available plugins in the system, with their description, address and state. '
+                          'Supply fields from the `PluginDisplaySchema` to the include and exclude fields of the '
+                          '`BaseGetAllQuerySchema` in the query string to choose the fields of the answer.')
     @aiohttp_apispec.querystring_schema(BaseGetAllQuerySchema)
-    @aiohttp_apispec.response_schema(PluginSchema(many=True, partial=True),
-                                     description='Returns a list in `PluginSchema` format of all available plugins in the system.')
+    @aiohttp_apispec.response_schema(PluginDisplaySchema(many=True, partial=True),
+                                     description='Returns a list in `PluginDisplaySchema` format of all available plugins in the system.')
     async def get_plugins(self, request: web.Request):
         plugins = await self.get_all_objects(request)
         return web.json_response(plugins)
@@ -69,8 +69,8 @@ class PluginApi(BaseObjectApi):
                           description='If plugin was found with a matching name, an object containing information about the plugin is returned.',
                           parameters=[PLUGIN_NAME])
     @aiohttp_apispec.querystring_schema(BaseGetOneQuerySchema)
-    @aiohttp_apispec.response_schema(PluginSchema(partial=True),
-                                     description='Returns a plugin in `PluginSchema` format with the requested name, if it exists.')
+    @aiohttp_apispec.response_schema(PluginDisplaySchema(partial=True),
+                                     description='Returns a plugin in `PluginDisplaySchema` format with the requested name, if it exists.')
     async def get_plugin_by_name(self, request: web.Request):
         plugin = await self.get_object(request)
         return web.json_response(plugin)

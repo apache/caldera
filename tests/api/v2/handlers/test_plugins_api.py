@@ -20,10 +20,11 @@ import json
 import pytest
 
 from http import HTTPStatus
+from unittest import mock
 
 from app.objects.c_plugin import Plugin
 from app.service.auth_svc import HEADER_API_KEY
-from app.service.plugin_svc import PluginChangeFailed, PluginChangeRefused
+from app.service.plugin_svc import PluginChangeFailed, PluginChangeRefused, PluginService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -221,6 +222,40 @@ class TestChangePlugins:
             assert [p['in'] for p in parameters] == ['path', 'body']
             schema = parameters[1]['schema']['$ref'].rsplit('/', 1)[1]
             assert schema in docs['definitions']
+
+    async def test_documentation_names_every_field_of_an_answer(self, api_v2_client, api_cookies, send):
+        """Each address for plugins, as the server has it, answers with the fields that its documentation names, each of the type
+        that it says, and with no other.
+        The service for plugins is the real one: a field that only it adds counts too."""
+        services = BaseService.get_services()
+        services['plugin_svc'] = PluginService()
+        async with api_v2_client.get('/api/docs/swagger.json', cookies=api_cookies) as resp:
+            docs = await resp.json()
+        pages = [(method.upper(), path) for path, methods in docs['paths'].items() if '/plugins' in path for method in methods if method != 'head']
+        assert len(pages) >= 4
+        different, types = {}, dict(string=str, boolean=bool, integer=int, number=(int, float), array=list, object=dict)
+        try:
+            for method, path in pages:
+                data_svc = services['data_svc']
+                data_svc.ram['plugins'].clear()
+                plugin = await data_svc.store(Plugin(name='test_plugin', enabled=True, description='x', address='x'))
+                plugin.supports = Plugin.LIVE_ACTIONS
+                with mock.patch.object(PluginService, '_reload', mock.AsyncMock()), mock.patch.object(PluginService, '_switch', mock.AsyncMock()):
+                    status, answer = await send(method, path.replace('{name}', plugin.name), '{}' if method != 'PATCH' else '{"enabled": true}', user='red')
+                assert status == 200, (method, path, answer)
+                answer = json.loads(answer)[0] if isinstance(answer, str) else answer
+                schema = docs['paths'][path][method.lower()]['responses']['200']['schema']
+                named = docs['definitions'][schema.get('items', schema)['$ref'].rsplit('/', 1)[1]]['properties']
+                if set(named) != set(answer):
+                    different[method, path] = dict(only_in_the_answer=set(answer) - set(named), only_in_the_documentation=set(named) - set(answer))
+                for name in set(named) & set(answer):
+                    entries = answer[name] if named[name]['type'] == 'array' and isinstance(answer[name], list) else []
+                    if type(answer[name]) is not types[named[name]['type']] or any(type(e) is not types[named[name]['items']['type']] for e in entries):
+                        different[method, path, name] = named[name], answer[name]
+        finally:
+            del services['plugin_svc']
+            services['data_svc'].ram['plugins'].clear()
+        assert different == {}
 
 
 class TestPluginsApi:

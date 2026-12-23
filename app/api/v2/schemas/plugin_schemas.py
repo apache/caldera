@@ -36,11 +36,14 @@ class PluginReloadSchema(ma.Schema):
     """No fields: the body of a reload is an empty object."""
 
 
-class PluginChangeResultSchema(PluginSchema):
+class PluginDisplaySchema(PluginSchema):
+    """What an answer shows of a plugin."""
 
     class Meta:
         exclude = ('data_dir', 'access')
 
+
+class PluginChangeResultSchema(PluginDisplaySchema):
     saved = ma.fields.Boolean()
     reasons = ma.fields.List(ma.fields.String())
     not_loaded = ma.fields.List(ma.fields.String(), metadata=dict(
