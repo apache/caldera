@@ -25,6 +25,7 @@ import importlib
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 import pickle
 import re
@@ -1390,6 +1391,64 @@ class TestNothingOfTheOtherTeam:
         assert own == (way not in self.WITHOUT_NAMES)  # else the test looks for something that no answer can hold
         if plugin_svc._task:
             plugin_svc._task.cancel()
+
+
+class TestIdsThatSomethingElseHas:
+    """What is stored keeps its id. The answer and the log name the objects of the plugin that are left out, when a red user
+    cannot see why. The kinds are those that the data folder of the plugin brings."""
+
+    MANY = {'data/sources/s%02d.yml' % n: 'id: s%02d\nname: s%02d\nfacts: []\n' % (n, n) for n in range(25)}
+
+    @staticmethod
+    async def change(client, body, path='/api/v2/plugins/demo', method='PATCH'):
+        async with client.request(method, path, data=body, headers=RED) as resp:
+            text = await resp.text()
+            assert resp.status == 200, text
+            return json.loads(text), text
+
+    @staticmethod
+    async def objects_of(plugin):
+        """What the data folder of the plugin brings, by kind. The plugin is off, before and after."""
+        plugin.data_dir = 'plugins/%s/data' % plugin.name  # otherwise set when it is turned on
+        data_svc, before = BaseService.get_service('data_svc'), {kind: list(objects) for kind, objects in core_objects().items()}
+        assert await data_svc.load_plugin_data(plugin) == []
+        brought = {kind: [obj for obj in objects if obj not in before[kind]] for kind, objects in core_objects().items()}
+        for kind, objects in brought.items():
+            data_svc.ram[kind][:] = [obj for obj in data_svc.ram[kind] if obj not in objects]
+        await data_svc.remove_plugin_data(plugin)
+        return {kind: objects for kind, objects in brought.items() if objects and kind != 'plugins'}
+
+    @pytest.mark.parametrize('team', BaseWorld.Access)
+    async def test_every_kind(self, api_v2_client, plugin_svc, add_plugin, caplog, team):
+        demo = await add_plugin(on=False, **FILES)
+        ram = BaseService.get_service('data_svc').ram
+        brought = await self.objects_of(demo)
+        assert len(brought) >= 5, list(brought)
+        for kind, objects in brought.items():
+            stored = copy.copy(objects[0])
+            stored.access, stored.plugin, stored.description = team, '', SECRET
+            if stored.unique != stored.name:
+                stored.name = SECRET
+            ram[kind].append(stored)
+            caplog.clear()
+            for call in (dict(body=TURN_ON), dict(body='{}', path='/api/v2/plugins/demo/reload', method='POST')):
+                answer, text = await self.change(api_v2_client, **call)
+                assert (answer['state'], answer['reasons'], [o for o in ram[kind] if o.unique == stored.unique]) == ('on', [], [stored])
+                name = '%s "%s"' % (type(stored).__name__.lower(), stored.unique)
+                unseen = team not in (BaseWorld.Access.APP, BaseWorld.Access.RED)
+                assert answer.get('not_loaded') == ([name] if unseen else None), (kind, call)
+                assert SECRET not in text + caplog.text and ('its %s is not loaded' % name in caplog.text) == unseen, (kind, call)
+            await self.change(api_v2_client, '{"enabled": false}')
+            ram[kind].remove(stored)
+
+    async def test_long_list_is_cut(self, api_v2_client, plugin_svc, add_plugin):
+        demo = await add_plugin(on=False, **FILES, **self.MANY)
+        sources = (await self.objects_of(demo))['sources']
+        for source in sources:
+            source.access, source.plugin = BaseWorld.Access.BLUE, ''
+        BaseService.get_service('data_svc').ram['sources'] += sources
+        answer, _ = await self.change(api_v2_client, TURN_ON)
+        assert len(sources) == 26 and answer['not_loaded'] == ['source "demo-source"', *('source "s%02d"' % n for n in range(19)), 'and 6 more']
 
 
 STUBBORN = '''

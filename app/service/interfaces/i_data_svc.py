@@ -54,10 +54,10 @@ class DataServiceInterface(ObjectServiceInterface):
     def load_plugin_data(self, plugin):
         """
         Read the data files of one plugin into the object store. A stored object of someone else is never changed: the
-        user's own copy wins, as it does when the server starts, and one of another plugin is reported.
+        user's own copy wins, as it does when the server starts.
 
         :param plugin:
-        :return: a list of the stored objects that the plugin also has and that belong to another plugin
+        :return: a list of the stored objects that the plugin also has and that belong to someone else
         """
         raise NotImplementedError
 

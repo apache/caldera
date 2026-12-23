@@ -41,9 +41,12 @@ class PluginServiceInterface(abc.ABC):
         An unfinished operation, a schedule or an agent that needs the plugin keeps it on, also when a step only needs
         one of its payloads. The reasons are for a red user and name nothing of the other team.
 
+        The result also has `not_loaded` when objects of the plugin were left out, because something that a red user cannot
+        see has their id: a list with the kind and the id of each.
+
         :param plugin:
         :param enabled: True or False
-        :return: dict(saved=was the choice written to the settings file, reasons=why a restart is needed)
+        :return: dict(saved=was the choice written to the settings file, reasons=why a restart is needed).
         :raises PluginChangeRefused: nothing was touched
         :raises PluginChangeFailed: the change was tried and undone as far as possible
         """

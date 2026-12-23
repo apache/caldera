@@ -57,7 +57,5 @@ class PluginApiManager(BaseApiManager):
 
     @staticmethod
     def _shorten(details):
-        reasons = details.get('reasons', [])
-        if len(reasons) > MAX_REASONS:
-            details = dict(details, reasons=[*reasons[:MAX_REASONS], f'and {len(reasons) - MAX_REASONS} more'])
-        return details
+        return {key: [*value[:MAX_REASONS], f'and {len(value) - MAX_REASONS} more'] if isinstance(value, list) and len(value) > MAX_REASONS
+                else value for key, value in details.items()}

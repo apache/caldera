@@ -91,12 +91,15 @@ class PluginService(PluginServiceInterface, BaseService):
         self._saved = True  # False while the settings file does not hold the choices made
 
     async def switch(self, plugin: Plugin, enabled: bool) -> dict:
-        await self._one_at_a_time(plugin, functools.partial(self._switch, plugin, enabled))
-        return dict(saved=self._saved, reasons=self._restart_reasons(plugin))
+        not_loaded = await self._one_at_a_time(plugin, functools.partial(self._switch, plugin, enabled))
+        return self._result(plugin, not_loaded)
 
     async def reload(self, plugin: Plugin) -> dict:
-        await self._one_at_a_time(plugin, functools.partial(self._reload, plugin))
-        return dict(saved=self._saved, reasons=self._restart_reasons(plugin))
+        not_loaded = await self._one_at_a_time(plugin, functools.partial(self._reload, plugin))
+        return self._result(plugin, not_loaded)
+
+    def _result(self, plugin, not_loaded):
+        return dict(saved=self._saved, reasons=self._restart_reasons(plugin), **(dict(not_loaded=not_loaded) if not_loaded else {}))
 
     async def close(self) -> None:
         self._closing = True
@@ -118,7 +121,7 @@ class PluginService(PluginServiceInterface, BaseService):
 
         async def run():
             try:
-                await change()
+                return await change()
             except PluginChangeError:
                 raise
             except Exception as e:  # nobody knows how far it came
@@ -130,20 +133,22 @@ class PluginService(PluginServiceInterface, BaseService):
                 self._lock.release()
         # A task of the server, so that a browser that goes away does not stop the change half-way
         self._task = task = asyncio.create_task(run())
-        await asyncio.shield(task)
+        return await asyncio.shield(task)
 
     async def _switch(self, plugin, enabled):
         if enabled:
             self._refuse_for(self._needs_someone_at_the_server(plugin), 'The plugin cannot be turned on from a web page')
         else:
             self._refuse_for(self._must_stay_on(plugin), 'The plugin must stay on')
+        not_loaded = None
         if enabled and not plugin.enabled and 'on' in plugin.live and 'on' in self._supports_on_disk(plugin):
-            await self._turn_on(plugin)
+            not_loaded = await self._turn_on(plugin)
         elif not enabled and (plugin.enabled or plugin.started) and 'off' in plugin.live:
             self._refuse_for(self._in_use(plugin), 'The plugin is in use')
             plugin.leftovers = await self._stop(plugin)
         plugin.error = None
         self._save_choice(plugin, enabled)
+        return not_loaded
 
     async def _reload(self, plugin):
         if not plugin.enabled:
@@ -163,7 +168,7 @@ class PluginService(PluginServiceInterface, BaseService):
             return
         old_modules = self._take_modules(plugin)
         try:
-            await self._start(plugin)
+            return await self._start(plugin)
         except PluginChangeFailed as new:
             self._put_modules(plugin, old_modules)
             if plugin.leftovers:
@@ -194,13 +199,14 @@ class PluginService(PluginServiceInterface, BaseService):
             return await self._start(plugin)
         old_modules = self._take_modules(plugin)
         try:
-            await self._start(plugin)
+            return await self._start(plugin)
         except PluginChangeFailed:
             self._put_modules(plugin, old_modules)
             raise
 
     async def _start(self, plugin):
-        """Start the plugin, or raise PluginChangeFailed after undoing everything."""
+        """Start the plugin, or raise PluginChangeFailed after undoing everything. Returns which of its objects core did not
+        take, because something that a red user cannot see has their id."""
         app_svc, data_svc, file_svc = (self.get_service(name) for name in ('app_svc', 'data_svc', 'file_svc'))
         await self._detach(plugin)  # such as objects of it that the saved state has brought back
         self._remove_services(plugin)
@@ -229,17 +235,22 @@ class PluginService(PluginServiceInterface, BaseService):
 
         try:
             await run(enable)
-            taken = await data_svc.load_plugin_data(plugin)
+            kept = await data_svc.load_plugin_data(plugin)
+            taken = [obj for obj in kept if getattr(obj, 'plugin', None)]
             if taken:
                 plugins = {p.name: p for p in data_svc.ram['plugins']}
                 raise PluginChangeFailed('it replaces what is already there: %s' % ', '.join(sorted({
                     '%s "%s" belongs to plugin "%s"' % (type(obj).__name__.lower(), obj.name, obj.plugin)
                     if self._red_may_see(obj, plugins.get(obj.plugin)) else 'something that you cannot see' for obj in taken})))
+            not_loaded = sorted('%s "%s"' % (type(obj).__name__.lower(), obj.unique) for obj in kept if not self._red_may_see(obj))
+            for name in not_loaded:
+                self.log.warning('Plugin=%s: its %s is not loaded, something else has this id' % (plugin.name, name), extra=dict(markup=False))
             await run(plugin.expand)
             await data_svc.create_or_update_everything_adversary()
             app_svc.use_plugin_templates(plugin.name, True)
             await run_with_limit(functools.partial(app_svc.plugin_routes.swap, plugin.name, application),
                                  self.HOOK_LIMIT, self.GRACE)
+            return not_loaded
         except Exception as e:
             reason = ('; '.join([str(e), *e.details.get('reasons', ())]) if isinstance(e, PluginChangeError)
                       else '%s: %s' % (type(e).__name__, e))

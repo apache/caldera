@@ -43,3 +43,5 @@ class PluginChangeResultSchema(PluginSchema):
 
     saved = ma.fields.Boolean()
     reasons = ma.fields.List(ma.fields.String())
+    not_loaded = ma.fields.List(ma.fields.String(), metadata=dict(
+        description='Objects of the plugin that were left out, because something that you cannot see has their id. Only there if there are any.'))
