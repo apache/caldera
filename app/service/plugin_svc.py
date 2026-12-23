@@ -23,9 +23,7 @@ import importlib.util
 import inspect
 import os
 import pickle
-import shutil
 import sys
-import tempfile
 import warnings
 from collections import deque
 
@@ -35,6 +33,7 @@ from aiohttp import web
 from app.objects.c_plugin import Plugin
 from app.service.interfaces.i_plugin_svc import PluginServiceInterface
 from app.utility.base_service import BaseService
+from app.utility.config_util import write_config_file
 from app.utility.time_limit import run_with_limit
 
 CONTAINERS = (dict, list, tuple, set, frozenset, deque)
@@ -588,17 +587,6 @@ class PluginService(PluginServiceInterface, BaseService):
 
     def _write_plugins(self, names):
         """Change only the list of plugins in the settings file. The file is whole at every moment."""
-        path = os.path.realpath(self._config_path)
-        settings = self.strip_yml(path)[0]
+        settings = self.strip_yml(self._config_path)[0]
         settings['plugins'] = names
-        handle, new_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.%s.' % os.path.basename(path))
-        try:
-            with os.fdopen(handle, 'w') as new:
-                new.write(yaml.dump(settings))
-                new.flush()
-                os.fsync(new.fileno())
-            shutil.copymode(path, new_path)
-            os.replace(new_path, path)
-        except BaseException:
-            os.remove(new_path)
-            raise
+        write_config_file(self._config_path, yaml.dump(settings))

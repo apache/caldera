@@ -259,9 +259,8 @@ class AppService(AppServiceInterface, BaseService):
     async def teardown(self, main_config_file='default'):
         """Stop the server and save its state. Every step runs, whatever happens in the steps before it."""
         with self._log_failure('wait for a running change of a plugin'):
-            plugin_svc = self.get_service('plugin_svc')
-            if plugin_svc:
-                await plugin_svc.close()
+            if self.get_service('plugin_svc'):
+                await self.get_service('plugin_svc').close()
         with self._log_failure('stop the plugins'):
             await self._destroy_plugins()
         with self._log_failure('stop the contacts'):

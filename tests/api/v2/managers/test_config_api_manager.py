@@ -127,8 +127,8 @@ def test_update_main_config_throws_exception_on_sensitive_field(base_world, data
 
 def test_no_protected_setting_can_be_changed(base_world, data_svc):
     manager = ConfigApiManager(data_svc, None)
-    protected = config_api_manager.SENSITIVE_CONFIG_PROPS | config_api_manager.PLUGIN_LIST_PROPS
-    assert {'users', 'plugins', 'plugin', 'plugins.live.enabled'} <= protected
+    protected = config_api_manager.SENSITIVE_CONFIG_PROPS | {'plugin', 'plugins'}
+    assert {'users', 'plugins.live.enabled'} <= protected
     before = copy.deepcopy(base_world.get_config(name='main'))
     for prop in protected:
         with pytest.raises(ConfigUpdateNotAllowed):

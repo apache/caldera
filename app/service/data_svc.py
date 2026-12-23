@@ -458,7 +458,7 @@ class DataService(DataServiceInterface, BaseService):
             await self._load_sources(plug)
             await self._load_packers(plug)
         except Exception as e:
-            self.log.debug(repr(e), exc_info=True)
+            self.log.exception(f'Failed to load all data of plugin {plug.name}: {e}')
 
     async def _finish_tasks(self, async_tasks):
         for task in async_tasks:

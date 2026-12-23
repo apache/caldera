@@ -18,9 +18,9 @@
 """Whenever a write of the settings ends or fails, conf/ holds whole settings, with the owner and rights they had. Only
 the owner of the folder can read a new file.
 
-The settings are written when a server starts for the first time, when it starts with passwords in plain text and when it
-stops. Each test runs all three in a new folder and looks at every file that it finds there, so another settings file, or
-another step of the writing, is tested without a change here.
+The settings are written when a server starts for the first time, when it starts with passwords in plain text, when a plugin
+is turned on or off and when it stops. Each test runs all of them in a new folder and looks at every file that it finds
+there, so another settings file, or another step of the writing, is tested without a change here.
 """
 
 import asyncio
@@ -38,6 +38,7 @@ from argon2 import PasswordHasher
 
 import app
 from app.service.app_svc import AppService
+from app.service.plugin_svc import PluginService
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import ensure_local_config, write_config_file
 
@@ -66,10 +67,17 @@ def _stop():
         loop.close()
 
 
+def _switch_a_plugin(environment):
+    """What a running server does with them when a plugin is turned on. It saves the settings again when it stops."""
+    BaseWorld.apply_config('main', dict(PLAIN))
+    PluginService(config_path='conf/%s.yml' % environment)._write_plugins(['one', 'two', 'three'])
+
+
 # The files that are there before -> what writes the settings
 WRITERS = {
     'first-start': (['default'], lambda: _start('local')),
     'start-with-plain-passwords': (['default', 'other'], lambda: _start('other')),
+    'plugin-switched': (['default', 'other'], lambda: _switch_a_plugin('other')),
     'stop': (['default', 'local', 'agents', 'payloads'], _stop),
 }
 
