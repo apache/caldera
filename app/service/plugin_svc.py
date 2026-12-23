@@ -332,15 +332,19 @@ class PluginService(PluginServiceInterface, BaseService):
         return its_own, inside
 
     @staticmethod
-    def _modules_running(task):
-        """Names of the modules whose coroutines the task is in, outermost first."""
-        modules, coroutine = [], task.get_coro()
+    def _frames_of(task):
+        """The frames of the coroutines that the task is in, outermost first."""
+        frames, coroutine = [], task.get_coro()
         while coroutine is not None:
             frame = getattr(coroutine, 'cr_frame', None) or getattr(coroutine, 'gi_frame', None)
             if frame:
-                modules.append(frame.f_globals.get('__name__', ''))
+                frames.append(frame)
             coroutine = getattr(coroutine, 'cr_await', None) or getattr(coroutine, 'gi_yieldfrom', None)
-        return modules
+        return frames
+
+    def _modules_running(self, task):
+        """Names of the modules whose coroutines the task is in, outermost first."""
+        return [frame.f_globals.get('__name__', '') for frame in self._frames_of(task)]
 
     def _places_with_its_code(self, plugin):
         """Where services, or the classes and modules of core, still point at code of the plugin."""
@@ -412,6 +416,7 @@ class PluginService(PluginServiceInterface, BaseService):
         ram, name, reasons, unseen = self.get_service('data_svc').ram, plugin.name, set(), set()
         abilities = {a.ability_id: a for a in ram['abilities']}
         plugins = {p.name: p for p in ram['plugins']}
+        objectives = {o.id: o for o in ram['objectives']}
         obfuscators = {o.name: plugin_of(o.module) for o in ram['obfuscators']}
         serves = self._payloads_of(plugin)
 
@@ -425,9 +430,19 @@ class PluginService(PluginServiceInterface, BaseService):
         def needs(ability):
             return ability is not None and (runs_its_code(ability) or any(serves(p) for e in ability.executors for p in e.payloads))
 
+        def waits(link):
+            return not link.finish and not link.can_ignore()
+
+        def is_over(operation):
+            """One that a plugin made and core never ran gets no finish time when a user ends it. One that core runs may still
+            clean up when its state says that it has ended."""
+            ended = operation.state in (operation.States.FINISHED.value, operation.States.OUT_OF_TIME.value)
+            return operation.finish or ended and not any(map(waits, operation.chain)) and not any(
+                frame.f_locals.get('self') is operation for task in asyncio.all_tasks() for frame in self._frames_of(task))
+
         def check_links(links, label, *named):
             for link in links:
-                if not link.finish and not link.can_ignore() and (needs(link.ability) or any(map(serves, link.executor.payloads))):
+                if waits(link) and (needs(link.ability) or any(map(serves, link.executor.payloads))):
                     add('%s: waiting step "%s"' % (label, link.ability.name), *named, link.ability, abilities.get(link.ability.ability_id))
 
         def check(operation, label, *named):
@@ -440,10 +455,13 @@ class PluginService(PluginServiceInterface, BaseService):
                 ability = abilities.get(step if isinstance(step, str) else step.get('ability_id'))
                 if needs(ability):
                     add('%s: ability "%s"' % (label, ability.name), *named, ability)
+            objective = objectives.get(operation.adversary.objective) if operation.adversary and not operation.objective else None
+            if getattr(objective, 'plugin', None) == name:  # one that has started has its own copy
+                add('%s: objective "%s"' % (label, objective.name), *named, objective)
             check_links(operation.chain, label, *named)
 
         for operation in ram['operations']:
-            if not operation.finish:
+            if not is_over(operation):
                 check(operation, 'operation "%s"' % operation.name, operation)
         for schedule in ram['schedules']:
             check(schedule.task, 'schedule "%s"' % schedule.task.name, schedule, schedule.task)

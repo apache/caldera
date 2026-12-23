@@ -32,6 +32,7 @@ import socket
 import stat
 import sys
 import types
+import weakref
 from unittest.mock import AsyncMock
 
 import pytest
@@ -262,6 +263,13 @@ def held_code_of(name):
     return found
 
 
+def code_of(name):
+    """Weak references to every class and function that the loaded files of a plugin define, by name."""
+    return {'%s.%s' % (module.__name__, key): weakref.ref(thing) for module in list(sys.modules.values()) for key, thing in list(vars(module).items())
+            if module.__name__.startswith('plugins.%s.' % name) and (inspect.isclass(thing) or inspect.isfunction(thing))
+            and thing.__module__ == module.__name__}
+
+
 def open_ports():
     """How many TCP ports this process listens on, no matter who opened them."""
     found = set()
@@ -291,7 +299,10 @@ async def app_svc(api_v2_client, plugin_on_disk, monkeypatch):
     app_svc.plugin_routes.drain_timeout = 0.1
     await asyncio.sleep(0.01)  # core's page packs
     app_svc.application.router.freeze()  # as in the running server
-    monkeypatch.setitem(BaseWorld._app_configuration, 'main', copy.deepcopy(BaseWorld.get_config()))
+    for section, values in list(BaseWorld._app_configuration.items()):
+        monkeypatch.setitem(BaseWorld._app_configuration, section, copy.deepcopy(values))
+    monkeypatch.setattr(app_svc, 'sections_of_core', tuple(BaseWorld._app_configuration), raising=False)
+    assert {'main', 'agents', 'payloads'} <= set(app_svc.sections_of_core)
     BaseWorld.set_config('main', 'plugins', ['other'])
     data_svc = BaseService.get_service('data_svc')
     monkeypatch.setattr(data_svc, 'kinds_of_core', tuple(data_svc.schema), raising=False)
@@ -381,6 +392,9 @@ def shape(app_svc):
             listeners=len(services['event_svc'].global_listeners),
             requirements=sorted(services['planning_svc']._cached_requirement_modules),
             templates=app_svc._template_loader().searchpath,
+            settings={(section, name): sorted(map(str, value)) if isinstance(value, list) else copy.deepcopy(value)
+                      for section in app_svc.sections_of_core for name, value in BaseWorld.get_config(name=section).items()
+                      if name != 'plugins' and not name.startswith('demo.')},  # what a test changes itself
             ports=open_ports(),
             tasks=sorted(t.get_coro().__qualname__ for t in asyncio.all_tasks() if t.get_coro().__qualname__ != 'RequestHandler.start'),
         )
@@ -682,8 +696,11 @@ async def add_waiting_page(services):
                 await plugin_svc.switch(plugin, True)
                 assert changes(on, shape()) == {}, plugin.name
             if 'reload' in plugin.live:
+                old = code_of(plugin.name)
                 assert await plugin_svc.reload(plugin) == dict(saved=True, reasons=[]), plugin.name
                 assert changes(on, shape()) == {}, plugin.name
+                gc.collect()
+                assert old and [name for name, thing in old.items() if thing() is not None] == [], plugin.name
             pickle.loads(pickle.dumps({k: v for k, v in data_svc.ram.items() if k not in data_svc.NOT_SAVED}))
             await plugin_svc.switch(plugin, False)
             assert outside == [], plugin.name
@@ -1012,6 +1029,14 @@ IN_USE = {
     'own planner with its code': lambda ram: ram['operations'].append(operation(planner=Planner(name='x', module='plugins.demo.app.parts'))),
     'obfuscator': lambda ram: ram['operations'].append(operation(obfuscator='demo')),
     'schedule': lambda ram: ram['schedules'].append(Schedule(schedule='0 0 * * *', task=operation(steps=[ABILITY]))),
+    'objective of a schedule': lambda ram: (
+        ram['schedules'].append(Schedule(schedule='0 0 * * *', task=operation())),
+        setattr(ram['schedules'][-1].task.adversary, 'objective', 'demo-objective')),
+    'ended operation with a waiting link': lambda ram: (
+        ram['operations'].append(operation(state='finished')), ram['operations'][-1].chain.append(link(stored_ability(ram)))),
+    'ended operation that still cleans up': lambda ram: (
+        ram['operations'].append(operation(steps=[ABILITY], state='finished')),
+        asyncio.ensure_future(ram['operations'][-1].apply(None))),  # it waits, as the clean-up does for an agent
     'parser of a step': lambda ram: (
         ram['abilities'].append(by_ability(executors=[Executor(name='sh', platform='linux', parsers=[Parser('plugins.demo.app.parts', [])])])),
         ram['operations'].append(operation(steps=['user']))),
@@ -1033,6 +1058,10 @@ IN_USE = {
 NOT_IN_USE = {
     'finished operation': lambda ram: (
         ram['operations'].append(operation(steps=[ABILITY])), setattr(ram['operations'][-1], 'finish', 'now')),
+    'ended operation that core never ran': lambda ram: ram['operations'].append(operation(steps=[ABILITY], state='finished')),
+    'objective of which the operation has its own copy': lambda ram: (
+        ram['operations'].append(operation()), setattr(ram['operations'][-1].adversary, 'objective', 'demo-objective'),
+        setattr(ram['operations'][-1], 'objective', copy.deepcopy(next(o for o in ram['objectives'] if o.id == 'demo-objective')))),
     'other steps': lambda ram: ram['operations'].append(operation(steps=['mine', 'gone'])),
     'link that ended': lambda ram: (
         ram['operations'].append(operation()), ram['operations'][-1].chain.append(link(stored_ability(ram))),
