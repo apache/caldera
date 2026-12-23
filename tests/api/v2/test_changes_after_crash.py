@@ -27,6 +27,7 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from unittest import mock
@@ -455,11 +456,12 @@ class TestFirstCommands:
         assert server.services['file_svc'].read_records(SERVED_AGENTS) == ([[[two.unique], [two.links[0].id]]], 0)
 
     @pytest.mark.parametrize('path, mode', [('data', 0o555), (SERVED_AGENTS, 0o444), (COMMANDS_GIVEN, 0o444)])
-    async def test_a_file_that_cannot_be_written(self, server, beacon, caplog, path, mode):
+    async def test_a_file_that_cannot_be_written(self, request, server, beacon, caplog, path, mode):
         """The agents get their commands, the log says it once, and when the file can be written again it gets all of them, but
         not in one record."""
         if path != 'data':
             Path(path).write_text('')
+        request.addfinalizer(partial(os.chmod, Path(path).resolve(), 0o755))  # else nobody can delete the folder of a failed test
         os.chmod(path, mode)
         if os.access(path, os.W_OK):
             pytest.skip('This user may write everything')
