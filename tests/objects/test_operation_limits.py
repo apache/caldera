@@ -97,7 +97,9 @@ def make_operation(services, monkeypatch):
                      for i in range(STEPS)]
         for i, executor in enumerate(executors):
             await data_svc.store(Ability(ability_id=str(i), tactic='test', name='step %d' % i, executors=[executor]))
-        await data_svc.store(objective or Objective(id='limited', name='limited', goals=goals or [Goal()], limits=limits))
+        own = Objective(id='limited', name='limited', goals=goals or [Goal()], limits=limits)
+        own.access = BaseWorld.Access.RED  # one that is shared by all teams has no limits
+        await data_svc.store(objective or own)
         agent = Agent(paw='paw', sleep_min=0, sleep_max=0, watchdog=0, executors=['sh'], platform='linux')
         await data_svc.store(agent)
         operation = Operation(name='test', agents=[agent], source=Source(id='source', name='source'), **{

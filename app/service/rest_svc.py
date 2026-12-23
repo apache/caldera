@@ -174,6 +174,10 @@ class RestService(RestServiceInterface, BaseService):
         for obj in data:
             await self._keep_limits(obj)
         self._check_items(Objective, data)
+        for obj in data:
+            errors = Objective.schema.validate(copy.deepcopy(obj))  # narrower than what a file may hold
+            if errors:
+                raise ma.ValidationError(errors)
         r = []
         for obj in data:
             r.extend(await self._persist_objective(access, obj))
@@ -900,6 +904,8 @@ class RestService(RestServiceInterface, BaseService):
             if current[0].limits is None:
                 raise ma.ValidationError('The limits of the stored objective cannot be read. Send the limits it should have.')
             objective['limits'] = dict(current[0].limits)
+        if current and not current[0].takes_limits(objective.get('limits')):
+            raise ma.ValidationError(dict(limits=['The objective %s.' % Objective.NO_SHARED_LIMITS]))
 
     async def _persist_item(self, access, object_class_name, object_class, item):
         if not item.get('id') or not item['id']:

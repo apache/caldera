@@ -78,7 +78,8 @@ class ObjectiveApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['objectives'],
                           summary='Update an objective',
                           description='Update an objective using fields from the `ObjectiveSchema` in the request body. A '
-                                      'limit that is not given stays; to remove limits, use the PUT request.',
+                                      'limit that is not given stays; to remove limits, use the PUT request. An objective '
+                                      'that is shared by all teams, such as the default one, takes no limits (400).',
                           parameters=[{
                             'in': 'path',
                             'name': 'id',
@@ -98,7 +99,8 @@ class ObjectiveApi(BaseObjectApi):
                           summary='Create or update an objective',
                           description='Attempt to update an objective using fields from the `ObjectiveSchema` '
                                       'in the request body. If the objective does not already exist, '
-                                      'then create a new one using the `ObjectiveSchema` format.',
+                                      'then create a new one using the `ObjectiveSchema` format. An objective that is '
+                                      'shared by all teams, such as the default one, takes no limits (400).',
                           parameters=[{
                             'in': 'path',
                             'name': 'id',

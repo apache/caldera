@@ -15,13 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 import uuid
 from types import MappingProxyType
 
 import marshmallow as ma
 
 from app.objects.interfaces.i_object import FirstClassObjectInterface
-from app.objects.secondclass.c_goal import GoalSchema
+from app.objects.secondclass.c_goal import GoalSchema, StoredGoalSchema
 from app.utility.base_object import BaseObject
 
 
@@ -55,12 +56,24 @@ class ObjectiveSchema(ma.Schema):
         return None if kwargs.get('partial') is True else Objective(**data)
 
 
+class StoredObjectiveSchema(ObjectiveSchema):
+    """Reads the data files. Wider than ObjectiveSchema, so that objectives saved by an earlier version still load."""
+
+    goals = ma.fields.List(ma.fields.Nested(StoredGoalSchema))
+
+
 class Objective(FirstClassObjectInterface, BaseObject):
+    """What an operation is to reach, and its limits. An objective that is shared by all teams has no limits, because each
+    team can change it: one that is stored with limits is blocked."""
 
     schema = ObjectiveSchema()
+    load_schema = StoredObjectiveSchema()
+    NO_SHARED_LIMITS = 'is shared by all teams and cannot have limits: save it without them, or make an objective of your own'
 
-    # Class default, because objectives restored from an older version have none. None: the limits cannot be read.
+    # Class defaults, because objectives restored from an older version have none. Limits of None block the objective: no
+    # operation starts with it or takes new steps.
     limits = MappingProxyType({})
+    why_blocked = 'cannot be read'
 
     @property
     def unique(self):
@@ -89,13 +102,26 @@ class Objective(FirstClassObjectInterface, BaseObject):
         self.goals = goals if goals else []
         self.limits = limits if limits else {}
 
+    def takes_limits(self, limits: dict | None) -> bool:
+        return not limits or self.access != self.Access.APP
+
+    def block(self, why: str) -> None:
+        self.limits, self.why_blocked = None, why
+
     def store(self, ram):
         existing = self.retrieve(ram['objectives'], self.unique)
         if not existing:
             ram['objectives'].append(self)
+            self._block_shared_limits()
             return self.retrieve(ram['objectives'], self.unique)
         existing.update('name', self.name)
         existing.update('description', self.description)
         existing.update('goals', self.goals)
         existing.update('limits', self.limits)
+        existing._block_shared_limits()
         return existing
+
+    def _block_shared_limits(self):
+        if not self.takes_limits(self.limits):
+            self.block(self.NO_SHARED_LIMITS)
+            logging.warning('Operations with the objective %s will not start: it %s.', self.id, self.why_blocked)

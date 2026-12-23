@@ -569,11 +569,11 @@ class TestDataService:
         # An earlier version of the objective, as restored from a saved state, must not be used either.
         await data_svc.store(Objective(id='bad', name='bad'))
         for _ in range(2):
-            await data_svc._load_objectives(Plugin(data_dir=str(tmp_path)))
+            await data_svc._load_objectives(Plugin(data_dir=str(tmp_path), access=BaseWorld.Access.RED))
             limits = {objective.id: objective.limits for objective in await data_svc.locate('objectives')}
             assert limits == dict(a=dict(max_steps=5), z=dict(max_steps=5), bad=None)
         (folder / file_name).write_text('id: bad\nname: bad\n')
-        await data_svc._load_objectives(Plugin(data_dir=str(tmp_path)))
+        await data_svc._load_objectives(Plugin(data_dir=str(tmp_path), access=BaseWorld.Access.RED))
         assert (await data_svc.locate('objectives', dict(id='bad')))[0].limits == {}
 
     async def test_default_objective_that_cannot_be_read_is_not_replaced(self, tmp_path):

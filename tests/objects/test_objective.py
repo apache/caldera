@@ -144,7 +144,9 @@ class TestLimits:
 
     def test_store_updates_and_removes_limits(self):
         ram = dict(objectives=[])
-        stored = Objective(id='123', name='test', limits=dict(max_steps=5)).store(ram)
+        objective = Objective(id='123', name='test', limits=dict(max_steps=5))
+        objective.access = objective.Access.RED
+        stored = objective.store(ram)
         Objective(id='123', name='test', limits=dict(max_steps=3)).store(ram)
         assert stored.limits == dict(max_steps=3)
         Objective(id='123', name='test').store(ram)

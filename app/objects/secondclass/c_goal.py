@@ -16,6 +16,7 @@
 # under the License.
 
 import math
+import unicodedata
 
 import marshmallow as ma
 
@@ -34,9 +35,14 @@ OPERATORS = {
 }
 
 
+def check_name(name):
+    if any(unicodedata.category(character) in ('Cc', 'Zl', 'Zp') for character in name):
+        raise ma.ValidationError('A name has one line and no control characters.')
+
+
 class GoalSchema(ma.Schema):
 
-    target = ma.fields.String()
+    target = ma.fields.String(validate=check_name)
     value = ma.fields.String()
     count = ma.fields.Integer()
     operator = ma.fields.String(validate=ma.validate.OneOf(
@@ -51,6 +57,12 @@ class GoalSchema(ma.Schema):
     @ma.post_load
     def build_goal(self, data, **_):
         return Goal(**data)
+
+
+class StoredGoalSchema(GoalSchema):
+    """Reads the goals in data files too, where a name may be of a version that took any text."""
+
+    target = ma.fields.String()
 
 
 class Goal(BaseObject):

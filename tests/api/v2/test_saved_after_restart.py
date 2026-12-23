@@ -22,6 +22,7 @@ the server makes by itself at a first start, and one ordinary object of each kin
 """
 
 import inspect
+import json
 import pathlib
 
 import pytest
@@ -63,6 +64,7 @@ KNOWN_ISSUES = {
     ('planners', 'ordinary'): {'ignore_enforcement_modules'},  # Used after the next start only.
     ('sources', 'ordinary'): {'facts', 'relationships',  # Accepted together with the id only.
                               'adjustments'},  # Used after the next start only.
+    ('objectives', DEFAULT_OBJECTIVE_ID): {'limits'},  # Not an issue: it is shared by all teams, so it takes none.
 }
 
 
@@ -76,6 +78,8 @@ class TestSavedAfterRestart:
             path = pathlib.Path('data', kind, 'discovery' if kind == 'abilities' else '', 'ordinary.yml')
             path.parent.mkdir(parents=True)
             path.write_text(yaml.safe_dump(content))
+        monkeypatch.setattr(BaseService.get_service('data_svc'), '_owners', None)  # read again
+        pathlib.Path('data/owner_store').write_text(json.dumps({'data/objectives/ordinary.yml': 'RED'}))
 
     @staticmethod
     def _get_routes(client):
@@ -130,7 +134,7 @@ class TestSavedAfterRestart:
         data_svc = BaseService.get_service('data_svc')
         await self._restart(data_svc, False)
         await api_v2_client.patch('/api/v2/objectives/' + DEFAULT_OBJECTIVE_ID, cookies=api_cookies,
-                                  json=dict(name='renamed', limits=dict(max_steps=1)))
+                                  json=dict(name='renamed'))
         await self._restart(data_svc, False)
         for objective in ({}, dict(objective='')):
             saved = await RestService().persist_adversary(dict(access=[BaseWorld.Access.RED]),
@@ -138,7 +142,7 @@ class TestSavedAfterRestart:
             assert saved[0]['objective'] == DEFAULT_OBJECTIVE_ID
         operation = Operation(name='test', adversary=(await data_svc.locate('adversaries', dict(adversary_id='own')))[0])
         await operation._load_objective(data_svc)
-        assert (operation.objective.name, operation.objective.limits) == ('renamed', dict(max_steps=1))
+        assert operation.objective.name == 'renamed'
 
     async def test_default_objective_that_cannot_be_read_stays_blocked(self, own_data):
         """An operation must not run without limits because the file with the limits is damaged."""

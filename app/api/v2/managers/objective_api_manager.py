@@ -38,12 +38,22 @@ class ObjectiveApiManager(BaseApiManager):
         stored = self._dump_loadable_fields(obj) if in_memory_only else self._read_file(file_path)
         if stored and isinstance(data.get('limits'), dict) and isinstance(stored.get('limits'), dict):
             data['limits'] = {**stored['limits'], **data['limits']}
-        if stored is None or obj.schema.validate(copy.deepcopy({**stored, **data})):
+        if stored is None or obj.load_schema.validate(copy.deepcopy({**stored, **data})):
             raise DataValidationError('The file of this objective cannot be read. Send the whole objective with PUT to replace it.',
                                       name=id_property, value=getattr(obj, id_property))
+        self._check_limits(obj, data.get('limits', stored.get('limits')))
         if in_memory_only:
             return await self.replace_on_disk_object(obj, {**stored, **data}, ram_key, id_property)
         return await super().update_on_disk_object(obj, data, ram_key, id_property, obj_class)
+
+    async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
+        self._check_limits(obj, data.get('limits'))
+        return await super().replace_on_disk_object(obj, data, ram_key, id_property)
+
+    @staticmethod
+    def _check_limits(obj: Any, limits: Optional[dict]) -> None:
+        if not obj.takes_limits(limits):
+            raise DataValidationError('The objective %s.' % obj.NO_SHARED_LIMITS, name='limits', value=limits)
 
     @staticmethod
     def _dump_loadable_fields(obj: Any) -> dict:

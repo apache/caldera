@@ -599,7 +599,7 @@ class DataService(DataServiceInterface, BaseService):
             objective.access = access
             await self.store(objective)
         for objective in await self.locate('objectives', match=dict(id=objective_id)):
-            objective.limits = None
+            objective.block(Objective.why_blocked)
 
     async def _load_payloads(self, plugin):
         payload_config = dict(

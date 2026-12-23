@@ -312,7 +312,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """Tell which limit of the objective is reached; empty if none is. Limits that cannot be read allow no new steps."""
         limits = self.objective.limits if self.objective else {}
         if limits is None:
-            return 'The objective "%s" cannot be read, so its limits are not known.' % self.objective.name
+            return 'No new steps: the objective "%s" %s.' % (self.objective.name, self.objective.why_blocked)
         if limits:
             if self.minutes_used >= limits.get('max_minutes', math.inf):
                 return 'The time limit of the objective is reached: %s min.' % limits['max_minutes']
@@ -357,7 +357,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             return 'The operation did not start: the objective %s of the adversary "%s" does not exist.' % (
                 self.adversary.objective, self.adversary.name)
         if LimitsSchema().validate(objective.limits):
-            return 'The operation did not start: the objective "%s" cannot be read.' % objective.name
+            return 'The operation did not start: the objective "%s" %s.' % (objective.name, objective.why_blocked)
         return ''
 
     async def close(self, services):
