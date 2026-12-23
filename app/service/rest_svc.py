@@ -13,7 +13,7 @@ import marshmallow as ma
 import yaml
 from aiohttp import web
 
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_ability import Ability
@@ -492,7 +492,6 @@ class RestService(RestServiceInterface, BaseService):
         """
         if not adv.get('id') or not adv['id']:
             adv['id'] = str(uuid.uuid4())
-        obj_default = (await self._services.get('data_svc').locate('objectives', match=dict(name='default')))[0]
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='data')
         if file_path:
             # exists
@@ -506,7 +505,7 @@ class RestService(RestServiceInterface, BaseService):
             allowed = self._get_allowed_from_access(access)
             final = adv
         if not final.get('objective'):
-            final['objective'] = obj_default.id
+            final['objective'] = DEFAULT_OBJECTIVE_ID
         await self._save_and_refresh_item(file_path, Adversary, final, allowed)
         stored_adv = await self._services.get('data_svc').locate('adversaries', dict(adversary_id=final["id"]))
         for a in stored_adv:
