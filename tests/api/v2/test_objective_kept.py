@@ -41,8 +41,6 @@ from app.utility.base_service import BaseService
 OWN = 'own-objective'
 ID_NAMES = ('id', 'adversary_id', 'paw', 'name', 'operation_id', 'planner_id', 'ability_id', 'link_id')
 JSON_VALUES = (None, True, 0, -1, 1.5, 'text', '', [], ['a'], {}, dict(a=1))
-# Values that the server does not answer yet, by field: a goal that is not an object. Remove the entry when it refuses them.
-NOT_ANSWERED = dict(goals=[['a']])
 
 
 def example(field, name):
@@ -216,7 +214,7 @@ class TestAnObjectiveIsKept:
                         assert [missing(objective.display, kept) for objective in stored] == ([] if way[0] == 'POST' else [[]]), (way, value)
                     assert stored or status != 200, (way, value)
                     await server.read_files_again()
-        assert not_answered == [(*way, value) for way in (LEGACY, *server.saving) for value in NOT_ANSWERED.get(field, ())]
+        assert not_answered == []
         assert 200 in answers and len(answers) > 1
 
 

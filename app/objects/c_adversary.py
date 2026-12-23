@@ -127,7 +127,7 @@ class AdversarySchema(ma.Schema):
 
     @ma.pre_load
     def fix_id(self, adversary, **_):
-        if 'id' in adversary:
+        if isinstance(adversary, dict) and 'id' in adversary:
             adversary['adversary_id'] = adversary.pop('id')
         return adversary
 
@@ -136,16 +136,21 @@ class AdversarySchema(ma.Schema):
         """
         Convert legacy adversary phases to atomic ordering
         """
-        if 'phases' in adversary and 'atomic_ordering' in adversary:
+        if not isinstance(adversary, dict) or 'phases' not in adversary:
+            return adversary
+        if 'atomic_ordering' in adversary:
             raise ma.ValidationError('atomic_ordering and phases cannot be used at the same time', 'phases', adversary)
-        elif 'phases' in adversary:
-            adversary['atomic_ordering'] = [ab_id for phase in adversary.get('phases', {}).values() for ab_id in phase]
-            del adversary['phases']
+        phases = adversary['phases']
+        if not isinstance(phases, dict) or not all(isinstance(phase, list) for phase in phases.values()):
+            raise ma.ValidationError('phases must be an object that has a list of ability ids for each phase', 'phases', adversary)
+        adversary['atomic_ordering'] = [ab_id for phase in phases.values() for ab_id in phase]
+        del adversary['phases']
         return adversary
 
     @ma.pre_load
     def remove_properties(self, data, **_):
-        data.pop('has_repeatable_abilities', None)
+        if isinstance(data, dict):
+            data.pop('has_repeatable_abilities', None)
         return data
 
     @ma.validates('atomic_ordering')

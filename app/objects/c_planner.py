@@ -47,7 +47,7 @@ class PlannerSchema(ma.Schema):
 
     @ma.pre_load
     def fix_id(self, data, **_):
-        if 'planner_id' in data:
+        if isinstance(data, dict) and 'planner_id' in data:
             data['id'] = data.pop('planner_id')
         return data
 

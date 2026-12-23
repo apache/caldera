@@ -52,7 +52,7 @@ class AbilitySchema(ma.Schema):
 
     @ma.pre_load
     def fix_id(self, data, **_):
-        if 'id' in data:
+        if isinstance(data, dict) and 'id' in data:
             data['ability_id'] = data.pop('id')
         return data
 

@@ -32,7 +32,8 @@ class RelationshipSchema(ma.Schema):
 
     @ma.pre_load
     def remove_unique(self, data, **_):
-        data.pop('unique', None)
+        if isinstance(data, dict):
+            data.pop('unique', None)
         return data
 
     @ma.post_load

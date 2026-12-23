@@ -51,7 +51,8 @@ class GoalSchema(ma.Schema):
 
     @ma.pre_load
     def remove_properties(self, data, **_):
-        data.pop('achieved', None)
+        if isinstance(data, dict):
+            data.pop('achieved', None)
         return data
 
     @ma.post_load

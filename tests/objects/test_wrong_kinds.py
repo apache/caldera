@@ -22,6 +22,7 @@ import pytest
 
 from app.objects.c_adversary import Adversary, AdversarySchema
 from app.objects.c_objective import Objective
+from app.objects.c_source import Adjustment, Source, SourceSchema
 from tests.wrong_kinds import KINDS, find_schemas, get_hook_names, get_places
 
 SCHEMAS = {schema.__name__: schema for schema in find_schemas()}
@@ -77,3 +78,35 @@ class TestWrongKinds:
     def test_phases_are_still_read(self):
         adversary = Adversary.load(dict(id='1', name='test', phases={1: ['a', 'b'], 2: ['c'], 3: []}))
         assert adversary.atomic_ordering == ['a', 'b', 'c']
+
+    @pytest.mark.parametrize('adjustments', [
+        *(value for kind, value in KINDS.items() if kind not in ('null', 'object')),
+        *({'ability': value} for kind, value in KINDS.items() if kind != 'object'),
+        *({'ability': {'trait': value}} for kind, value in KINDS.items() if kind != 'list'),
+        *({'ability': {'trait': [dict(value='a', offset=1), value]}} for kind, value in KINDS.items() if kind != 'object')], ids=repr)
+    def test_adjustments_have_to_be_an_object_with_lists_of_objects(self, adjustments):
+        with pytest.raises(ma.ValidationError) as error:
+            Source.load(dict(id='1', name='test', adjustments=adjustments))
+        assert set(error.value.messages) == {'adjustments'}
+
+    def test_adjustments_are_still_read(self):
+        source = Source.load(dict(id='1', name='test', adjustments={'ability': {'trait': [dict(value='a', offset=1), dict(value='b', offset=2)]}}))
+        assert source.adjustments == [Adjustment('ability', 'trait', 'a', 1), Adjustment('ability', 'trait', 'b', 2)]
+        assert Source.load(dict(id='1', name='test', adjustments=None)).adjustments == []
+
+    def test_facts_get_the_id_of_their_source(self):
+        """Also at both ends of a relationship. Only a part of a source, as PATCH takes it, may have no id."""
+        def make():
+            return dict(facts=[dict(trait='a')], relationships=[dict(source=dict(trait='b'), target=dict(trait='c')), dict(source=dict(trait='d'))])
+
+        source = Source.load(dict(make(), id='1', name='test'))
+        facts = [*source.facts, *(fact for r in source.relationships for fact in (r.source, r.target) if fact.trait)]
+        assert [(fact.trait, fact.source, fact.origin_type.name) for fact in facts] == [(trait, '1', 'IMPORTED') for trait in 'abcd']
+        assert SourceSchema(partial=True).validate(make()) == {}
+        for name, value in make().items():
+            assert SourceSchema().validate({name: value}) == {'id': ['A source with facts or relationships needs an id']}
+
+    def test_a_relationship_without_a_source_is_refused_by_name(self):
+        with pytest.raises(ma.ValidationError) as error:
+            Source.load(dict(id='1', name='test', relationships=[dict(edge='has')]))
+        assert error.value.messages == {'relationships': {0: {'source': ['Missing data for required field.']}}}

@@ -60,20 +60,22 @@ class SourceSchema(ma.Schema):
     plugin = ma.fields.String(load_default=None)
 
     @ma.pre_load
-    def fix_adjustments(self, in_data, **_):
+    def fix_adjustments(self, in_data, partial=None, **_):
         """Adjustments come as a list, as a source shows them, or as in a source file: ability id, trait, list of changes."""
-        x = []
-        raw_adjustments = in_data.pop('adjustments', None)
-        if raw_adjustments is not None and not isinstance(raw_adjustments, dict):
-            x = raw_adjustments
-        elif raw_adjustments:
-            for ability_id, adjustments in raw_adjustments.items():
-                for trait, block in adjustments.items():
-                    for change in block:
-                        x.append(dict(ability_id=ability_id, trait=trait, value=change.get('value'),
-                                      offset=change.get('offset')))
-        in_data['adjustments'] = x
-        self._fix_loaded_object_origins(in_data)
+        if not isinstance(in_data, dict):
+            return in_data
+        adjustments = in_data.get('adjustments')
+        if isinstance(adjustments, dict):
+            try:
+                in_data['adjustments'] = [
+                    dict(ability_id=ability_id, trait=trait, value=change.get('value'), offset=change.get('offset'))
+                    for ability_id, traits in adjustments.items() for trait, changes in traits.items() for change in changes]
+            except (AttributeError, TypeError) as e:
+                raise ma.ValidationError('adjustments must be an object that has, for each ability id and trait, a list of objects '
+                                         'with a value and an offset', 'adjustments', in_data) from e
+        elif adjustments is None:
+            in_data['adjustments'] = []
+        self._fix_loaded_object_origins(in_data, partial)
         return in_data
 
     @ma.post_load()
@@ -81,21 +83,26 @@ class SourceSchema(ma.Schema):
         return None if kwargs.get('partial') is True else Source(**data)
 
     @staticmethod
-    def _fix_loaded_object_origins(input_data):
+    def _fix_loaded_object_origins(input_data, partial=None):
         """
-        Sort through input_data's facts and relationships, and patch them to include origin and references
+        Sort through input_data's facts and relationships, and patch them to include origin and references. What is not an
+        object stays as it is: its field refuses it. Only a part of a source may have facts without an id to refer to.
         :param input_data: A 'source' dictionary
+        :param partial: True if input_data is a part of a source, as PUT and PATCH take it
         :return: input_data with updated facts/relationships (patched in place)
         """
-        for y in input_data.get('facts', []):
-            y['origin_type'] = OriginType.IMPORTED.name
-            y['source'] = input_data['id']
-        for y in input_data.get('relationships', []):
-            y['source']['origin_type'] = OriginType.IMPORTED.name
-            y['source']['source'] = input_data['id']
-            if y.get('target'):
-                y['target']['origin_type'] = OriginType.IMPORTED.name
-                y['target']['source'] = input_data['id']
+        def get_objects(name):
+            value = input_data.get(name)
+            return [y for y in value if isinstance(y, dict)] if isinstance(value, list) else []
+
+        ends = [y.get(end) for y in get_objects('relationships') for end in ('source', 'target')]
+        facts = get_objects('facts') + [fact for fact in ends if isinstance(fact, dict)]
+        if facts and 'id' not in input_data and partial is not True:
+            raise ma.ValidationError('A source with facts or relationships needs an id', 'id', input_data)
+        for fact in facts:
+            fact['origin_type'] = OriginType.IMPORTED.name
+            if 'id' in input_data:
+                fact['source'] = input_data['id']
 
 
 class Source(FirstClassObjectInterface, BaseObject):

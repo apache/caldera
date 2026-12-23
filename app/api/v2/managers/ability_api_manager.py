@@ -22,9 +22,12 @@ import yaml
 
 from typing import Any
 
+import marshmallow as ma
+
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpBadRequest
 from app.objects.c_ability import AbilitySchema
+from app.objects.secondclass.c_requirement import RequirementSchema
 from app.utility.base_world import BaseWorld
 
 
@@ -88,6 +91,11 @@ class AbilityApiManager(BaseApiManager):
                 raise JsonHttpBadRequest(f'Invalid ability tactic {data["tactic"]}. Tactics can only contain '
                                          'alphanumeric characters, hyphens, and underscores.')
             data['tactic'] = data['tactic'].lower()
+
+        # PUT and PATCH check a body whose parts may be missing, and the file is loaded without a requirement that is empty.
+        errors = RequirementSchema(many=True).validate(data.get('requirements') or [])
+        if errors:
+            raise ma.ValidationError(dict(requirements=errors))
 
         if 'executors' in data and not data.get('executors'):
             raise JsonHttpBadRequest(f'Cannot create ability {data["id"]}: at least one executor required')

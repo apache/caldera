@@ -69,15 +69,16 @@ class AgentFieldsSchema(ma.Schema):
 
     @ma.pre_load
     def remove_nulls(self, in_data, **_):
-        return {k: v for k, v in in_data.items() if v is not None}
+        return {k: v for k, v in in_data.items() if v is not None} if isinstance(in_data, dict) else in_data
 
     @ma.pre_load
     def remove_properties(self, data, **_):
-        data.pop('display_name', None)
-        data.pop('created', None)
-        data.pop('last_seen', None)
-        data.pop('links', None)
-        data.pop('status', None)
+        if isinstance(data, dict):
+            data.pop('display_name', None)
+            data.pop('created', None)
+            data.pop('last_seen', None)
+            data.pop('links', None)
+            data.pop('status', None)
         return data
 
 

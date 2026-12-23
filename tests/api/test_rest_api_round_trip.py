@@ -282,6 +282,17 @@ class TestLegacyApiRoundTrip:
         assert set(faults) == self.WRITES_BEFORE_IT_CHECKS, '\n'.join(
             'PUT %s %s' % (kind, fault) for kind, found in faults.items() if kind not in self.WRITES_BEFORE_IT_CHECKS for fault in found)
 
+    @pytest.mark.parametrize('kind', sorted(set(FILES) - {'planners'}))  # The old API takes one planner at a time.
+    async def test_a_bulk_save_takes_only_a_list_of_objects(self, legacy_api, kind):
+        body = dict(FILES[kind][1], name='new name')
+        before = await legacy_api.get_state()
+        for name, value in KINDS.items():
+            if name not in ('null', 'list'):
+                assert await legacy_api.send('PUT', kind, dict(bulk=value)) == (400, dict(bulk=['Not a valid list.']))
+            if name != 'object':
+                assert await legacy_api.send('PUT', kind, dict(bulk=[body, value])) == (400, dict(bulk={'1': ['Invalid input type.']}))
+            assert await legacy_api.get_state() == before
+
     async def test_files_with_values_of_the_wrong_kind_do_not_stop_the_start(self, legacy_api, monkeypatch):
         """Read a folder with such files as the start of the server does. Every file beside them is still read."""
         monkeypatch.setitem(BaseWorld._app_configuration, 'payloads', {})

@@ -48,7 +48,8 @@ class ObjectiveSchema(ma.Schema):
 
     @ma.pre_load
     def remove_properties(self, data, **_):
-        data.pop('percentage', None)
+        if isinstance(data, dict):
+            data.pop('percentage', None)
         return data
 
     @ma.post_load

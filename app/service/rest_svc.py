@@ -69,6 +69,18 @@ class RestService(RestServiceInterface, BaseService):
         """True when value can name an object's file under data/: letters, digits, '-' and '_' only."""
         return isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', value) is not None
 
+    @staticmethod
+    def _get_items(data):
+        """Takes the data of a legacy save -> the list of its items. Raises ValidationError, before anything is written, if
+        'bulk' is not a list or an item is not an object."""
+        items = data.get('bulk') or [data]
+        if not isinstance(items, list):
+            raise ma.ValidationError(dict(bulk=['Not a valid list.']))
+        wrong = {position: ['Invalid input type.'] for position, item in enumerate(items) if not isinstance(item, dict)}
+        if wrong:
+            raise ma.ValidationError(dict(bulk=wrong))
+        return items
+
     def _check_file_ids(self, items):
         """Raises HTTPBadRequest, before anything is written, if an item of a legacy save gives an id that cannot
         name a file. An item without an id gets a new uuid."""
@@ -96,10 +108,7 @@ class RestService(RestServiceInterface, BaseService):
         """Persist adversaries. Accepts single adversary or bulk set of adversaries.
         For bulk, supply dict of form {"bulk": [{<adversary>}, {<adversary>},...]}.
         """
-        if data.get('bulk', False):
-            data = data['bulk']
-        else:
-            data = [data]
+        data = self._get_items(data)
         self._check_file_ids(data)
         await self._check_stored_access('adversaries', 'adversary_id', data, access)
         for adv in data:
@@ -129,10 +138,7 @@ class RestService(RestServiceInterface, BaseService):
         """Persist abilities. Accepts single ability or bulk set of abilities.
         For bulk, supply dict of form {"bulk": [{<ability>}, {<ability>},...]}.
         """
-        if data.get('bulk', False):
-            data = data['bulk']
-        else:
-            data = [data]
+        data = self._get_items(data)
         self._check_file_ids(data)
         await self._check_stored_access('abilities', 'ability_id', data, access)
         r = []
@@ -144,10 +150,7 @@ class RestService(RestServiceInterface, BaseService):
         """Persist sources. Accepts single source or bulk set of sources.
         For bulk, supply dict of form {"bulk": [{<sourc>}, {<source>},...]}.
         """
-        if data.get('bulk', False):
-            data = data['bulk']
-        else:
-            data = [data]
+        data = self._get_items(data)
         self._check_file_ids(data)
         await self._check_stored_access('sources', 'id', data, access)
         data_svc = self.get_service('data_svc')
@@ -166,10 +169,7 @@ class RestService(RestServiceInterface, BaseService):
         """Persist objectives. Accepts single objective or a bulk set of objectives.
         For bulk, supply dict of form {"bulk": [{objective}, ...]}.
         """
-        if data.get('bulk', False):
-            data = data['bulk']
-        else:
-            data = [data]
+        data = self._get_items(data)
         self._check_file_ids(data)
         await self._check_stored_access('objectives', 'id', data, access)
         for obj in data:

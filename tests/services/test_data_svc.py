@@ -586,7 +586,7 @@ class TestDataService:
         assert [(o.id, o.name, o.limits) for o in objectives] == [(DEFAULT_OBJECTIVE_ID, 'default', None)]
 
     @pytest.mark.parametrize('collection, content, cause', [
-        ('sources', 'name: b\nfacts: [{trait: a, value: 1}]\n', "KeyError: 'id'"),
+        ('sources', 'name: b\nfacts: [{trait: a, value: 1}]\n', 'needs an id'),
         ('sources', 'id: b\nname: b\nrules: [{action: DENY, colour: red}]\n', 'colour'),
         ('planners', 'id: b\nname: b\nstopping_conditions: 5\n', 'stopping_conditions'),
         ('planners', 'id: b\nname: [\n', 'line 3')])

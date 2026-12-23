@@ -62,9 +62,15 @@ SERVER_MADE = {('adversaries', EVERYTHING), ('objectives', DEFAULT_OBJECTIVE_ID)
 # that the entry goes away.
 KNOWN_ISSUES = {
     ('planners', 'ordinary'): {'ignore_enforcement_modules'},  # Used after the next start only.
-    ('sources', 'ordinary'): {'facts', 'relationships'},  # Accepted together with the id only.
     ('objectives', DEFAULT_OBJECTIVE_ID): {'limits'},  # Not an issue: it is shared by all teams, so it takes none.
 }
+SET_BY_THE_SERVER = {'created', 'unique'}  # Facts and relationships get these each time they are loaded.
+
+
+def _without_server_values(value):
+    if isinstance(value, dict):
+        return {key: _without_server_values(inner) for key, inner in value.items() if key not in SET_BY_THE_SERVER}
+    return [_without_server_values(inner) for inner in value] if isinstance(value, list) else value
 
 
 class TestSavedAfterRestart:
@@ -103,7 +109,7 @@ class TestSavedAfterRestart:
     @staticmethod
     def _show(data_svc, routes):
         """Get what a client can set of each object. The rest is made by the server."""
-        return {(kind, getattr(obj, handler.id_property)): {name: value for name, value in obj.schema.dump(obj).items()
+        return {(kind, getattr(obj, handler.id_property)): {name: _without_server_values(value) for name, value in obj.schema.dump(obj).items()
                                                             if name in obj.schema.load_fields}
                 for kind, (handler, _, _) in routes.items() for obj in data_svc.ram[kind]}
 

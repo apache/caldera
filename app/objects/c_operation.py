@@ -85,10 +85,11 @@ class OperationSchema(ma.Schema):
 
     @ma.pre_load()
     def remove_properties(self, data, **_):
-        data.pop('host_group', None)
-        data.pop('start', None)
-        data.pop('chain', None)
-        data.pop('objective', None)
+        if isinstance(data, dict):
+            data.pop('host_group', None)
+            data.pop('start', None)
+            data.pop('chain', None)
+            data.pop('objective', None)
         return data
 
     @ma.post_load

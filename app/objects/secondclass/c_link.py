@@ -96,29 +96,30 @@ class LinkSchema(ma.Schema):
 
     @ma.pre_load()
     def fix_ability(self, link, **_):
-        if 'ability' in link and isinstance(link['ability'], Ability):
+        if isinstance(link, dict) and isinstance(link.get('ability'), Ability):
             ability = link.pop('ability')
             link['ability'] = ability.schema.dump(ability)
         return link
 
     @ma.pre_load()
     def fix_executor(self, link, **_):
-        if 'executor' in link and isinstance(link['executor'], Executor):
+        if isinstance(link, dict) and isinstance(link.get('executor'), Executor):
             executor = link.pop('executor')
             link['executor'] = executor.schema.dump(executor)
         return link
 
     @ma.pre_load()
     def remove_properties(self, data, **_):
-        data.pop('unique', None)
-        data.pop('decide', None)
-        data.pop('pid', None)
-        data.pop('facts', None)
-        data.pop('collect', None)
-        data.pop('finish', None)
-        data.pop('visibility', None)
-        data.pop('output', None)
-        data.pop('used.unique', None)
+        if isinstance(data, dict):
+            data.pop('unique', None)
+            data.pop('decide', None)
+            data.pop('pid', None)
+            data.pop('facts', None)
+            data.pop('collect', None)
+            data.pop('finish', None)
+            data.pop('visibility', None)
+            data.pop('output', None)
+            data.pop('used.unique', None)
         return data
 
     @ma.post_load()
