@@ -103,7 +103,7 @@ def _run_until_done(loop, task):
     while not task.done():
         try:
             loop.run_forever()
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, SystemExit):  # a plugin may call exit() while it stops
             logging.debug("The server is stopping already.")
 
 

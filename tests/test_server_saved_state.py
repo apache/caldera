@@ -674,6 +674,37 @@ class TestStopThatWaits:
         assert saved_server.lost(saved_server.new) == []
         assert any('Failed to stop the' in record.getMessage() and what in record.getMessage() for record in caplog.records)
 
+    @pytest.mark.parametrize('error', [SystemExit, KeyboardInterrupt, asyncio.CancelledError, OSError], ids=lambda error: error.__name__)
+    @pytest.mark.parametrize('what', ['plugin', 'contact', 'task'])
+    def test_an_error_while_it_stops(self, monkeypatch, caplog, saved_server, what, error):
+        """The first plugin, contact or task ends with an error, or calls exit(). The next one takes longer to stop than the tasks get
+        that are left when the state is saved."""
+        async def stop(*args):
+            stops.append(True)
+            if len(stops) == 1:
+                raise error('mock error')
+            await asyncio.sleep(0.5)
+
+        async def stop_at_the_end():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await stop()
+
+        def add():
+            if what == 'task':
+                tasks.extend(asyncio.get_running_loop().create_task(stop_at_the_end()) for _ in range(2))
+            else:
+                for _ in range(1 if what == 'plugin' else 2):  # plugins come in twos
+                    self._add(what, stop)
+
+        stops, tasks = [], []
+        monkeypatch.setattr(server, 'TASKS_STOP_TIMEOUT', 0.1)
+        assert saved_server.run(in_request=add)
+        assert len(stops) == 2
+        assert saved_server.lost(saved_server.new) == []
+        assert what == 'task' or any('Failed to stop' in record.getMessage() and 'slow' in record.getMessage() for record in caplog.records)
+
     def test_a_task_that_does_not_end(self, monkeypatch, saved_server):
         """The server ends without it, and without another signal."""
         async def stay():
