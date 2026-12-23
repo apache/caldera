@@ -27,6 +27,7 @@ import contextlib
 import copy
 import logging
 import os
+import re
 import resource
 import runpy
 import signal
@@ -44,6 +45,7 @@ from cryptography.fernet import Fernet
 
 import app
 from app.service.app_svc import AppService
+from app.service.data_svc import DATA_FILE_GLOBS
 from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
@@ -84,6 +86,19 @@ def _full_disk(folder):
 
 REFUSALS = [pytest.param(_read_only, marks=pytest.mark.skipif(os.geteuid() == 0, reason='root may write everywhere')),
             _full_disk]
+
+
+def _in_docker_image(path):
+    """Whether 'ADD . .' of the Dockerfile copies this file: the last line of .dockerignore that fits it, or a folder that it
+    is in, decides."""
+    copied = True
+    for line in (ROOT / '.dockerignore').read_text().splitlines():
+        if line.strip() and not line.startswith('#'):
+            parts = re.split(r'(\*\*/|\*\*|\*|\?)', line.strip().lstrip('!').strip('/'))
+            regex = ''.join({'**/': '(.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]'}.get(part, re.escape(part)) for part in parts)
+            if re.fullmatch(regex + '(/.*)?', path):
+                copied = line.startswith('!')
+    return copied
 
 
 class Installation:
@@ -178,3 +193,25 @@ class TestRefusedWrites:
             installation.run()
         assert installation.settings is None
         assert installation.files() == before
+
+
+class TestDockerImage:
+    """An image that is built in the folder of a used server is a new server, without the keys and data of the other."""
+
+    def test_the_files_that_the_server_makes_stay_out(self, installation):
+        """The second start also makes a backup."""
+        shipped, made = installation.files().keys(), set()
+        for options in ((), ('--fresh',)):
+            installation.run(*options)
+            made |= (installation.at_start.keys() | installation.files().keys()) - shipped
+        assert {'conf/local.yml', 'data/cookie_storage', 'data/object_store', 'data/fact_store'} <= made
+        assert [name for name in made if name.startswith('data/backup/')]
+        assert {name for name in made if _in_docker_image(name)} == set()
+
+    def test_the_data_that_a_fresh_start_removes_stays_out(self):
+        assert len(DATA_FILE_GLOBS) >= 9
+        assert {path for path in DATA_FILE_GLOBS if _in_docker_image(path.replace('*', 'name'))} == set()
+
+    def test_the_shipped_files_are_in_it(self):
+        for name in ('server.py', 'conf/default.yml', 'conf/agents.yml', 'conf/payloads.yml', 'app/service/data_svc.py'):
+            assert (ROOT / name).is_file() and _in_docker_image(name)

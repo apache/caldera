@@ -29,6 +29,7 @@ tests/
 
 # Artifacts from previous caldera use
 data/*_store
+data/cookie_storage
 data/abilities/*
 data/adversaries/*
 data/results/*
