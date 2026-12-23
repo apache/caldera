@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock
 
 from app.api.v2.schemas.operation_steps_schemas import OperationStepsSchema
 from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
 from app.objects.c_objective import Objective
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation
@@ -32,6 +33,7 @@ from app.objects.c_source import Source, SourceSchema
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 
 @pytest.mark.usefixtures(
@@ -91,6 +93,21 @@ class TestOperationsApi:
 
         resp = await api_v2_client.get('/api/v2/operations/summary', cookies=api_cookies)
         assert resp.status == HTTPStatus.OK
+
+    @pytest.mark.parametrize('team, key', [(BaseWorld.Access.RED, 'ADMIN123'), (BaseWorld.Access.BLUE, 'BLUEADMIN123')])
+    async def test_summary_describes_a_host_by_an_agent_the_caller_can_use(self, api_v2_client, team, key):
+        """The agent of the link is gone. Each team has a newer one on a host with the same name."""
+        data_svc = BaseService.get_service('data_svc')
+        for owner in (BaseWorld.Access.RED, BaseWorld.Access.BLUE):
+            agent = Agent(paw='new %s' % owner.name, host='host', platform='platform of %s' % owner.name)
+            operation = Operation(id='of %s' % owner.name, name='test', adversary=Adversary(name='test'))
+            operation.chain.append(Link(command='dGVzdA==', paw='gone', host='host', id='link of %s' % owner.name))
+            agent.access = operation.access = owner
+            await data_svc.store(agent)
+            await data_svc.store(operation)
+        resp = await api_v2_client.get('/api/v2/operations/summary', headers=dict(KEY=key))
+        hosts = {operation['id']: operation['hosts'] for operation in await resp.json()}
+        assert hosts['of %s' % team.name]['host']['platform'] == 'platform of %s' % team.name
 
     async def test_unauthorized_get_operations_summary(self, api_v2_client):
         resp = await api_v2_client.get('/api/v2/operations/summary')

@@ -322,7 +322,9 @@ class OperationApiManager(BaseApiManager):
             agents[paw]['links'].append(link)
         return agents
 
-    async def get_hosts(self, operation: dict):
+    async def get_hosts(self, operation: dict, access: dict):
+        """The hosts of the links of an operation. A host is described by the agent of the link or, if that one was deleted,
+        by an agent on a host with the same name that matches the caller's access."""
         hosts = {}
         chain = operation.get('chain', [])
         for link in chain:
@@ -330,7 +332,8 @@ class OperationApiManager(BaseApiManager):
             if not host:
                 continue
             if host not in hosts:
-                agent_obj = self.find_object('agents', {'host': host})
+                agent_obj = self.find_object('agents', {'paw': link.get('paw'), 'host': host}) or \
+                    self.find_object('agents', {'host': host, **access})
                 if agent_obj is None:
                     continue
                 tmp_agent = agent_obj.display

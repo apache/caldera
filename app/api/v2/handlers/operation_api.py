@@ -99,11 +99,12 @@ class OperationApi(BaseObjectApi):
                                      description='The response is a list of all operations.')
     async def get_operations_summary(self, request: web.Request):
         remove_props = ['chain', 'host_group', 'source', 'visibility']
+        access = await self.get_request_permissions(request)
         operations = await self.get_all_objects(request)
         operations_mod = []
         for op in operations:
             op['agents'] = self._api_manager.get_agents(op)
-            op['hosts'] = await self._api_manager.get_hosts(op)
+            op['hosts'] = await self._api_manager.get_hosts(op, access)
             for prop in remove_props:
                 op.pop(prop, None)
             operations_mod.append(op)

@@ -16,7 +16,8 @@
 # under the License.
 
 """Tests for OperationApiManager.update_object (PATCH /api/v2/operations/{id}): an update keeps the planner the
-operation was created with, whatever planner the request body names, and still applies the other fields."""
+operation was created with, whatever planner the request body names, and still applies the other fields. And tests for
+get_hosts: a host of an operation is described by the agent of the link, or by one that the caller can use."""
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
 
@@ -24,8 +25,12 @@ import pytest
 
 from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.utility.base_world import BaseWorld
+
+Access = BaseWorld.Access
 
 
 @pytest.fixture
@@ -50,3 +55,46 @@ class TestOperationApiManager:
         loaded = replace_object.call_args.args[1]
         assert loaded['planner'] == stored_planner
         assert loaded['state'] == 'running'
+
+
+@pytest.mark.usefixtures('init_base_world')
+class TestHostsOfAnOperation:
+    """Several agents are on hosts with the same name."""
+
+    @staticmethod
+    def _agent(paw, owner):
+        agent = Agent(paw=paw, host='host', platform='linux of %s' % paw, host_ip_addrs=['address of %s' % paw])
+        agent.access = owner
+        return agent
+
+    async def _hosts(self, agents, access):
+        """The hosts of an operation of the red team in which the agent `mine` has run a link."""
+        data_svc = MagicMock(ram=dict(agents=agents))
+        knowledge_svc = MagicMock(get_facts=AsyncMock(return_value=[]))
+        manager = OperationApiManager(dict(data_svc=data_svc, file_svc=MagicMock(), knowledge_svc=knowledge_svc))
+        chain = [dict(paw=None, host=None), dict(paw='mine', host='host')]
+        return await manager.get_hosts(dict(chain=chain), dict(access=access))
+
+    @pytest.mark.parametrize('owner', (Access.RED, Access.HIDDEN))
+    @pytest.mark.parametrize('others', (['mine'], ['new', 'mine'], ['new']))
+    async def test_a_host_is_described_by_an_agent_that_the_caller_can_use(self, owner, others):
+        """By the agent of the link, or by a newer one on the same host if that one was deleted."""
+        agents = [self._agent('other', Access.BLUE), *(self._agent(paw, owner) for paw in others)]
+        hosts = await self._hosts(agents, (owner, Access.APP))
+        paw = 'mine' if 'mine' in others else 'new'
+        assert hosts == dict(host=dict(host='host', platform='linux of %s' % paw, host_ip_addrs=['address of %s' % paw],
+                                       reachable_hosts=[]))
+
+    async def test_an_agent_that_has_moved_to_another_host_does_not_describe_this_one(self):
+        moved = self._agent('mine', Access.RED)
+        moved.host = 'other host'
+        hosts = await self._hosts([moved, self._agent('new', Access.RED)], (Access.RED, Access.APP))
+        assert hosts['host']['host_ip_addrs'] == ['address of new']
+
+    async def test_without_an_agent_there_is_no_host(self):
+        assert await self._hosts([self._agent('other', Access.BLUE)], (Access.RED, Access.APP)) == {}
+
+    async def test_the_agent_of_the_link_comes_first(self):
+        agents = [self._agent('other', Access.BLUE), self._agent('mine', Access.RED)]
+        hosts = await self._hosts(agents, (Access.RED, Access.BLUE, Access.APP))
+        assert hosts['host']['host_ip_addrs'] == ['address of mine']
