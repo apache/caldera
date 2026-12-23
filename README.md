@@ -102,7 +102,7 @@ cd apache-caldera-x.x.x-incubating
 The archive holds the core framework only. The plugin directories in it are empty, and the server needs the plugins to start. The file `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
 ```Bash
 grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do
-    if [ ! -d "$dir/.git" ]; then
+    if [ ! -e "$dir/.git" ]; then
         git clone "$url" "$dir" || break
     fi
     git -C "$dir" fetch origin "$commit" || break
@@ -170,11 +170,32 @@ The `--build` flag automatically installs any VueJS UI dependencies, bundles the
 
 With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again.
 
-To update an installation, stop the server and keep `conf/local.yml`, `conf/agents.yml` and the `data/` folder. In the new version, repeat the installation steps above: fetch the plugins, install the requirements, `lxml` and the web fonts, then start the server with `--build`.
+To update an installation, see [Update an installation](#update-an-installation).
 
 If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondingly, do not use the `--build` flag for earlier versions as not required.
 
 **Additionally, please note [security recommendations](#Security) for deploying Caldera.**
+
+### Update an installation
+
+1. Stop the server and keep the whole old folder, here `../caldera-old`: it is your way back. For a Git clone, make a copy in its parent folder: `cp -Rp caldera caldera-old`.
+1. In the old folder, list the abilities, profiles and settings that were changed in the plugins (`!!` marks a file or folder that Git ignores):
+   ```Bash
+   for p in plugins/*; do echo "$p"; git -C "$p" status --short --ignored -- conf data; done
+   ```
+1. Source package: [get the new release](#get-a-release) in a new folder. Git clone: run this in the clone, with the new version for x.x.x:
+   ```Bash
+   git stash && git submodule foreach 'git stash'
+   git fetch https://github.com/apache/caldera.git tag x.x.x
+   git checkout x.x.x
+   git submodule update --init --recursive
+   ```
+1. Check the plugins, because the server also starts with old ones. Git clone: no line of `git submodule status` may start with `+` or `-`. Source package: this must print nothing:
+   ```Bash
+   grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
+   ```
+1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
+1. Repeat [Install and start](#install-and-start), with `--build`. The release notes say what else a version needs.
 
 ## Docker Installation
 
