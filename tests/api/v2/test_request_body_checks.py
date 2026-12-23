@@ -14,13 +14,16 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""The check of a request body: how its time grows with the body.
+"""The check of a request body: how its time grows with the body, and how deep a body can be.
 
 The bodies come from the request schemas of the v2 routes, so a new route, list or check is tested without a change here.
 """
 
+import copy
 import enum
 import gc
+import json
+import re
 import time
 from unittest import mock
 
@@ -28,7 +31,10 @@ import marshmallow as ma
 import pytest
 
 from app.api.v2 import make_app
-from app.objects.c_adversary import AdversarySchema, StepField, StepSchema
+from app.api.v2.responses import apispec_request_validation_middleware
+from app.objects.c_adversary import MAX_STEP_DEPTH, Adversary, AdversarySchema, StepField, StepSchema
+from app.service.auth_svc import HEADER_API_KEY
+from app.service.rest_svc import RestService
 
 ENTRIES = 1000
 
@@ -158,3 +164,108 @@ class TestTimeGrowsWithTheBody:
         steps = [dict(ability_id='1', metadata=dict(step_id=step_id)) for step_id in ids]
         errors = AdversarySchema().validate(dict(atomic_ordering=['1', '1', *steps]))
         assert errors == (dict(atomic_ordering=['These step ids are used more than once: %s.' % ', '.join(named)]) if named else {})
+
+
+HERE = 'the place for the value'
+DEPTHS = (2 * MAX_STEP_DEPTH, 400, 2000, 200000)  # the last ones cannot be read by Python's own reader of JSON
+
+
+def nested(depth, kind='list'):
+    """The JSON text of this many lists or objects, one inside the other."""
+    start, end = ('[', ']') if kind == 'list' else ('{"a":', '}')
+    return start * depth + '1' + end * depth
+
+
+def is_free_form(field):
+    return type(field) in (ma.fields.Raw, ma.fields.Field, StepField) or \
+        isinstance(field, ma.fields.Dict) and not field.value_field
+
+
+def text_with(body, depth, kind='list'):
+    return json.dumps(body).replace(json.dumps(HERE), nested(depth, kind))
+
+
+def free_places(schema):
+    """The bodies that have HERE where a request may put what no field describes, by the name of the place."""
+    for name, field, body_with in fields_in(schema):
+        inner = StepSchema() if isinstance(field, StepField) else getattr(field, 'schema', None)
+        if is_free_form(field) and not isinstance(field, StepField):
+            yield '.'.join(name), body_with(HERE)
+        if inner is not None and inner.unknown == ma.INCLUDE:
+            value = {key_of(f): example(f, 1) for f in inner.load_fields.values() if f.required}
+            yield '.'.join(name) + '.unknown', body_with([{**value, 'later': HERE}] if getattr(field, 'many', False) else {**value, 'later': HERE})
+
+
+class TestDepthOfTheBody:
+    @pytest.fixture
+    async def answers_to(self, api_v2_client, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+
+        async def ask(route, text, **headers):
+            method, path = route.split()
+            async with api_v2_client.request(method, '/api/v2' + re.sub('{.*?}', 'any', path), data=text,
+                                             headers={'Content-Type': 'application/json', **headers}) as resp:
+                return resp.status
+        return ask
+
+    async def test_every_field_of_every_route(self, answers_to):
+        """Whatever a field takes, a value with many levels gets an answer of the check or of the login. A field that cannot
+        cope with a value of another kind at all is another matter."""
+        asked, wrong = 0, {}
+        for route, schema in request_schemas().items():
+            bodies = {'.'.join(name): body_with(HERE) for name, _, body_with in fields_in(schema)}
+            bodies.update(free_places(schema), unknown={'later': HERE})
+            for name, body in bodies.items():
+                for depth in DEPTHS if len(bodies) < 20 or 'Step' in name else DEPTHS[2:3]:
+                    asked += 1
+                    status = await answers_to(route, text_with(body, depth))
+                    if status not in (400, 401, 422) and status != await answers_to(route, text_with(body, 1)):
+                        wrong[route, name, depth] = status
+        assert not wrong
+        assert asked >= 500
+
+    async def test_every_free_place_of_a_step(self, answers_to):
+        asked, taken = 0, set()
+        for route, schema in request_schemas().items():
+            for name, body in free_places(schema):
+                if name.startswith('Step') or name == 'AdversarySchema.atomic_ordering.entry.unknown':
+                    for kind in ('list', 'object'):
+                        for depth in DEPTHS:
+                            for headers in ({}, {HEADER_API_KEY: 'ADMIN123'}):
+                                asked += 1
+                                assert await answers_to(route, text_with(body, depth, kind), **headers) == 422, (route, name, depth)
+                        if await answers_to(route, text_with(body, 2, kind)) == 401:
+                            taken.add(name)
+        assert asked >= 200
+        assert len(taken) == 2  # in the step and in its metadata, but a value is a text or a number
+
+    async def test_deepest_step_is_kept(self):
+        for depth, accepted in ((MAX_STEP_DEPTH - 1, True), (MAX_STEP_DEPTH, False)):  # the step itself is a level
+            step = dict(ability_id='1', later=json.loads(nested(depth)))
+            for item in (step, copy.deepcopy(step)):
+                errors = AdversarySchema().validate(dict(atomic_ordering=[item]))
+                assert ('levels' in str(errors)) != accepted
+            data = dict(id='deep', name='deep', atomic_ordering=[step])
+            if accepted:
+                assert b'later' in RestService._to_yaml(Adversary, data)
+            else:
+                with pytest.raises(ma.ValidationError):
+                    RestService._to_yaml(Adversary, data)
+
+    async def test_error_of_a_handler_stays_one(self):
+        """Only a body can be told to have too many levels."""
+        async def handler(_):
+            raise RecursionError
+        request = mock.MagicMock(app={'_apispec_request_data_name': 'data'})
+        request.__contains__.return_value = True
+        with pytest.raises(RecursionError):
+            await apispec_request_validation_middleware(request, handler)
+
+    @pytest.mark.parametrize('depth', DEPTHS)
+    async def test_old_address(self, api_v2_client, api_cookies, depth, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / 'data' / 'adversaries').mkdir(parents=True)
+        for item in (dict(atomic_ordering=[dict(ability_id='1', later=HERE)]), dict(atomic_ordering=['1'], later=HERE)):
+            body = dict(index='adversaries', id='deep', name='deep', description='', **item)
+            async with api_v2_client.put('/api/rest', data=text_with(body, depth), cookies=api_cookies) as resp:
+                assert resp.status in ((200, 400) if 'later' in item else (400,)), (depth, await resp.text())

@@ -84,6 +84,12 @@ async def apispec_request_validation_middleware(request, handler):
         raise HTTPUnprocessableEntity(
             text=formatted_message
         )
+    except RecursionError:
+        if request.app['_apispec_request_data_name'] in request:  # The body was read, so this comes from the handler.
+            raise
+        raise HTTPUnprocessableEntity(
+            text=json.dumps({"json": "The body has too many levels of lists and objects."}, indent=2)
+        )
     except JSONDecodeError as ex:
         raise JsonHttpBadRequest(
             error='Unexpected error occurred while parsing json',

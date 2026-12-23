@@ -84,7 +84,10 @@ class RestApi(BaseWorld):
     async def rest_core(self, request):
         try:
             access = dict(access=tuple(await self.auth_svc.get_permissions(request)))
-            data = dict(await request.json())
+            try:
+                data = dict(await request.json())
+            except RecursionError:
+                raise ma.ValidationError('The body has too many levels of lists and objects.')
             index = data.pop('index')
             options = dict(
                 DELETE=dict(
