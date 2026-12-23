@@ -13,6 +13,7 @@ from multidict import CIMultiDict
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from app.service.interfaces.i_file_svc import FileServiceInterface
@@ -28,6 +29,7 @@ ALLOWED_LDFLAG_REGEXES = {
     'http': URL_SANITIZATION_REGEX,
     'socket': re.compile(r'^[\w\-\.:]+$')
 }
+USER_PAYLOAD_ENCRYPTION_FLAG = bytes('%userencryptedpayload%', encoding='utf-8')
 
 
 class FileSvc(FileServiceInterface, BaseService):
@@ -74,7 +76,22 @@ class FileSvc(FileServiceInterface, BaseService):
     async def save_file(self, filename, payload, target_dir, encrypt=True, encoding=None):
         if encoding:
             payload = await self._decode_contents(payload, encoding)
-        self._save(os.path.join(target_dir, filename), payload, encrypt)
+        full_path = os.path.join(target_dir, filename)
+        # Containment check — the resolved final path must not escape its parent.
+        # save_file has two legitimate call modes:
+        #   (1) target_dir + basename — sink mode, used by agent contact handlers
+        #       (DNS, FTP, Gist, Slack) that take filename from upload metadata.
+        #   (2) ''  + relative path  — path mode, used by ability/source managers
+        #       that assemble paths from sanitised IDs.
+        # Either mode is broken by a filename containing '..'. Resolving the final
+        # path and checking it stays under the parent rejects both classes with one
+        # check, without needing callers to know which mode they are using.
+        parent = os.path.realpath(target_dir) if target_dir else os.path.realpath(os.getcwd())
+        final = os.path.realpath(full_path)
+        if final != parent and not final.startswith(parent + os.sep):
+            raise ValueError('save_file: path %r escapes parent %r (filename=%r, target_dir=%r)'
+                             % (final, parent, filename, target_dir))
+        self._save(full_path, payload, encrypt)
 
     async def create_exfil_sub_directory(self, dir_name):
         path = os.path.join(self.get_config('exfil_dir'), dir_name)
@@ -279,7 +296,16 @@ class FileSvc(FileServiceInterface, BaseService):
     def _read(self, filename):
         with open(filename, 'rb') as f:
             buf = f.read()
-        if self.encryptor and buf.startswith(bytes(FILE_ENCRYPTION_FLAG, encoding='utf-8')):
+        if buf.startswith(USER_PAYLOAD_ENCRYPTION_FLAG):
+            # Handle encrypted user-uploaded payloads
+            buf = buf[len(USER_PAYLOAD_ENCRYPTION_FLAG):]
+            key = buf[0:32]
+            iv = buf[32:48]
+            ciphertext = buf[48:]
+            cipher = Cipher(algorithms.AES(key), modes.CTR(iv))
+            decryptor = cipher.decryptor()
+            buf = decryptor.update(ciphertext) + decryptor.finalize()
+        elif self.encryptor and buf.startswith(bytes(FILE_ENCRYPTION_FLAG, encoding='utf-8')):
             try:
                 buf = self.encryptor.decrypt(buf[len(FILE_ENCRYPTION_FLAG):])
             except InvalidToken:

@@ -1,6 +1,6 @@
 ability_refresh: 60
-client_max_size_mb: 1
-api_upload_max_size_mb: 100
+client_max_size_mb: 25
+api_upload_max_size_mb: 25
 api_key_blue: BLUEADMIN123
 api_key_red: ADMIN123
 app.contact.dns.domain: mycaldera.caldera
@@ -27,6 +27,7 @@ app.contact.websocket: 0.0.0.0:7012
 auth.login.handler.module: default
 crypt_salt: REPLACE_WITH_RANDOM_VALUE
 encryption_key: ADMIN123
+session_expiration_days: 7
 exfil_dir: /tmp/caldera
 host: 0.0.0.0
 objects.planners.default: atomic
@@ -55,7 +56,7 @@ requirements:
     attr: version
     module: sys
     type: python_module
-    version: 3.9.0
+    version: 3.11.0
 users:
   blue:
     blue: admin

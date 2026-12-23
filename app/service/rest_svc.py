@@ -30,7 +30,6 @@ class RestService(RestServiceInterface, BaseService):
     def __init__(self):
         logging.getLogger('asyncio').setLevel(logging.WARNING)
         self.log = self.add_service('rest_svc', self)
-        self.loop = asyncio.get_event_loop()
 
     async def persist_adversary(self, access, data):
         """Persist adversaries. Accepts single adversary or bulk set of adversaries.
@@ -168,7 +167,7 @@ class RestService(RestServiceInterface, BaseService):
         operation = await self._build_operation_object(access, data)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
-        self.loop.create_task(operation.run(self.get_services()))
+        asyncio.create_task(operation.run(self.get_services()))
         return [operation.display]
 
     async def create_schedule(self, access, data):
@@ -268,16 +267,6 @@ class RestService(RestServiceInterface, BaseService):
         if group:
             return await self.get_service('data_svc').locate('agents', match=dict(group=group))
         return await self.get_service('data_svc').locate('agents')
-
-    async def update_config(self, data):
-        if data.get('prop') == 'plugin':
-            enabled_plugins = self.get_config('plugins')
-            new_plugin = data.get('value')
-            if new_plugin not in enabled_plugins:
-                enabled_plugins.append(new_plugin)
-        elif data.get('prop') != 'requirements':  # Prevent users from editing requirements via API.
-            self.set_config('main', data.get('prop'), data.get('value'))
-        return self.get_config()
 
     async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None):
         async def validate(op):

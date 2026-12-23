@@ -20,6 +20,7 @@ conf/*.yml
 !conf/default.yml
 data/object_store
 data/fact_store
+data/cookie_storage
 data/results/*
 !data/results/.gitkeep
 data/payloads/*
@@ -41,3 +42,6 @@ htmlcov/
 .coverage.*
 *,cover
 _*/
+
+# source release output (tools/release/make-source-release.sh)
+/dist/
