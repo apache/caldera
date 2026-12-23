@@ -32,11 +32,19 @@ from app.api.rest_api import RestApi
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
+from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
+from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
+from app.service.contact_svc import ContactService
+from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
+from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -81,6 +89,49 @@ def _replace(value, path, new):
     return value
 
 
+def _leave_out(value, path):
+    value = json.loads(json.dumps(value))
+    del functools.reduce(lambda part, key: part[key], path[:-1], value)[path[-1]]
+    return value
+
+
+def make_link():
+    """A command of the test operation for the test agent."""
+    ability = Ability(ability_id='rt-ability', name='step', tactic='discovery', executors=[Executor(name='sh', platform='linux', command='run')])
+    link = Link(id='rt-link', paw='rt-agent', command='cnVu', ability=ability, executor=next(ability.executors))
+    link.access = BaseWorld.Access.RED
+    return link
+
+
+def get_valid_requests(method):
+    """One valid request for each thing that a request can be about, with every field that the API reads."""
+    link = make_link()
+    operation = dict(name='new', group='', adversary_id='rt-adversary', planner='planner', source='facts', obfuscator='plain-text', jitter='2/8',
+                     state='running', autonomous=1, auto_close=0, visibility=50, use_learning_parsers=0)
+    return dict(
+        PUT=dict({kind: content for kind, (_, content) in FILES.items()},
+                 agents=dict(paw='rt-agent', sleep_max=9),
+                 chain=dict(link_id=link.id, status=link.states['DISCARD'], command='cnVu'),
+                 operations=operation,
+                 schedule=dict(schedule=dict(hour=1, minute=1), operation=operation),
+                 link=Link.load_schema.dump(link),
+                 manual_command=dict(operation='rt-operation', agent=link.paw, executor='sh', command='run')),
+        POST=dict(operation_report=dict(op_id='rt-operation', format='full-report', agent_output=True),
+                  result=dict(link_id=link.id),
+                  contact=dict(contact='HTTP'),
+                  link=dict(op_id='rt-operation', paw=link.paw),
+                  operation=dict(op_id='rt-operation', state='paused', autonomous=1, obfuscator='plain-text'),
+                  task=dict(paw=link.paw, ability_id='rt-ability', obfuscator='plain-text'),
+                  agent_configuration=dict(ability_id='rt-ability'),
+                  exfil_files=dict(operation_id='rt-operation')),
+        DELETE=dict(agents=dict(paw=link.paw), operations=dict(id='rt-operation'), abilities=dict(ability_id='rt-ability'),
+                    adversaries=dict(adversary_id='rt-adversary')))[method]
+
+
+METHODS = ('PUT', 'POST', 'DELETE')
+FEWEST = dict(PUT=(11, 185), POST=(8, 40), DELETE=(4, 16))  # things that a request can be about, and requests, on the day this was written
+
+
 def _covers(shown, sent):
     """Check that everything that was sent is shown again. The server may add fields."""
     if isinstance(sent, dict):
@@ -98,7 +149,8 @@ class LegacyApi:
         self.data_svc = data_svc
         self.api = RestApi.__new__(RestApi)
         self.api.log, self.api.rest_svc = data_svc.log, RestService()
-        self.api.auth_svc = AsyncMock(get_permissions=AsyncMock(return_value=[BaseWorld.Access.RED]))
+        self.api.auth_svc = AsyncMock(get_permissions=AsyncMock(return_value=[BaseWorld.Access.RED]),
+                                      get_requester=AsyncMock(return_value=('red', 'account')))
         self.api.app_svc = AppService(None)
         self.api.app_svc.save_state = AsyncMock()  # The state is none of the files that these tests look at.
 
@@ -107,6 +159,19 @@ class LegacyApi:
         """What a request to the old API can be about, read from its code."""
         tree = ast.parse(textwrap.dedent(inspect.getsource(RestApi)))
         return [entry.arg for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == method for entry in node.value.keywords]
+
+    async def add_work(self):
+        """An operation with a command for the test agent, and what a new operation needs."""
+        await self.data_svc.store(Obfuscator(name='plain-text', description='test', module='app.obfuscators.plain_text'))
+        source, agent = self.data_svc.ram['sources'][0], self.data_svc.ram['agents'][0]
+        operation = Operation(id='rt-operation', name='old', agents=[agent], adversary=self.data_svc.ram['adversaries'][0], source=source,
+                              planner=self.data_svc.ram['planners'][0], access=BaseWorld.Access.RED)
+        operation.set_start_details()
+        operation.add_link(make_link())
+        await self.data_svc.store(operation)
+
+    def get_objects(self):
+        return {kind: [obj.display for obj in objects] for kind, objects in self.data_svc.ram.items()}
 
     @property
     def saved_kinds(self):
@@ -172,7 +237,10 @@ async def legacy_api(data_svc, monkeypatch, tmp_path):
         BaseWorld.apply_config(name, BaseWorld.strip_yml('conf/%s.yml' % file_name)[0])
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(BaseService, '_services', dict(BaseService._services))
-    FileSvc()  # It registers itself, and reads the configuration when it is made.
+    monkeypatch.setattr(Operation, 'run', AsyncMock())  # these tests are about the request, not about the work it starts
+    for service in (FileSvc, KnowledgeService, PlanningService, ContactService):
+        service()  # It registers itself, and reads the configuration when it is made.
+    EventService().fire_event = AsyncMock()
     api = LegacyApi(data_svc)
     await api.reset()
     yield api
@@ -189,6 +257,7 @@ class TestLegacyApiRoundTrip:
                         'agents': 'It only takes the fields that can be changed, not the whole agent.',
                         'planners': 'It writes stopping conditions in a form that no file of a planner may have.'}
     WRITES_BEFORE_IT_CHECKS = {'abilities', 'planners'}
+    ANSWERS_WITH_AN_ERROR = {'task'}  # The agent gets its commands, but the answer cannot be made: it holds objects.
 
     async def test_tables_match_the_app(self, legacy_api):
         assert set(legacy_api.saved_kinds) == set(FILES) | {'agents'} | STARTS_WORK
@@ -293,7 +362,7 @@ class TestLegacyApiRoundTrip:
         assert set(faults) == self.WRITES_BEFORE_IT_CHECKS, '\n'.join(
             'PUT %s %s' % (kind, fault) for kind, found in faults.items() if kind not in self.WRITES_BEFORE_IT_CHECKS for fault in found)
 
-    @pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+    @pytest.mark.parametrize('method', METHODS)
     async def test_a_body_that_is_no_request_is_refused(self, legacy_api, method):
         """Any JSON that does not say what it is about, and a text that is no JSON."""
         before = await legacy_api.get_state()
@@ -303,19 +372,28 @@ class TestLegacyApiRoundTrip:
             assert status == 400 and answer, text
         assert await legacy_api.get_state() == before
 
-    async def test_a_request_without_its_fields_is_refused(self, legacy_api):
-        """Everything that a PUT can be about, with no field and with one that nobody knows."""
-        actions, faults = legacy_api.get_actions('PUT'), []
+    @pytest.mark.parametrize('method', METHODS)
+    async def test_a_request_without_its_fields_is_refused(self, legacy_api, method):
+        """Everything that a request can be about, with no field and with one that nobody knows. And a valid request without one of
+        its fields, at any depth, for each of them. A refused request changes nothing."""
+        actions, faults, places = legacy_api.get_actions(method), [], 0
         for action in actions:
-            for data in ({}, dict(wrong='text'), dict(bulk=[5])):
-                before = await legacy_api.get_state()
-                status, answer = await legacy_api.send('PUT', action, data)
-                changed = await legacy_api.get_state() != before
+            valid = get_valid_requests(method)[action]
+            await legacy_api.reset()
+            await legacy_api.add_work()
+            status, answer = await legacy_api.send(method, action, valid)
+            assert status == (400 if action in self.ANSWERS_WITH_AN_ERROR else 200), '%s %s needs another valid request: %s' % (method, action, answer)
+            bodies = [_leave_out(valid, path) for path in _get_paths(valid) if isinstance(path[-1], str)]
+            for data in ({}, dict(wrong='text'), dict(bulk=[5]), *bodies):
+                places += 1
+                await legacy_api.reset()
+                await legacy_api.add_work()
+                before = await legacy_api.get_state(), legacy_api.get_objects()
+                status, answer = await legacy_api.send(method, action, data)
+                changed = (await legacy_api.get_state(), legacy_api.get_objects()) != before
                 if status >= 500 or status >= 400 and changed:
-                    faults.append('%s %s: %s %s%s' % (action, data, status, answer, ', and it changed something' if changed else ''))
-                if changed:
-                    await legacy_api.reset()
-        assert len(actions) >= 11, 'Fewer than on the day this test was written.'
+                    faults.append('%s %s %s: %s %s%s' % (method, action, data, status, answer, ', and it changed something' if changed else ''))
+        assert len(actions) >= FEWEST[method][0] and places >= FEWEST[method][1], 'Fewer than on the day this test was written: %d, %d' % (len(actions), places)
         assert not faults, '\n'.join(faults)
 
     @pytest.mark.parametrize('kind', sorted(set(FILES) - {'planners'}))  # The old API takes one planner at a time.

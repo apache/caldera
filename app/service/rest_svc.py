@@ -131,6 +131,7 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def update_planner(self, data):
+        self._check_required(data, 'stopping_conditions')
         found = await self.get_service('data_svc').locate('planners', dict(name=data.get('name')))
         if not found:
             raise web.HTTPBadRequest(body='Choose a planner: there is none with the given name')
@@ -249,6 +250,7 @@ class RestService(RestServiceInterface, BaseService):
 
     async def display_result(self, data, access=None):
         """Takes {'link_id'} and the caller's access -> {link, output}; 404 unknown link, 403 not an owner."""
+        self._check_required(data, 'link_id')
         link_id = str(data.pop('link_id'))
         link = await self._get_authorized_link(link_id, access,
                                                'Cannot view result due to insufficient permissions')
@@ -299,6 +301,7 @@ class RestService(RestServiceInterface, BaseService):
         return link
 
     async def display_operation_report(self, data, access=None):
+        self._check_required(data, 'op_id')
         op_id = data.pop('op_id')
         operations = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
         if not operations:
