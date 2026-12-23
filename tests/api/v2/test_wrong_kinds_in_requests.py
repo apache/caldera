@@ -21,6 +21,7 @@ import shutil
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.objects.c_ability import Ability
@@ -31,7 +32,7 @@ from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_schedule import Schedule
-from app.objects.c_source import Source
+from app.objects.c_source import Adjustment, Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
@@ -68,6 +69,8 @@ OBJECTS = dict(
     schedules=lambda: Schedule(id=STORED, schedule='0 0 * * *', task=make_operation()),
 )
 FILES = {'objectives', 'adversaries', 'abilities', 'planners', 'sources'}
+# Values in the form of a file, for fields that are shown in another form and are not read from that.
+ONLY_IN_FILES = dict(sources=dict(adjustments={STORED: dict(trait=[dict(value='value', offset=1)])}))
 SAVES = ('POST', 'PUT', 'PATCH')
 # A known fault, older than these tests: a planner cannot be loaded with stopping conditions. The entry has to go when it can.
 KNOWN_FAULTS = {('PATCH', '/api/v2/planners/{planner_id}', 'stopping_conditions', '[{"trait": "text"}]')}
@@ -228,6 +231,33 @@ class TestWrongKindsInRequests:
         assert status == 200 and source['id']
         relationship = source['relationships'][0]
         assert {f['source'] for f in (*source['facts'], relationship['source'], relationship['target'])} == {source['id']}
+
+    async def test_the_file_of_an_object_has_what_was_sent(self, api):
+        """Not the form that a load makes of it: a `pre_load` hook changes the data that it gets."""
+        routes, faults = 0, []
+        for method, path, schema in api.get_routes():
+            kind = path.split('/')[-2]
+            if method not in ('PUT', 'PATCH') or kind not in FILES:
+                continue
+            routes += 1
+            await api.reset()
+            sent = {**make_example(schema), **ONLY_IN_FILES.get(kind, {})}
+            status, answer = await api.send(method, path, sent)
+            content = yaml.safe_load(next(pathlib.Path('data', kind).rglob('*.yml')).read_text())
+            content = content[0] if isinstance(content, list) else content
+            faults += ['%s %s %s: %s' % (method, path, name, content.get(name)) for name, value in sent.items()
+                       if content.get(name) != value and not name.endswith('id')]  # the id in the address decides
+            assert status == 200, answer
+        assert routes >= 9, 'Fewer than on the day this test was written: %d' % routes
+        assert not faults, '\n'.join(faults)
+
+    @pytest.mark.parametrize('method', ['PUT', 'PATCH'])
+    async def test_adjustments_are_still_there_after_the_next_start(self, api, method):
+        status, answer = await api.send(method, '/api/v2/sources/{id}', dict(name='new', **ONLY_IN_FILES['sources']))
+        assert status == 200, answer
+        api.data_svc.ram['sources'].clear()
+        await api.data_svc.load_yaml_file(Source, 'data/sources/%s.yml' % STORED, BaseWorld.Access.RED)
+        assert api.data_svc.ram['sources'][0].adjustments == [Adjustment(STORED, 'trait', 'value', 1)]
 
     @pytest.mark.parametrize('method', ['PUT', 'PATCH'])
     @pytest.mark.parametrize('field, value', [('facts', [dict(value='1')]), ('relationships', [dict(edge='has')]), ('rules', [{}])])
