@@ -177,13 +177,14 @@ class RestApi(BaseWorld):
         def is_in_exfil_dir(f):
             if not exfil_dir:
                 return False
-            return f.startswith(exfil_dir + os.sep) or f == exfil_dir
+            folder = os.path.realpath(exfil_dir)
+            return f != folder and os.path.commonpath([folder, f]) == folder
 
         if request.query.get('file'):
             try:
                 file = base64.b64decode(request.query.get('file')).decode('ascii')
-                file = os.path.normpath(file)  # normalize path to remove all directory traversal attempts then check for presence in exfil dir
-                if not is_in_exfil_dir(file):
+                file = os.path.realpath(file)  # compare real paths: the setting and the request may write the same folder in different ways
+                if not is_in_exfil_dir(file) or not os.path.isfile(file):
                     return web.HTTPNotFound(body="File not found in exfil dir")
                 filename = file.split(os.sep)[-1]
                 path = os.sep.join(file.split(os.sep)[:-1])

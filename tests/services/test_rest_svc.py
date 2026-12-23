@@ -715,10 +715,10 @@ class TestRestSvc:
         assert 'subdir' in result[agent_paw]
         assert 'exfil.txt' in result[agent_paw]['subdir']
 
-    def test_is_in_exfil_dir_rejects_sibling_directory(self, event_loop, rest_svc):
+    def test_is_in_exfil_dir_rejects_sibling_directory(self, event_loop, rest_svc, tmp_path):
         """Regression test for #3155: RestApi.download_exfil_file must return HTTPNotFound
         for a path that starts with exfil_dir as a prefix but is actually a sibling directory
-        (e.g. /tmp/caldera2/evil when exfil_dir is /tmp/caldera).
+        (e.g. caldera2/somefile when exfil_dir is caldera).
 
         This test exercises the production is_in_exfil_dir nested function inside
         RestApi.download_exfil_file rather than re-implementing the logic locally, so the
@@ -730,8 +730,12 @@ class TestRestSvc:
             'crypt_salt': 'BLAH',
             'api_key': 'ADMIN123',
             'encryption_key': 'ADMIN123',
-            'exfil_dir': '/tmp/caldera',
+            'exfil_dir': str(tmp_path / 'caldera'),
         })
+        for name in ('caldera', 'caldera2'):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / 'somefile').write_bytes(b'data')
+        (tmp_path / 'calderaevil').write_bytes(b'data')
 
         # Build a minimal RestApi instance with mocked services
         mock_auth_svc = MagicMock()
@@ -764,26 +768,26 @@ class TestRestSvc:
             req.__class__ = Request
             return req
 
-        # Sibling directory /tmp/caldera2/evil must be rejected (HTTPNotFound)
-        sibling_request = make_request('/tmp/caldera2/evil')
+        # Sibling directory caldera2 must be rejected (HTTPNotFound)
+        sibling_request = make_request(str(tmp_path / 'caldera2' / 'somefile'))
         sibling_response = event_loop.run_until_complete(
             rest_api.download_exfil_file(sibling_request)
         )
         assert sibling_response.status == 404, (
-            "Sibling directory /tmp/caldera2/evil must be rejected with 404, got %s" % sibling_response.status
+            "Sibling directory caldera2 must be rejected with 404, got %s" % sibling_response.status
         )
 
-        # Path /tmp/calderaevil must also be rejected (starts-with prefix match must require sep)
-        prefix_request = make_request('/tmp/calderaevil')
+        # Path calderaevil must also be rejected (starts-with prefix match must require sep)
+        prefix_request = make_request(str(tmp_path / 'calderaevil'))
         prefix_response = event_loop.run_until_complete(
             rest_api.download_exfil_file(prefix_request)
         )
         assert prefix_response.status == 404, (
-            "Sibling path /tmp/calderaevil must be rejected with 404, got %s" % prefix_response.status
+            "Sibling path calderaevil must be rejected with 404, got %s" % prefix_response.status
         )
 
         # A legitimate path inside exfil_dir must be accepted (file_svc.read_file is called)
-        good_request = make_request('/tmp/caldera/somefile')
+        good_request = make_request(str(tmp_path / 'caldera' / 'somefile'))
         event_loop.run_until_complete(rest_api.download_exfil_file(good_request))
         mock_file_svc.read_file.assert_called_once()
 
