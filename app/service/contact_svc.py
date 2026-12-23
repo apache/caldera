@@ -94,21 +94,7 @@ class ContactService(ContactServiceInterface, BaseService):
         for agent in await self.get_service('data_svc').locate('agents', dict(paw=kwargs.get('paw', None))):
             await agent.heartbeat_modification(**kwargs)
             self.log.debug('Incoming %s beacon from %s' % (agent.contact, agent.paw))
-            unknown = 0
-            for result in results:
-                operation = await self.get_service('app_svc').find_op_with_link(result['id'])
-                if not operation and not await self.get_service('app_svc').find_link(result['id']):
-                    unknown += 1
-                    continue
-                self.log.debug('Received result for link %s from agent %s via contact %s' % (result['id'], agent.paw,
-                                                                                             agent.contact))
-                await self._save(Result(**result))
-                access = operation.access if operation else self.Access.RED
-                await self.get_service('event_svc').fire_event(exchange='link', queue='completed', agent=agent.display,
-                                                               pid=result['pid'], link_id=result['id'],
-                                                               access=access.value)
-            if unknown:
-                self.log.warning('Dropped %d result(s) for unknown links from agent %.100s', unknown, agent.paw)
+            await self._save_results(agent, results)
             if results:
                 return agent, []
             return agent, await self._get_instructions(agent)
@@ -128,6 +114,9 @@ class ContactService(ContactServiceInterface, BaseService):
                                agent.paw)
                 await agent.deadman(data_svc)
         await self.get_service('event_svc').fire_event(exchange='agent', queue='added', agent=agent.display)
+        if results:  # The agent was deleted, but its program still runs.
+            await self._save_results(agent, results, own_only=True)
+            return agent, []
         return agent, await self._get_instructions(agent)
 
     def get_report(self, contact: str, access: dict = None) -> list:
@@ -158,6 +147,25 @@ class ContactService(ContactServiceInterface, BaseService):
             - hyphen, underscore, period
         """
         return re.sub(r'[^\w.\-]', '', input_paw)
+
+    async def _save_results(self, agent, results, own_only=False):
+        """Store the results that an agent sends. With own_only, a result counts as unknown if its command was
+        not for this agent."""
+        app_svc, unknown = self.get_service('app_svc'), 0
+        for result in results:
+            operation, link = await app_svc.find_op_with_link(result['id']), await app_svc.find_link(result['id'])
+            if not (operation or link) or (own_only and (not link or link.paw != agent.paw)):
+                unknown += 1
+                continue
+            self.log.debug('Received result for link %s from agent %s via contact %s' % (result['id'], agent.paw,
+                                                                                         agent.contact))
+            await self._save(Result(**result))
+            access = operation.access if operation else self.Access.RED
+            await self.get_service('event_svc').fire_event(exchange='link', queue='completed', agent=agent.display,
+                                                           pid=result['pid'], link_id=result['id'],
+                                                           access=access.value)
+        if unknown:
+            self.log.warning('Dropped %d result(s) for unknown links from agent %.100s', unknown, agent.paw)
 
     async def _save(self, result):
         try:

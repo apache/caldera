@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""An operation ends when a user stops it, and it does not wait for an agent that is gone.
+"""An operation ends when a user stops it, it does not wait for an agent that is gone, and a late answer is stored.
 
 The tests act as a user and an agent do: requests to the REST API, calls of an agent to the contact service, and the
 server's own watch for silent agents, with the settings of conf/agents.yml. Only the clock is made to run faster.
@@ -31,6 +31,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -616,3 +617,53 @@ class TestDeletedAgent:
         await user.clock.pass_time(4 * HOUR)
         assert other.commands == ['run %d' % i for i in range(STEPS)]
         assert [link['command'] for link in await user.links(operation) if link['paw'] == 'gone'] == ['run 0']
+
+
+class TestLateAnswer:
+    """The answer to a command is stored, whatever happened since the agent got the command."""
+
+    @pytest.mark.parametrize('first_call', ['beacon', 'answer'])
+    async def test_answer_of_a_deleted_agent_that_still_runs_is_stored(self, user, deploy, first_call):
+        """Deleting does not end the program. It calls every 30 seconds, and its answer comes between two of these calls: the
+        first thing that the server hears after the agent was deleted is one or the other."""
+        agent = await deploy(seconds=5 * MINUTE)
+        operation = await user.start()
+        while not agent.commands:
+            await user.clock.pass_time(1)
+        await user.clock.pass_time(5 * MINUTE - (40 if first_call == 'beacon' else 5))
+        assert not any(link['finish'] for link in await user.links(operation))
+        await user.ask('DELETE', 'agents/one')
+        await user.clock.pass_time(MINUTE)
+        first = (await user.links(operation))[0]
+        assert first['finish'] and first['status'] == 0 and first['output'] == 'True'
+
+    @pytest.mark.parametrize('event', [*FINISHED, 'restart', 'silence', 'v2', 'legacy'])
+    async def test_answer_after_each_event_is_stored(self, user, deploy, event):
+        agent = await deploy(seconds=NEVER)
+        operation = await user.start()
+        await user.clock.pass_time(MINUTE)
+        if event in FINISHED:
+            await user.set_state(operation, event)
+        elif event == 'restart':
+            await user.restart_the_server()
+        elif event != 'silence':
+            await delete_agent(user, 'one', event)
+        agent.on = False
+        await user.clock.pass_time(HOUR)
+        assert await user.has_ended(operation)
+        link = (await user.links(operation))[0]
+        assert link['collect'] and link['output'] == 'False'
+        await agent.answer(SimpleNamespace(id=link['id']))
+        link = (await user.links(operation))[0]
+        assert link['finish'] and link['status'] == 0 and link['output'] == 'True'
+
+    async def test_new_agent_answers_only_for_itself(self, user, deploy):
+        """The answers in the first call of an agent count only for its own commands. Its own
+        first commands wait for the next call, as those of any agent that sends answers."""
+        await deploy(seconds=NEVER)
+        operation = await user.start()
+        await user.clock.pass_time(MINUTE)
+        [link] = await user.links(operation)
+        await AgentProgram('other').answer(SimpleNamespace(id=link['id']))
+        [link] = await user.links(operation)
+        assert not link['finish'] and link['output'] == 'False'
