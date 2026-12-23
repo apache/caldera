@@ -19,6 +19,7 @@ import asyncio
 import copy
 import datetime
 import glob
+import json
 import os
 import pickle
 import tarfile
@@ -46,6 +47,8 @@ MIN_MODULE_LEN = 1
 EVERYTHING_ADVERSARY_ID = '785baa02-df5d-450a-ab3a-1a863f22b4b0'
 
 DATA_BACKUP_DIR = "data/backup"
+OWNER_STORE = 'data/owner_store'
+NEW_OWNER_STORE = 'data/new_owner_store'
 DATA_FILE_GLOBS = (
     'data/abilities/*',
     'data/adversaries/*',
@@ -57,8 +60,10 @@ DATA_FILE_GLOBS = (
     'data/sources/*',
     'data/object_store',
     'data/fact_store',
-    'data/new_object_store',  # these two are left when the server ends while it saves its state
+    OWNER_STORE,
+    'data/new_object_store',  # these three are left when the server ends while it saves its state or the team of a file
     'data/new_fact_store',
+    NEW_OWNER_STORE,
     'data/cookie_storage',
 )
 
@@ -79,6 +84,7 @@ class DataService(DataServiceInterface, BaseService):
                            schedules=[], plugins=[], obfuscators=[], objectives=[], data_encoders=[])
         self.ram = copy.deepcopy(self.schema)
         self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
+        self._owners = None  # the access of the objects of a team, by the path of their file in data/
 
     @staticmethod
     def _iter_data_files():
@@ -290,6 +296,7 @@ class DataService(DataServiceInterface, BaseService):
 
     async def load_ability_file(self, filename, access):
         try:
+            access = self._get_owner(filename, access)
             for entries in self.strip_yml(filename):
                 for ab in entries:
                     if type(ab) is not dict:
@@ -317,11 +324,12 @@ class DataService(DataServiceInterface, BaseService):
                         self.log.warn(f'Tactic for ability={ability_id} is not in the ability file path {filename}.')
                         self.log.warn('Please check that the ability is labeled with the correct tactic and is in the correct location.')
 
-                    await self._create_ability(ability_id=ability_id, name=name, description=description, tactic=tactic,
-                                               technique_id=technique_id, technique_name=technique_name,
-                                               executors=executors, requirements=requirements, privilege=privilege,
-                                               repeatable=repeatable, buckets=buckets, access=access, singleton=singleton, plugin=plugin,
-                                               **ab)
+                    stored = await self._create_ability(ability_id=ability_id, name=name, description=description, tactic=tactic,
+                                                        technique_id=technique_id, technique_name=technique_name,
+                                                        executors=executors, requirements=requirements, privilege=privilege,
+                                                        repeatable=repeatable, buckets=buckets, access=access, singleton=singleton,
+                                                        plugin=plugin, **ab)
+                    self._keep_owner(filename, stored)
         except Exception as e:
             self.log.exception(f'Failed to load ability file {filename}: {e}')
 
@@ -400,11 +408,46 @@ class DataService(DataServiceInterface, BaseService):
         await self.load_yaml_file(Objective, filename, access)
 
     async def load_yaml_file(self, object_class, filename, access):
+        access = self._get_owner(filename, access)
         for src in self.strip_yml(filename):
             obj = object_class.load(src)
             obj.access = access
             obj.plugin = self._get_plugin_name(filename)
-            await self.store(obj)
+            self._keep_owner(filename, await self.store(obj))
+
+    def _get_owner(self, filename, access):
+        """The access for the object in a data file. At its start the server loads the files in data/ without a team; the
+        owner store has the team of each."""
+        if self._owners is None:
+            self._owners = self._read_owners()
+        return self._owners.get(self._owner_key(filename), access) if access == self.Access.APP else access
+
+    def _keep_owner(self, filename, obj):
+        """Write the access of a stored object to the owner store, if its file is in data/ and the store has another one."""
+        key = self._owner_key(filename)
+        if not obj or not key.startswith('data/') or self._owners.get(key, self.Access.APP) == obj.access:
+            return
+        self._owners[key] = obj.access
+        try:
+            with open(NEW_OWNER_STORE, 'w', encoding='utf-8') as f:
+                json.dump({path: access.name for path, access in self._owners.items() if access != self.Access.APP}, f, indent=1)
+            os.replace(NEW_OWNER_STORE, OWNER_STORE)
+        except OSError as e:
+            self.log.error('Failed to save the team of %s: %s' % (key, e))
+
+    def _read_owners(self):
+        if not os.path.exists(OWNER_STORE):
+            return {}
+        try:
+            with open(OWNER_STORE, encoding='utf-8') as f:
+                return {path: self.Access[name] for path, name in json.load(f).items() if os.path.exists(path)}
+        except Exception as e:
+            self.log.error('Failed to read %s, objects that are not in the saved state are loaded as shared: %r' % (OWNER_STORE, e))
+            return {}
+
+    @staticmethod
+    def _owner_key(filename):
+        return pathlib.PurePath(os.path.normpath(filename)).as_posix()
 
     async def create_or_update_everything_adversary(self):
         """Fill the profile with all abilities. Once a user has saved it, it is left as it was saved."""
@@ -516,7 +559,7 @@ class DataService(DataServiceInterface, BaseService):
             except Exception as e:
                 self.log.error('Objective file %s cannot be read, operations that use it will not start: %s', filename, e)
                 for objective_id in self._get_objective_ids(filename):
-                    await self._block_objective(objective_id, plugin.access)
+                    await self._block_objective(objective_id, self._get_owner(filename, plugin.access))
 
     def _get_objective_ids(self, filename):
         """Get the ids in an objective file that cannot be loaded; the name of the file if it has none."""

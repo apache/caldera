@@ -23,6 +23,8 @@ The kinds of objects are those that have a route in the v2 API and a folder in d
 
 import collections
 import copy
+import inspect
+import os
 import shutil
 from pathlib import Path
 from unittest import mock
@@ -33,7 +35,7 @@ from app.api.v2 import make_app
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
 from app.service.app_svc import AppService
-from app.service.data_svc import DataService
+from app.service.data_svc import DataService, OWNER_STORE
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.service.rest_svc import RestService
@@ -52,6 +54,15 @@ EXAMPLES = {
     'sources': dict(name='new', facts=[dict(trait='one', value='two')], rules=[dict(action='DENY', trait='three')],
                     relationships=[dict(source=dict(trait='one', value='two'), edge='four')]),
 }
+# The same for the methods of the legacy API that save an object, if they expect another form.
+LEGACY = {
+    'persist_ability': dict(name='new', tactic='discovery', technique_name='new', technique_id='T1',
+                            platforms=dict(linux=dict(sh=dict(command='id')))),
+    'persist_adversary': dict(name='new', description='new', atomic_ordering=[dict(id='one')]),
+    'persist_objective': dict(name='new', goals=[]),
+    'persist_source': dict(name='new', facts=[]),
+}
+TEAMS = [BaseWorld.Access.RED, BaseWorld.Access.BLUE, BaseWorld.Access.HIDDEN]
 
 
 def _apis(services):
@@ -71,12 +82,13 @@ class Server:
     """The services that keep objects in files, in a folder of their own."""
 
     async def start(self):
-        """Start with nothing but the files, as after a crash of the server."""
+        """Start with the files and the saved state, if there is one."""
         BaseService._services.clear()
         BaseService._services['event_svc'] = mock.Mock(fire_event=mock.AsyncMock())
         self.data_svc = DataService()
         for service in (lambda: AppService(None), FileSvc, KnowledgeService, RestService):
             service()
+        await self.data_svc.restore_state()
         await self.data_svc.reload_data()
         self.apis = _apis(collections.defaultdict(mock.MagicMock, BaseService.get_services()))
 
@@ -175,3 +187,79 @@ class TestObjectWithoutAFile:
         assert {key: _dump(stored.objects()[key]) for key in expected} == expected
         await stored.start()
         assert {key: _dump(stored.objects()[key]) for key in expected} == expected
+
+
+class TestTeamOfAnObject:
+    """An object belongs to the team of the user who made it, also after a start with the files alone."""
+
+    @staticmethod
+    async def _check_after_restarts(stored, key, access):
+        for _ in range(2):
+            await stored.start()
+            assert stored.objects()[key].access == access
+
+    def test_the_ways_to_save_an_object_are_found(self, stored):
+        ways = {name for api in stored.apis.values() for name, _ in inspect.getmembers(api._api_manager, inspect.iscoroutinefunction)
+                if name.endswith('_on_disk_object')}
+        assert ways == {'create_on_disk_object', 'find_and_update_on_disk_object', 'update_on_disk_object', 'replace_on_disk_object'}
+        assert {name for name in dir(RestService) if name.startswith('persist_')} == set(LEGACY)
+
+    @pytest.mark.parametrize('access', TEAMS, ids=lambda access: access.name)
+    @pytest.mark.parametrize('kind', KINDS)
+    async def test_it_stays_after_each_way_to_save(self, stored, kind, access):
+        await stored.create(kind, access)
+        await self._check_after_restarts(stored, (kind, 'new'), access)
+        await stored.change(kind, stored.objects()[kind, 'new'], dict(name='changed'))
+        await self._check_after_restarts(stored, (kind, 'new'), access)
+        api, data = stored.apis[kind], copy.deepcopy(EXAMPLES[kind])
+        if 'tactic' in data:
+            data['tactic'] = 'collection'  # its file moves to another folder
+        await api._api_manager.replace_on_disk_object(stored.objects()[kind, 'new'], {**data, api.id_property: 'new'}, kind, api.id_property)
+        await self._check_after_restarts(stored, (kind, 'new'), access)
+
+    @pytest.mark.parametrize('access', TEAMS, ids=lambda access: access.name)
+    @pytest.mark.parametrize('name', LEGACY)
+    async def test_it_stays_after_the_legacy_api(self, stored, name, access):
+        await getattr(BaseService.get_service('rest_svc'), name)(dict(access=[access]), dict(copy.deepcopy(LEGACY[name]), id='new'))
+        (key, obj), = [(key, obj) for key, obj in stored.objects().items() if key[1] == 'new']
+        assert obj.access == access
+        await self._check_after_restarts(stored, key, access)
+
+    @pytest.mark.parametrize('kind', KINDS)
+    async def test_a_shared_object_stays_shared(self, stored, kind):
+        api = stored.apis[kind]
+        await api._api_manager._save_and_reload_object(await api._api_manager._get_new_object_file_path('new', kind),
+                                                       dict(copy.deepcopy(EXAMPLES[kind]), id='new'), api.obj_class, BaseWorld.Access.APP)
+        await stored.change(kind, stored.objects()[kind, 'new'], dict(name='changed'))
+        await self._check_after_restarts(stored, (kind, 'new'), BaseWorld.Access.APP)
+
+    async def test_a_state_saved_by_an_older_release_is_enough(self, stored):
+        """The first start after an update notes the teams of all objects."""
+        for kind in KINDS:
+            await stored.create(kind, BaseWorld.Access.BLUE)
+        await stored.data_svc.save_state()
+        os.remove(OWNER_STORE)
+        await stored.start()
+        os.remove('data/object_store')
+        for kind in KINDS:
+            await self._check_after_restarts(stored, (kind, 'new'), BaseWorld.Access.BLUE)
+
+    async def test_an_id_that_is_free_again_belongs_to_its_new_owner(self, stored):
+        for access in (BaseWorld.Access.RED, BaseWorld.Access.BLUE):
+            await stored.create('sources', access)
+            await self._check_after_restarts(stored, ('sources', 'new'), access)
+            manager = stored.apis['sources']._api_manager
+            await manager.remove_object_from_memory_by_id('new', 'sources', 'id')
+            await manager.remove_object_from_disk_by_id('new', 'sources')
+
+    async def test_an_owner_store_that_cannot_be_read_is_reported(self, stored, caplog):
+        await stored.create('sources', BaseWorld.Access.RED)
+        Path(OWNER_STORE).write_text('broken')
+        await stored.start()
+        assert 'Failed to read ' + OWNER_STORE in caplog.text
+
+    async def test_a_fresh_start_forgets_the_teams(self, stored):
+        await stored.create('sources', BaseWorld.Access.RED)
+        assert os.path.exists(OWNER_STORE)
+        await stored.data_svc.destroy()
+        assert not os.path.exists(OWNER_STORE)
