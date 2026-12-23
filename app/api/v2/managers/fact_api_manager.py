@@ -222,12 +222,20 @@ class FactApiManager(BaseApiManager):
         return relationships
 
     async def delete_facts(self, criteria: dict, access: dict) -> list:
-        facts = await self.find_facts(criteria, access)
+        """Delete the facts that match the criteria and that the caller may access. A fact without a source is found with
+        every source, but it belongs to none: criteria with a source delete only what has exactly that source.
+        """
+        facts = [fact for fact in await self.find_facts(criteria, access)
+                 if fact.source == criteria.get('source', fact.source)]
         await self.knowledge_svc.delete_fact(criteria=self._criteria_for(facts, criteria))
         return facts
 
     async def delete_relationships(self, criteria: dict, access: dict) -> list:
-        relationships = await self.find_relationships(criteria, access)
+        """Delete the relationships that match the criteria and that the caller may access, with an origin in the criteria
+        only those that have exactly that origin, see delete_facts.
+        """
+        relationships = [relationship for relationship in await self.find_relationships(criteria, access)
+                         if relationship.origin == criteria.get('origin', relationship.origin)]
         await self.knowledge_svc.delete_relationship(criteria=self._criteria_for(relationships, criteria))
         return relationships
 

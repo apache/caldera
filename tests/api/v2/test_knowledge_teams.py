@@ -265,11 +265,11 @@ def _shown(text):
     return set(re.findall(r'<(\w+): ([\w ]+)>', text))
 
 
-def _belonging_to(caller, source=None):
+def _belonging_to(caller, source=None, found_with_every_source=(WILDCARD_STRING,)):
     """The owners and places the caller may see, of one source only if it is given. What belongs to no operation is
-    found with every source."""
+    found with every source, but not deleted with it."""
     return {(owner, name) for owner in (*CALLERS[caller].teams, 'every') for name, place in PLACES[owner].items()
-            if source in (None, place.id) or place.id == WILDCARD_STRING}
+            if source in (None, place.id) or place.id in found_with_every_source}
 
 
 def _refused(caller):
@@ -406,16 +406,16 @@ class TestKnowledgeOfTwoTeams:
     def test_delete(self, server, caller, route):
         for criteria, source in self._all_criteria(route):
             server.run(server.seed())
-            own = _belonging_to(caller, source)
+            own = _belonging_to(caller, source, found_with_every_source=())
             assert self._request(server, caller, route, criteria) == (HTTPStatus.OK, own, own), criteria
 
     @pytest.mark.parametrize('name, path', [('operation', '/operations/{id}'), ('fact source', '/sources/{id}')])
     def test_delete_with_the_operation(self, server, caller, name, path):
-        """Only what belongs to the deleted object, or to no operation, is deleted with it."""
+        """Only what belongs to the deleted object is deleted with it."""
         for team in CALLERS[caller].teams:
             server.run(server.seed())
             place = PLACES[team][name]
-            own = _belonging_to(caller, place.id)
+            own = _belonging_to(caller, place.id, found_with_every_source=())
             assert self._request(server, caller, 'DELETE %s' % path, id=place.id) == (HTTPStatus.NO_CONTENT, set(), own)
 
 
