@@ -55,8 +55,10 @@ class Tunnel(BaseWorld):
             host_key = asyncssh.generate_private_key('ssh-rsa', comment='temporary key')
         try:
             self._contacts = self._read_contacts()
+            # An agent signs in anew for each request and sends a result once, so none may be turned away because others
+            # sign in at the same moment: no limit on them (None). asyncssh still ends a sign-in that takes too long.
             await asyncssh.create_server(self.server_factory, addr, int(port),
-                                         server_host_keys=[host_key])
+                                         server_host_keys=[host_key], max_startups=None)
         except Exception as e:
             self.log.error('Error starting SSH server: %s' % e)
 
