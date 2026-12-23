@@ -34,7 +34,7 @@ def _names(nodes):
 def test_only_what_can_end_the_process_is_caught():
     """An "except SystemExit" stands around a call of a function in the app that ends the process, or around code from
     outside (a "yield")."""
-    trees = {path.name: ast.parse(path.read_text(encoding='utf-8')) for path in (Path(__file__).parents[2] / 'app').rglob('*.py')}
+    trees = {str(path): ast.parse(path.read_text(encoding='utf-8')) for path in (Path(__file__).parents[2] / 'app').rglob('*.py')}
     functions = [node for tree in trees.values() for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     ending = {function.name for function in functions
               if ENDS & _names([node.func for node in ast.walk(function) if isinstance(node, ast.Call)]

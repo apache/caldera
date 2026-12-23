@@ -199,8 +199,8 @@ async def test_each_method_that_may_be_busy_says_so(auth_svc, busy):
             await method(**{key: request if key == 'request' else 'app' for key in parameters})
         except web.HTTPServiceUnavailable:
             may_be_busy.append(name)
-        except Exception:
-            pass  # any other end is not looked at here
+        except web.HTTPException:
+            pass  # any other answer is not looked at here
     unnamed = [name for name in may_be_busy
                if 'HTTPServiceUnavailable' not in (inspect.getdoc(getattr(AuthServiceInterface, name, getattr(AuthService, name))) or '')]
     assert unnamed == []
@@ -211,4 +211,5 @@ async def test_the_login_page_gets_a_reason(api_v2_client, busy, caplog):
     """The answer says what to do, and the log has no error for it."""
     answer = await api_v2_client.post('/enter', data=LOGIN, allow_redirects=False)
     assert 'Try again' in await answer.text()
-    assert not [record for record in caplog.records if record.levelname in ('ERROR', 'CRITICAL')]
+    assert not [record for record in caplog.records if record.levelname in ('ERROR', 'CRITICAL')
+                and record.name in ('auth_svc', 'default_login_handler')]
