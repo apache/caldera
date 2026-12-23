@@ -114,7 +114,6 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def update_planner(self, data):
-        # Planners are one store shared by every team.
         planner = (await self.get_service('data_svc').locate('planners', dict(name=data['name'])))[0]
         planner_id = planner.planner_id
         file_path = await self._get_file_path(planner_id)
@@ -537,7 +536,6 @@ class RestService(RestServiceInterface, BaseService):
         return dict(abilities=raw_abilities, app_config=app_config)
 
     async def list_exfil_files(self, data):
-        # Exfiltrated files are one store shared by every team.
         files = self.get_service('file_svc').list_exfilled_files()
         if data.get('operation_id'):
             folders = await self._get_operation_exfil_folders(data['operation_id'])
