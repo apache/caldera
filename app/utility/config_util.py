@@ -191,8 +191,8 @@ def make_secure_config():
 def write_config_file(path, content):
     """
     Writes the text of a settings file whole or not at all: beside the file first, then in its place. The file keeps
-    its owner and its access rights, and a link stays a link. Only the owner of a new file can read it. A file that
-    cannot be replaced is written in place.
+    its owner and its access rights, and a link stays a link. Only the owner of the folder can read a new file. A file
+    that cannot be replaced is written in place.
     """
     path = os.path.realpath(path)
     new_path = os.path.join(os.path.dirname(path), 'new_' + os.path.basename(path))
@@ -223,6 +223,16 @@ def _write_beside(path, new_path, content):
         os.fsync(fle.fileno())
     if exists:
         _copy_owner_and_rights(path, new_path)
+    else:
+        _give_to_owner_of_folder(new_path)
+
+
+def _give_to_owner_of_folder(new_path):
+    """After a first start as root, with sudo or in a container, the owner of the folder can start the server too."""
+    folder, new = os.stat(os.path.dirname(new_path)), os.stat(new_path)
+    if folder.st_uid != new.st_uid:
+        with contextlib.suppress(OSError):  # only root can give a file away; it stays with the user who made it
+            os.chown(new_path, folder.st_uid, folder.st_gid, follow_symlinks=False)
 
 
 def _copy_owner_and_rights(path, new_path):

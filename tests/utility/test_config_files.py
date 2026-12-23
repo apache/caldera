@@ -16,7 +16,7 @@
 # under the License.
 
 """Whenever a write of the settings ends or fails, conf/ holds whole settings, with the owner and rights they had. Only
-its owner can read a new file.
+the owner of the folder can read a new file.
 
 The settings are written when a server starts for the first time, when it starts with passwords in plain text and when it
 stops. Each test runs all three in a new folder and looks at every file that it finds there, so another settings file, or
@@ -195,6 +195,35 @@ def test_the_rights_and_links_stay(settings):
     assert settings.read().items() >= new.items()
     assert all(path.is_symlink() for path in paths)
     assert {path.stat().st_mode & 0o777 for path in paths} == {0o640}
+
+
+@pytest.mark.parametrize('may_give', [True, False])
+def test_every_file_belongs_to_the_owner_of_the_folder(settings, may_give):
+    """Somebody else owns conf/ and all in it. The server runs as root, or it may not give a file away."""
+    folder, real_stat = Path('conf'), os.stat
+    before = {path.name: path.open() for path in folder.iterdir()}  # open, so that no new file gets the same number
+    server = os.geteuid()
+    owners = {real_stat(path).st_ino: (server + 1, server + 1) for path in [folder, *folder.iterdir()]}
+
+    def stat(*args, **kwargs):
+        found = real_stat(*args, **kwargs)
+        return os.stat_result([*found[:4], *owners.get(found.st_ino, found[4:6]), *found[6:]],
+                              {name: getattr(found, name) for name in dir(found) if name.startswith('st_')})
+
+    def chown(path, uid, gid, **kwargs):
+        if not may_give:
+            raise PermissionError(errno.EPERM, 'mock error')
+        owners[real_stat(path).st_ino] = (uid, gid)
+
+    with mock.patch.object(os, 'stat', stat), mock.patch.object(os, 'chown', chown), \
+            mock.patch.object(os, 'replace', wraps=os.replace) as replace:
+        settings.write()
+        found = {path.name: path.stat().st_uid for path in folder.iterdir()}
+    for file in before.values():
+        file.close()
+    made = found.keys() - before.keys()
+    assert found == {name: server if name in made and not may_give else server + 1 for name in [*before, *made]}
+    assert made <= {Path(call.args[1]).name for call in replace.call_args_list}  # not written in place
 
 
 @pytest.mark.parametrize('error', [errno.EBUSY, errno.EXDEV, errno.EPERM])
