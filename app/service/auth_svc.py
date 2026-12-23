@@ -289,7 +289,7 @@ class AuthService(AuthServiceInterface, BaseService):
             raise refusal
 
     async def get_permissions(self, request):
-        identity_policy = request.config_dict.get('aiohttp_security_identity_policy')
+        identity_policy = request.config_dict.get(aiohttp_security_api.IDENTITY_KEY)
         identity = await identity_policy.identify(request)
         if identity in self.user_map:
             # each access value once, in the order of the user's permissions (the group's first)
