@@ -68,9 +68,16 @@ CASES = [pytest.param(name, client, marks=KNOWN.get((name, client), ()), id='%s-
 
 
 def _free_port():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
+    """A port that is free for TCP and for UDP: the settings do not say which of them a contact uses."""
+    for _ in range(100):
+        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            tcp.bind(('127.0.0.1', 0))
+            try:
+                udp.bind(tcp.getsockname())
+            except OSError:
+                continue  # taken for UDP
+            return tcp.getsockname()[1]
+    pytest.fail('Found no port that is free for TCP and for UDP')
 
 
 class _LocalSettings(dict):
