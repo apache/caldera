@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -22,6 +23,7 @@ import os
 import pathlib
 import secrets
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 
 import jinja2
 import yaml
@@ -74,6 +76,31 @@ def verify_hash(hash_val, target):
         return ph.verify(hash_val, target)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
+
+
+class HashChecker:
+    """
+    Compares passwords or keys with their argon2 hashes. Each comparison takes a while on purpose, so they run in a thread
+    of their own, one after the other, and many wrong ones do not hold up the server.
+    """
+    MAX_WAITING = 50
+
+    def __init__(self):
+        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hash_checker')
+        self._waiting = 0
+
+    @property
+    def is_busy(self):
+        """True if so many wait that a caller should be refused, because they come in faster than they are compared."""
+        return self._waiting >= self.MAX_WAITING
+
+    async def verify(self, hash_val, target):
+        """verify_hash for code that runs on the event loop"""
+        self._waiting += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self._thread, verify_hash, hash_val, target)
+        finally:
+            self._waiting -= 1
 
 
 def _names_in(setting, value):

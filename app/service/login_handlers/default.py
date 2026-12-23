@@ -22,7 +22,7 @@ from aiohttp import web
 from aiohttp_jinja2 import render_template
 
 from app.service.interfaces.i_login_handler import LoginHandlerInterface
-from app.utility.config_util import verify_hash
+from app.utility.config_util import HashChecker
 
 HANDLER_NAME = 'Default Login Handler'
 LDAP_PACKAGE_MISSING = ('LDAP login is configured, but the optional "ldap3" package is not installed. '
@@ -33,6 +33,7 @@ class DefaultLoginHandler(LoginHandlerInterface):
     def __init__(self, services):
         super().__init__(services, HANDLER_NAME)
         self.log = logging.getLogger('default_login_handler')
+        self._hash_checker = HashChecker()
         self._ldap_config = self.get_config('ldap')
         if self._ldap_config and importlib.util.find_spec('ldap3') is None:
             self.log.error(LDAP_PACKAGE_MISSING)
@@ -68,12 +69,11 @@ class DefaultLoginHandler(LoginHandlerInterface):
             raise web.HTTPFound('/login')
 
     # Adapted from demo/dictionary_auth/authz.py in aiohttp-security 0.4.0 (Apache License 2.0), see LICENSE.
-    @staticmethod
-    async def _check_credentials(user_map, username, password):
+    async def _check_credentials(self, user_map, username, password):
         user = user_map.get(username)
-        if not user:
+        if not user or self._hash_checker.is_busy:
             return False
-        return verify_hash(user.password, password)
+        return await self._hash_checker.verify(user.password, password)
 
     async def _ldap_login(self, username, password):
         try:

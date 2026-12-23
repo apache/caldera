@@ -34,7 +34,7 @@ from app.service.interfaces.i_auth_svc import AuthServiceInterface
 from app.service.interfaces.i_login_handler import LoginHandlerInterface
 from app.service.login_handlers.default import DefaultLoginHandler
 from app.utility.base_service import BaseService
-from app.utility.config_util import each_user, verify_hash
+from app.utility.config_util import HashChecker, each_user, verify_hash
 
 
 HEADER_API_KEY = 'KEY'
@@ -86,6 +86,9 @@ class AuthService(AuthServiceInterface, BaseService):
         self.log = self.add_service('auth_svc', self)
         self._login_handler = None
         self._default_login_handler = None
+        self._hash_checker = HashChecker()
+        self._digest_key = os.urandom(32)
+        self._known_api_keys = dict()  # name of the setting -> (its hash, a digest of the key that was found to fit it)
 
     @property
     def default_login_handler(self):
@@ -214,6 +217,7 @@ class AuthService(AuthServiceInterface, BaseService):
                 raise e
 
     def request_has_valid_api_key(self, request):
+        """For code that cannot wait: the server does nothing else while this compares the key. See _find_api_key."""
         request_api_key = request.headers.get(HEADER_API_KEY)
         if request_api_key is None:
             return False
@@ -222,6 +226,31 @@ class AuthService(AuthServiceInterface, BaseService):
             if hashed_api_key is not None and verify_hash(hashed_api_key, request_api_key):
                 return True
         return False
+
+    async def _find_api_key(self, request):
+        """The name of the setting that holds the API key of this request, or None if it has no valid one.
+
+        A key that was right once is recognized by a digest of it. Digests are only kept in memory, and their key is
+        another one after each start.
+
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown key are waiting
+        """
+        request_api_key = request.headers.get(HEADER_API_KEY)
+        if not request_api_key:
+            return None
+        digest = hmac.digest(self._digest_key, request_api_key.encode(errors='surrogateescape'), 'sha256')
+        hashes = {name: self.get_config(name) for name in (CONFIG_API_KEY_RED, CONFIG_API_KEY_BLUE)}
+        for name, hashed_api_key in hashes.items():
+            known_hash, known_digest = self._known_api_keys.get(name, (None, b''))
+            if known_hash == hashed_api_key and hmac.compare_digest(known_digest, digest):
+                return name
+        if self._hash_checker.is_busy:
+            raise web.HTTPServiceUnavailable()
+        for name, hashed_api_key in hashes.items():
+            if await self._hash_checker.verify(hashed_api_key, request_api_key):
+                self._known_api_keys[name] = (hashed_api_key, digest)
+                return name
+        return None
 
     async def request_has_valid_user_session(self, request):
         return await aiohttp_security_api.authorized_userid(request) is not None
@@ -246,7 +275,7 @@ class AuthService(AuthServiceInterface, BaseService):
         :raises web.HTTPException: the refusal for a request without a valid API key or permitted session
         """
         try:
-            if self.request_has_valid_api_key(request):
+            if await self._find_api_key(request):
                 return True
             await check_permission(request, group)
         except (HTTPUnauthorized, HTTPForbidden) as refusal:
@@ -261,14 +290,15 @@ class AuthService(AuthServiceInterface, BaseService):
         if identity in self.user_map:
             # each access value once, in the order of the user's permissions (the group's first)
             return list(dict.fromkeys(self.Access[p.upper()] for p in self.user_map[identity].permissions))
-        elif verify_hash(self.get_config(CONFIG_API_KEY_RED), request.headers.get(HEADER_API_KEY)):
+        api_key_name = await self._find_api_key(request)
+        if api_key_name == CONFIG_API_KEY_RED:
             return self.Access.RED, self.Access.APP
-        elif verify_hash(self.get_config(CONFIG_API_KEY_BLUE), request.headers.get(HEADER_API_KEY)):
+        elif api_key_name == CONFIG_API_KEY_BLUE:
             return self.Access.BLUE, self.Access.APP
         return ()
 
     async def is_request_authenticated(self, request):
-        if self.request_has_valid_api_key(request):
+        if await self._find_api_key(request):
             return True
         return await self.request_has_valid_user_session(request)
 
