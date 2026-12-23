@@ -48,13 +48,17 @@ class BaseWorld:
     def apply_config(name, config, apply_hash=False, overwrite_path=''):
         """
         Hashes credentials and API keys if needed. Overwrites config at path with secure
-        version if any changes are made.
+        version if any changes are made. If the file cannot be written, the config is applied anyway.
         """
         if apply_hash:
             changes_made = hash_config_creds(config)
             if changes_made and overwrite_path:
                 logging.debug(f'Overwriting config file {overwrite_path} with secure values')
-                write_config_file(overwrite_path, yaml.safe_dump(config, default_flow_style=False))
+                try:
+                    write_config_file(overwrite_path, yaml.safe_dump(config, default_flow_style=False))
+                except OSError as e:
+                    logging.warning(f'Could not write {overwrite_path}, so its passwords and API keys may still be there in '
+                                    f'plain text. They work as usual. {type(e).__name__}: {e}')
         BaseWorld._app_configuration[name] = config
 
     @staticmethod
