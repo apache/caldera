@@ -416,6 +416,25 @@ class TestContact:
             assert writer.written == [b'testpaw\n']
             assert [status for status, _ in reported.values()] == [1, 1]
 
+    @pytest.mark.parametrize('fails', [1, 2], ids=['asking-for-commands', 'saving-a-result'])
+    async def test_agent_is_served_again_after_an_error(self, tcp_c2, fails):
+        command = Instruction(id='one', sleep=0, command=BaseWorld.encode_string('one'), executor='sh')
+        tcp_c2.tcp_handler.sessions.append(_session(_stream(_answer('first') + b' ' + _answer('second'))))
+        calls = []
+
+        async def heartbeat(paw, results=()):
+            calls.append([result['id'] for result in results])
+            if len(calls) == fails:
+                raise RuntimeError('unexpected')
+            return mock.Mock(paw=paw), [] if results else [command]
+
+        with mock.patch.object(ContactService, 'handle_heartbeat', side_effect=heartbeat):
+            await asyncio.wait_for(tcp_c2.handle_sessions(), 5)
+            assert len(calls) == fails
+            await asyncio.wait_for(tcp_c2.handle_sessions(), 5)
+
+        assert calls[fails:] == [[], ['one']]
+
 
 class TestContactStop:
     """Stopping the contact ends every connection, whatever its client did: Python 3.12 waits for the open ones."""
