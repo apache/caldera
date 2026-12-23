@@ -32,8 +32,9 @@ import shutil
 import signal
 import sys
 import tarfile
+import weakref
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from itertools import cycle
 from pathlib import Path
@@ -84,6 +85,35 @@ def _objects(name):
             Objective(id=name, name=name), Planner(name=name, planner_id=name), Source(name=name, id=name),
             Schedule('0 0 1 1 *', operation, id=name),
             fact, Relationship(source=fact, edge=name), Rule(action=RuleAction.DENY, trait=name)]
+
+
+class AtTheEnd:
+    """Does its work when Python removes it."""
+
+    def __init__(self, work):
+        self.work = work
+
+    def __del__(self):
+        self.work()
+
+
+def _in_a_clean_up(work):
+    AtTheEnd(work)
+
+
+def _in_a_weak_reference(work):
+    target = AtTheEnd(lambda: None)
+    reference = weakref.ref(target, lambda _: work())
+    del target
+    assert reference() is None
+
+
+def _in_code_that_catches_all(work):
+    with suppress(BaseException):
+        work()
+
+
+PLACES_THAT_LOSE_ERRORS = (_in_a_clean_up, _in_a_weak_reference, _in_code_that_catches_all)
 
 
 class SavedServer:
@@ -156,8 +186,10 @@ class SavedServer:
         """Starts the server with the saved state and stops it when it is ready. watch is told each call of the app. first_call
         is what comes in as soon as the contacts listen."""
         def stop_when_ready():
+            self.was_ready = True
             asyncio.get_event_loop().call_soon(signal.raise_signal, signal.SIGTERM)
 
+        self.was_ready = False
         self.write_files(self.files if files is None else files)
         data_svc, knowledge_svc = self._services()
         app_svc = AppService(web.Application())
@@ -246,15 +278,15 @@ def moments(saved_server):
     return Counter(calls)
 
 
-def _signal_at(moment, number, signum, sent):
-    """Sends the signal when the app makes this call for that time, and adds the call to sent."""
+def _signal_at(moment, number, signum, sent, place=lambda work: work()):
+    """Sends the signal, from the given place, when the app makes this call for that time, and adds the call to sent."""
     def watch(call):
         nonlocal number
         if call == moment:
             number -= 1
             if number == 0:
                 sent.append(call)
-                signal.raise_signal(signum)
+                place(lambda: signal.raise_signal(signum))
     return watch
 
 
@@ -302,6 +334,16 @@ class TestStopWhileLoading:
         assert end.value.code == 1
         assert '--fresh' in caplog.text
         assert saved_server.read_files() == files
+
+
+class TestIgnoredSignal:
+    def test_ctrl_c_does_not_stop_a_server_in_the_background_of_a_script(self, saved_server):
+        handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            saved_server.run()
+            assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+        finally:
+            signal.signal(signal.SIGINT, handler)
 
 
 class TestStopWhileSaving:
@@ -374,6 +416,27 @@ class TestEndAtAnyMoment:
             if lost:
                 problems[moment] = lost
         assert problems == {}
+
+    @pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')
+    def test_a_stop_is_never_missed(self, monkeypatch, saved_server, moments):
+        """The signal comes where Python or other code drops all errors. The server still stops, and does not get ready first."""
+        monkeypatch.setattr(sys, 'unraisablehook', lambda _: None)
+        problems, before_ready, signals, places = {}, [], cycle(SIGNALS), cycle(PLACES_THAT_LOSE_ERRORS)
+        prepared = list(moments)[list(moments).index('run_tasks ') + 1:]
+        for moment in prepared:
+            sent, was_ready, place = [], [], next(places)
+
+            def drop(work, was_ready=was_ready, place=place):
+                was_ready.append(saved_server.was_ready)
+                place(work)
+
+            saved_server.run(_signal_at(moment, 1, next(signals), sent, drop))
+            lost = saved_server.lost()
+            if lost or not was_ready[0] and saved_server.was_ready:
+                problems[moment, place.__name__] = lost or 'missed'
+            before_ready += [moment for ready in was_ready if not ready]
+        assert problems == {}
+        assert len(before_ready) >= 80, before_ready
 
 
 class TestFreshStart:

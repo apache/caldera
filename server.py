@@ -95,6 +95,12 @@ async def start_server():
 
 
 def run_tasks(services, run_vue_server=False):
+    restored = interrupted = stopping = False
+
+    def _raise_if_lost():
+        if not interrupted:
+            raise KeyboardInterrupt
+
     def _handle_sigterm(*args):
         """Convert SIGTERM into KeyboardInterrupt to reuse the existing teardown path.
 
@@ -102,10 +108,15 @@ def run_tasks(services, run_vue_server=False):
         the process receives SIGTERM on shutdown rather than SIGINT/KeyboardInterrupt.
         Without this handler the teardown/save logic is never called, so operations
         and other in-memory state are lost (issue #3018).
-        """
-        raise KeyboardInterrupt
 
-    signal.signal(signal.SIGTERM, _handle_sigterm)
+        Python ignores what is raised while it cleans up an object, and other code may
+        catch it.  So the loop raises it again, unless the server is stopping by then.
+        """
+        if interrupted and not stopping:
+            return
+        if not stopping and not loop.is_closed():
+            loop.call_soon_threadsafe(_raise_if_lost)
+        raise KeyboardInterrupt
 
     loop = asyncio.new_event_loop()
     # This is the loop that runs the server; it is set as the current loop
@@ -116,7 +127,9 @@ def run_tasks(services, run_vue_server=False):
     # never start.  Schedule background work on the running loop instead,
     # e.g. asyncio.get_running_loop().create_task() inside a coroutine.
     asyncio.set_event_loop(loop)
-    restored = False
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:  # a script starts its background jobs with SIGINT ignored
+        signal.signal(signal.SIGINT, _handle_sigterm)
     try:
         loop.create_task(app_svc.validate_requirements())
         # the facts first: restoring the objects records on them which team they belong to
@@ -165,6 +178,12 @@ def run_tasks(services, run_vue_server=False):
         print_rich_banner()
         loop.run_forever()
     except KeyboardInterrupt:
+        interrupted = True
+        # A step that was done when it was interrupted has left a call that ends the loop.
+        # Run it now, or it ends the teardown.
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+        stopping = True
         if restored:
             loop.run_until_complete(
                 services.get("app_svc").teardown(main_config_file=args.environment)
