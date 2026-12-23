@@ -136,7 +136,7 @@ coverage run -m pytest --asyncio-mode=auto tests
 coverage report
 coverage html
 ```
-You can find the code coverage report in `htmlcov/index.html`
+You can find the code coverage report in `_htmlcov/index.html`.
 
 # Becoming a committer
 Apache Caldera follows the ASF's meritocratic model. Committers are contributors who have earned write access through their contributions over time: code, documentation, reviews, and help on the mailing list and in issues all count. Any member of the Podling Project Management Committee (PPMC) can propose a contributor, and the PPMC discusses and votes on the proposal; the committers it elects are invited by email. To learn how contributing and committership work at the ASF, see https://community.apache.org/contributors/.
