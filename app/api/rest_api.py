@@ -144,8 +144,8 @@ class RestApi(BaseWorld):
         except Exception as e:
             self.log.error(repr(e), exc_info=True)
 
-    async def _update_chain_data(self, request, data):
-        return await self.rest_svc.update_chain_data(data, await self.auth_svc.get_requester(request))
+    async def _update_chain_data(self, request, data, access):
+        return await self.rest_svc.update_chain_data(data, access, await self.auth_svc.get_requester(request))
 
     async def upload_file(self, request):
         dir_name = request.headers.get('Directory', None)
