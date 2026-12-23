@@ -894,7 +894,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """The saved output of a link, each text on one line. It is empty if its file is gone."""
         try:
             results = json.loads(self.decode_bytes(file_svc.read_result_file(link.unique)))
-        except FileNotFoundError:
+        except FileNotFoundError as e:
+            logging.warning('Operation %s: the output of link %s is shown as empty: %s', self.name, link.id, e)
             return dict(stdout='', stderr='', exit_code='')
         if not isinstance(results, dict):
             return results

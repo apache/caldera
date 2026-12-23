@@ -48,6 +48,7 @@ from app.service.knowledge_svc import KnowledgeService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.wrong_kinds import KINDS
 
 ROOT = Path(__file__).parents[2]
 READERS = {'Operation._read_output', 'OperationApiManager.get_operation_link_result', 'RestService.display_result'}
@@ -167,10 +168,23 @@ class TestOutputIsShownAsItWasPrinted:
         for result in await _results(operation, link):
             assert json.loads(base64.b64decode(result)) == expected
 
+    @pytest.mark.parametrize('saved', KINDS.values(), ids=KINDS)
+    async def test_an_output_that_is_json_by_itself(self, finished_link, saved):
+        """Earlier versions saved only what a command printed. That can be a number, a list or any other JSON."""
+        operation, link = finished_link
+        await _finish(link, 'text', '')
+        BaseService.get_service('file_svc').write_result_file(link.id, BaseWorld.encode_string(json.dumps(saved)))
+        for name in _reports():
+            assert _outputs(await _report(operation, link, name)) == [saved], name
+        for result in await _results(operation, link):
+            assert json.loads(base64.b64decode(result)) == saved
+
     @pytest.mark.parametrize('name', _reports())
-    async def test_a_link_without_its_file_has_no_output(self, finished_link, name):
-        """The other links are still shown."""
+    async def test_a_link_without_its_file_has_no_output(self, finished_link, caplog, name):
+        """The other links are still shown, and the log names the link."""
         operation, link = finished_link
         await _finish(link, 'text', '')
         Path('data/results', link.id).unlink()
+        caplog.clear()
         assert _outputs(await _report(operation, link, name)) == [dict(stdout='', stderr='', exit_code='')]
+        assert ['link %s ' % link.id in record.getMessage() for record in caplog.records if record.levelname == 'WARNING'] == [True]
