@@ -48,13 +48,17 @@ from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 
 import server
+from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
+from app.objects.c_agent import Agent
 from app.objects.c_plugin import Plugin
+from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
-from app.service.data_svc import DataService
+from app.service.data_svc import DataService, EVERYTHING_ADVERSARY_ID
 from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import HASHED_OPTIONS
 
 ROOT = Path(server.__file__).resolve().parent
 ABILITY = 'a0000000-0000-4000-8000-000000000001'
@@ -83,7 +87,7 @@ async def enable(services):
 FILES = {
     'app/data_encoders/demo.py': "from app.objects.c_data_encoder import DataEncoder\n\n\nclass Demo(DataEncoder):\n"
                                  "    encode = decode = lambda self, data, **_: data\n\n\ndef load():\n    return Demo('demo', '')\n",
-    'data/abilities/discovery/%s.yml' % ABILITY: '- {id: %s, name: demo, tactic: discovery, technique: {attack_id: T1033, name: x}, '
+    'data/abilities/discovery/%s.yml' % ABILITY: '- {id: %s, name: demo, description: x, tactic: discovery, technique: {attack_id: T1033, name: x}, '
                                                  'platforms: {linux: {sh: {command: whoami}}}}\n' % ABILITY,
     'data/adversaries/demo.yml': '{id: demo, name: demo, description: x, atomic_ordering: [%s]}' % ABILITY,
     'data/objectives/demo.yml': '{id: demo, name: demo, description: x, goals: []}',
@@ -156,6 +160,9 @@ class Installation:
         what `use` returns, or without it what the server had when it was ready."""
         addresses, start, tasks, files = [], web.TCPSite.start, [], self.folder.parent / 'files'
 
+        async def note_objects():
+            self.at_contacts = {kind: list(objects) for kind, objects in BaseService.get_service('data_svc').ram.items()}
+
         async def note_address(site):
             await start(site)
             addresses.append(site._server.sockets[0].getsockname())
@@ -191,7 +198,7 @@ class Installation:
             patch.setattr(sys, 'path', [str(self.folder), *sys.path])
             patch.setattr('app.ascii_banner.print_rich_banner', when_ready)
             patch.setattr(web.TCPSite, 'start', note_address)
-            patch.setattr(AppService, 'register_contacts', mock.AsyncMock())
+            patch.setattr(AppService, 'register_contacts', mock.AsyncMock(side_effect=note_objects))
             patch.setattr(EventService, 'fire_event', mock.AsyncMock())
             for target, name in ((signal, 'signal'), (logging, 'captureWarnings'), (logging.Logger, 'setLevel')):
                 patch.setattr(target, name, mock.Mock())  # they would outlast the test
@@ -322,6 +329,8 @@ def _of_users():
 
 def _different(before, after):
     """{place: (before, after)} for each value that is not the same."""
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        before, after = dict(enumerate(before)), dict(enumerate(after))
     if isinstance(before, dict) and isinstance(after, dict):
         return {(key, *place): values for key in {**before, **after}
                 for place, values in _different(before.get(key), after.get(key)).items()}
@@ -330,7 +339,19 @@ def _different(before, after):
 
 def _without_users(look):
     """What the server holds apart from that."""
-    return dict(look, objects={kind: [text for text in texts if kind not in MADE_BY_USERS and ' %s ' % MINE not in text] for kind, texts in look['objects'].items()})
+    objects = {kind: [text for text in texts if kind not in MADE_BY_USERS and ' %s ' % MINE not in text] for kind, texts in look['objects'].items()}
+    return dict(look, objects=objects, special_payloads=[name for name in look['special_payloads'] if MINE not in name],
+                payloads={section: [name for name in names if MINE not in name] for section, names in look['payloads'].items()})
+
+
+def _add_payloads(installation):
+    """A user has a payload, and in each section of the payload settings an entry like the one of the plugin. Returns the settings."""
+    path, demo = installation.folder / 'conf/payloads.yml', yaml.safe_load(FILES['data/payloads/demo.yml'])
+    settings = {section: {name + MINE: value for name, value in demo[section].items()} for section in yaml.safe_load(path.read_text())}
+    path.write_text(yaml.safe_dump(settings))
+    (installation.folder / 'data/payloads').mkdir()
+    (installation.folder / 'data/payloads/demo.txt').write_text(MINE)
+    return settings
 
 
 def _copy(installation):
@@ -360,18 +381,46 @@ async def _use_the_plugin(session):
         own_id = dict(id='mine') if path in FROM_FILES else {}
         async with session.post('/api/v2/' + path, json=dict(body, name=MINE + ' of ' + path, **own_id)) as answer:
             assert answer.status == 200, (path, await answer.text())
-    async with session.post('/api/v2/facts', json=dict(trait='learned', value=MINE)) as answer:
-        assert answer.status == 200, await answer.text()
-    assert {kind for kind, _ in _of_users()} >= {*FROM_FILES, 'operations', 'schedules'} - {'planners'}
-    return _of_users()
+    fact = dict(trait='learned', value=MINE)
+    for path, body in [('facts', fact), ('relationships', dict(source=fact, edge='has', target=dict(trait='a.b', value='c')))]:
+        async with session.post('/api/v2/' + path, json=body) as answer:
+            assert answer.status == 200, (path, await answer.text())
+    for path, body in [('agents', dict(sleep_max=77, bootstrap_abilities=[ABILITY])), ('main', dict(prop='objects.planners.default', value='demo'))]:
+        async with session.patch('/api/v2/config/' + path, json=body) as answer:
+            assert answer.status == 200, (path, await answer.text())
+    await _do_a_step()
+    assert {kind for kind, _ in _of_users()} >= {*FROM_FILES, *MADE_BY_USERS} - {'planners'}
+    return _of_users(), await _beside_the_store()
 
 
-async def _facts():
-    return sorted((fact.trait, fact.value) for fact in await BaseService.get_service('knowledge_svc').get_facts(dict(trait='learned')))
+async def _do_a_step():
+    """An agent has done the ability of the plugin in the operation."""
+    data_svc = BaseService.get_service('data_svc')
+    ability, = await data_svc.locate('abilities', dict(ability_id=ABILITY))
+    operation, = await data_svc.locate('operations')
+    agent = await data_svc.store(Agent(paw=MINE, group=MINE, platform='linux', executors=['sh']))
+    link = Link(command='', paw=agent.paw, ability=copy.copy(ability), executor=next(ability.executors), status=0)
+    link.finish = link.decide
+    for links in (agent.links, operation.chain):
+        links.append(link)
+
+
+async def _beside_the_store():
+    """What users have in other places: what was learned, the files of payloads, and the settings apart from the choice of plugins and
+    the payload settings of the plugin."""
+    knowledge_svc, settings = BaseService.get_service('knowledge_svc'), copy.deepcopy(BaseWorld._app_configuration)
+    del settings['main']['plugins']
+    settings['payloads'] = {section: {name: value for name, value in entries.items() if MINE in name} for section, entries in settings['payloads'].items()}
+    return dict(
+        facts=sorted((fact.trait, fact.value) for fact in await knowledge_svc.get_facts(dict(value=MINE))),
+        relationships=[relationship.flat_display for relationship in await knowledge_svc.get_relationships({})],
+        files={path.name: path.read_text() for path in Path('data/payloads').glob('*')},
+        settings=settings,
+    )
 
 
 async def _look_at_both(session):
-    return _without_users(Installation._look()), _of_users(), await _facts()
+    return _without_users(Installation._look()), (_of_users(), await _beside_the_store())
 
 
 def _turn_off(installation, how, killed, with_notes=True):
@@ -414,25 +463,35 @@ class TestWhatUsersHave:
     """However the plugin came to be off: nothing of it is there after the start, all that users have is, and the plugin is
     whole again when it is on."""
 
-    def check(self, installation, new_server, how, mine, known=True):
-        seen, of_users, facts = installation.run(_look_at_both)
-        if known:
-            assert _different(dict(new_server[False], plugin=[] if how in ('folder', 'left out') else new_server[False]['plugin']), seen) == {}
-        assert _different(mine, of_users) == {}
-        assert facts == [('learned', MINE)]
-        _turn_on(installation, how)
-        seen, of_users, facts = installation.run(_look_at_both)
-        assert _different(new_server[True], seen) == {}
-        assert _different(mine, of_users) == {}
-        assert facts == [('learned', MINE)]
+    @staticmethod
+    def check(seen, expected, mine):
+        assert _different(expected, seen[0]) == {}
+        for before, after in zip(mine, seen[1]):
+            assert _different(before, after) == {}
 
     @pytest.mark.parametrize('with_notes', [True, False], ids=['', 'older state'])
-    def test_what_they_made_with_it_stays(self, install, new_server, how, killed, with_notes):
+    def test_what_they_made_with_it_stays(self, install, new_server, how, killed, with_notes, caplog):
         installation = install(live=(), chosen=True)
+        payload_settings = _add_payloads(installation)
+        settings = {name: yaml.safe_load((installation.folder / path).read_text()) for name, path in [('main', installation.path), ('agents', 'conf/agents.yml')]}
         mine = installation.run(_use_the_plugin)
+        changed = {place[:2] for name in settings for place in _different({name: settings[name]}, {name: mine[1]['settings'][name]})}
+        assert changed == {('main', name) for name in ('plugins', 'users', 'objects.planners.default', *HASHED_OPTIONS)} | {
+            ('agents', 'sleep_max'), ('agents', 'bootstrap_abilities')}
+        assert all(mine[1].values()) and all(payload_settings.values())
         _turn_off(installation, how, killed, with_notes)
-        # With neither a note nor the folder nothing tells any more what is from the plugin, so it stays
-        self.check(installation, new_server, how, mine, known=with_notes or how != 'folder')
+        seen = installation.run(_look_at_both)
+        saved = yaml.safe_load((installation.folder / 'conf/payloads.yml').read_text())
+        if with_notes or how != 'folder':
+            self.check(seen, dict(new_server[False], plugin=[] if how in ('folder', 'left out') else new_server[False]['plugin']), mine)
+            assert saved == payload_settings
+        else:  # nothing tells any more what is from the plugin, so it stays
+            self.check(seen, seen[0], mine)
+            assert {section: {**saved[section], **entries} for section, entries in payload_settings.items()} == saved
+        _turn_on(installation, how)
+        self.check(installation.run(_look_at_both), new_server[True], mine)
+        assert yaml.safe_load((installation.folder / 'conf/payloads.yml').read_text()) == payload_settings
+        assert [text for text in (record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING) if 'plugins/demo/' in text] == []
 
     @pytest.mark.parametrize('older', [False, True], ids=['', 'older state'])
     def test_their_changed_copies_stay(self, install, new_server, how, killed, older):
@@ -450,11 +509,11 @@ class TestWhatUsersHave:
         installation.run(make_mine)
         assert {kind for kind, _ in mine} == set(FROM_FILES)
         _turn_off(installation, how, killed)
-        seen, of_users, _ = installation.run(_look_at_both)
+        seen, (of_users, _) = installation.run(_look_at_both)
         assert _different(new_server[False]['objects'], seen['objects']) == {}
         assert _different(mine, of_users) == {}
         _turn_on(installation, how)
-        assert _different(mine, installation.run(_look_at_both)[1]) == {}
+        assert _different(mine, installation.run(_look_at_both)[1][0]) == {}
 
 
 @pytest.mark.parametrize('change', [False, True])
@@ -488,6 +547,34 @@ def test_an_operation_that_used_the_plugin_can_end(install, how):
             await asyncio.wait_for(operation.run(BaseService.get_services()), 10)
         return operation.state, operation.stopped_because
     assert installation.run(end) == ('finished', '')
+
+
+@pytest.mark.parametrize('how', ['address', 'folder'])
+def test_the_contacts_and_jobs_start_with_what_they_need(install, how):
+    """The data files are read beside them. An operation needs an objective, and the profile with all abilities names only those there are."""
+    installation = install(live=(), chosen=True)
+    objectives = installation.folder / 'plugins/demo/data/objectives'
+    text = (objectives / 'demo.yml').read_text()
+    (objectives / (DEFAULT_OBJECTIVE_ID + '.yml')).write_text(text.replace('id: demo', 'id: ' + DEFAULT_OBJECTIVE_ID))
+    installation.run()
+    _turn_off(installation, how, killed=False)
+    installation.run()
+    found = installation.at_contacts
+    assert [(objective.id, objective.name) for objective in found['objectives']] == [(DEFAULT_OBJECTIVE_ID, 'default')]
+    profile, = [adversary for adversary in found['adversaries'] if adversary.adversary_id == EVERYTHING_ADVERSARY_ID]
+    assert set(profile.ability_ids) == {ability.ability_id for ability in found['abilities']}
+
+
+def test_the_name_of_a_plugin_can_have_capitals(install):
+    """The settings file can have them where the folder has none."""
+    installation = install(chosen=True)
+
+    async def remove_others(session):
+        before = Installation._look()
+        await BaseService.get_service('data_svc').remove_data_of_other_plugins(['Demo'])
+        return before, Installation._look()
+    before, after = installation.run(remove_others)
+    assert _different(before, after) == {}
 
 
 def test_a_fresh_start_has_nothing_of_the_plugin(install, new_server):
@@ -583,7 +670,7 @@ class TestCodeThatIsGone:
             BaseService.get_service('data_svc').ram['own'].clear()
         installation.run(store)
         _turn_off(installation, 'folder', killed=False)
-        _, of_users, _ = installation.run(_look_at_both)
+        _, (of_users, _) = installation.run(_look_at_both)
         assert of_users == {}
         line, = [record.getMessage() for record in caplog.records if 'Left out' in record.getMessage()]
         backup, = (installation.folder / 'data' / 'backup').iterdir()

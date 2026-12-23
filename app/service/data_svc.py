@@ -325,7 +325,7 @@ class DataService(DataServiceInterface, BaseService):
                 self._remove_payload_entries(self.get_config(name='payloads'), self._read_payload_sections(filename))
             except Exception as e:
                 self.log.warning('Cannot tell which payload settings are from %s: %s: %s', filename, type(e).__name__, e)
-        if any_removed:
+        if any_removed:  # the data files are read beside the contacts and jobs, which need these two at once
             await self._verify_default_objective_exists()
             await self.create_or_update_everything_adversary()
 
