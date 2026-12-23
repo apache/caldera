@@ -227,7 +227,10 @@ class DataService(DataServiceInterface, BaseService):
 
     async def remove_plugin_data(self, plugin: Plugin) -> None:
         for ram_key in self.schema:
+            removed = [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name]
             self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) != plugin.name]
+            for obj in removed:
+                await self._keep_access_of_facts(ram_key, obj)
         for section, entries in self._plugin_payloads.pop(plugin.name, {}).items():
             current = self.get_config(name='payloads').get(section) or {}
             for name in [name for name, value in entries.items() if current.get(name) == value]:

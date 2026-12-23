@@ -36,6 +36,7 @@ import pickle
 import re
 from collections import defaultdict
 from http import HTTPStatus
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -52,6 +53,7 @@ from app.objects.c_agent import Agent
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source, SourceSchema
 from app.objects.secondclass.c_executor import Executor
@@ -78,7 +80,7 @@ HANDLERS = {'%s %s' % (route.method, route.resource.canonical): getattr(route.ha
 READ = [route for route, api in HANDLERS.items() if isinstance(api, FactApi) and re.fullmatch(r'GET /\w+', route)]
 KINDS = {api.ram_key: api.id_property for api in HANDLERS.values() if isinstance(api, BaseObjectApi)}
 WHILE_RUNNING = ('restart', 'run the schedules', 'go on with the operations', 'let the other team take the free ids',
-                 'let agents of the other team come and go')
+                 'let agents of the other team come and go', 'turn off the plugin that brought them')
 
 
 def _routes_for_objects():
@@ -305,6 +307,16 @@ class World:
 
     def _all_ids(self, team):
         return sorted({object_id for objects in self.kept.values() for obj in objects if obj.access == team for object_id in self._ids(obj)})
+
+    async def _turn_off_the_plugin_that_brought_them(self, team):
+        """What the team has of the kinds that a plugin can bring is taken away, as if it had come from its data files."""
+        brought = [obj for objects in self.data_svc.ram.values() for obj in objects if obj.access == team and hasattr(obj, 'plugin')]
+        for obj in brought:
+            obj.plugin = 'brought'
+            if isinstance(obj, Source):  # its file is in the folder of the plugin, where nothing is found now
+                Path('data/sources/%s.yml' % obj.id).unlink(missing_ok=True)
+        await self.data_svc.remove_plugin_data(Plugin(name='brought'))
+        return len(brought)
 
 
 ROUTES, METHODS = _routes_for_objects(), _methods_for_objects()
