@@ -27,8 +27,7 @@ class FileServiceInterface(abc.ABC):
         :param headers: headers dictionary. The `file` key is REQUIRED.
         :type headers: dict or dict-equivalent
         :return: File contents and optionally a display_name if the payload is a special payload
-        :raises: KeyError if file key is not provided, FileNotFoundError if file cannot be found, FileDecryptionError if
-            file was encrypted with another key
+        :raises: KeyError if file key is not provided, FileNotFoundError if file cannot be found, FileDecryptionError if file was encrypted with another key
         """
         raise NotImplementedError
 
