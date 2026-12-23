@@ -55,7 +55,7 @@ Your first step can be small: say hello, test one pull request, or correct one s
 git clone https://github.com/apache/caldera.git --recursive
 ```
 
-2. Go into the new directory and create a virtualenv. Caldera needs Python 3.11 or later; the project's checks run on 3.11, 3.12 and 3.13:
+2. Go into the new directory and create a virtualenv. Caldera needs Python 3.11 or later; the project's checks run on 3.11, 3.12, 3.13 and 3.14. `python3 --version` shows yours:
 ```
 cd caldera
 python3 -m venv venv
