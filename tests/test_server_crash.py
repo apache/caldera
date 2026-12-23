@@ -244,10 +244,10 @@ class CrashingServer:
                     break
                 await real_sleep(0)
                 result.add_moment(self.read_files())
-            asyncio.get_running_loop().call_soon(signal.raise_signal, signal.SIGTERM)
 
         def start_the_agents():
             self.agents_task = asyncio.get_event_loop().create_task(be_the_agents())
+            self.agents_task.add_done_callback(lambda _: asyncio.get_running_loop().call_soon(signal.raise_signal, signal.SIGTERM))
 
         log = _KeepLog(result.log)
         logging.getLogger().addHandler(log)
@@ -267,6 +267,7 @@ class CrashingServer:
                 patch.setattr(server, name, value, raising=False)
             try:
                 server.run_tasks(services)
+                self.agents_task.result()  # raises what went wrong in a request of an agent
                 gc.collect()  # a task that failed without anybody looking at it is logged when it goes
             finally:
                 logging.getLogger().removeHandler(log)

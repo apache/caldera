@@ -366,6 +366,34 @@ class TestStopWhileSaving:
         assert stores and [path.stat().st_mode & 0o777 for path in stores] == [0o600] * len(stores)
 
 
+class TestSaveWhileStarting:
+    def test_a_save_at_any_moment_loses_nothing(self, saved_server, moments):
+        """At each different call that the app makes in a start, something else asks to save the state and notes that an agent
+        got a command. Until the saved state is loaded, the files stay as they are."""
+        def watch(call):
+            if call in asked or 'AppService.teardown ' in asked:
+                return
+            asked.append(call)
+            if call == 'AppService.keep_state ':
+                loaded.append(saved_server.read_files())
+            app_svc = BaseService.get_service('app_svc')
+            app_svc.note_commands_given()
+            with pytest.raises(StopIteration):  # it never waits for anything, so it needs no event loop
+                app_svc.save_state().send(None)
+            states.append((call, saved_server.read_files()))
+
+        asked, loaded, states, problems = [], [], [], {}
+        saved_server.run(watch)
+        assert len(asked) >= 150, asked
+        assert loaded == [saved_server.files]
+        for moment, files in {frozenset(files.items()): (call, files) for call, files in states}.values():
+            saved_server.write_files(files)
+            lost = saved_server.lost()
+            if lost:
+                problems[moment] = lost
+        assert problems == {}
+
+
 class TestEndAtAnyMoment:
     """Nothing that was saved is lost, at whichever call of the app the server ends."""
 
