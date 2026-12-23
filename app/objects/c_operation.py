@@ -322,29 +322,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     def is_ended_by_limit(self) -> bool:
         """True if a limit is reached and there is nothing left to wait for. Steps that agents already have may finish,
-        unless the time is up or their answers are lost."""
+        unless the time is up."""
         limits = self.objective.limits if self.objective else None
         if not limits or not self.limit_reached():
             return False
+        trusted = [agent.paw for agent in self.agents if agent.trusted]
         time_is_up = self.minutes_used >= limits.get('max_minutes', math.inf)
-        return time_is_up or not any(agent.trusted and self._may_still_answer(agent) for agent in self.agents)
-
-    def _may_still_answer(self, agent: Agent) -> bool:
-        """True if the agent has commands whose answers can still come. An answer can get lost, for example while the server
-        is off. But some agents send it only with their next call, and keep it until then. So it is lost when the agent calls
-        without it after the time for it: from the last command or answer, the timeouts of all its open commands, because it
-        may run them one by one, and then the time that open commands get when an operation closes. An agent that does not
-        call any more loses its trust."""
-        collected = [link for link in self.chain if link.paw == agent.paw and link.collect]
-        awaited = [link for link in collected if not link.finish and not link.can_ignore()]
-        if not awaited:
-            return False
-        if any(link.is_finished() for link in awaited):
-            return True  # An answer is there, but its output is still being read.
-        latest = max([link.collect.replace(tzinfo=timezone.utc) for link in collected] +
-                     [self.get_timestamp_from_string(link.finish).replace(tzinfo=timezone.utc) for link in collected if link.finish])
-        seconds = self.base_timeout + sum(link.jitter + int(link.executor.timeout or 0) for link in awaited)
-        return (agent.last_seen - latest).total_seconds() < seconds
+        return time_is_up or not any(link.collect and not link.finish and not link.can_ignore() and link.paw in trusted
+                                     for link in self.chain)
 
     def allows_link(self, link: Link) -> bool:
         """Decide if a link may be handed to its agent now, whoever added it. Clean-up may always run; a step beyond a

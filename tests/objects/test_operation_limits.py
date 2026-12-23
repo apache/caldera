@@ -16,6 +16,7 @@
 # under the License.
 
 import asyncio
+import math
 import pickle
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
@@ -221,7 +222,8 @@ class TestTimeLimit:
 
 @pytest.mark.usefixtures('fast_waits')
 class TestLostAnswers:
-    """The answer of an agent can get lost, for example while the server is off. The agent goes on, so it stays trusted."""
+    """The answer of an agent can come late, or get lost, for example while the server is off. The operation waits for it until
+    the agent is not trusted any more. After a restart, it is also lost when the agent calls again and does not bring it."""
 
     @pytest.fixture
     def leave_with_a_command(self, app_svc, services, make_operation, monkeypatch):
@@ -261,8 +263,8 @@ class TestLostAnswers:
     async def test_operation_ends_after_a_restart_whatever_was_open(self, app_svc, services, make_operation, monkeypatch,
                                                                     limit, planner, state):
         """A command of each status, which its agent has since yesterday or never got, and nobody who answers. No command or
-        clean-up gets time here, so that nothing has to be waited for. Only an operation that was in its clean-up waits for its
-        agent, until the server trusts it no more."""
+        clean-up gets time here. When the time is up, the operation waits for nobody. At a step limit, or when it was in its
+        clean-up, it waits for its agent, until the server trusts it no more."""
         operation = await make_operation({limit: 1}, planner=planner, auto_close=False)
         operation.base_timeout = operation.link_timeout = 0
         await operation._load_objective(services['data_svc'])
@@ -279,7 +281,8 @@ class TestLostAnswers:
         services['data_svc'].ram['operations'][:] = [restored]
         monkeypatch.setattr(app_svc, 'get_services', lambda: services)
         await app_svc.resume_operations()
-        if state in Operation.get_finished_states():
+        time_is_up = restored.minutes_used >= restored.objective.limits.get('max_minutes', math.inf)
+        if state in Operation.get_finished_states() or not time_is_up:
             asyncio.get_running_loop().call_later(0.1, setattr, restored.agents[0], 'trusted', False)
         await wait_until(lambda: restored.finish)
 
@@ -322,33 +325,31 @@ class TestLostAnswers:
     @pytest.mark.parametrize('restart', [False, True])
     @pytest.mark.parametrize('calls', [True, False])
     async def test_agent_without_an_answer_is_not_awaited_for_ever(self, app_svc, services, leave_with_a_command, calls, restart):
-        """It calls without the answer, or it does not call any more and loses its trust."""
+        """It calls without the answer, or it does not call any more and loses its trust. Without a restart only the second
+        ends the operation: an agent that calls can still bring the answer."""
         operation, agent = await leave_with_a_command(restart)
         if calls:
             await services['contact_svc'].handle_heartbeat(paw='paw')
+        if calls and not restart:
+            await self._keeps_running(operation)
+            agent.last_trusted_seen -= timedelta(hours=1)
         watch = asyncio.ensure_future(app_svc.start_sniffer_untrusted_agents())
         await wait_until(lambda: operation.finish)
         watch.cancel()
-        assert bool(agent.trusted) == calls
+        assert bool(agent.trusted) == (calls and restart)
 
-    @pytest.mark.parametrize('timeouts, seconds', [([60], 60), ([3600], 3600), ([60, 3600, 60], 3720), ([None, '60'], 60)])
-    async def test_answers_that_can_still_come_are_awaited(self, services, make_operation, timeouts, seconds):
-        """The agent may run its commands one by one, each with its own timeout."""
-        operation = await make_operation(dict(max_steps=1))
-        await operation._load_objective(services['data_svc'])
-        for timeout in [*timeouts, 60]:
-            operation.add_link(make_link(operation))
-            operation.chain[-1].executor.timeout = timeout
-            operation.chain[-1].collect = datetime.now(timezone.utc) - timedelta(seconds=seconds + operation.base_timeout - 10)
-        answered = operation.chain[-1]
-        answered.status, answered.finish = 0, answered.collect.strftime(operation.TIME_FORMAT)
-        assert not operation.is_ended_by_limit()
-        for link in operation.chain:
-            link.collect -= timedelta(seconds=20)
-        answered.finish = answered.collect.strftime(operation.TIME_FORMAT)
-        assert operation.is_ended_by_limit()
-        answered.finish = operation.get_current_timestamp()  # So the agent has only now begun with the next one.
-        assert not operation.is_ended_by_limit()
+    @pytest.mark.parametrize('restart', [False, True])
+    @pytest.mark.parametrize('status', Link.states.fget(Link).values())
+    async def test_only_a_discarded_command_is_not_awaited(self, services, leave_with_a_command, status, restart):
+        """The agent has the command and is still trusted. Whatever status the command gets, the operation waits for the
+        answer, unless the command is one to ignore."""
+        operation, agent = await leave_with_a_command(restart)
+        operation.chain[0].status = status
+        if not operation.chain[0].can_ignore():
+            await self._keeps_running(operation)
+            operation.chain[0].status = Link.states.fget(Link)['DISCARD']
+        await wait_until(lambda: operation.finish)
+        assert agent.trusted and not operation.chain[0].finish and len(Link.states.fget(Link)) >= 8
 
 
 class TestGate:
