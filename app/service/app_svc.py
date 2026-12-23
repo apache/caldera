@@ -38,6 +38,7 @@ import croniter
 from app.objects.c_plugin import Plugin
 from app.service.interfaces.i_app_svc import AppServiceInterface
 from app.utility.base_service import BaseService
+from app.utility.config_util import write_config_file
 
 Error = namedtuple('Error', ['name', 'msg', 'optional'])
 
@@ -307,9 +308,7 @@ class AppService(AppServiceInterface, BaseService):
     async def _save_configurations(self, main_config_file='default'):
         for cfg_name, cfg_file in [('main', main_config_file), ('agents', 'agents'), ('payloads', 'payloads')]:
             with self._log_failure('save conf/%s.yml' % cfg_file):
-                content = yaml.dump(self.get_config(name=cfg_name))  # first, because opening the file empties it
-                with open('conf/%s.yml' % cfg_file, 'w') as config:
-                    config.write(content)
+                write_config_file('conf/%s.yml' % cfg_file, yaml.dump(self.get_config(name=cfg_name)))
 
     async def _destroy_plugins(self):
         for plugin in await self._services.get('data_svc').locate('plugins', dict(enabled=True)):

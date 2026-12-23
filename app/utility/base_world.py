@@ -31,7 +31,7 @@ from enum import Enum
 import marshmallow as ma
 import marshmallow_enum as ma_enum
 
-from app.utility.config_util import hash_config_creds
+from app.utility.config_util import hash_config_creds, write_config_file
 
 
 class BaseWorld:
@@ -54,8 +54,7 @@ class BaseWorld:
             changes_made = hash_config_creds(config)
             if changes_made and overwrite_path:
                 logging.debug(f'Overwriting config file {overwrite_path} with secure values')
-                with open(overwrite_path, 'w') as cfg_file:
-                    yaml.safe_dump(config, cfg_file, default_flow_style=False)
+                write_config_file(overwrite_path, yaml.safe_dump(config, default_flow_style=False))
         BaseWorld._app_configuration[name] = config
 
     @staticmethod

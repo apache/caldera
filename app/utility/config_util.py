@@ -16,10 +16,12 @@
 # under the License.
 
 import contextlib
+import errno
 import logging
 import os
 import pathlib
 import secrets
+import shutil
 
 import jinja2
 import yaml
@@ -51,6 +53,9 @@ HASHED_OPTIONS = ('api_key_blue', 'api_key_red')
 # the passwords and tokens of the contacts: no API answer shows them, and they are changed in the config file only
 CONTACT_SECRETS = ('app.contact.ftp.pword', 'app.contact.gist', 'app.contact.slack.api_key',
                    'app.contact.tunnel.ssh.host_key_passphrase', 'app.contact.tunnel.ssh.user_password')
+# A settings file cannot be replaced if the server may not change its folder or its owner, or if it is mounted into a
+# container as a single file. A full disk is not among these errors: the file has to stay as it is then.
+IRREPLACEABLE_ERRORS = (errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY, errno.EXDEV)
 
 
 def _is_hashed(val):
@@ -137,19 +142,42 @@ def make_secure_config():
 
 def write_config_file(path, content):
     """
-    Writes the text of a settings file whole or not at all: beside the file first, then in its place.
+    Writes the text of a settings file whole or not at all: beside the file first, then in its place. The file keeps
+    its owner and its access rights, and a link stays a link. A file that cannot be replaced is written in place.
     """
+    path = os.path.realpath(path)
     new_path = os.path.join(os.path.dirname(path), 'new_' + os.path.basename(path))
     try:
-        with open(new_path, 'w') as fle:
-            fle.write(content)
-            fle.flush()
-            os.fsync(fle.fileno())
+        _write_beside(path, new_path, content)
         os.replace(new_path, path)
-    except OSError:
+    except OSError as e:
+        if e.errno in IRREPLACEABLE_ERRORS:
+            with open(path, 'w') as fle:  # if this fails, the text is still in the new file
+                fle.write(content)
         with contextlib.suppress(OSError):
             os.remove(new_path)
-        raise
+        if e.errno not in IRREPLACEABLE_ERRORS:
+            raise
+
+
+def _write_beside(path, new_path, content):
+    exists = os.path.exists(path)
+    if exists and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+    with open(new_path, 'w') as fle:
+        fle.write(content)
+        fle.flush()
+        os.fsync(fle.fileno())
+    if exists:
+        _copy_owner_and_rights(path, new_path)
+
+
+def _copy_owner_and_rights(path, new_path):
+    old, new = os.stat(path), os.stat(new_path)
+    if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):
+        os.chown(new_path, old.st_uid, old.st_gid)
+    shutil.copystat(path, new_path)  # on Linux with the access control list
+    os.utime(new_path)  # copystat also copies the time of the last change
 
 
 def ensure_local_config():

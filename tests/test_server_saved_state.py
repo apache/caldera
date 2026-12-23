@@ -21,7 +21,7 @@ run_tasks of server.py starts and stops here with the real services that load an
 what opens a port. The moments to end it at are the calls that the app makes meanwhile. They are found by watching it,
 so a new step of the start or the stop is tested without a change here.
 
-The settings in conf/ are not covered: each is written in place, because it may be mounted into a container as a file.
+The settings in conf/ are covered by tests/utility/test_config_files.py.
 """
 
 import asyncio
