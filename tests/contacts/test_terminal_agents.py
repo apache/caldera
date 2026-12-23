@@ -52,6 +52,7 @@ from app.utility.base_world import BaseWorld
 
 PLUGINS = Path(__file__).resolve().parents[2] / 'plugins'
 LIMIT = 60  # seconds for what must happen in a test, on a busy machine
+STEP_LIMIT = 1  # seconds that a step may take by its ability; an answer that comes later is still the answer to it
 PAUSE = 1000  # seconds between two steps, more than a test may take
 DELAY = 0.08  # seconds that a slow line needs for each direction, and more than a shell on a slow machine needs to start
 
@@ -74,7 +75,7 @@ COMMANDS = {
     'a word': 'echo one',
     'nothing': 'true',
     'an error': 'exit 3',
-    'slow': 'sleep 0.5; echo slow',
+    'slow': 'sleep %.1f; echo slow' % (STEP_LIMIT + 0.5),
     'like an answer': 'echo \'{"status":0,"response":"}\'; echo \'"}\'',
     'other letters': "printf '\\303\\251\\342\\202\\254\\n'",
     'several lines': 'echo first\necho second\n\necho last',
@@ -222,7 +223,7 @@ class _Server:
         operation = Operation(name='example', agents=agents, adversary=Adversary('example', 'example', '', []),
                               use_learning_parsers=False, state='running')
         for number, command in enumerate(commands):
-            executor = Executor(name='sh', platform=sys.platform, command=command)
+            executor = Executor(name='sh', platform=sys.platform, command=command, timeout=STEP_LIMIT)
             operation.chain.append(Link(command=BaseWorld.encode_string(command), paw=session.paw, executor=executor,
                                         ability=Ability(ability_id='step%d' % number), id=uuid.uuid4().hex, jitter=pause))
         await self.data_svc.store(operation)
@@ -279,7 +280,8 @@ def test_agent_programs_of_plugins_are_found():
 @pytest.mark.parametrize('way', ['near', 'slow-shell', 'slow-line'])
 @pytest.mark.parametrize('program', AGENTS.values(), ids=AGENTS)
 async def test_each_output_stands_beside_its_command(server, program, way):
-    """Commands of all kinds come from the start of the agent, an operation and two terminal windows, all at the same time."""
+    """Commands of all kinds come from the start of the agent, an operation and two terminal windows, all at the same time.
+    One needs longer than its time limit."""
     await server.data_svc.store(Ability(ability_id='first', executors=[Executor('sh', sys.platform, command='echo hello')]))
     expected = {name: _expected(command) for name, command in COMMANDS.items()}
     assert len(expected) >= 12
@@ -290,7 +292,7 @@ async def test_each_output_stands_beside_its_command(server, program, way):
     await server.round()
 
     async def window(names):
-        return {name: await server.contact.tcp_handler.send(str(session.id), COMMANDS[name]) for name in names}
+        return {name: await server.contact.tcp_handler.send(str(session.id), COMMANDS[name], timeout=STEP_LIMIT) for name in names}
 
     windows = await asyncio.wait_for(asyncio.gather(window(list(COMMANDS)), window(reversed(list(COMMANDS)))), LIMIT * 5)
     await server.until(lambda: all(link.finish for link in links))
