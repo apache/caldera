@@ -168,7 +168,8 @@ class AuthService(AuthServiceInterface, BaseService):
         :raises web.HTTPUnauthorized: HTTP unauthorized response as provided by the login handler.
         :raises web.HTTPForbidden: HTTP forbidden response as provided by the login handler.
         :raises web.HTTPSuccessful: HTTP successful response as provided by the login handler.
-        :raises web.HTTPServiceUnavailable: a custom login handler failed with an unexpected exception.
+        :raises web.HTTPServiceUnavailable: too many logins are waiting, or a custom login handler failed with an
+            unexpected exception.
         """
         try:
             self.log.debug('Using login handler "%s" for login', self._login_handler.name)
@@ -176,6 +177,8 @@ class AuthService(AuthServiceInterface, BaseService):
         except (web.HTTPRedirection, web.HTTPUnauthorized, web.HTTPForbidden, web.HTTPSuccessful) as allowed_exception:
             raise allowed_exception
         except Exception as e:
+            if isinstance(e, web.HTTPServiceUnavailable) and isinstance(self._login_handler, DefaultLoginHandler):
+                raise  # too many logins are waiting: an answer, not a failure
             self.log.exception('Exception when handling login request.')
 
             if not isinstance(self._login_handler, DefaultLoginHandler):
@@ -272,6 +275,7 @@ class AuthService(AuthServiceInterface, BaseService):
         :param group: the permission the request needs, e.g. 'app'
         :param request:
         :return: True for a valid API key, otherwise None
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
         :raises web.HTTPException: the refusal for a request without a valid API key or permitted session
         """
         try:
@@ -298,6 +302,10 @@ class AuthService(AuthServiceInterface, BaseService):
         return ()
 
     async def is_request_authenticated(self, request):
+        """True for a request with a valid API key or the session of a user.
+
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
         if await self._find_api_key(request):
             return True
         return await self.request_has_valid_user_session(request)

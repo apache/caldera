@@ -43,8 +43,10 @@ class AuthServiceInterface(abc.ABC):
     @abc.abstractmethod
     def login_user(self, request):
         """
-        Kick off all scheduled jobs, as their schedule determines
-        :return:
+        Log a user in and save the session
+        :param request:
+        :raises web.HTTPException: the answer to the login, a redirect if it was checked
+        :raises web.HTTPServiceUnavailable: the login was not checked, for example because too many are waiting
         """
         raise NotImplementedError
 
@@ -55,9 +57,16 @@ class AuthServiceInterface(abc.ABC):
         :param group:
         :param request:
         :return: None
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
         """
         raise NotImplementedError
 
     @abc.abstractmethod
     def get_permissions(self, request):
+        """
+        The access of the user or API key of a request
+        :param request:
+        :return: its access values, none for an unknown caller
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
         raise NotImplementedError

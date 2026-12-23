@@ -25,6 +25,7 @@ from app.service.interfaces.i_login_handler import LoginHandlerInterface
 from app.utility.config_util import HashChecker
 
 HANDLER_NAME = 'Default Login Handler'
+BUSY_MESSAGE = 'The server is busy with other logins. Try again in a moment.'
 LDAP_PACKAGE_MISSING = ('LDAP login is configured, but the optional "ldap3" package is not installed. '
                         'Install it with: pip install -r requirements-ldap.txt')
 
@@ -39,6 +40,12 @@ class DefaultLoginHandler(LoginHandlerInterface):
             self.log.error(LDAP_PACKAGE_MISSING)
 
     async def handle_login(self, request, **kwargs):
+        """Handle login request
+
+        :param request:
+        :raises web.HTTPFound: the redirect to '/', after a login and also after a wrong name or password
+        :raises web.HTTPServiceUnavailable: too many logins are waiting, so this one was not checked
+        """
         data = await request.post()
         username = data.get('username')
         password = data.get('password')
@@ -70,8 +77,10 @@ class DefaultLoginHandler(LoginHandlerInterface):
 
     # Adapted from demo/dictionary_auth/authz.py in aiohttp-security 0.4.0 (Apache License 2.0), see LICENSE.
     async def _check_credentials(self, user_map, username, password):
+        if self._hash_checker.is_busy:  # before the user is looked up: the answer is the same for every name
+            raise web.HTTPServiceUnavailable(text=BUSY_MESSAGE)
         user = user_map.get(username)
-        if not user or self._hash_checker.is_busy:
+        if not user:
             return False
         return await self._hash_checker.verify(user.password, password)
 

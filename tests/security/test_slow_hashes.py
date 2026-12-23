@@ -22,25 +22,37 @@ login check is tested without a change here.
 """
 
 import asyncio
+import inspect
 import re
 import threading
 import time
 from unittest import mock
 
 import pytest
+from aiohttp import web
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 
-from app.service.auth_svc import CONFIG_API_KEY_BLUE, CONFIG_API_KEY_RED, COOKIE_SESSION, HEADER_API_KEY
+from app.service.auth_svc import AuthService, CONFIG_API_KEY_BLUE, CONFIG_API_KEY_RED, COOKIE_SESSION, HEADER_API_KEY
+from app.service.interfaces.i_auth_svc import AuthServiceInterface
 from app.utility.base_service import BaseService
 
 RED, BLUE = {HEADER_API_KEY: 'ADMIN123'}, {HEADER_API_KEY: 'BLUEADMIN123'}
 LOGIN = dict(username='admin', password='not the password')
+CALLERS = {'right': (RED, dict(LOGIN, password='admin')), 'wrong': ({HEADER_API_KEY: 'x'}, LOGIN),
+           'unknown': ({HEADER_API_KEY: 'y'}, dict(LOGIN, username='nobody'))}
 
 
 @pytest.fixture
 def auth_svc(api_v2_client):
     return BaseService.get_service('auth_svc')
+
+
+@pytest.fixture
+def busy():
+    """As if so many comparisons were waiting that no other one is taken."""
+    with mock.patch('app.utility.config_util.HashChecker.MAX_WAITING', 0):
+        yield
 
 
 @pytest.fixture
@@ -145,7 +157,58 @@ async def test_too_many_wrong_keys_and_passwords_are_refused_at_once(api_v2_clie
     with mock.patch('app.utility.config_util.HashChecker.MAX_WAITING', 0):
         assert await _status(api_v2_client, {HEADER_API_KEY: 'x'}) == 503
         answer = await api_v2_client.post('/enter', data=dict(LOGIN, password='admin'), allow_redirects=False)
-        assert not answer.cookies
+        assert answer.status == 503 and not answer.cookies
         assert await _status(api_v2_client, RED) == 200
     assert compared == []
     assert await _status(api_v2_client, {HEADER_API_KEY: 'x'}) == 401
+
+
+async def test_a_busy_server_says_so_on_every_route(api_v2_client):
+    """Each route that compares a key or password answers a caller it has no time for with 503, and not as if the key or
+    password were wrong. The answer is the same for a right one, a wrong one and an unknown name."""
+    async def _answers(method, path, key, form):
+        api_v2_client.session.cookie_jar.clear()
+        answer = await api_v2_client.request(method, path, headers=key, data=form, allow_redirects=False)
+        return answer.status, await answer.text(), sorted(answer.headers), len(answer.cookies)
+
+    requests, with_a_check, problems = sorted(set(_requests(api_v2_client.app))), [], []
+    for method, path in requests:
+        with mock.patch.object(PasswordHasher, 'verify', side_effect=VerifyMismatchError) as verify:
+            await _answers(method, path, *CALLERS['wrong'])
+        if verify.called:
+            with_a_check.append(path)
+            with mock.patch('app.utility.config_util.HashChecker.MAX_WAITING', 0):
+                answers = [await _answers(method, path, *caller) for caller in CALLERS.values()]
+            if answers[0][0] != 503 or any(answer != answers[0] for answer in answers):
+                problems.append((method, path, [status for status, *_ in answers]))
+    assert problems == []
+    assert len(with_a_check) >= 100 and '/enter' in with_a_check, len(with_a_check)
+
+
+async def test_each_method_that_may_be_busy_says_so(auth_svc, busy):
+    """The methods for a request in the authentication service. Plugins call them: the interface names the answer, or the
+    method itself if it is not in the interface."""
+    request = mock.Mock(headers=CALLERS['right'][0], post=mock.AsyncMock(return_value=CALLERS['right'][1]),
+                        config_dict=dict(aiohttp_security_identity_policy=mock.AsyncMock(identify=mock.AsyncMock(return_value=None))))
+    may_be_busy = []
+    for name, method in inspect.getmembers(auth_svc, inspect.iscoroutinefunction):
+        parameters = inspect.signature(method).parameters
+        if name.startswith('_') or 'request' not in parameters:
+            continue
+        try:
+            await method(**{key: request if key == 'request' else 'app' for key in parameters})
+        except web.HTTPServiceUnavailable:
+            may_be_busy.append(name)
+        except Exception:
+            pass  # any other end is not looked at here
+    unnamed = [name for name in may_be_busy
+               if 'HTTPServiceUnavailable' not in (inspect.getdoc(getattr(AuthServiceInterface, name, getattr(AuthService, name))) or '')]
+    assert unnamed == []
+    assert len(may_be_busy) >= 4, may_be_busy
+
+
+async def test_the_login_page_gets_a_reason(api_v2_client, busy, caplog):
+    """The answer says what to do, and the log has no error for it."""
+    answer = await api_v2_client.post('/enter', data=LOGIN, allow_redirects=False)
+    assert 'Try again' in await answer.text()
+    assert not [record for record in caplog.records if record.levelname in ('ERROR', 'CRITICAL')]
