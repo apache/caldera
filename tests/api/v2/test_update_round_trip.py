@@ -81,6 +81,7 @@ class OtherType(AssertionError):
 
 EXEMPT_ROUTES = {
     'PATCH /config/main': 'sets one property by name, there is no object to send back',
+    'PUT /operations/{id}/links/{link_id}/detection': 'adds a mark to a link, there is no object to send back',
     'GET /contacts/{name}': 'answers only after an agent has reported through the contact',
 }
 
@@ -297,9 +298,13 @@ class Api:
                     return name
 
     def choices(self, field):
-        """The values of an enumeration: the field's own, or the one its class has for it (Operation.States for state)."""
+        """The values that a field allows: those of its check or its enumeration, or the one its class has for it
+        (Operation.States for state)."""
         if self.field_name(field) in EXAMPLES:
             return EXAMPLES[self.field_name(field)]
+        for validator in field.validators:
+            if isinstance(validator, ma.validate.OneOf):
+                return list(validator.choices)
         enums = [field.enum] if hasattr(field, 'enum') else []
         owner = self.owner(field.parent)
         enums += [getattr(owner, name) for name in dir(owner) if owner and name.lower() == _plural(field.name)]
@@ -359,6 +364,7 @@ class Server:
         EventService().fire_event = self._fire_event
         access = (BaseWorld.Access.RED, BaseWorld.Access.APP)
         self.app_svc.add_service('auth_svc', mock.Mock(is_request_authenticated=mock.AsyncMock(return_value=True),
+                                                       get_requester=mock.AsyncMock(return_value=('red', 'account')),
                                                        get_permissions=mock.AsyncMock(return_value=access)))
         self.app_svc.register_subapp('/api/v2', make_app(self.app_svc.get_services()))
         server.init_swagger_documentation(self.app_svc.application)
