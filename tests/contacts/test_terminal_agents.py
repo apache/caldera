@@ -52,6 +52,7 @@ from app.utility.base_world import BaseWorld
 
 PLUGINS = Path(__file__).resolve().parents[2] / 'plugins'
 LIMIT = 60  # seconds for what must happen in a test, on a busy machine
+PAUSE = 1000  # seconds between two steps, more than a test may take
 DELAY = 0.08  # seconds that a slow line needs for each direction, and more than a shell on a slow machine needs to start
 
 AGENT = '''
@@ -88,6 +89,10 @@ def _terminal_agents():
     names = {name for path in PLUGINS.glob('*/data/abilities/**/*.yml') if '#{app.contact.tcp}' in (text := path.read_text())
              for name in re.findall(r'"file:([^"]+)"', text)}
     return {path.name: path for name in sorted(names) for path in PLUGINS.glob('*/payloads/%s-%s' % (name, sys.platform))}
+
+
+# the steps that an agent has been given all at once when it goes: none, the first one runs, or the pause after it
+GIVEN = {'idle': [], 'busy': ['sleep 20; echo late', 'echo two', 'echo three'], 'pausing': ['echo now', 'echo two', 'echo three']}
 
 
 AGENTS = {'written here': None, **_terminal_agents()}
@@ -210,17 +215,24 @@ class _Server:
         [session] = [session for session in self.sessions if session not in before]
         return session
 
-    async def plan(self, session, commands):
-        """An operation that waits to give these commands to the agent of a session -> its links"""
+    async def plan(self, session, commands, pause=0):
+        """An operation that waits to give these commands to the agent of a session, with a pause after each -> its links"""
         agents = await self.data_svc.locate('agents', dict(paw=session.paw))
         operation = Operation(name='example', agents=agents, adversary=Adversary('example', 'example', '', []),
                               use_learning_parsers=False, state='running')
         for number, command in enumerate(commands):
             executor = Executor(name='sh', platform=sys.platform, command=command)
             operation.chain.append(Link(command=BaseWorld.encode_string(command), paw=session.paw, executor=executor,
-                                        ability=Ability(ability_id='step%d' % number), id=uuid.uuid4().hex))
+                                        ability=Ability(ability_id='step%d' % number), id=uuid.uuid4().hex, jitter=pause))
         await self.data_svc.store(operation)
         return operation.chain
+
+    async def give(self, session, moment):
+        """Give an agent the steps for this moment and wait until it is there -> the links"""
+        given = await self.plan(session, GIVEN[moment], PAUSE) if GIVEN[moment] else []
+        await self.round()
+        await self.until(lambda: all(link.collect for link in given) and (moment != 'pausing' or given[0].finish))
+        return given
 
     def shown(self, link):
         """The status and output that a user sees for a step"""
@@ -288,16 +300,15 @@ async def test_each_output_stands_beside_its_command(server, program, way):
     assert [server.shown(link) for link in agent.links] == [(0, 'hello')]
 
 
-@pytest.mark.parametrize('moment', ['idle', 'busy'])
+@pytest.mark.parametrize('moment', GIVEN)
 @pytest.mark.parametrize('end', ['the program ends', 'the line ends', 'the line is silent'])
 async def test_agent_that_has_gone(server, end, moment):
-    """It is not listed or shown as seen, a command that it was given has a result, and one that was planned meanwhile runs
-    when the agent is back. Another agent is served all the time."""
+    """It is not listed or shown as seen, each command that it was given has a result, and one that was planned meanwhile
+    runs when the agent is back. Another agent is served all the time."""
     line = server.line()
     other, session = await server.agent(), await server.agent(line=line)
     [agent] = await server.data_svc.locate('agents', dict(paw=session.paw))
-    given = await server.plan(session, ['sleep 20; echo late']) if moment == 'busy' else []
-    await server.round()
+    given = await server.give(session, moment)
     seen = agent.last_seen
 
     if end == 'the program ends':
@@ -326,16 +337,18 @@ async def test_agent_that_has_gone(server, end, moment):
     await server.until(lambda: planned[0].finish and all(link.finish for link in given))
     assert [s.paw for s in server.sessions] == [other.paw, session.paw] == [other.paw, back.paw]
     assert server.shown(planned[0]) == (0, 'back')
-    assert [server.shown(link)[0] for link in given] == [1] * len(given)
+    assert [server.shown(link)[0] for link in given] == [int(command != 'echo now') for command in GIVEN[moment]]
     assert len(await server.data_svc.locate('agents')) == 2
     assert (await server.contact.tcp_handler.send(other.id, 'echo other'))[2].strip() == 'other'
 
 
+@pytest.mark.parametrize('moment', GIVEN)
 @pytest.mark.parametrize('program', AGENTS.values(), ids=AGENTS)
-async def test_deleted_agent_that_has_gone_stays_deleted(server, program):
+async def test_deleted_agent_that_has_gone_stays_deleted(server, program, moment):
     session = await server.agent(program)
+    given = await server.give(session, moment)
     server.programs[-1].kill()
-    await server.until(lambda: session.ended)
+    await server.until(lambda: session.ended and all(link.finish for link in given))
     await server.data_svc.remove('agents', dict(paw=session.paw))
     for _ in range(3):
         await server.round()

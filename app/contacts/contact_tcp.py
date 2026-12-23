@@ -125,7 +125,8 @@ class Contact(BaseWorld):
             self.busy.discard(session.id)
 
     async def _run_instructions(self, session, instructions):
-        """Send these commands to an agent, one after the other, and save what it answers to each."""
+        """Send these commands to an agent, one after the other with their pauses, and save what it answers to each. Once
+        the agent has gone, the commands that are left are reported as failed at once."""
         for instruction in instructions:
             try:
                 self.log.debug('TCP instruction: %s' % instruction.id)
@@ -137,7 +138,7 @@ class Contact(BaseWorld):
                 beacon = dict(paw=session.paw,
                               results=[dict(id=instruction.id, output=self.encode_string(response), status=status, agent_reported_time=agent_reported_time)])
                 await self.contact_svc.handle_heartbeat(**beacon)
-                await asyncio.sleep(instruction.sleep)
+                await session.pause(instruction.sleep)
             except Exception as e:
                 self.log.error('Command %s of session %s failed: %r', instruction.id, session.id, e)
 

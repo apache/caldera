@@ -19,6 +19,8 @@ import asyncio
 
 from app.utility.base_object import BaseObject
 
+END_CHECK = 0.2  # seconds between two looks at the connection during a pause
+
 
 class TCPSession(BaseObject):
 
@@ -60,6 +62,13 @@ class TCPSession(BaseObject):
         """Wrapper for self._reader.readline"""
 
         return self._reader.readline()
+
+    async def pause(self, seconds: float) -> None:
+        """Wait this long, but not after the connection has ended."""
+        loop = asyncio.get_running_loop()
+        until = loop.time() + seconds
+        while not self.ended and (left := until - loop.time()) > 0:
+            await asyncio.sleep(min(left, END_CHECK))
 
     def end(self):
         """End the connection at once. A read that waits for the agent then gets the end of the data."""
