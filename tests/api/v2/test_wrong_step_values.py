@@ -18,7 +18,8 @@
 """Any JSON value in any field of a profile or of a defender's mark is refused, or is a value that the server can use.
 
 What was accepted is not judged by the schema that accepted it, but by two other things: it is of the same kind as a valid value
-(a text, a list or an object), and the report on the steps of an operation fits its own description.
+(a text, a list or an object), and the report on the steps of an operation fits its own description. An empty text is a text, so
+it passes here. The field `plugin` takes any value: when the server reads the file it writes its own value there.
 
 The fields come from the schemas and the ways to save from the routes, so a new one is tested without a change here.
 """
