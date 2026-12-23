@@ -144,7 +144,8 @@ class AppService(AppServiceInterface, BaseService):
                     now = datetime.now()
                     cron = croniter.croniter(s.schedule, now)
                     diff = now - cron.get_prev(datetime)
-                    if interval > diff.total_seconds() > 0:
+                    due = now.astimezone(timezone.utc) - diff  # in UTC, because an hour of local time comes twice in autumn
+                    if interval > diff.total_seconds() > 0 and s.last_run != due:
                         self.log.debug('Pulling %s off the scheduler' % s.id)
                         sop = copy.deepcopy(s.task)
                         if sop.access == self.Access.APP:
@@ -173,6 +174,7 @@ class AppService(AppServiceInterface, BaseService):
                             if full_source:
                                 sop.source = copy.deepcopy(full_source[0])
                         await sop.update_operation_agents(self.get_services())
+                        s.last_run = due
                         await self._services.get('data_svc').store(sop)
                         # Force the task onto the actively running asyncio loop instead of waiting for the next scheduler loop to run it
                         asyncio.get_running_loop().create_task(sop.run(self.get_services()))

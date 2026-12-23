@@ -19,8 +19,11 @@ import ast
 import asyncio
 import inspect
 import logging
+import pickle
 import textwrap
+import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -484,6 +487,61 @@ class TestPluginsOfARunningServer:
         monkeypatch.setattr(BaseService, '_services', services)
         await app_svc.teardown()
         assert order[0] == 'close' and set(steps) < set(order)
+
+
+class TestScheduleTimes:
+    """A schedule starts one operation for each of its times, also when the server starts again in between."""
+
+    @pytest.fixture
+    def run_at(self, monkeypatch, stop_scheduler):
+        """Runs one pass of the scheduler at each time, in a server that has just started again -> the times at which an
+        operation started. A time is in UTC, the local time is that of New York."""
+        started = []
+
+        class Clock(datetime):
+            time = None
+
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromtimestamp(cls.time.timestamp(), tz)
+
+        async def run(operation, _services):
+            started.append(Clock.time.strftime('%H:%M:%S'))
+
+        async def _run_at(cron, *times):
+            schedule = Schedule(schedule=cron, task=Operation(name='scheduled'))
+            for when in times:
+                Clock.time = datetime.fromisoformat(when + '+00:00')
+                data_svc = DataService()
+                await data_svc.store(pickle.loads(pickle.dumps(schedule)))
+                with pytest.raises(stop_scheduler):
+                    await AppService(None).run_scheduler()
+                (schedule,) = await data_svc.locate('schedules')
+                await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+            return started
+
+        with monkeypatch.context() as patch:
+            patch.setattr(BaseService, '_services', {})
+            patch.setenv('TZ', 'America/New_York')
+            time.tzset()
+            patch.setattr('app.service.app_svc.datetime', Clock)
+            patch.setattr('app.service.app_svc.asyncio.sleep', mock.AsyncMock(side_effect=stop_scheduler))
+            patch.setattr(Operation, 'update_operation_agents', mock.AsyncMock())
+            patch.setattr(Operation, 'run', run)
+            yield _run_at
+        time.tzset()
+
+    async def test_once_for_each_time(self, run_at):
+        assert await run_at('* * * * *', '2026-07-01T10:00:01', '2026-07-01T10:00:20', '2026-07-01T10:00:59', '2026-07-01T10:01:00.5',
+                            '2026-07-01T10:01:30', '2026-07-01T11:01:30') == ['10:00:01', '10:01:00', '11:01:30']
+
+    async def test_not_at_other_times(self, run_at):
+        assert await run_at('0 6 * * *', '2026-07-01T09:59:30', '2026-07-01T10:00:30', '2026-07-01T10:01:30') == ['10:00:30']
+
+    async def test_in_both_hours_when_the_clock_goes_back(self, run_at):
+        """In New York it is 01:05 twice on this day."""
+        assert await run_at('5 * * * *', '2026-11-01T05:05:10', '2026-11-01T05:05:40', '2026-11-01T06:05:10', '2026-11-01T06:05:40') == \
+            ['05:05:10', '06:05:10']
 
 
 class TestConstruction:

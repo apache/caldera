@@ -136,6 +136,8 @@ class Schedules(Feed):
 
     async def run_operation(self, operation, services):
         self.turns += [operation] if operation.name.startswith('good') else []
+        for schedule in self.services['data_svc'].ram['schedules']:
+            schedule.last_run = None  # all rounds are in the same minute, for which it runs once
 
 
 class UnusableSchedule(Feed):

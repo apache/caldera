@@ -47,6 +47,11 @@ class ScheduleSchema(ma.Schema):
 class Schedule(FirstClassObjectInterface, BaseObject):
     schema = ScheduleSchema()
 
+    # The time, in UTC, for which the schedule started its last operation. It is saved with the schedule, so that a server
+    # that starts again within the same minute does not start a second one. A schedule saved before this attribute existed
+    # does not have it.
+    last_run = None
+
     @property
     def unique(self):
         return self.hash('%s' % self.id)

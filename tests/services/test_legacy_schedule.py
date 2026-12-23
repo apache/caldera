@@ -98,7 +98,12 @@ class TestSchedulerSkipsBadSchedules:
         async def no_agents(op, services):
             op.agents = []
 
-        sleep = mock.AsyncMock(side_effect=[None, stop_scheduler])   # two full passes, then stop
+        async def next_minute(_seconds):
+            if sleep.await_count == 2:   # two full passes, then stop
+                raise stop_scheduler
+            good.last_run = None   # both passes are in the same minute, for which it runs once
+
+        sleep = mock.AsyncMock(side_effect=next_minute)
         try:
             with mock.patch.object(Operation, 'run', fake_run), \
                     mock.patch.object(Operation, 'update_operation_agents', no_agents):
