@@ -289,6 +289,23 @@ class TestLostAnswers:
         await wait_until(lambda: restored.finish)
 
     @pytest.mark.parametrize('limit', LimitsSchema().fields)
+    async def test_what_is_awaited_in_the_clean_up_after_a_limit(self, services, make_operation, limit):
+        """The server stopped in the clean-up after a limit. When the time is up, the answer to a command of before is not
+        awaited any more. At a step limit it is, until the agent calls again and does not bring it."""
+        operation = await make_operation({limit: 1})
+        await operation._load_objective(services['data_svc'])
+        rewind(operation, 60)
+        operation.add_link(make_link(operation))
+        operation.chain[0].collect, operation.chain[0].executor.cleanup = operation.start, ['clean']
+        operation.state = 'cleanup'
+        asyncio.get_running_loop().call_later(0.1, setattr, operation.agents[0], 'last_seen',
+                                              datetime.now(timezone.utc) + timedelta(minutes=1))
+        assert await run_with_agent(operation, services) == ['clean']
+        time_is_up = operation.minutes_used >= operation.objective.limits.get('max_minutes', math.inf)
+        assert operation.finish and bool(operation.chain[0].finish) != time_is_up
+        assert operation.chain[0].result_state(operation_ended=True) == ('no_answer' if time_is_up else 'timed_out')
+
+    @pytest.mark.parametrize('limit', LimitsSchema().fields)
     async def test_held_operation_that_a_limit_has_ended(self, services, make_operation, limit):
         """After a kill it has only its clean-up left, and it waits for the user with that."""
         operation = await make_operation({limit: 1})
@@ -465,6 +482,20 @@ class TestStart:
         operation.objective.limits = None
         assert await run_with_agent(operation, services) == ['clean 0']
         assert 'cannot be read' in operation.stopped_because
+
+    @pytest.mark.usefixtures('fast_waits')
+    @pytest.mark.parametrize('options, reason', [
+        (dict(adversary=Adversary(name='profile', objective='gone')), 'does not exist'),
+        (dict(limits=dict(max_steps='ten')), 'cannot be read'),
+        (dict(limits=dict(max_steps=1)), 'step limit'),
+        ({}, '')], ids=['no objective', 'unreadable limits', 'limit', 'all steps done'])
+    async def test_the_end_is_saved_whatever_ends_it(self, services, make_operation, options, reason):
+        """Otherwise the operation starts again, or goes on, when the server was killed."""
+        operation, saved = await make_operation(**options), []
+        services['app_svc'].save_state.side_effect = lambda: saved.append(pickle.loads(pickle.dumps(operation)))
+        await run_with_agent(operation, services)
+        assert saved, 'The end was not saved.'
+        assert saved[-1].finish and saved[-1].state == 'finished' and reason in saved[-1].stopped_because
 
     async def test_missing_objective(self, services, make_operation):
         operation = await make_operation(adversary=Adversary(name='profile', objective='gone'))
