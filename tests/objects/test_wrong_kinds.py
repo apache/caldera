@@ -124,15 +124,24 @@ class TestWrongKinds:
             Adversary.load(dict(id='1', name='test', phases=phases))
         assert set(error.value.messages) == {'phases'}
 
-    @pytest.mark.parametrize('step', [value for kind, value in KINDS.items() if kind not in ('text', 'object')], ids=repr)
+    @pytest.mark.parametrize('step', [
+        *(value for kind, value in KINDS.items() if kind != 'text'), {}, dict(ability_id=5), dict(ability_id='a', metadata='text')], ids=repr)
     def test_a_wrong_step_in_a_phase_is_refused_by_the_name_that_was_sent(self, step):
         with pytest.raises(ma.ValidationError) as error:
             Adversary.load(dict(id='1', name='test', phases={'1': ['a', step]}))
         assert set(error.value.messages) == {'phases'}
 
-    def test_phases_are_still_read(self):
-        adversary = Adversary.load(dict(id='1', name='test', phases={1: ['a', 'b'], 2: ['c'], 3: []}))
-        assert adversary.atomic_ordering == ['a', 'b', 'c']
+    def test_a_step_id_that_is_used_twice_in_phases_is_refused_by_the_name_that_was_sent(self):
+        step = dict(ability_id='a', metadata=dict(step_id='same'))
+        with pytest.raises(ma.ValidationError) as error:
+            Adversary.load(dict(id='1', name='test', phases={'1': [step], '2': [step]}))
+        assert set(error.value.messages) == {'phases'}
+
+    @pytest.mark.parametrize('kind', [list, tuple])
+    def test_phases_are_still_read(self, kind):
+        step = dict(ability_id='c', metadata=dict(step_id='1'))
+        adversary = Adversary.load(dict(id='1', name='test', phases={1: kind(['a', 'b']), 2: kind([step]), 3: kind()}))
+        assert adversary.atomic_ordering == ['a', 'b', step]
 
     @pytest.mark.parametrize('adjustments', [
         *(value for kind, value in KINDS.items() if kind not in ('null', 'object')),
