@@ -36,7 +36,6 @@ from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
-from app.utility.base_world import BaseWorld
 
 STEPS = 4
 REPORTED = [status for status in Link.states.fget(Link).values() if status >= 0]  # what an agent can say about a command
@@ -59,14 +58,8 @@ LogicalPlanner = StuckPlanner
 
 
 @pytest.fixture(scope='module', autouse=True)
-def own_config():
-    """The services of these tests read it, whatever configuration an earlier test left behind."""
-    before = dict(BaseWorld._app_configuration)
-    for name, file_name in (('main', 'default'), ('agents', 'agents')):
-        BaseWorld.apply_config(name, BaseWorld.strip_yml('conf/%s.yml' % file_name)[0])
-    yield
-    BaseWorld._app_configuration.clear()
-    BaseWorld._app_configuration.update(before)
+def use_own_config(own_config):
+    """Every test of this file starts from the shipped settings."""
 
 
 @pytest.fixture

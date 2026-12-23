@@ -128,6 +128,11 @@ class RestrictedFieldObject(FirstClassObjectInterface, BaseObject):
         return existing
 
 
+@pytest.fixture(scope='module', autouse=True)
+def use_own_config(own_config):
+    """Every test of this file starts from the shipped settings."""
+
+
 def test_find_objects(agent):
     stub_data_svc = StubDataService()
     stub_data_svc.ram['agents'] = [

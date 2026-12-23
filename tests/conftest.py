@@ -99,6 +99,17 @@ def init_base_world():
     BaseWorld.apply_config('payloads', BaseWorld.strip_yml(os.path.join(CONFIG_DIR, 'payloads.yml'))[0])
 
 
+@pytest.fixture(scope='module')
+def own_config():
+    """The settings that Caldera ships, whatever an earlier test file left behind. The services of a test read them, so this
+    fixture has the wider scope: it comes first."""
+    before = BaseWorld._app_configuration
+    BaseWorld._app_configuration = {name: BaseWorld.strip_yml(os.path.join(CONFIG_DIR, file))[0]
+                                    for name, file in dict(main='default.yml', agents='agents.yml', payloads='payloads.yml').items()}
+    yield
+    BaseWorld._app_configuration = before
+
+
 @pytest.fixture(scope='session')
 def shipped_secrets():
     """The settings of conf/default.yml that hold a password, key, token or salt -> the values they are shipped with.

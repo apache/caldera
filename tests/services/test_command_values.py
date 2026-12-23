@@ -139,8 +139,13 @@ PLACES = {'utility/base_planning_svc.py:_build_single_test_variant': fill_in_fac
           'objects/secondclass/c_link.py:replace_origin_link_id': fill_in_link_id}
 
 
+@pytest.fixture(scope='module', autouse=True)
+def use_own_config(own_config):
+    """Every test of this file starts from the shipped settings."""
+
+
 @pytest.fixture
-async def start(data_svc, knowledge_svc, planning_svc, file_svc, fire_event_mock, init_base_world):
+async def start(data_svc, knowledge_svc, planning_svc, file_svc, fire_event_mock):
     async def make(executor, steps, facts):
         platform = 'linux' if executor == 'sh' else 'windows'
         for key in data_svc.ram:
@@ -170,7 +175,7 @@ class TestCommandValues:
 
     @pytest.mark.parametrize('executor', EXECUTORS)
     @pytest.mark.parametrize('place', PLACES)
-    async def test_a_value_is_not_changed_where_it_replaces_a_variable(self, init_base_world, place, executor):
+    async def test_a_value_is_not_changed_where_it_replaces_a_variable(self, place, executor):
         fill_in, wrong = PLACES[place], []
         for value in VALUES:
             expected = '<%s>' % (in_one_line(value) if fill_in is fill_in_known_facts else value)

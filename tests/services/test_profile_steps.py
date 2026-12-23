@@ -81,9 +81,13 @@ class NeverMet:
         return False
 
 
+@pytest.fixture(scope='module', autouse=True)
+def use_own_config(own_config):
+    """Every test of this file starts from the shipped settings."""
+
+
 @pytest.fixture
-async def world(ability, agent, executor, operation, data_svc, knowledge_svc, planning_svc, file_svc, fire_event_mock,
-                init_base_world):
+async def world(ability, agent, executor, operation, data_svc, knowledge_svc, planning_svc, file_svc, fire_event_mock):
     async def make(steps, facts=(), rules=(), platforms=('linux',)):
         for key in data_svc.ram:
             data_svc.ram[key] = []
