@@ -60,16 +60,18 @@ Policies this follows:
   `svn add` is needed when KEYS is new; it has no effect when the file is already versioned.
 
   Never remove a key that signed a release that is still available.
-- **Cryptography export notice.** Caldera includes cryptographic software.
-  Before a release candidate is tagged on GitHub or staged on dist/dev,
-  Caldera must be listed on the ASF exports page
-  (<https://www.apache.org/licenses/exports/>) and the Section 742.15
-  notification must be sent, as <https://infra.apache.org/crypto.html>
-  describes. The exports page is generated from `data/eccn/eccnmatrix.yaml`
-  in apache/www-site, which needs site-dev karma (ask a mentor). The
-  notification goes to the addresses on the crypto page, with the dev list
-  in copy. Later versions need no new notice unless the cryptography they
-  include changes.
+- **Cryptography.** Caldera uses standard cryptography through third-party
+  libraries and does not include their code (see the "Cryptographic Software
+  Notice" in `README.md`). In December 2026 the project asked on the dev list
+  about the export steps on <https://infra.apache.org/crypto.html>. The ASF
+  Vice President, Legal Affairs
+  [answered](https://lists.apache.org/thread/215o6cbk3yhwlr9yzr3j5j9h9n2rg8w3)
+  that Caldera does not need a Section 742.15 notification, that release 5.4.0
+  need not wait for an entry on the ASF exports page, and that the export
+  policy is being updated. Before a later release is tagged or staged, check
+  whether that page has changed, and follow the new version. Ask again if
+  Caldera starts to use cryptography that is not standard or does not come
+  from public libraries.
 
 ## 1. Prepare the release
 
@@ -78,10 +80,9 @@ Policies this follows:
   current. `LICENSE` must list every bundled third-party file, with license
   texts under `licenses/`, and the release must not contain Category X
   material or compiled code.
-- Check that the exports page lists Caldera and that the "Cryptographic
-  Software Notice" in `README.md` still describes the cryptography the
-  release includes. If the release adds or changes cryptography, update the
-  exports entry and send a new notification before step 2.
+- Check that the "Cryptographic Software Notice" in `README.md` still
+  describes the cryptography the release uses, and settle the export steps
+  (see "Cryptography" above) before step 2.
 - Run the test suite.
 - Write the release notes.
 

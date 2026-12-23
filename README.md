@@ -276,11 +276,9 @@ To report a security issue, see [SECURITY.md](SECURITY.md). Apache Caldera follo
 
 ## Cryptographic Software Notice
 
-This distribution includes cryptographic software. The country in which you currently reside may have restrictions on the import, possession, use, and/or re-export to another country, of encryption software. BEFORE using any encryption software, please check your country's laws, regulations and policies concerning the import, possession, or use, and re-export of encryption software, to see if this is permitted. See <http://www.wassenaar.org/> for more information.
+Apache Caldera uses cryptographic software through third-party libraries. They are installed separately, and this distribution does not include their code. The country in which you currently reside may have restrictions on the import, possession, use, and/or re-export to another country, of encryption software. BEFORE using any encryption software, please check your country's laws, regulations and policies concerning the import, possession, or use, and re-export of encryption software, to see if this is permitted. See <http://www.wassenaar.org/> for more information.
 
-The Apache Software Foundation has classified this software as Export Commodity Control Number (ECCN) 5D002, which includes information security software using or performing cryptographic functions with asymmetric algorithms. The form and manner of this Apache Software Foundation distribution makes it eligible for export under the "publicly available" Section 742.15(b) exemption (see the BIS Export Administration Regulations, Section 742.15(b)) for both object code and source code.
-
-The following provides more details on the included cryptographic software:
+The following provides more details on the cryptographic software Apache Caldera uses:
 
 - Apache Caldera uses [pyca/cryptography](https://cryptography.io/), which is built on [OpenSSL](https://www.openssl.org/), to encrypt and decrypt stored files and payloads (Fernet, AES, PBKDF2).
 - Apache Caldera uses [AsyncSSH](https://github.com/ronf/asyncssh) for the SSH tunnel contact, an SSH server that agents can connect through.
