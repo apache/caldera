@@ -26,7 +26,7 @@ from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import Agent
 from app.objects.c_obfuscator import Obfuscator
-from app.objects.c_objective import Objective
+from app.objects.c_objective import LimitsSchema, Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
@@ -213,6 +213,55 @@ class TestTimeLimit:
         rewind(operation, 5)
         assert await services['contact_svc']._get_instructions(operation.agents[0]) == []
         assert operation.chain[0].refused
+
+
+@pytest.mark.usefixtures('fast_waits')
+class TestLostAnswers:
+    """The answer of an agent can get lost, for example while the server is off. The agent goes on, so it stays trusted."""
+
+    @pytest.mark.parametrize('state', [state.value for state in Operation.States])
+    @pytest.mark.parametrize('planner', ['app.planners.atomic', __name__])
+    @pytest.mark.parametrize('limit', LimitsSchema().fields)
+    async def test_operation_ends_after_a_restart_whatever_was_open(self, app_svc, services, make_operation, monkeypatch,
+                                                                    limit, planner, state):
+        """A command of each status, which its agent has since yesterday or never got, and nobody who answers. No command or
+        clean-up gets time here, so that nothing has to be waited for."""
+        operation = await make_operation({limit: 1}, planner=planner, auto_close=False)
+        operation.base_timeout = operation.link_timeout = 0
+        await operation._load_objective(services['data_svc'])
+        rewind(operation, 24 * 60)
+        for status in Link.states.fget(Link).values():
+            for collect in (operation.start, None):
+                operation.add_link(make_link(operation, status=status))
+                operation.chain[-1].collect = collect
+                operation.chain[-1].executor.timeout, operation.chain[-1].executor.cleanup = 0, ['clean']
+        operation.state = state
+        assert len(LimitsSchema().fields) >= 2 and len(Operation.States) >= 6 and len(operation.chain) >= 16
+
+        restored = pickle.loads(pickle.dumps(operation))
+        services['data_svc'].ram['operations'][:] = [restored]
+        monkeypatch.setattr(app_svc, 'get_services', lambda: services)
+        await app_svc.resume_operations()
+        await wait_until(lambda: restored.finish)
+
+    @pytest.mark.parametrize('timeouts, seconds', [([60], 60), ([3600], 3600), ([60, 3600, 60], 3720), ([None, '60'], 60)])
+    async def test_answers_that_can_still_come_are_awaited(self, services, make_operation, timeouts, seconds):
+        """The agent may run its commands one by one, each with its own timeout."""
+        operation = await make_operation(dict(max_steps=1))
+        await operation._load_objective(services['data_svc'])
+        for timeout in [*timeouts, 60]:
+            operation.add_link(make_link(operation))
+            operation.chain[-1].executor.timeout = timeout
+            operation.chain[-1].collect = datetime.now(timezone.utc) - timedelta(seconds=seconds + operation.base_timeout - 10)
+        answered = operation.chain[-1]
+        answered.status, answered.finish = 0, answered.collect.strftime(operation.TIME_FORMAT)
+        assert not operation.is_ended_by_limit()
+        for link in operation.chain:
+            link.collect -= timedelta(seconds=20)
+        answered.finish = answered.collect.strftime(operation.TIME_FORMAT)
+        assert operation.is_ended_by_limit()
+        answered.finish = operation.get_current_timestamp()  # So the agent has only now begun with the next one.
+        assert not operation.is_ended_by_limit()
 
 
 class TestGate:
