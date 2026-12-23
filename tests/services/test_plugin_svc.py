@@ -1087,6 +1087,16 @@ class TestInUse:
         NOT_IN_USE[user](BaseService.get_service('data_svc').ram)
         assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[])
 
+    async def test_nobody_can_start_to_use_it_while_its_data_goes(self, plugin_svc, demo):
+        """Another task runs only where this one waits, and it never does."""
+        ram = BaseService.get_service('data_svc').ram
+        for obj in every_first_class():
+            obj.store(ram)
+            obj.plugin = 'demo'
+        with pytest.raises(StopIteration):
+            plugin_svc._detach(demo).send(None)
+        assert [kind for kind, objects in core_objects().items() if any(getattr(obj, 'plugin', '') == 'demo' for obj in objects)] in ([], ['plugins'])
+
     async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, tmp_path, monkeypatch):
         """Whatever an agent can download only while the plugin is on keeps it on, for a step and for a waiting link."""
         ram, file_svc = BaseService.get_service('data_svc').ram, BaseService.get_service('file_svc')
