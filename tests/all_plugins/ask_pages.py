@@ -22,6 +22,7 @@ import copy
 import inspect
 import json
 import re
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import cache
 
@@ -151,8 +152,9 @@ def other_requests(page: tuple[str, str], value: str) -> list[dict]:
             for other in (*plain, *names_and_words(type(handler))[1]) if other != usual[name]]
 
 
-async def ask(client, method: str, path: str, fields: dict | FormData | None = None, headers: dict | None = None) -> tuple[int, str]:
-    """Status and text of the answer."""
+@asynccontextmanager
+async def answer_of(client, method: str, path: str, fields: dict | FormData | None = None, headers: dict | None = None):
+    """The fields go into the address, and into the query of a GET or the body of any other request."""
     fields = {} if fields is None else fields
     if isinstance(fields, FormData):
         kwargs = dict(data=fields)
@@ -161,7 +163,19 @@ async def ask(client, method: str, path: str, fields: dict | FormData | None = N
         kwargs = dict(params=fields) if method == 'GET' else dict(data=json.dumps(fields))
     client.session.cookie_jar.clear()
     async with client.request(method, path, headers=headers, allow_redirects=False, **kwargs) as answer:
+        yield answer
+
+
+async def ask(client, *request) -> tuple[int, str]:
+    """Status and text of the answer to a method, a path and, when given, fields and headers."""
+    async with answer_of(client, *request) as answer:
         return answer.status, await answer.text(errors='replace')
+
+
+async def is_refused(client, method: str, path: str, headers: dict) -> bool:
+    """The page says no, or sends the caller to the login. A page that sends them anywhere else may have done its work first."""
+    async with answer_of(client, method, path, headers=headers) as answer:
+        return answer.status in (401, 403) or answer.status == 302 and answer.headers['Location'] == '/login'
 
 
 async def answers(client, page: tuple[str, str]) -> list[tuple[int, str]]:

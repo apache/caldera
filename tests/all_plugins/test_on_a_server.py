@@ -28,10 +28,9 @@ from app.service.auth_svc import COOKIE_SESSION
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import HASHED_OPTIONS, each_user
-from tests.all_plugins.ask_pages import RED, add_things, answers, ask, data_svc, pages, plugin_of_page, usual_requests
+from tests.all_plugins.ask_pages import RED, add_things, answers, ask, data_svc, is_refused, pages, plugin_of_page, usual_requests
 from tests.all_plugins.plugin_files import ROOT, check_enough, plugin_of
 
-REFUSED = (302, 401, 403)
 CALLERS = [dict(), dict(KEY='wrong'), dict(Cookie='%s=made-up' % COOKIE_SESSION)]  # nobody who may use Caldera
 
 # Who has to reach this without a login. Every other page of a plugin needs one.
@@ -80,15 +79,15 @@ class TestPluginsOnAServer:
         assert lost == {file for file in KNOWN_LOST_SETTINGS if file.split('/')[1] in plugin_names}
 
     async def test_every_page_needs_a_login(self, server):
-        statuses = {page: {(await ask(server, *page, headers=headers))[0] for headers in CALLERS} for page in pages()}
-        check_enough('pages', map(plugin_of_page, statuses))
-        assert {page for page in statuses if not statuses[page] <= set(REFUSED)} == {*OPEN, *KNOWN} & set(pages())
+        refused = {page: [await is_refused(server, *page, headers) for headers in CALLERS] for page in pages()}
+        check_enough('pages', map(plugin_of_page, refused))
+        assert {page for page in refused if not all(refused[page])} == {*OPEN, *KNOWN} & set(pages())
 
     @pytest.mark.usefixtures('quiet')
     async def test_every_page_opens_and_does_its_work(self, server):
         """A page to look at opens without anything asked for. Every page accepts at least one request about things that exist."""
         looked_at = [page for page, route in pages().items() if route.method == 'GET' and '{' not in page[1] and page not in NOT_ASKED]
-        failed = {page: answer for page in looked_at if (answer := await ask(server, *page, headers=RED))[0] >= 500}
+        failed = {page: answer for page in looked_at if (answer := await ask(server, *page, None, RED))[0] >= 500}
         check_enough('pages_to_look_at', map(plugin_of_page, looked_at))
         await add_things()
         asked = {page: await answers(server, page) for page in pages() if page not in NOT_ASKED}
