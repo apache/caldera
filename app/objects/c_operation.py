@@ -501,6 +501,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def report(self, file_svc, data_svc, output=False):
         try:
+            if not self.objective:  # it is set when the operation starts to run
+                await self._load_objective(data_svc)
             report = dict(name=self.name, host_group=[a.display for a in self.agents],
                           start=self.start.strftime(self.TIME_FORMAT),
                           steps=[], finish=self.finish, planner=self.planner.name, adversary=self.adversary.display,

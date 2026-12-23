@@ -1,0 +1,163 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""An operation that the server has accepted can be worked with: none of its routes ends in a server error, from the
+moment it is created until it is finished.
+
+The routes come from the v2 API, so a new one is tested without a change here.
+"""
+
+import asyncio
+import copy
+import re
+from http import HTTPStatus
+from unittest import mock
+
+import pytest
+from aiohttp import test_utils, web
+
+import server
+from app.api.v2 import make_app
+from app.api.v2.security import pass_option_middleware
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.c_operation import Operation
+from app.objects.c_planner import Planner
+from app.objects.c_source import Source
+from app.objects.secondclass.c_executor import Executor
+from app.service.app_svc import AppService
+from app.service.contact_svc import ContactService
+from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
+from app.service.learning_svc import LearningService
+from app.service.planning_svc import PlanningService
+from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
+
+ACCESS = dict(access=[BaseWorld.Access.RED, BaseWorld.Access.APP])
+OPERATION = dict(name='new', adversary=dict(adversary_id='adversary'), planner=dict(id='planner'), source=dict(id='source'))
+ROUTES = sorted({(route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()
+                 if route.resource.canonical.startswith('/operations') and route.method not in ('HEAD', 'DELETE')}
+                - {('POST', '/operations')})
+
+
+class Client:
+    """The v2 API and its services in a folder of their own. Everybody may ask. An operation starts to run only in a test."""
+
+    def __init__(self):
+        BaseService._services['event_svc'] = mock.Mock(fire_event=mock.AsyncMock())
+        self.app_svc, self.data_svc = AppService(web.Application(middlewares=[pass_option_middleware])), DataService()
+        for service in (ContactService, FileSvc, KnowledgeService, LearningService, PlanningService, RestService):
+            service()
+        self.services = self.app_svc.get_services()
+        self.app_svc.add_service('auth_svc', mock.Mock(is_request_authenticated=mock.AsyncMock(return_value=True),
+                                                       get_permissions=mock.AsyncMock(return_value=ACCESS['access']),
+                                                       get_requester=mock.AsyncMock(return_value=('red', 'api_key'))))
+        self.app_svc.register_subapp('/api/v2', make_app(self.services))
+        server.init_swagger_documentation(self.app_svc.application)
+
+    async def start(self):
+        await self.data_svc._verify_default_objective_exists()
+        ability = Ability(ability_id='ability', name='ability', tactic='discovery', access=BaseWorld.Access.RED,
+                          executors=[Executor(name='sh', platform='linux', command='id')])
+        for obj in (ability, Adversary(adversary_id='adversary', name='adversary'), Planner(planner_id='planner', name='atomic', description=''),
+                    Source(id='source', name='basic'), Agent(paw='agent', executors=['sh'], platform='linux'),
+                    Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text')):
+            await self.data_svc.store(obj)
+        self.http = test_utils.TestClient(test_utils.TestServer(self.app_svc.application))
+        await self.http.start_server()
+
+    async def request(self, method, path, body=None):
+        """The status of the answer and its text."""
+        async with self.http.request(method, '/api/v2' + path, json=body) as response:
+            return response.status, await response.text()
+
+    async def create(self, **fields):
+        """Create an operation as the web interface does."""
+        status, text = await self.request('POST', '/operations', {**copy.deepcopy(OPERATION), **fields})
+        assert status == HTTPStatus.OK, text
+        return self.data_svc.ram['operations'][-1]
+
+    async def errors(self, operation):
+        """The routes for operations that end in a server error, and what they answer."""
+        names = dict(id=operation.id, paw='agent', link_id=operation.chain[0].id if operation.chain else 'link')
+        answers = {'%s %s' % (method, path): await self.request(method, re.sub('{(.*?)}', lambda name: names[name[1]], path), {})
+                   for method, path in ROUTES}
+        assert HTTPStatus.OK in dict(answers.values())
+        return {route: text for route, (status, text) in answers.items() if status >= HTTPStatus.INTERNAL_SERVER_ERROR}
+
+
+@pytest.fixture
+async def client(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'data' / 'sources').mkdir(parents=True)
+    monkeypatch.setattr(BaseService, '_services', {})
+    monkeypatch.setattr(BaseWorld, '_app_configuration', dict(
+        main=dict(exfil_dir='exfil', reports_dir='reports', encryption_key='key', crypt_salt='salt'),
+        agents=dict(untrusted_timer=90), payloads={}))
+    monkeypatch.setattr(FileSvc, '_get_encryptor', lambda self: None)  # making one takes a second
+    monkeypatch.setattr(Operation, 'run', mock.AsyncMock())
+    client = Client()
+    await client.start()
+    yield client
+    await client.http.close()
+
+
+async def _legacy(client):
+    """An operation that the legacy API creates."""
+    await client.services['rest_svc'].create_operation(ACCESS, dict(name='new', adversary_id='adversary'))
+    await asyncio.sleep(0)
+    return client.data_svc.ram['operations'][-1]
+
+
+class TestOperationInEachStage:
+    def test_the_routes_are_found(self):
+        assert len(ROUTES) >= 13, ROUTES
+
+    @pytest.mark.parametrize('create', [Client.create, _legacy], ids=['v2', 'legacy'])
+    async def test_a_new_operation_has_a_report(self, client, create):
+        """It has the objective that the operation will work for."""
+        operation = await create(client)
+        status, text = await client.request('POST', '/operations/%s/report' % operation.id)
+        assert status == HTTPStatus.OK
+        assert operation.objective.name == 'default' and '"name": "default"' in text
+
+    @pytest.mark.parametrize('create', [Client.create, _legacy], ids=['v2', 'legacy'])
+    async def test_no_route_ends_in_a_server_error(self, client, create):
+        operation = await create(client)
+        assert await client.errors(operation) == {}, 'before it runs'
+        await operation._init_source()
+        await operation._load_objective(client.data_svc)
+        for state in Operation.States:
+            operation.state = state.value
+            assert await client.errors(operation) == {}, state
+        operation.state = operation.States.RUNNING.value
+        for link in await client.services['rest_svc'].build_potential_links(
+                operation, operation.agents, await client.services['rest_svc'].build_potential_abilities(operation)):
+            operation.add_link(link)
+        assert operation.chain
+        assert await client.errors(operation) == {}, 'with a step'
+        client.data_svc.ram['agents'].clear()
+        client.data_svc.ram['abilities'].clear()
+        assert await client.errors(operation) == {}, 'after its agent and ability were deleted'
+        await operation.close(client.services)
+        assert operation.finish
+        assert await client.errors(operation) == {}, 'finished'
