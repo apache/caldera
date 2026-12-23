@@ -377,7 +377,8 @@ class OperationApi(BaseObjectApi):
                           summary='Creates a potential Link',
                           description='Creates a potential link to be executed by an agent. Create a potential Link using '
                                       'the format provided in the `LinkSchema`. The request body requires `paw`, '
-                                      '`executor`, and `ability`.',
+                                      '`executor`, and `ability`. The `executor` needs a `command`, or a `language` '
+                                      'for which a plugin makes the command.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',

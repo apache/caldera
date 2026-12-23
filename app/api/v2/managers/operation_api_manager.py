@@ -170,11 +170,12 @@ class OperationApiManager(BaseApiManager):
         agent = await self.get_agent(operation, data)
         if data['executor']['name'] not in agent.executors:
             raise JsonHttpBadRequest(f'Agent {agent.paw} missing specified executor')
-        encoded_command = self._encode_string(agent.replace(self._encode_string(data['executor']['command']),
-                                              file_svc=self.services['file_svc']))
         executor = self.build_executor(data=data.pop('executor', {}), agent=agent)
         ability = self.build_ability(data=data.pop('ability', {}), executor=executor)
         await self._call_ability_plugin_hooks(ability, executor)
+        self._require_command(executor.command)
+        encoded_command = self._encode_string(agent.replace(self._encode_string(executor.command),
+                                              file_svc=self.services['file_svc']))
         link = Link.load(dict(command=encoded_command, plaintext_command=encoded_command, paw=agent.paw, ability=ability, executor=executor,
                               status=operation.link_status(), score=data.get('score', 0), jitter=data.get('jitter', 0),
                               cleanup=data.get('cleanup', 0), pin=data.get('pin', 0),
@@ -294,10 +295,15 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpBadRequest('\'executor\' is a required field for link creation.')
         if not link_data['executor'].get('name'):
             raise JsonHttpBadRequest('\'name\' is a required field for link executor.')
-        if not link_data['executor'].get('command'):
-            raise JsonHttpBadRequest('\'command\' is a required field for link executor.')
+        if link_data['executor'].get('language') not in Executor.HOOKS:  # A hook can make the command.
+            self._require_command(link_data['executor'].get('command'))
         if not link_data.get('paw'):
             raise JsonHttpBadRequest('\'paw\' is a required field for link creation.')
+
+    @staticmethod
+    def _require_command(command: str):
+        if not command:
+            raise JsonHttpBadRequest('\'command\' is a required field for link executor.')
 
     async def get_agent(self, operation: Operation, data: dict):
         paw = data['paw']
