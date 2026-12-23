@@ -214,6 +214,17 @@ class TestGate:
         assert await services['contact_svc']._get_instructions(operation.agents[0]) == []
         assert refused.status == refused.states['DISCARD']
 
+    async def test_without_readable_limits_only_clean_up_passes(self, services, make_operation):
+        """Plugins add steps to operations that nobody started, so the check at the start is not enough."""
+        operation = await make_operation()
+        await operation._load_objective(services['data_svc'])
+        operation.objective.limits = None
+        for cleanup in (0, 1):
+            operation.add_link(make_link(operation, cleanup=cleanup))
+        instructions = await services['contact_svc']._get_instructions(operation.agents[0])
+        assert [i.id for i in instructions] == [operation.chain[1].unique]
+        assert 'cannot be read' in operation.chain[0].refused
+
     async def test_refused_steps_are_not_cleaned_up(self, services, make_operation):
         operation = await make_operation(dict(max_steps=1))
         await operation._load_objective(services['data_svc'])
@@ -244,6 +255,28 @@ class TestStart:
         await operation.run(services)
         assert 'cannot be read' in operation.stopped_because
         assert operation.state == 'finished' and operation.finish and not operation.chain
+
+    async def test_own_objective_that_cannot_be_read(self, services, make_operation):
+        """A plugin can give an operation its objective, without a start through the API."""
+        operation = await make_operation(dict(max_steps=1))
+        await operation._load_objective(services['data_svc'])
+        operation.objective.limits = None
+        assert 'cannot be read' in await operation.get_start_error(services['data_svc'])
+        await operation.run(services)
+        assert 'cannot be read' in operation.stopped_because
+        assert operation.finish and not operation.chain
+
+    @pytest.mark.usefixtures('fast_waits')
+    async def test_operation_with_steps_still_cleans_up(self, services, make_operation):
+        """It is resumed after a restart, so its steps have to be cleaned up even if it may not start new ones."""
+        operation = await make_operation(auto_close=True)
+        await operation._load_objective(services['data_svc'])
+        operation.add_link((await services['planning_svc'].get_links(operation))[0])
+        await services['contact_svc']._get_instructions(operation.agents[0])
+        operation.chain[0].finish, operation.chain[0].status = operation.get_current_timestamp(), 0
+        operation.objective.limits = None
+        assert await run_with_agent(operation, services) == ['clean 0']
+        assert 'cannot be read' in operation.stopped_because
 
     async def test_missing_objective(self, services, make_operation):
         operation = await make_operation(adversary=Adversary(name='profile', objective='gone'))

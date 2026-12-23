@@ -258,8 +258,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return link.id
 
     def limit_reached(self) -> str:
-        """Tell which limit of the objective is reached; empty if none is."""
-        limits = self.objective.limits if self.objective else None
+        """Tell which limit of the objective is reached; empty if none is. Limits that cannot be read allow no new steps."""
+        limits = self.objective.limits if self.objective else {}
+        if limits is None:
+            return 'The objective "%s" cannot be read, so its limits are not known.' % self.objective.name
         if limits:
             if self.minutes_used >= limits.get('max_minutes', math.inf):
                 return 'The time limit of the objective is reached: %s min.' % limits['max_minutes']
@@ -270,10 +272,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def is_ended_by_limit(self) -> bool:
         """True if a limit is reached and there is nothing left to wait for. Steps that agents already have may finish,
         unless the time is up."""
-        if not self.limit_reached():
+        limits = self.objective.limits if self.objective else None
+        if not limits or not self.limit_reached():
             return False
         trusted = [agent.paw for agent in self.agents if agent.trusted]
-        time_is_up = self.minutes_used >= self.objective.limits.get('max_minutes', math.inf)
+        time_is_up = self.minutes_used >= limits.get('max_minutes', math.inf)
         return time_is_up or not any(link.collect and not link.finish and not link.can_ignore() and link.paw in trusted
                                      for link in self.chain)
 
@@ -294,10 +297,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return self.limit_reached()
 
     async def get_start_error(self, data_svc) -> str:
-        """Tell why the operation cannot start with the objective of its adversary; empty if it can."""
-        if self.objective:
-            return ''
-        objective = await self._find_objective(data_svc)
+        """Tell why the operation cannot start with its own objective or, without one, with that of its adversary; empty if
+        it can."""
+        if self.objective and self.chain:
+            return ''  # It goes on after a restart: limit_reached() decides about new steps, and it still cleans up.
+        objective = self.objective or await self._find_objective(data_svc)
         if not objective:
             return 'The operation did not start: the objective %s of the adversary "%s" does not exist.' % (
                 self.adversary.objective, self.adversary.name)

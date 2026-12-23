@@ -65,12 +65,16 @@ class OperationApiManager(BaseApiManager):
 
     def tighten_limits(self, operation: Operation, limits: dict) -> None:
         """Limits of a started operation can be added or lowered, never raised. A limit that is not given stays."""
-        errors = LimitsSchema().validate(limits)
-        if errors:
-            raise JsonHttpBadRequest('The limits cannot be read.', details=errors)
         if not operation.objective:
             raise JsonHttpBadRequest('This operation has no objective yet.')
         current = operation.objective.limits
+        if limits == current:
+            return
+        if current is None:
+            raise JsonHttpBadRequest('The objective of this operation cannot be read, so its limits cannot be changed.')
+        errors = LimitsSchema().validate(limits)
+        if errors:
+            raise JsonHttpBadRequest('The limits cannot be read.', details=errors)
         raised = [name for name, value in limits.items() if value > current.get(name, value)]
         if raised:
             raise JsonHttpForbidden('Limits of a started operation cannot be raised: %s.' % ', '.join(raised))

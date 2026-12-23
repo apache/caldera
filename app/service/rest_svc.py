@@ -13,8 +13,8 @@ import marshmallow as ma
 import yaml
 from aiohttp import web
 
-from app.objects.c_adversary import Adversary, AdversarySchema
-from app.objects.c_objective import Objective, ObjectiveSchema
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_source import Source
@@ -42,7 +42,9 @@ class RestService(RestServiceInterface, BaseService):
             data = [data]
         for adv in data:
             adv['atomic_ordering'] = [self._entry_to_step(entry) for entry in adv['atomic_ordering']]
-            AdversarySchema(only=['atomic_ordering']).load(dict(atomic_ordering=adv['atomic_ordering']), partial=True)
+            if 'objective' in adv:
+                adv['objective'] = self._entry_to_objective(adv['objective'])
+        self._check_items(Adversary, data)
         r = []
         for adv in data:
             r.extend(await self._persist_adversary(access, adv))
@@ -80,6 +82,7 @@ class RestService(RestServiceInterface, BaseService):
             data = data['bulk']
         else:
             data = [data]
+        self._check_items(Source, data)
         r = []
         for source in data:
             r.extend(await self._persist_source(access, source))
@@ -94,9 +97,8 @@ class RestService(RestServiceInterface, BaseService):
         else:
             data = [data]
         for obj in data:
-            errors = ObjectiveSchema().validate(copy.deepcopy(obj))
-            if errors:
-                raise ma.ValidationError(errors)
+            await self._keep_limits(obj)
+        self._check_items(Objective, data)
         r = []
         for obj in data:
             r.extend(await self._persist_objective(access, obj))
@@ -491,6 +493,12 @@ class RestService(RestServiceInterface, BaseService):
             return step
         return entry
 
+    @staticmethod
+    def _entry_to_objective(entry):
+        """Read the id of an objective from what _explode_display_results() shows: the whole objective, or only its id. Empty
+        stands for the default objective."""
+        return (entry.get('id', entry) if isinstance(entry, dict) else entry) or ''
+
     async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data):
         await self.get_service('data_svc').remove(ram_key, data)
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
@@ -512,7 +520,6 @@ class RestService(RestServiceInterface, BaseService):
         """
         if not adv.get('id') or not adv['id']:
             adv['id'] = str(uuid.uuid4())
-        obj_default = (await self._services.get('data_svc').locate('objectives', match=dict(name='default')))[0]
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='data')
         if file_path:
             # exists
@@ -526,7 +533,7 @@ class RestService(RestServiceInterface, BaseService):
             allowed = self._get_allowed_from_access(access)
             final = adv
         if not final.get('objective'):
-            final['objective'] = obj_default.id
+            final['objective'] = DEFAULT_OBJECTIVE_ID
         await self._save_and_refresh_item(file_path, Adversary, final, allowed)
         stored_adv = await self._services.get('data_svc').locate('adversaries', dict(adversary_id=final["id"]))
         for a in stored_adv:
@@ -618,12 +625,15 @@ class RestService(RestServiceInterface, BaseService):
         return await self._persist_item(access, 'sources', Source, source)
 
     async def _persist_objective(self, access, objective):
+        return await self._persist_item(access, 'objectives', Objective, objective)
+
+    async def _keep_limits(self, objective):
+        """Add the stored limits to an objective that is sent without limits, so that nobody removes them unseen."""
         current = await self.get_service('data_svc').locate('objectives', match=dict(id=objective.get('id')))
         if current and current[0].limits != {} and 'limits' not in objective:
             if current[0].limits is None:
                 raise ma.ValidationError('The limits of the stored objective cannot be read. Send the limits it should have.')
             objective['limits'] = dict(current[0].limits)
-        return await self._persist_item(access, 'objectives', Objective, objective)
 
     async def _persist_item(self, access, object_class_name, object_class, item):
         if not item.get('id') or not item['id']:
@@ -642,9 +652,23 @@ class RestService(RestServiceInterface, BaseService):
         return [i.display for i in await self.get_service('data_svc').locate(object_class_name, dict(id=final['id']))]
 
     async def _save_and_refresh_item(self, file_path, object_class, final, allowed):
-        await self.get_service('file_svc').save_file(file_path, yaml.dump(final, encoding='utf-8', sort_keys=False),
-                                                     '', encrypt=False)
+        await self.get_service('file_svc').save_file(file_path, self._to_yaml(object_class, final), '', encrypt=False)
         await self.get_service('data_svc').load_yaml_file(object_class, file_path, allowed)
+
+    def _check_items(self, object_class, items):
+        """Check all items of a request before the first one is written, so that a refused request changes nothing."""
+        for item in items:
+            item['id'] = item.get('id') or str(uuid.uuid4())
+            self._to_yaml(object_class, item)
+
+    @staticmethod
+    def _to_yaml(object_class, item):
+        """Get the content of the file of an item. An item that could not be loaded again from that content is refused."""
+        content = yaml.dump(item, encoding='utf-8', sort_keys=False)
+        errors = (object_class.load_schema or object_class.schema).validate(yaml.load(content, Loader=yaml.FullLoader))
+        if errors:
+            raise ma.ValidationError(errors)
+        return content
 
     async def _strip_parsers_from_ability(self, ability):
         """Remove the parsers sub-dict from the executors of an ability
