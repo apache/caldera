@@ -256,7 +256,7 @@ class TestLegacyApiRoundTrip:
     CANNOT_SEND_BACK = {'abilities': 'It shows executors and reads platforms.',
                         'agents': 'It only takes the fields that can be changed, not the whole agent.',
                         'planners': 'It writes stopping conditions in a form that no file of a planner may have.'}
-    WRITES_BEFORE_IT_CHECKS = {'abilities', 'planners'}
+    WRITES_BEFORE_IT_CHECKS = {'planners'}
     ANSWERS_WITH_AN_ERROR = {'task'}  # The agent gets its commands, but the answer cannot be made: it holds objects.
 
     async def test_tables_match_the_app(self, legacy_api):

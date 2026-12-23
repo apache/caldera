@@ -21,6 +21,7 @@ import glob
 import itertools
 import os
 import pathlib
+import tempfile
 import uuid
 import re
 import logging
@@ -152,6 +153,8 @@ class RestService(RestServiceInterface, BaseService):
         data = self._get_items(data)
         self._check_file_ids(data)
         await self._check_stored_access('abilities', 'ability_id', data, access)
+        for ab in data:
+            await self._check_ability(ab)
         r = []
         for ab in data:
             r.append(await self._persist_ability(access, ab))
@@ -964,6 +967,31 @@ class RestService(RestServiceInterface, BaseService):
         if errors:
             raise ma.ValidationError(errors)
         return content
+
+    async def _check_ability(self, ability):
+        """Raises ValidationError, before anything is written, for an ability that could not be loaded again from its file or
+        not be shown. One without a tactic or an executor is not saved at all."""
+        tactic = ability.get('tactic')
+        if tactic and not isinstance(tactic, str):
+            raise ma.ValidationError(dict(tactic=['Not a valid string.']))
+        if not ability.get('platforms') or not self._is_file_id(tactic):
+            return
+        if not await self._can_load(ability, tactic):
+            wrong = [name for name, value in ability.items() if not await self._can_load({name: value}, tactic)]
+            raise ma.ValidationError({name: ['The ability cannot be loaded with this. The server log shows the reason.'] for name in wrong or ['_schema']})
+
+    async def _can_load(self, ability, tactic):
+        """True if an ability, or one part of it, can be loaded from a file in the folder of a tactic, and be shown."""
+        loader = copy.copy(self.get_service('data_svc'))
+        loader.ram = dict(abilities=[])  # a store of its own, so that nothing stored changes
+        with tempfile.TemporaryDirectory() as folder:
+            file_path = os.path.join(folder, '%s.yml' % tactic)
+            await self._write_to_yaml(file_path, [ability])
+            await loader.load_ability_file(file_path, self.Access.APP)
+        try:
+            return all(ab.display for ab in loader.ram['abilities']) and len(loader.ram['abilities']) == 1
+        except (AttributeError, TypeError, ValueError):
+            return False
 
     async def _strip_parsers_from_ability(self, ability):
         """Remove the parsers sub-dict from the executors of an ability
