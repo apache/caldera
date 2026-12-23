@@ -32,6 +32,7 @@ from app.utility.base_world import BaseWorld
 from app.api.v2.handlers.fact_api import FactApi
 from app.api.v2.responses import json_request_validation_middleware
 from app.api.v2.security import authentication_required_middleware_factory
+from app.objects.c_operation import Operation
 from app.objects.secondclass.c_fact import Fact, OriginType, WILDCARD_STRING
 from app.objects.secondclass.c_relationship import Relationship
 from app.service.knowledge_svc import KnowledgeService
@@ -304,6 +305,15 @@ async def test_add_fact_to_finished_operation(knowledge_webapp, aiohttp_client, 
     data = await resp.json()
     assert 'error' in data
     assert 'Cannot add fact to finished operation.' in data['error']
+
+
+@pytest.mark.parametrize('op_id', ['a3f1c2d4-5b6e-4f7a-8c9d-0e1f2a3b4c5d', 'a3f1c2d4-5b6e-4f7a-8c9d-0e1f2a3b4c5d-extra', 'text', '1'])
+@pytest.mark.parametrize('state', [state.value for state in Operation.States])
+async def test_state_of_the_operation_decides_whether_it_takes_a_fact(knowledge_webapp, aiohttp_client, fire_event_mock, op_id, state):
+    client = await aiohttp_client(knowledge_webapp)
+    await BaseService.get_service('data_svc').store(Operation(id=op_id, name='op', agents=[], state=state))
+    resp = await client.post('/facts', json=dict(trait='demo', value='test', source=op_id), headers=headers)
+    assert resp.status == (400 if state in Operation.get_finished_states() else 200)
 
 
 async def test_add_relationship(knowledge_webapp, aiohttp_client, fire_event_mock):

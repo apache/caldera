@@ -254,7 +254,6 @@ class FactApiManager(BaseApiManager):
         return [(item, scope.access_to_record(new, item)) for item, new in moves]
 
     async def verify_operation_state(self, new_fact):
-        if self._data_svc.is_uuid4(new_fact.source):
-            operation = (await self._data_svc.locate('operations', match=dict(id=new_fact.source)))
-            if operation and await operation[0].is_finished():
-                raise InvalidOperationStateError("Cannot add fact to finished operation.")
+        operation = await self._data_svc.locate('operations', match=dict(id=new_fact.source))
+        if operation and await operation[0].is_finished():
+            raise InvalidOperationStateError("Cannot add fact to finished operation.")
