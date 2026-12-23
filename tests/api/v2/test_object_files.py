@@ -24,6 +24,7 @@ have such ids. The tables hold what the app cannot tell:
 
 - FILES: the content of a file of each kind.
 - TEXTS: the field that a request changes, if it is not the name.
+- CHANGED_BY_NAME: what a request changes that names the object by its name.
 - BODIES: what a request sends besides that field, if it is not the content of the file.
 """
 
@@ -73,6 +74,7 @@ FILES = {
     'sources': (Source, dict(facts=[])),
 }
 TEXTS = {'planners': 'description'}  # planners are told apart by their name
+CHANGED_BY_NAME = {'update_planner': dict(stopping_conditions=[dict(trait='a', value='b')])}
 BODIES = {
     'PUT /abilities/{ability_id}': dict(TECHNIQUE, executors=[dict(name='sh', platform='linux', command='whoami')]),
     'PATCH /abilities/{ability_id}': {},
@@ -101,6 +103,8 @@ WAYS = {route: route.split('/')[1] for route in ROUTES if re.fullmatch(r'(PUT|PA
 WAYS.update({name: _plural(name.split('_', 1)[1]) for name, _ in inspect.getmembers(RestService, inspect.isfunction)
              if name.startswith(('delete_', 'persist_'))})
 WAYS = {way: kind for way, kind in WAYS.items() if kind in KINDS}
+WAYS_BY_NAME = {name: _plural(name.split('_', 1)[1]) for name, _ in inspect.getmembers(RestService, inspect.isfunction)
+                if name.startswith('update_') and _plural(name.split('_', 1)[1]) in KINDS}  # they get the name of the object, not its id
 
 OF_THE_OTHER_TEAM = 'one'
 NEW_IDS = ('one-2', 'o_ne', 'o-ne', 'o')  # also what is left of an old id when its sign is replaced or cut at
@@ -134,9 +138,9 @@ class Stored:
         folder = os.path.join('data', kind, FILES[kind][1].get('tactic', ''))
         return os.path.join(folder, object_id if object_id == NAME_OF_ITS_FILE else '%s.yml' % object_id.replace('/', ',,'))
 
-    async def seed(self, kinds):
+    async def seed(self, kinds, ids=(OF_THE_OTHER_TEAM, *NEW_IDS, *OLD_IDS)):
         for kind in kinds:
-            for object_id in (OF_THE_OTHER_TEAM, *NEW_IDS, *OLD_IDS):
+            for object_id in ids:
                 path = self.path(kind, object_id)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 content = dict(FILES[kind][1], id=object_id, name=object_id)
@@ -177,6 +181,9 @@ class Stored:
 
     async def request(self, client, way, kind, object_id):
         """Change or delete one object, return whether that was accepted."""
+        if way in WAYS_BY_NAME:
+            await getattr(self.rest_svc, way)(dict(CHANGED_BY_NAME[way], name=object_id))
+            return True
         body = dict(BODIES.get(way, FILES[kind][1]))
         body[self.text_field(kind)] = 'changed %s' % object_id
         if ' ' not in way:
@@ -212,6 +219,7 @@ class TestObjectFiles:
         assert KINDS == set(FILES) and len(KINDS) >= 5
         assert len(WAYS) >= 18 and len(OLD_IDS) >= 34
         assert set(BODIES) <= set(WAYS)
+        assert set(CHANGED_BY_NAME) == set(WAYS_BY_NAME)
 
     @pytest.mark.parametrize('way', WAYS)
     async def test_only_the_named_object(self, stored, aiohttp_client, way):
@@ -246,3 +254,14 @@ class TestObjectFiles:
                 await stored.rest_svc.update_planner(dict(name=object_id, stopping_conditions=[]))
                 after = stored.everything()
                 assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {('file', stored.path('planners', object_id))}
+
+    @pytest.mark.parametrize('way', {**WAYS, **WAYS_BY_NAME})
+    async def test_not_an_object_of_another_kind_with_the_same_id(self, stored, aiohttp_client, way):
+        kind, object_id = {**WAYS, **WAYS_BY_NAME}[way], NEW_IDS[0]
+        await stored.seed(KINDS, [object_id])
+        client = await aiohttp_client(stored.app_svc.application)
+        before = stored.everything()
+        assert await stored.request(client, way, kind, object_id)
+        after = stored.everything()
+        assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {
+            (kind, object_id), ('file', stored.path(kind, object_id))}
