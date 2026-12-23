@@ -502,6 +502,23 @@ class TestLegacyApiRoundTrip:
         assert set(failed) == self.WRITES_BEFORE_IT_CHECKS, {kind: found[:3] for kind, found in failed.items()}
         assert legacy_api.older_in_memory == self.SHOWS_OLDER_VALUES
 
+    async def test_file_with_a_wrong_field_is_not_saved_again(self, legacy_api):
+        """A planner is the only object of which one field is changed in the file it has. If another field there cannot be read,
+        the request is refused, and the file and the object stay as they were."""
+        refused = set()
+        for field in FILES['planners'][1]:
+            await legacy_api.reset()
+            path = pathlib.Path('data/planners/rt-planner.yml')
+            path.write_text(yaml.dump(dict(FILES['planners'][1], **{field: [dict(wrong=1)]})))
+            before = await legacy_api.get_state()
+            status, _ = await legacy_api.send('PUT', 'planners', dict(name='planner', stopping_conditions=[dict(trait='c', value='d')]))
+            if status == 200:
+                assert await legacy_api.get_lost_objects() == [], field
+            else:
+                assert await legacy_api.get_state() == before, field
+                refused.add(field)
+        assert refused == set(FILES['planners'][1]) - {'stopping_conditions'}
+
     async def test_a_list_is_only_taken_as_a_list(self, legacy_api):
         """A text or a mapping in the place of a list never changes what is stored. Read as a list, it would be saved letter by
         letter or key by key. Parts that are only shown, like the details of a step, may be anything."""
