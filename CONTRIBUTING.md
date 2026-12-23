@@ -50,6 +50,8 @@ Your first step can be small: say hello, test one pull request, or correct one s
 * Ask questions on Discord, on the mailing list, on the issue or pull request itself, or in [GitHub Discussions](https://github.com/apache/caldera/discussions/categories/q-a).
 
 # Development environment setup
+These steps are for Linux and macOS.
+
 1. Clone repository:
 ```
 git clone https://github.com/apache/caldera.git --recursive
