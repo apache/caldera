@@ -58,6 +58,7 @@ from app.utility.config_util import ensure_local_config
 
 
 MAGMA_PATH = "./plugins/magma"
+TASKS_STOP_TIMEOUT = 5  # seconds that the tasks that are left get to end when the server has saved its state
 COLORED = dict(markup=True)  # for a log line whose text holds its own colors
 
 
@@ -94,15 +95,31 @@ async def start_server():
     ).start()
 
 
-def run_tasks(services, run_vue_server=False):
-    restored = interrupted = stopping = False
+def _run_until_done(loop, task):
+    """Run the task to its end after a signal has interrupted the loop, whatever this has left there. A task that was
+    interrupted hands the KeyboardInterrupt on to the task that waits for it, so it can come back several times. And the
+    end of an earlier task may still be about to stop the loop."""
+    task.add_done_callback(lambda _: loop.stop())
+    while not task.done():
+        try:
+            loop.run_forever()
+        except KeyboardInterrupt:
+            logging.debug("The server is stopping already.")
 
-    def _raise_if_lost():
-        if not interrupted:
+
+def run_tasks(services, run_vue_server=False):
+    teardown = None  # the task that stops the server and saves its state
+    stopping = False  # from the KeyboardInterrupt on
+    interrupted = []  # not empty from a signal until the loop goes on
+
+    def _go_on():
+        """The loop goes on after a signal: either the server is stopping, or something has dropped the KeyboardInterrupt."""
+        interrupted.clear()
+        if not stopping:
             raise KeyboardInterrupt
 
-    def _handle_sigterm(*args):
-        """Convert SIGTERM into KeyboardInterrupt to reuse the existing teardown path.
+    def _handle_stop_signal(*args):
+        """Convert SIGINT (Ctrl+C) and SIGTERM into KeyboardInterrupt to reuse the existing teardown path.
 
         When Caldera runs as a systemd service (or with ``& disown`` / ``nohup``),
         the process receives SIGTERM on shutdown rather than SIGINT/KeyboardInterrupt.
@@ -111,14 +128,27 @@ def run_tasks(services, run_vue_server=False):
 
         Python ignores what is raised while it cleans up an object, and other code may
         catch it.  So the loop raises it again, unless the server is stopping by then.
+
+        A further signal must not end the last save. It ends what the teardown waits for at
+        that time, a plugin or the contacts, and nothing else.
         """
-        if interrupted and not stopping:
-            return
-        if not stopping and not loop.is_closed():
-            loop.call_soon_threadsafe(_raise_if_lost)
-        raise KeyboardInterrupt
+        running = asyncio.current_task(loop)
+        if teardown is None and not interrupted:
+            interrupted.append(True)
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(_go_on)
+            raise KeyboardInterrupt
+        if teardown and not teardown.done() and running is not teardown:
+            loop.call_soon_threadsafe(teardown.cancel, "a second signal came")
+            if running:
+                raise KeyboardInterrupt  # this task may keep the loop from going on
 
     loop = asyncio.new_event_loop()
+    previous_handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+    signal.signal(signal.SIGTERM, _handle_stop_signal)
+    if previous_handlers[signal.SIGINT] != signal.SIG_IGN:  # it is ignored in the background of a shell script
+        signal.signal(signal.SIGINT, _handle_stop_signal)
+
     # This is the loop that runs the server; it is set as the current loop
     # here, before any async work begins.  Services (AppService, DataService,
     # etc.) are instantiated in __main__ before this call, so a loop that a
@@ -127,9 +157,7 @@ def run_tasks(services, run_vue_server=False):
     # never start.  Schedule background work on the running loop instead,
     # e.g. asyncio.get_running_loop().create_task() inside a coroutine.
     asyncio.set_event_loop(loop)
-    signal.signal(signal.SIGTERM, _handle_sigterm)
-    if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:  # a script starts its background jobs with SIGINT ignored
-        signal.signal(signal.SIGINT, _handle_sigterm)
+    restored = False
     try:
         loop.create_task(app_svc.validate_requirements())
         # the facts first: restoring the objects records on them which team they belong to
@@ -179,16 +207,11 @@ def run_tasks(services, run_vue_server=False):
         print_rich_banner()
         loop.run_forever()
     except KeyboardInterrupt:
-        interrupted = True
-        # A step that was done when it was interrupted has left a call that ends the loop.
-        # Run it now, or it ends the teardown.
-        loop.call_soon(loop.stop)
-        loop.run_forever()
         stopping = True
         if restored:
-            loop.run_until_complete(
-                services.get("app_svc").teardown(main_config_file=args.environment)
-            )
+            teardown = loop.create_task(services.get("app_svc").teardown(main_config_file=args.environment))
+            logging.info("Stopping the server and saving its state.")
+            _run_until_done(loop, teardown)
         else:
             # The memory does not hold all of the saved state yet, so saving it would lose the rest.
             logging.info("Stopped before the saved state was loaded. The saved files stay as they are.")
@@ -208,8 +231,11 @@ def run_tasks(services, run_vue_server=False):
         for task in pending:
             task.cancel()
         if pending:
-            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        loop.run_until_complete(loop.shutdown_asyncgens())
+            ended = asyncio.gather(*pending, return_exceptions=True)
+            _run_until_done(loop, loop.create_task(asyncio.wait([ended], timeout=TASKS_STOP_TIMEOUT)))
+        _run_until_done(loop, loop.create_task(loop.shutdown_asyncgens()))
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler or signal.SIG_DFL)
         loop.close()
         asyncio.set_event_loop(None)
 

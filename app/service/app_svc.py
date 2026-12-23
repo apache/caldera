@@ -471,7 +471,7 @@ class AppService(AppServiceInterface, BaseService):
             yield
         except (Exception, asyncio.CancelledError, KeyboardInterrupt, SystemExit) as e:
             # Not only errors: a plugin may call exit() or wait for a task it cancelled, and a second Ctrl+C ends only
-            # the step it comes in. Read as markup, a text such as [/data] would make the log call itself fail.
+            # the wait for a plugin or for the contacts. Read as markup, a text such as [/data] would make the log call itself fail.
             self.log.error('Failed to %s: %s: %s' % (action, type(e).__name__, e), extra=dict(markup=False))
 
     async def _save_configurations(self, main_config_file='default'):

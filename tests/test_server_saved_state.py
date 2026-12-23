@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Whenever the server ends, its next start finds all that was saved.
+"""Whenever the server ends, its next start finds all that was saved. If it was stopped, the next start also finds what is new
+since then, and a second signal only ends the waiting.
 
 run_tasks of server.py starts and stops here with the real services that load and save. Stand-ins take the place of
 what opens a port. The moments to end it at are the calls that the app makes meanwhile. They are found by watching it,
@@ -27,11 +28,14 @@ The settings in conf/ are covered by tests/utility/test_config_files.py.
 
 import ast
 import asyncio
+import gc
 import inspect
 import shutil
 import signal
 import sys
 import tarfile
+import threading
+import time
 import weakref
 from collections import Counter
 from contextlib import contextmanager, suppress
@@ -52,6 +56,7 @@ from app.objects.c_agent import Agent
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.objects.secondclass.c_fact import Fact
@@ -71,6 +76,8 @@ ROOT = Path(server.__file__).resolve().parent
 SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SETTINGS = dict(main='default', agents='agents', payloads='payloads')
 NAMES = ('one', 'two', 'three')
+NEW = 'new'  # the name of the objects that a running server gets
+PATIENCE = 20  # seconds, after which a test goes on that would have to wait forever
 MADE_AT_EACH_START = {'plugins', 'obfuscators', 'data_encoders'}  # kinds of objects that need not be saved
 
 
@@ -125,6 +132,7 @@ class SavedServer:
         self._do(self._save_objects)
         self.files = self.read_files()
         self.expected = self.found()
+        self.new = Counter()  # what the server got in the last run
 
     @staticmethod
     def _do(work, *args):
@@ -142,12 +150,17 @@ class SavedServer:
         FileSvc()
         return services
 
+    @staticmethod
+    async def _add_objects(name):
+        data_svc, knowledge_svc = BaseService.get_service('data_svc'), BaseService.get_service('knowledge_svc')
+        add = {Fact: knowledge_svc.add_fact, Relationship: knowledge_svc.add_relationship, Rule: knowledge_svc.add_rule}
+        for obj in _objects(name):
+            await add.get(type(obj), data_svc.store)(obj)
+
     async def _save_objects(self):
         data_svc, knowledge_svc = self._services()
-        add = {Fact: knowledge_svc.add_fact, Relationship: knowledge_svc.add_relationship, Rule: knowledge_svc.add_rule}
         for name in NAMES:
-            for obj in _objects(name):
-                await add.get(type(obj), data_svc.store)(obj)
+            await self._add_objects(name)
         await data_svc.save_state()
         await knowledge_svc.save_state()
 
@@ -155,6 +168,11 @@ class SavedServer:
         data_svc, knowledge_svc = self._services()
         await data_svc.restore_state()
         await knowledge_svc.restore_state()
+        return await self._in_memory()
+
+    @staticmethod
+    async def _in_memory():
+        data_svc, knowledge_svc = BaseService.get_service('data_svc'), BaseService.get_service('knowledge_svc')
         found = Counter((kind, obj.unique) for kind, objects in data_svc.ram.items() for obj in objects)
         found.update(('facts', fact.unique) for fact in await knowledge_svc.get_facts({}))
         found.update(('relationships', relationship.edge) for relationship in await knowledge_svc.get_relationships({}))
@@ -175,37 +193,57 @@ class SavedServer:
         """What a start of the server finds."""
         return self._do(self._load)
 
-    def lost(self):
-        """What a start of the server no longer finds."""
+    def lost(self, new=None):
+        """What a start of the server no longer finds of what was saved before the last run, and of what is new since then."""
         try:
-            return sorted(self.expected - self.found())
+            return sorted(self.expected + (new or Counter()) - self.found())
         except (Exception, SystemExit) as error:
             return ['it does not start: %r' % error]
 
-    def run(self, watch=None, files=None, first_call=None):
-        """Starts the server with the saved state and stops it when it is ready. watch is told each call of the app. first_call
-        is what comes in as soon as the contacts listen."""
-        def stop_when_ready():
+    async def _use(self, in_request):
+        """New objects come to the running server. Then a request that has waited for something saves the state, while other
+        tasks wait for it, as in the web server. Then the server is stopped."""
+        async def request():
+            await asyncio.sleep(0)
+            in_request()
+            await BaseService.get_service('app_svc').save_state()
+
+        async def wait_for(work):
+            await asyncio.get_running_loop().create_task(work)
+
+        before = await self._in_memory()
+        await self._add_objects(NEW)
+        self.new = await self._in_memory() - before
+        await wait_for(wait_for(wait_for(request())))
+        asyncio.get_running_loop().call_soon(signal.raise_signal, signal.SIGTERM)
+
+    def run(self, watch=None, files=None, everywhere=False, in_request=lambda: None, first_call=None):
+        """Starts the server with the saved state, uses it and stops it. watch is told each call of the app, with everywhere also
+        the calls of the libraries. first_call is what comes in as soon as the contacts listen, in_request is called in a request.
+        -> Whether the server ended by itself, not by a signal that nobody handled"""
+        def use():
             self.was_ready = True
-            asyncio.get_event_loop().call_soon(signal.raise_signal, signal.SIGTERM)
+            tasks.append(asyncio.get_event_loop().create_task(self._use(in_request)))
 
         self.was_ready = False
         self.write_files(self.files if files is None else files)
+        self.new, tasks = Counter(), []
         data_svc, knowledge_svc = self._services()
         app_svc = AppService(web.Application())
         ContactService()
         self.monkeypatch.setattr(AppService, 'register_contacts', mock.AsyncMock(side_effect=first_call))
-        for name, value in dict(data_svc=data_svc, knowledge_svc=knowledge_svc, app_svc=app_svc, print_rich_banner=stop_when_ready,
+        for name, value in dict(data_svc=data_svc, knowledge_svc=knowledge_svc, app_svc=app_svc, print_rich_banner=use,
                                 auth_svc=mock.Mock(set_login_handlers=mock.AsyncMock()), start_server=mock.AsyncMock(),
                                 event_svc=BaseService.get_service('event_svc'), learning_svc=mock.Mock(build_model=mock.AsyncMock()),
                                 RestApi=mock.Mock(return_value=mock.Mock(enable=mock.AsyncMock())),
                                 args=SimpleNamespace(environment='default', plugins=[])).items():
             self.monkeypatch.setattr(server, name, value, raising=False)
         try:
-            with self._watched(watch):
+            with self._watched(watch, everywhere):
                 server.run_tasks(app_svc.get_services())
+            return True
         except KeyboardInterrupt:  # before the server is prepared for it, or once more after it has stopped
-            pass
+            return False
 
     def start_afresh(self, watch=None):
         """What server.py does for --fresh before it starts the server."""
@@ -216,10 +254,10 @@ class SavedServer:
 
     @staticmethod
     @contextmanager
-    def _watched(watch):
-        """Meanwhile, watch is told each call of the app."""
+    def _watched(watch, everywhere=False):
+        """Meanwhile, watch is told each call of the app, with everywhere also the calls of the libraries."""
         def tell(frame, event, called):
-            if event != 'return' and frame.f_code.co_filename.startswith(str(ROOT)) and frame.f_code.co_filename != __file__:
+            if event != 'return' and frame.f_code.co_filename != __file__ and (everywhere or frame.f_code.co_filename.startswith(str(ROOT))):
                 watch('%s %s' % (frame.f_code.co_qualname, getattr(called, '__qualname__', '')))
 
         sys.setprofile(watch and tell)
@@ -268,6 +306,7 @@ def saved_server(tmp_path_factory):
             for signum, handler in handlers.items():
                 signal.signal(signum, handler)
             asyncio.set_event_loop_policy(policy)
+    gc.collect()  # a task that a signal ended is logged when it is collected: not in the tests of another file
 
 
 @pytest.fixture(scope='module')
@@ -396,6 +435,7 @@ class TestSaveWhileStarting:
 
 class TestEndAtAnyMoment:
     """Nothing that was saved is lost, at whichever call of the app the server ends."""
+    TWO_SIGNALS = 100
 
     def test_the_moments_are_found(self, saved_server, moments):
         """Each kind of object is saved, the watching sees about as many calls as today, and a normal start and stop loses
@@ -416,17 +456,48 @@ class TestEndAtAnyMoment:
 
     @pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')  # Python drops one in a generator that ends
     def test_a_stop_at_any_moment_loses_nothing(self, saved_server, moments):
-        """The signal comes when the app makes the call for the first or for the last time. During the normal stop at
-        the end it is a second signal."""
-        problems, sent, signals = {}, [], cycle(SIGNALS)
+        """The signal comes when the app makes the call for the first or for the last time: in the start, in a request, or in the
+        stop, where it is a second signal."""
+        problems, sent, signals, not_ended = {}, [], cycle(SIGNALS), set()
         for moment, times in moments.items():
             for number in {1, times}:
-                saved_server.run(_signal_at(moment, number, next(signals), sent))
-                lost = saved_server.lost()
+                ended = saved_server.run(_signal_at(moment, number, next(signals), sent))
+                lost = saved_server.lost(saved_server.new)
                 if lost:
                     problems[moment, number] = lost
+                if not ended:
+                    not_ended.add(moment)
         assert problems == {}
         assert set(sent) == set(moments)
+        assert not_ended == {'BaseService.get_services ', 'run_tasks '}  # before run_tasks handles the signals
+
+    def test_two_signals_lose_nothing(self, saved_server):
+        """The first signal comes in a request, the second one at a call that is made after it, also by a library. The test takes
+        TWO_SIGNALS of these calls, spread over all of them."""
+        def two_signals(number):
+            """-> Whether the server ended by itself, and how many calls it has made after the first signal"""
+            def interrupt():
+                calls.append('the first signal')
+                signal.raise_signal(SIGNALS[number % 2])
+
+            def watch(call):
+                if calls:
+                    calls.append(call)
+                    if len(calls) == number:
+                        signal.raise_signal(SIGNALS[number % 2 - 1])
+
+            calls = []
+            return saved_server.run(watch, everywhere=True, in_request=interrupt), len(calls)
+
+        ended, count = two_signals(0)
+        assert ended and count >= 500
+        problems = {}
+        for number in range(2, count, max(1, count // self.TWO_SIGNALS)):
+            ended, _ = two_signals(number)
+            lost = saved_server.lost(saved_server.new)
+            if lost or not ended:
+                problems[number] = ended, lost
+        assert problems == {}
 
     def test_a_kill_at_any_moment_loses_nothing(self, saved_server):
         """The files that are there at each call are those that a kill at this moment would leave."""
@@ -535,7 +606,8 @@ class TestFreshStart:
 class TestJobs:
     def test_the_jobs_find_what_the_start_makes(self, saved_server):
         """A job can work before the server is ready, for example on a schedule that is due at once."""
-        started = {node.args[0].func.attr for node in ast.walk(ast.parse(inspect.getsource(server.run_tasks)))
+        [start] = [node for node in ast.walk(ast.parse(inspect.getsource(server.run_tasks))) if isinstance(node, ast.Try) and node.finalbody]
+        started = {node.args[0].func.attr for step in start.body for node in ast.walk(step)
                    if isinstance(node, ast.Call) and ast.unparse(node.func) == 'loop.create_task'}
         found, jobs = {}, started - {'validate_requirements'}  # that one only checks the installed programs
 
@@ -545,7 +617,7 @@ class TestJobs:
                 found.setdefault(name, {(kind, obj.unique) for kind, objects in BaseService.get_service('data_svc').ram.items()
                                         for obj in objects})
         saved_server.run(watch)
-        ready = found.pop('teardown')
+        ready = found.pop('teardown') - set(saved_server.new)  # without what came to the running server
         assert jobs - found.keys() == {'build_model'}  # a stand-in here; it reads the abilities
         assert any(kind == 'obfuscators' for kind, _ in ready)
         assert {name: ready - objects for name, objects in found.items() if ready - objects} == {}
@@ -560,3 +632,70 @@ class TestJobs:
         served = []
         saved_server.run(first_call=call)
         assert len(served) == 1
+
+
+class TestStopThatWaits:
+    """The stop waits for the plugins, for the contacts, and in the end for the tasks that are left. None of them can keep the server
+    from saving its state and from ending."""
+
+    @staticmethod
+    def _add(what, stop):
+        """Adds two plugins, or a contact, to the running server. The plugins are stopped one after the other, all contacts at once."""
+        if what == 'contact':
+            BaseService.get_service('contact_svc').contacts.append(SimpleNamespace(name='slow', stop=stop))
+        else:
+            plugins = [Plugin(name=name, enabled=True) for name in ('slow', 'other')]
+            for plugin in plugins:
+                plugin._load_module = lambda: SimpleNamespace(destroy=stop)
+            BaseService.get_service('data_svc').ram['plugins'].extend(plugins)
+
+    @pytest.mark.parametrize('signum', SIGNALS, ids=lambda signum: signum.name)
+    @pytest.mark.parametrize('blocks', [False, True], ids=['waits', 'blocks'])
+    @pytest.mark.parametrize('what', ['plugin', 'contact'])
+    def test_another_signal_ends_the_wait(self, monkeypatch, caplog, saved_server, what, blocks, signum):
+        """Something never stops, and a user sends a signal each time. The log says what was not stopped."""
+        async def stop(*args):
+            threading.Timer(0.05, signal.pthread_kill, (threading.main_thread().ident, signum)).start()
+            end = time.monotonic() + PATIENCE
+            while time.monotonic() < end:
+                if blocks:
+                    time.sleep(0.01)
+                else:
+                    await asyncio.sleep(0.01)
+            waited.append(what)
+
+        waited = []
+        monkeypatch.setattr('app.service.app_svc.PLUGIN_STOP_TIMEOUT', PATIENCE * 2)
+        monkeypatch.setattr('app.service.contact_svc.STOP_TIMEOUT', PATIENCE * 2)
+        assert saved_server.run(in_request=lambda: self._add(what, stop))
+        assert waited == []
+        assert saved_server.lost(saved_server.new) == []
+        assert any('Failed to stop the' in record.getMessage() and what in record.getMessage() for record in caplog.records)
+
+    def test_a_task_that_does_not_end(self, monkeypatch, saved_server):
+        """The server ends without it, and without another signal."""
+        async def stay():
+            end = time.monotonic() + PATIENCE
+            while time.monotonic() < end:
+                try:
+                    await asyncio.sleep(0.01)
+                except asyncio.CancelledError:
+                    cancelled.append(True)
+            waited.append(True)
+
+        waited, cancelled, tasks = [], [], []
+        monkeypatch.setattr(server, 'TASKS_STOP_TIMEOUT', 0.1)
+        assert saved_server.run(in_request=lambda: tasks.append(asyncio.get_running_loop().create_task(stay())))
+        assert cancelled and not waited
+        assert saved_server.lost(saved_server.new) == []
+
+    @pytest.mark.parametrize('ignored', [False, True], ids=['handled', 'ignored'])
+    def test_an_ignored_ctrl_c_stays_ignored(self, saved_server, ignored):
+        """A shell script starts a program in the background with Ctrl+C ignored. It is not meant for the server then."""
+        before = signal.signal(signal.SIGINT, signal.SIG_IGN) if ignored else signal.getsignal(signal.SIGINT)
+        try:
+            seen = []
+            assert saved_server.run(in_request=lambda: seen.append(signal.getsignal(signal.SIGINT)))
+            assert (seen == [signal.SIG_IGN]) == ignored
+        finally:
+            signal.signal(signal.SIGINT, before)
