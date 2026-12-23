@@ -17,16 +17,21 @@
 
 """What a user deletes, and what a user makes or changes of operations and schedules, stays so if the server is killed right
 after the answer. If the state cannot be saved, the answer is the same and the log has the error. Requests of senders
-that the server does not know save nothing.
+that the server does not know save nothing, and new agents still get their first commands.
 
 The routes that delete come from the app, and for the legacy API from the kinds of objects that are stored. The routes that
 make or change an operation or a schedule come from the app too; CHANGES and LEGACY_CHANGES say what to send.
 """
 
+import errno
 import json
+import logging
 import os
 from datetime import datetime, timezone
+import pickle
+import sys
 from importlib import import_module
+from itertools import cycle
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -287,22 +292,113 @@ class TestStateCannotBeSaved:
         assert self._logged(caplog) == failed_save.call_count > 0
 
 
+@pytest.fixture
+def clock(server, monkeypatch):
+    """Only requests and saves take time here, and it counts the saves, also those that fail."""
+    save_state, clock = AppService.save_state, SimpleNamespace(now=0, saves=0)
+
+    async def save(app_svc):
+        clock.now, clock.saves = clock.now + 1, clock.saves + 1
+        await save_state(app_svc)
+
+    monkeypatch.setattr(AppService, 'save_state', save)
+    monkeypatch.setattr('app.service.app_svc.time', SimpleNamespace(monotonic=lambda: clock.now))
+    return clock
+
+
+class TestFirstCommands:
+    """A new agent gets its first commands with its second beacon at the latest, whatever fails in a save, and however many
+    others are new at the same time."""
+    AGENTS = 20
+    OTHERS = 3  # false agents that a client sends before each beacon of an agent, always new ones
+    WORK = 0.1  # the time that a beacon takes, as a part of the time that a save takes
+    ERRORS = [OSError(errno.ENOSPC, 'mock error'), PermissionError('mock error'), pickle.PicklingError('mock error'), MemoryError('mock error'), RecursionError('mock error')]
+
+    @pytest.fixture
+    def watch(self, clock, monkeypatch):
+        """watch.call is told each call that the app makes in a save. An error that it raises comes from this call."""
+        save_state, watch = AppService.save_state, SimpleNamespace(call=mock.Mock())
+
+        def tell(frame, event, called):
+            code = frame.f_code
+            if event in ('call', 'c_call') and code.co_filename.startswith(str(ROOT / 'app')) and (event, code.co_qualname) != ('call', 'AppService.save_state'):
+                watch.call('%s %s' % (code.co_qualname, getattr(called, '__qualname__', '')))
+
+        async def save(app_svc):
+            sys.setprofile(tell)
+            try:
+                await save_state(app_svc)
+            finally:
+                sys.setprofile(None)
+
+        monkeypatch.setattr(AppService, 'save_state', save)
+        return watch
+
+    @pytest.fixture
+    async def agents(self, server, clock, caplog):
+        """Sends one beacon of each agent, with those of the others in between. -> The agents that got no command"""
+        async def beacon(paw):
+            clock.now += self.WORK
+            return (await server.services['contact_svc'].handle_heartbeat(paw=paw, platform='linux', executors=['sh']))[1]
+
+        async def agents(names):
+            waiting = []
+            for number, name in enumerate(names):
+                for other in range(self.OTHERS):
+                    await beacon('false-%s-%s-%s' % (clock.now, number, other))
+                if not await beacon(name):
+                    waiting.append(name)
+            return waiting
+
+        caplog.set_level(logging.INFO)
+        await server.services['data_svc'].store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
+        return agents
+
+    @staticmethod
+    def _log(caplog):
+        return [record.getMessage() for record in caplog.records if 'later beacon' in record.getMessage()]
+
+    async def test_one_save_is_enough_for_all_that_wait(self, clock, agents, caplog):
+        """The first agent that comes makes the server save, and the first one after the pause does it for all others. The log
+        says that they wait, but not for each of them."""
+        waiting = await agents(['agent-%d' % number for number in range(self.AGENTS)])
+        assert len(waiting) == self.AGENTS and len(self._log(caplog)) == 1
+        clock.now += 1000
+        assert await agents(waiting) == []
+        assert clock.saves == 2
+
+    async def test_whatever_fails_in_a_save(self, server, clock, watch, agents, caplog):
+        """Each call that a save makes fails in turn, always the same one until all agents have been there twice."""
+        steps, problems = [], {}
+        watch.call = steps.append
+        await server.services['app_svc'].save_state()
+        steps = list(dict.fromkeys(steps))
+        assert len(steps) >= 15, steps
+        for number, (step, error) in enumerate(zip(steps, cycle(self.ERRORS))):
+            def fail(call, failing_step=step, error=error):
+                if call == failing_step:
+                    raise error
+
+            clock.now += 1000
+            watch.call = mock.Mock()
+            waiting = await agents(['first'])  # it comes in the pause after a save that works
+            assert waiting == ['first']
+            watch.call, saves = fail, clock.saves
+            caplog.clear()
+            names = [*waiting, *('agent-%d-%d' % (number, count) for count in range(self.AGENTS))]
+            waiting = await agents(names)
+            clock.now += 1000
+            waiting = await agents(waiting)
+            failed = sum('Failed to save the state' in record.getMessage() for record in caplog.records)
+            if waiting or failed != clock.saves - saves or not failed:
+                problems[step] = waiting, failed, clock.saves - saves
+            server.services['data_svc'].ram['agents'].clear()
+        assert problems == {}
+
+
 class TestAgentCalls:
     REQUESTS = 30  # of each kind, to each route
     WORK = 0.1  # the time that a request takes, as a part of the time that a save takes
-
-    @pytest.fixture
-    def clock(self, monkeypatch):
-        """Only requests and saves take time here, and it counts the saves."""
-        save_state, clock = DataService.save_state, SimpleNamespace(now=0, saves=0)
-
-        async def save(data_svc):
-            await save_state(data_svc)
-            clock.now, clock.saves = clock.now + 1, clock.saves + 1
-
-        monkeypatch.setattr(DataService, 'save_state', save)
-        monkeypatch.setattr('app.service.app_svc.time', SimpleNamespace(monotonic=lambda: clock.now))
-        return clock
 
     @staticmethod
     def _bodies(name):
