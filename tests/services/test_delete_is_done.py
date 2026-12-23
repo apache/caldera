@@ -123,8 +123,9 @@ async def test_a_delete_is_done_when_the_answer_says_so(web_client, known):
     assert len(deletes) >= 11 and {('old', kind) for kind in ('abilities', 'adversaries', 'agents', 'operations')} <= set(deletes)
     wrong, tried = [], 0  # what a delete leaves on purpose is not tried
     for (api, kind), rest in deletes.items():
-        if (api, kind) != known and (known or (api, kind) in KNOWN):
+        if known and (api, kind) != known:
             continue
+        only_first = not known and (api, kind) in KNOWN  # its later answers are the known fault, a wrong 'done' is not
         for file in KINDS[kind][2]:
             if str(Path('data', file)) in rest:
                 continue
@@ -137,14 +138,14 @@ async def test_a_delete_is_done_when_the_answer_says_so(web_client, known):
                 folder.chmod(0o755)
             tried += 1
             assert str(Path('data', file)) in _left(kind)
-            if any(status < 300 or status == 404 for status, _ in answers):
+            if any(status < 300 or status == 404 and not (only_first and number) for number, (status, _) in enumerate(answers)):
                 wrong.append((api, kind, file, answers))
             status, text = await _delete(web_client, api, kind)
-            if status >= 300 or _left(kind) != rest:
+            if not only_first and (status >= 300 or _left(kind) != rest):
                 wrong.append((api, kind, 'again', status, text, _left(kind)))
             await _clean_up(kind)
     assert wrong == []
-    assert tried >= (5 if known is None else 1)
+    assert tried >= (8 if known is None else 1)
 
 
 async def test_a_file_that_is_gone_already_does_not_stop_a_delete(web_client):

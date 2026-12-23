@@ -18,7 +18,7 @@
 by hand.
 
 The routes that store a payload are found by sending a file to each route. The endings of a name that have a meaning are
-found in the code, and the encodings in app/data_encoders."""
+found in the code and in the plugins, and the encodings in app/data_encoders."""
 
 import ast
 import inspect
@@ -39,10 +39,13 @@ CONTENTS = [b'', b'text\r\n', bytes(range(256)), b'more than one part ' * 1000]
 
 
 def _endings():
-    """The endings that file_svc.py names, and one without a meaning."""
+    """The endings that file_svc.py names, those that a plugin names for special payloads, and one without a meaning."""
     named = {node.value for node in ast.walk(ast.parse(inspect.getsource(file_svc)))
              if isinstance(node, ast.Constant) and isinstance(node.value, str) and
              node.value[:1] == '.' and node.value[1:].isalnum()}
+    for hook in APP.parent.glob('plugins/*/hook.py'):
+        named |= {node.args[0].value for node in ast.walk(ast.parse(hook.read_text()))
+                  if isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'add_special_payload'}
     return ['.txt', *sorted(named)]
 
 

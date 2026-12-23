@@ -191,6 +191,24 @@ async def test_a_busy_server_says_so_on_every_route(api_v2_client):
     assert len(with_a_check) >= 100 and '/enter' in with_a_check, len(with_a_check)
 
 
+async def test_a_busy_server_still_answers_who_is_logged_in(api_v2_client, api_cookies):
+    """Nothing has to be compared for a login that exists, so each route answers it as at any other time."""
+    async def _answer(method, path):
+        api_v2_client.session.cookie_jar.clear()
+        return (await api_v2_client.request(method, path, cookies=cookies, data=LOGIN, allow_redirects=False)).status
+
+    cookies = {COOKIE_SESSION: api_cookies[COOKIE_SESSION].value}
+    requests = sorted({request for request in _requests(api_v2_client.app) if request[1] not in ('/enter', '/logout')})
+    different = []
+    for request in requests:
+        usual = [await _answer(*request) for _ in range(2)][1]  # the first one may have changed something
+        with mock.patch('app.utility.config_util.HashChecker.MAX_WAITING', 0):
+            if await _answer(*request) != usual:
+                different.append((request, usual))
+    assert different == []
+    assert len(requests) >= 100
+
+
 @pytest.mark.parametrize('unusable', [None, '', 12345])
 async def test_each_name_is_compared_once(api_v2_client, auth_svc, compared, unusable):
     """Every user, one whose password in the settings cannot be used, and an unknown name. Only a user's own password is right."""
