@@ -19,7 +19,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 import marshmallow as ma
-import yaml
 from aiohttp import web
 
 from app.api.v2.errors import DataValidationError
@@ -507,13 +506,14 @@ async def test_remove_object_from_disk_by_id_removes_only_its_own_file(mocker, t
     assert other.exists()
 
 
-@pytest.mark.parametrize('id_in_file, removed', [('a.b', True), ('A.b', False)])
-async def test_remove_object_from_disk_by_id_file_not_in_the_list(mocker, tmp_path, monkeypatch, id_in_file, removed):
+@pytest.mark.parametrize('text, removed', [('adversary_id: a.b', True), ('adversary_id: A.b', False), ('- id: a.b', True), ('- id: A.b', False),
+                                           ('id: [a.b', False), ('', False)])
+async def test_remove_object_from_disk_by_id_file_not_in_the_list(mocker, tmp_path, monkeypatch, text, removed):
     """A disk that ignores upper and lower case finds a file that the search by name does not find."""
     monkeypatch.chdir(tmp_path)
     path = tmp_path / 'data' / 'adversaries' / 'a.b.yml'
     path.parent.mkdir(parents=True)
-    path.write_text(yaml.safe_dump(dict(adversary_id=id_in_file, name='a.b')))
+    path.write_text(text)
     manager = BaseApiManager(data_svc=mocker.Mock(),
                              file_svc=mocker.Mock(find_file_path=AsyncMock(return_value=(None, None))))
     await manager.remove_object_from_disk_by_id('a.b', 'adversaries')

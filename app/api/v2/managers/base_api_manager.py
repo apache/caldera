@@ -168,8 +168,14 @@ class BaseApiManager(BaseWorld):
             os.remove(file_path)
 
     def _is_file_of_object(self, file_path: str, identifier: str) -> bool:
-        return any(isinstance(content, dict) and identifier in [v for k, v in content.items() if k == 'id' or k.endswith('_id')]
-                   for content in self.strip_yml(file_path))
+        try:
+            contents = self.strip_yml(file_path)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            self.log.warning('%s stays, it cannot be read: %s', file_path, e)
+            return False
+        entries = [entry for content in contents for entry in (content if isinstance(content, list) else [content])]
+        return any(isinstance(entry, dict) and identifier in [v for k, v in entry.items() if str(k).endswith('_id') or k == 'id']
+                   for entry in entries)
 
     @staticmethod
     def _sanitize_id(obj_id) -> str:
