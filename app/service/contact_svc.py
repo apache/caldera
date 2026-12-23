@@ -253,7 +253,8 @@ class ContactService(ContactServiceInterface, BaseService):
                                 if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
             if operation.allows_link(link):
                 instructions.append(self._convert_link_to_instruction(link))
-        for link in [s_link for s_link in agent.links if not s_link.collect]:
+        # allows_link() may just have refused a link that is in both lists
+        for link in [s_link for s_link in agent.links if not s_link.collect and not s_link.can_ignore()]:
             instructions.append(self._convert_link_to_instruction(link))
         return instructions
 

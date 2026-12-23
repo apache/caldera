@@ -214,6 +214,38 @@ class TestGate:
         assert await services['contact_svc']._get_instructions(operation.agents[0]) == []
         assert refused.status == refused.states['DISCARD']
 
+    async def test_command_in_both_lists_keeps_to_the_limit(self, services, make_operation):
+        """A plugin that answers by itself puts its commands into the operation and gives them to the agent as well."""
+        operation = await make_operation(dict(max_steps=1))
+        await operation._load_objective(services['data_svc'])
+        agent = operation.agents[0]
+        for _ in range(3):
+            operation.add_link(make_link(operation))
+            agent.links.append(operation.chain[-1])
+        for given in (1, 0):  # The agent asks twice.
+            assert len(await services['contact_svc']._get_instructions(agent)) == given
+        assert [bool(link.collect) for link in operation.chain] == [True, False, False]
+        assert [bool(link.refused) for link in operation.chain] == [False, True, True]
+
+    @pytest.mark.parametrize('in_operation, for_agent', [(True, False), (False, True), (True, True)])
+    async def test_ignored_commands_are_not_handed_out(self, services, make_operation, in_operation, for_agent):
+        """Nobody waits for a command that can be ignored, so no agent may get it, whichever list it is in."""
+        operation = await make_operation()
+        await operation._load_objective(services['data_svc'])
+        agent = operation.agents[0]
+        links = [make_link(operation) for _ in Link.states.fget(Link)]
+        for link, status in zip(links, Link.states.fget(Link).values()):
+            link.status = status
+            if in_operation:
+                operation.add_link(link)
+            if for_agent:
+                agent.links.append(link)
+        ignored = {link.unique for link in links if link.can_ignore()}
+        assert len(ignored) >= 2
+        given = {instruction.id for instruction in await services['contact_svc']._get_instructions(agent)}
+        assert given
+        assert not given & ignored
+
     async def test_without_readable_limits_only_clean_up_passes(self, services, make_operation):
         """Plugins add steps to operations that nobody started, so the check at the start is not enough."""
         operation = await make_operation()
