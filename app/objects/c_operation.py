@@ -300,14 +300,15 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]
 
     async def apply(self, link):
-        while self.state != self.states['RUNNING']:
-            if self.state == self.states['RUN_ONE_LINK']:
-                self.add_link(link)
-                self.state = self.states['PAUSED']
-                return link.id
-            else:
-                await asyncio.sleep(15)
+        """Add a link as soon as the state of the operation allows it. Returns its id, or None if the operation was stopped or
+        has ended: the link is not added then."""
+        while self.state not in (self.states['RUNNING'], self.states['RUN_ONE_LINK']):
+            if self.state in self.get_finished_states():
+                return None
+            await asyncio.sleep(15)
         self.add_link(link)
+        if self.state == self.states['RUN_ONE_LINK']:
+            self.state = self.states['PAUSED']
         return link.id
 
     def limit_reached(self) -> str:
@@ -345,6 +346,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     def get_refusal(self, link: Link) -> str:
         """Tell why a link that somebody wants to add is refused; empty if it is not."""
+        if self.state in self.get_finished_states():
+            return 'This operation was stopped or has ended, so no command can be added.'
         if link.cleanup and self.objective and self.objective.limits:
             return 'This operation has limits, so only the operation itself can add clean-up steps.'
         return self.limit_reached()
@@ -397,12 +400,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def wait_for_links_completion(self, link_ids):
         """
-        Wait for started links to be completed
+        Wait for started links to be completed. An id that is not in the chain, because apply() did not add the link, is not
+        awaited. A planner that asks for the same link again and again does not keep the server busy: that takes a moment too.
         :param link_ids:
         :return: None
         """
+        is_missing = False
         for link_id in link_ids:
-            link = [link for link in self.chain if link.id == link_id][0]
+            link = next((link for link in self.chain if link.id == link_id), None)
+            if not link:
+                is_missing = True
+                continue
             if link.can_ignore():
                 self.add_ignored_link(link.id)
             member = [member for member in self.agents if member.paw == link.paw][0]
@@ -411,6 +419,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 if not member.trusted:
                     link.set_agent_lost()
                     break
+        if is_missing:
+            await asyncio.sleep(5)
 
     async def is_closeable(self):
         return await self.is_finished() or self.auto_close

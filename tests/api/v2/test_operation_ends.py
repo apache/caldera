@@ -27,8 +27,10 @@ import datetime as dt
 import itertools
 import pickle
 import pkgutil
+import re
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -410,3 +412,56 @@ class TestStop:
         await user.clock.pass_time(MINUTE)
         await user.stop(operation)
         await user.wait_for_end(operation, 4 * HOUR)
+
+    async def test_step_that_a_paused_operation_holds_is_not_added(self, user, deploy):
+        await deploy()
+        operation = await user.start(state='paused')
+        await user.clock.pass_time(MINUTE)
+        await user.stop(operation)
+        await user.clock.pass_time(10 * MINUTE)
+        assert await user.links(operation) == []
+
+
+class TestAddedCommand:
+    """A command cannot be added to an operation that was stopped or has ended, and the user hears it at once."""
+
+    async def add(self, user, operation, way, known):
+        """Returns True if the command was added."""
+        if way == 'create_potential_link':
+            body = dict(paw='one', executor=dict(name='sh', platform='linux', command='whoami'))
+            return await user.ask('POST', 'operations/%s/potential-links' % operation, json=body, expected=(200, 403)) is not None
+        if way == 'apply_potential_link':
+            return await user.ask_legacy('PUT', 'link', **known)
+        if way == 'add_manual_command':
+            return await user.ask_legacy('PUT', 'manual_command', operation=operation, agent='one', executor='sh', command='id')
+        pytest.fail('Tell here how a user calls %s().' % way)
+
+    def ways(self):
+        """The functions of core that ask the operation if a command can be added."""
+        found = [re.findall(r'def (\w+)\(', text[:match.start()])[-1] for path in Path('app').rglob('*.py')
+                 for text in [path.read_text()] for match in re.finditer(r'\.get_refusal\(link\)\n        if refusal', text)]
+        assert len(found) >= 3
+        return found
+
+    async def test_only_an_unfinished_operation_takes_a_command(self, user, deploy):
+        await deploy(seconds=NEVER)
+        for way, state in itertools.product(self.ways(), [None, *FINISHED]):
+            operation = await user.start()
+            await user.clock.pass_time(5)
+            [known] = await user.links(operation)
+            if state:
+                (await user.find(operation)).state = state
+            added = await asyncio.wait_for(self.add(user, operation, way, known), 10)
+            assert (added, len(await user.links(operation))) == ((True, 2) if not state else (False, 1)), (way, state)
+
+    async def test_command_that_waits_for_a_paused_operation_is_refused_at_the_stop(self, user, deploy):
+        await deploy()
+        operation = await user.start(state='paused')
+        await user.clock.pass_time(MINUTE)
+        request = asyncio.ensure_future(self.add(user, operation, 'create_potential_link', None))
+        await user.clock.pass_time(MINUTE)
+        assert not request.done()
+        await user.stop(operation)
+        await user.clock.pass_time(MINUTE)
+        assert await asyncio.wait_for(request, 10) is False
+        assert await user.links(operation) == []

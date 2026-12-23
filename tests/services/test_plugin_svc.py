@@ -1099,7 +1099,9 @@ IN_USE = {
         ram['operations'].append(operation(state='finished')), ram['operations'][-1].chain.append(link(stored_ability(ram)))),
     'ended operation that still cleans up': lambda ram: (
         ram['operations'].append(operation(steps=[ABILITY], state='finished')),
-        asyncio.ensure_future(ram['operations'][-1].apply(None))),  # it waits, as the clean-up does for an agent
+        ram['operations'][-1].agents.append(Agent(paw='paw')),
+        asyncio.ensure_future(ram['operations'][-1]._cleanup_operation(dict(planning_svc=types.SimpleNamespace(
+            get_cleanup_links=lambda *_: asyncio.sleep(3600)))))),
     'parser of a step': lambda ram: (
         ram['abilities'].append(by_ability(executors=[Executor(name='sh', platform='linux', parsers=[Parser('plugins.demo.app.parts', [])])])),
         ram['operations'].append(operation(steps=['user']))),

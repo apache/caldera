@@ -480,7 +480,10 @@ class RestService(RestServiceInterface, BaseService):
         if refusal:
             raise ma.ValidationError(refusal)
         link.change_status(link.status, (None, None))  # a link that comes with its result also gets the time of it
-        return await operation.apply(link)
+        link_id = await operation.apply(link)
+        if link_id is None:
+            raise ma.ValidationError(operation.get_refusal(link))
+        return link_id
 
     async def add_manual_command(self, access, data):
         for parameter in ['operation', 'agent', 'executor', 'command']:

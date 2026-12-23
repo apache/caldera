@@ -535,6 +535,13 @@ class TestOperation:
         assert len(op.ignored_links) == 1
         assert test_link in op.chain
 
+    async def test_links_that_were_not_added_take_a_moment(self, operation_agent):
+        """A planner that asks for them again and again does not keep the server busy."""
+        op = Operation(name='test', agents=[operation_agent], state='running')
+        with mock.patch('app.objects.c_operation.asyncio.sleep', AsyncMock()) as sleeps:
+            await op.wait_for_links_completion([None, None])
+        assert sleeps.await_count == 1
+
     async def test_wait_for_links_completion_non_ignorable_link(self, make_test_link, untrusted_operation_agent, mocker,
                                                                 async_return):
         test_agent = untrusted_operation_agent
