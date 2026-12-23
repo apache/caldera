@@ -52,3 +52,8 @@ class TCPSession(BaseObject):
         """Wrapper for self._reader.readline"""
 
         return self._reader.readline()
+
+    def end(self):
+        """End the connection at once. A read that waits for the agent then gets the end of the data."""
+
+        self._writer.transport.abort()

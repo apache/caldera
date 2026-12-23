@@ -19,7 +19,6 @@ import asyncio
 import json
 import secrets
 import socket
-import time
 import weakref
 
 from typing import Tuple
@@ -27,7 +26,7 @@ from typing import Tuple
 from app.utility.base_world import BaseWorld
 from app.contacts.utility.c_tcp_session import TCPSession
 
-REPLY_READ_SIZE = 4096
+REPLY_READ_SIZE = 65536
 SESSION_ID_LIMIT = 2 ** 53  # a web page holds each whole number below this exactly
 
 
@@ -166,6 +165,11 @@ class TcpSessionHandler(BaseWorld):
         self.sessions.append(new_session)
 
     async def send(self, session_id: int, cmd: str, timeout: int = 60) -> Tuple[int, str, str, str]:
+        """Send a command to the agent of a session -> the status, folder, output and time that the agent reports.
+
+        This waits until the whole answer is there or the connection ends. `timeout` does not end the wait: the agent
+        still sends its answer after that time, and it would be read as the answer to the next command.
+        """
         try:
             try:
                 session = next(i for i in self.sessions if i.id == int(session_id))
@@ -174,15 +178,20 @@ class TcpSessionHandler(BaseWorld):
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
 
-            session.write_bytes(str.encode('%s\n' % cmd))
-            response = await self._attempt_connection(session, timeout=timeout)
-            if response:
-                response = json.loads(response)
-                return response.get('status', 1), response.get('pwd', '~$ '), response.get('response', 'No response provided'), response.get('agent_reported_time', '')
-            else:
-                msg = f'Failed to read data from session {session.id}'
+            command = str.encode('%s\n' % cmd)
+            try:
+                session.write_bytes(command)
+                answers = await self._read_answers(session, command.count(b'\n'))
+            except Exception as e:
+                # nobody can tell any more where the next answer starts
+                session.end()
+                msg = f'Failed to read data from session {session.id}: {e}'
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
+            last = answers[-1]
+            return (last.get('status', 1), last.get('pwd', '~$ '),
+                    ''.join(str(answer.get('response', 'No response provided')) for answer in answers),
+                    answers[0].get('agent_reported_time', ''))
         except Exception as e:
             self.log.exception(e)
             return 1, '~$ ', str(e), ''
@@ -200,19 +209,37 @@ class TcpSessionHandler(BaseWorld):
         if not (await session.read_line()).endswith(b'\n'):
             raise ConnectionError('the connection has ended')
 
-    async def _attempt_connection(self, session, timeout):
-        """Receive the agent's reply to a command.
+    @staticmethod
+    async def _read_answers(session, count):
+        """Read this many answers of an agent, which gives one for each line that it gets.
 
-        A reply has no end mark, so the first read that returns fewer bytes than it asked for is taken as the end of
-        the reply; a closed socket gives such a read too. If the session breaks before that, what was received is
-        dropped and the JSON text of an error reply is returned.
+        An answer is a JSON object without an end mark, and it can arrive in any number of pieces. So the text is read as
+        JSON whenever a piece ends as an object does, until the answers are complete.
         """
-        time.sleep(0.1)  # initial wait for fast operations.
-        pieces = []
-        try:
-            while not pieces or len(pieces[-1]) >= REPLY_READ_SIZE:
-                pieces.append(await session.read_bytes(REPLY_READ_SIZE))
-        except Exception as err:
-            self.log.error('Reading the reply of session %s failed: %s', session.id, err)
-            return json.dumps(dict(status=1, pwd='~$ ', response=str(err)))
-        return b''.join(pieces).decode('utf-8')
+        answers, data = [], bytearray()
+        while len(answers) < count:
+            piece = await session.read_bytes(REPLY_READ_SIZE)
+            if not piece:
+                raise ConnectionError('the connection ended before the whole answer was there')
+            data += piece if data else piece.lstrip()
+            if data and not data.startswith(b'{'):
+                raise ValueError('the answer is not a JSON object')
+            if piece.rstrip().endswith(b'}'):
+                complete, rest = TcpSessionHandler._split_answers(data.decode('utf-8'))
+                if complete:
+                    answers += complete
+                    data = bytearray(rest.encode('utf-8'))
+        return answers
+
+    @staticmethod
+    def _split_answers(text):
+        """Text with JSON objects, one after the other -> those that are complete, and the text after them"""
+        decoder, answers = json.JSONDecoder(), []
+        while text:
+            try:
+                answer, end = decoder.raw_decode(text)
+            except json.JSONDecodeError:
+                break
+            answers.append(answer)
+            text = text[end:].lstrip()
+        return answers, text

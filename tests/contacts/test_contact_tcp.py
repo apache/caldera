@@ -33,9 +33,8 @@ from app.objects.secondclass.c_instruction import Instruction
 
 logger = logging.getLogger(__name__)
 
-READ_SIZE = 4096  # the most bytes one read of an agent's reply asks for
-REPLY_SIZES = [0, 1, READ_SIZE - 1, READ_SIZE, READ_SIZE + 1, 2 * READ_SIZE - 1, 2 * READ_SIZE, 2 * READ_SIZE + 1,
-               50 * READ_SIZE + 7]
+PIECES = [1, 7, 1448, 4096, 65536, 10 ** 9]  # bytes that arrive at once
+SIZES = [0, 1, 4095, 4096, 4097, 65535, 65536, 65537, 300007]
 
 
 @pytest.fixture
@@ -56,25 +55,37 @@ class _MockReader:
 class _MockWriter:
     def __init__(self):
         self.written = []
+        self.transport = mock.Mock()
 
     def write(self, data):
         self.written.append(data)
 
 
-class _PieceReader:
-    """Gives out the pieces in order, one for each read; an exception among them is raised. Counts the reads."""
+class _PieceReader(asyncio.StreamReader):
+    """Gives out each message of the agent in pieces of this many bytes, one for each read. After the last one a read
+    waits, or, when an error is given, fails with it."""
 
-    def __init__(self, *pieces):
-        self.pieces = list(pieces)
-        self.reads = 0
+    def __init__(self, messages, size, error=None):
+        super().__init__()
+        self.pieces = [message[i:i + size] for message in messages for i in range(0, len(message), size)]
+        self.error = error
 
     async def read(self, n=-1):
-        self.reads += 1
+        if not self.pieces:
+            if self.error:
+                raise self.error
+            await asyncio.Event().wait()
+        assert n > 0
         piece = self.pieces.pop(0)
-        if isinstance(piece, Exception):
-            raise piece
-        assert len(piece) <= n
-        return piece
+        if len(piece) > n:
+            self.pieces.insert(0, piece[n:])
+        return piece[:n]
+
+
+def _answer(response, **fields):
+    """An answer as the agent writes it"""
+    answer = dict(agent_reported_time='2026-01-01T00:00:00Z', pwd='/tmp', response=response, status=0)
+    return json.dumps({**answer, **fields}, separators=(',', ':'), ensure_ascii=False).encode()
 
 
 def _session(reader):
@@ -119,10 +130,6 @@ class TestTcpSessionHandler:
         event_loop.run_until_complete(handler.refresh())
         assert len(handler.sessions) == 3
 
-    async def test_attempt_connection(self, tcp_c2):
-        MockSession = TCPSession(id=123456, paw='testpaw', reader=_MockReader(), writer=_MockWriter())
-        assert "MockContent" == await tcp_c2.tcp_handler._attempt_connection(MockSession, timeout=1)
-
     async def test_accept(self, tcp_c2):
         dummy_profile = {
             'architecture': 'amd64',
@@ -158,7 +165,7 @@ class TestTcpSessionHandler:
     async def test_send_finds_a_session_by_its_number_as_text(self, tcp_c2, number):
         answer = dict(status=0, pwd='/tmp', response='done', agent_reported_time='')
         tcp_c2.tcp_handler.sessions += [
-            TCPSession(id=other, paw='other', reader=_PieceReader(), writer=_MockWriter())
+            TCPSession(id=other, paw='other', reader=_stream(b''), writer=_MockWriter())
             for other in (number + 1, number + 2)]
         tcp_c2.tcp_handler.sessions.append(TCPSession(id=number, paw='testpaw', writer=_MockWriter(),
                                                       reader=_stream(json.dumps(answer).encode())))
@@ -214,83 +221,65 @@ class TestTcpSessionHandler:
         assert pwd == '~$ '
         assert agent_time == ''
 
-    async def test_send_with_session_err(self, tcp_c2):
-        mock_session = TCPSession(id=123456, paw='testpaw', reader=_MockReader(), writer=_MockWriter())
-        tcp_c2.tcp_handler.sessions.append(mock_session)
-        with mock.patch.object(TcpSessionHandler, '_attempt_connection', side_effect=Exception('Test exception')):
-            status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(session_id=123456, cmd='whoami', timeout=1)
-        assert status == 1
-        assert 'Test exception' == response
-        assert pwd == '~$ '
-        assert agent_time == ''
+    @pytest.mark.parametrize('piece', PIECES)
+    async def test_each_command_gets_its_whole_output(self, tcp_c2, piece):
+        """The first answer has each size in turn. The others hold what looks like the end of an answer."""
+        for size in SIZES if piece > 100 else SIZES[:5]:
+            outputs = ['x' * size, '{"status":0}' * 50 + '\\"}', '\u00e9\u20ac\U0001f30b' * 50, '', '}', 'last']
+            session = _session(_PieceReader([_answer(output) for output in outputs], piece))
+            tcp_c2.tcp_handler.sessions = [session]
+            for output in outputs:
+                shown = await asyncio.wait_for(tcp_c2.tcp_handler.send(session.id, 'whoami'), 5)
+                assert shown == (0, '/tmp', output, '2026-01-01T00:00:00Z')
 
-    async def test_send_with_session_no_response(self, tcp_c2):
-        mock_session = TCPSession(id=123456, paw='testpaw', reader=_MockReader(), writer=_MockWriter())
-        tcp_c2.tcp_handler.sessions.append(mock_session)
-        with mock.patch.object(TcpSessionHandler, '_attempt_connection', return_value=''):
-            status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(session_id=123456, cmd='whoami', timeout=1)
-        assert status == 1
-        assert 'Failed to read data from session 123456' == response
-        assert pwd == '~$ '
-        assert agent_time == ''
+    @pytest.mark.parametrize('size', [4096, 8192, 65536])
+    async def test_answer_that_fills_the_last_read_arrives(self, tcp_c2, size):
+        output = 'x' * (size - len(_answer('')))
+        assert len(_answer(output)) == size
+        tcp_c2.tcp_handler.sessions.append(_session(_stream(_answer(output))))
 
-    @pytest.mark.parametrize('size', REPLY_SIZES)
-    async def test_whole_reply_is_received(self, tcp_c2, size):
-        text = ''.join(chr(ord('a') + i % 26) for i in range(size))
-        # without an end mark in the protocol, only the hang-up ends a reply that fills its last read
-        reader = _stream(text.encode(), closed=size % READ_SIZE == 0)
+        assert (await asyncio.wait_for(tcp_c2.tcp_handler.send(123456, 'whoami'), 5))[2] == output
 
-        assert await tcp_c2.tcp_handler._attempt_connection(_session(reader), timeout=1) == text
+    @pytest.mark.parametrize('piece', PIECES)
+    async def test_command_of_several_lines_gets_the_output_of_all(self, tcp_c2, piece):
+        """The agent runs each line on its own and answers it."""
+        answers = [_answer('one\n', status=1, agent_reported_time='first'), _answer('two\n'), _answer('three\n', pwd='/')]
+        tcp_c2.tcp_handler.sessions.append(_session(_PieceReader([b''.join(answers), _answer('next')], piece)))
 
-    @pytest.mark.parametrize('character', ['\u00e9', '\u20ac', '\U0001f30b'], ids=['2-byte', '3-byte', '4-byte'])
-    async def test_character_split_between_two_reads_is_kept(self, tcp_c2, character):
-        for offset in range(1, len(character.encode())):
-            text = 'x' * (READ_SIZE - offset) + character + 'end'
-            assert await tcp_c2.tcp_handler._attempt_connection(_session(_stream(text.encode())), timeout=1) == text
+        assert await tcp_c2.tcp_handler.send(123456, 'a\nb\nc') == (0, '/', 'one\ntwo\nthree\n', 'first')
+        assert (await tcp_c2.tcp_handler.send(123456, 'd'))[2] == 'next'
 
-    async def test_short_piece_ends_the_reply(self, tcp_c2):
-        reader = _PieceReader(b'a' * READ_SIZE, b'b' * READ_SIZE, b'short', b'next reply')
+    async def test_fields_that_an_agent_leaves_out_have_a_value(self, tcp_c2):
+        tcp_c2.tcp_handler.sessions.append(_session(_stream(b'{}')))
+        assert await tcp_c2.tcp_handler.send(123456, 'whoami') == (1, '~$ ', 'No response provided', '')
 
-        reply = await tcp_c2.tcp_handler._attempt_connection(_session(reader), timeout=1)
-
-        assert reply == 'a' * READ_SIZE + 'b' * READ_SIZE + 'short'
-        assert reader.reads == 3
-
-    @pytest.mark.parametrize('received', [0, 1, 3], ids=lambda n: f'after-{n}-pieces')
+    @pytest.mark.parametrize('received', [0, 1, 50])
     @pytest.mark.parametrize('error', [ConnectionResetError('reset by peer'), BrokenPipeError('broken pipe'),
                                        asyncio.TimeoutError('too slow'), RuntimeError('unexpected')],
                              ids=lambda e: type(e).__name__)
-    async def test_broken_connection_gives_an_error_reply(self, tcp_c2, error, received):
-        reader = _PieceReader(*[b'a' * READ_SIZE] * received, error)
+    async def test_broken_connection_is_reported_and_ends_the_session(self, tcp_c2, error, received):
+        session = _session(_PieceReader([_answer('x' * 100)[:received]], 10, error))
+        tcp_c2.tcp_handler.sessions.append(session)
 
-        reply = await tcp_c2.tcp_handler._attempt_connection(_session(reader), timeout=1)
-
-        assert json.loads(reply) == dict(status=1, pwd='~$ ', response=str(error))
-
-    async def test_cancelled_read_stays_cancelled(self, tcp_c2):
-        waiting = asyncio.ensure_future(tcp_c2.tcp_handler._attempt_connection(_session(_stream(b'')), timeout=1))
-        await asyncio.sleep(0)
-        waiting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting
-
-    @pytest.mark.parametrize('size', REPLY_SIZES)
-    async def test_send_returns_the_fields_of_the_agents_reply(self, tcp_c2, size):
-        answer = dict(status=0, pwd='/tmp', response='r' * size, agent_reported_time='2026-01-01T00:00:00Z')
-        tcp_c2.tcp_handler.sessions.append(_session(_stream(json.dumps(answer).encode(), closed=True)))
-
-        assert await tcp_c2.tcp_handler.send(session_id=123456, cmd='whoami') == tuple(
-            answer[field] for field in ('status', 'pwd', 'response', 'agent_reported_time'))
-
-    @pytest.mark.parametrize('data', [b'', b'not json', b'{"status": 0', b'\xff\xfe'],
-                             ids=['closed-socket', 'no-json', 'cut-off', 'no-utf-8'])
-    async def test_send_reports_a_reply_it_cannot_read(self, tcp_c2, data):
-        tcp_c2.tcp_handler.sessions.append(_session(_stream(data, closed=True)))
-
-        status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(session_id=123456, cmd='whoami')
+        status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(123456, 'whoami')
 
         assert (status, pwd, agent_time) == (1, '~$ ', '')
-        assert response
+        assert response == 'Failed to read data from session 123456: %s' % error
+        assert session._writer.transport.abort.called
+
+    @pytest.mark.parametrize('data, closed', [
+        (b'', True), (b'{"status": 0', True), (b'{"response": "}', True), (b'not json', False), (b'[{}]', False),
+        (b'\xff\xfe', False), (b'{"response": "\xff"}', False),
+    ], ids=['nothing', 'cut-off', 'cut-off-in-a-text', 'no-json', 'no-object', 'no-text', 'no-utf-8'])
+    async def test_answer_that_cannot_be_read_is_reported_and_ends_the_session(self, tcp_c2, data, closed):
+        session = _session(_stream(data, closed=closed))
+        tcp_c2.tcp_handler.sessions.append(session)
+
+        status, pwd, response, agent_time = await asyncio.wait_for(tcp_c2.tcp_handler.send(123456, 'whoami'), 5)
+
+        assert (status, pwd, agent_time) == (1, '~$ ', '')
+        assert response.startswith('Failed to read data from session 123456: ')
+        assert session._writer.transport.abort.called
 
 
 class TestContact:
