@@ -111,7 +111,8 @@ FILES = dict(
                                      step_id='second', group='a', executor_facts=dict(
                                          linux=[dict(trait=trait, value='b') for trait in ('a', 'c')], darwin=[dict(trait='a', value='b')])))])),
     planners=(Planner, dict(id='rt-planner', name=PLANNER, description='test', module='app.planners.atomic', params=dict(a='1', b='2'),
-                            stopping_conditions=[], ignore_enforcement_modules=['one', 'two'], allow_repeatable_abilities=True,
+                            stopping_conditions=[dict(trait='a', value='b'), dict(trait='c', value='d')],
+                            ignore_enforcement_modules=['one', 'two'], allow_repeatable_abilities=True,
                             supports_steps=True)),
     sources=(Source, dict(id='rt-source', name=SOURCE, facts=[dict(trait='a', value='b'), make_fact('c')],
                           rules=[dict(action='DENY', trait=trait, match='b') for trait in ('a', 'c')],
@@ -126,7 +127,8 @@ NO_EXAMPLE = {
     'abilities.access': SET_WHEN_IT_IS_LOADED,
     **{kind + '.plugin': SET_WHEN_IT_IS_LOADED for kind in ('abilities', 'adversaries', 'planners', 'sources')},
     'abilities.executors.additional_info': 'Only a file of the v2 API has it. The executors of a request replace it.',
-    'planners.stopping_conditions': 'A known fault: a file with them cannot be loaded.',
+    **{'planners.stopping_conditions.' + name: 'A condition is only a trait and a value.'
+       for name in ('source', 'origin_type', 'links', 'relationships', 'collected_by', 'technique_id')},
 }
 DEFAULT_OBJECTIVE = 'rt-default'
 # Each test with this mark runs twice: the stored objects have files in the form that shipped files and this API use, and in the one
@@ -427,9 +429,8 @@ class TestLegacyApiRoundTrip:
 
     # Known faults, older than these tests. A test fails once one of them is repaired, so that the entry goes away.
     CANNOT_SEND_BACK = {'abilities': 'It shows executors and reads platforms.',
-                        'agents': 'It only takes the fields that can be changed, not the whole agent.',
-                        'planners': 'It writes stopping conditions in a form that no file of a planner may have.'}
-    WRITES_BEFORE_IT_CHECKS = {'planners'}
+                        'agents': 'It only takes the fields that can be changed, not the whole agent.'}
+    WRITES_BEFORE_IT_CHECKS = set()
     SHOWS_OLDER_VALUES = {'sources'}  # A fact with another score or limit counts as the same fact, so the new one is only in the file.
     # A text or a mapping in the place of these lists of an ability is saved.
     TAKEN_AS_A_LIST = {('abilities', name) for name in ('buckets', 'payloads', 'uploads', 'variations')}
@@ -455,8 +456,8 @@ class TestLegacyApiRoundTrip:
                 if _covers(await load(kind, _leave_out(content, place)), example):
                     same.append('.'.join(map(str, (kind, *place))))
         assert missing == set(NO_EXAMPLE), 'Give each field an example in FILES, or a reason in NO_EXAMPLE.'
-        assert short == ['planners.stopping_conditions'], 'Give each of the others two entries in FILES.'
-        assert same == ['planners.stopping_conditions'], 'Give the others another value: the server sets the same one if they are lost.'
+        assert not short, 'Give each of these two entries in FILES: %s' % short
+        assert not same, 'Give these another value, the server sets the same one if they are lost: %s' % same
         assert values >= 220, 'Fewer than on the day this test was written: %d' % values
 
     @BOTH_FORMS

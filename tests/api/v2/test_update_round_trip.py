@@ -110,7 +110,6 @@ SET_BY_SERVER = {
 
 LEFT_OUT = {
     'Ability.access': 'an ability cannot be created with an access',
-    'Planner.stopping_conditions': 'a planner with stopping conditions cannot be loaded',
 }
 
 ALSO_CHANGED = {
@@ -119,8 +118,6 @@ ALSO_CHANGED = {
 }
 
 KNOWN_ISSUES = {
-    r'PATCH /planners/{planner_id}:stopping_conditions (changed|alone)': (
-        AssertionError, 'a planner with stopping conditions cannot be loaded'),
     r'PUT /(sources/{id}:(facts|rules|relationships)|adversaries/{adversary_id}:atomic_ordering) left out': (
         OtherType, 'the class has an empty tuple as default for these lists'),
     r'PUT /agents/{paw}:(architecture|platform|server|upstream_dest|username|location|pid|ppid|executors|privilege=Elevated|'

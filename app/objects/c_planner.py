@@ -70,6 +70,17 @@ class PlannerLoadSchema(PlannerSchema):
     planner_id = ma.fields.String(data_key='id')
     module = ma.fields.String()
 
+    @ma.pre_load
+    def fix_stopping_conditions(self, data, **_):
+        """Reads the conditions also as `trait: value`, the form in which earlier versions saved them."""
+        conditions = data.get('stopping_conditions')
+        if not isinstance(conditions, list):
+            return data
+        fact_fields = FactSchema().fields
+        return dict(data, stopping_conditions=[
+            dict(trait=next(iter(each)), value=next(iter(each.values())))
+            if isinstance(each, dict) and len(each) == 1 and not fact_fields.keys() & each.keys() else each for each in conditions])
+
 
 class Planner(FirstClassObjectInterface, BaseObject):
 
@@ -117,6 +128,9 @@ class Planner(FirstClassObjectInterface, BaseObject):
 
     @staticmethod
     def _set_stopping_conditions(conditions):
-        if conditions:
-            return [Fact.load(dict(trait=trait, value=value)) for sc in conditions for trait, value in sc.items()]
-        return []
+        """Takes facts, as the schema gives them, and dictionaries of trait and value."""
+        facts = []
+        for condition in conditions or []:
+            facts += [condition] if isinstance(condition, Fact) else [
+                Fact.load(dict(trait=trait, value=value)) for trait, value in condition.items()]
+        return facts

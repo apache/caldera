@@ -34,6 +34,7 @@ from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_ability import Ability, AbilitySchema
+from app.objects.c_planner import Planner
 from app.objects.c_source import Source
 from app.objects.c_schedule import Schedule
 from app.objects.secondclass.c_executor import Executor
@@ -147,10 +148,11 @@ class RestService(RestServiceInterface, BaseService):
         planner_id = planner.planner_id
         file_path = await self._get_file_path(planner_id)
         planner_dict = await self._read_from_yaml(file_path)
-        planner_dict['stopping_conditions'] = self._get_stopping_conditions(data)
+        conditions = self._get_stopping_conditions(data)
+        planner_dict['stopping_conditions'] = [dict(trait=fact.trait, value=fact.value) for fact in conditions]
+        Planner.load(planner_dict)  # The file stays as it is if the next start could not read the new one.
         await self._write_to_yaml(file_path, planner_dict)
-        planner.stopping_conditions = [Fact.load(dict(trait=f.get('trait'), value=f.get('value')))
-                                       for f in data['stopping_conditions']]
+        planner.stopping_conditions = conditions
         await self.get_service('data_svc').store(planner)
 
     async def persist_ability(self, access, data):
@@ -675,9 +677,12 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     def _get_stopping_conditions(data):
-        new_stopping_conditions = data.get('stopping_conditions')
-        if new_stopping_conditions:
-            return [{s.get('trait'): s.get('value')} for s in new_stopping_conditions]
+        """The conditions in a request, as facts with a trait and a value only.
+
+        :raises marshmallow.ValidationError: they are no list of facts
+        """
+        loaded = Planner.schema.load(dict(stopping_conditions=data.get('stopping_conditions')))
+        return [Fact.load(dict(trait=fact.trait, value=fact.value)) for fact in loaded.stopping_conditions]
 
     async def _construct_adversary_for_op(self, adversary_id, usable):
         """Takes an adversary id and the access values an operation may use -> a copy of the adversary, or an empty one."""

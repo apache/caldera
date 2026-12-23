@@ -42,7 +42,6 @@ ENTRIES = 4000  # with fewer, the usual cost of an entry hides how the time grow
 # Lists and dictionaries that cannot have many entries. An entry has to go when its list can.
 WITHOUT_MANY_ENTRIES = {
     'StepMetadataSchema.executor_facts': 'takes one entry for each of the three systems',
-    'PlannerLoadSchema.stopping_conditions': 'a planner with stopping conditions cannot be loaded',
 }
 
 # Lists that every request body throws away before they are checked. An entry has to go when its list is used.

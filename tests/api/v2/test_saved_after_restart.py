@@ -52,10 +52,10 @@ NEW_VALUES = dict(
     allow_repeatable_abilities=True, ignore_enforcement_modules=['new'], rules=[dict(action='DENY', trait='new', match='.*')],
     facts=[dict(trait='new', value='new')], relationships=[dict(source=dict(trait='a', value='b'), edge='new')],
     adjustments=dict(ordinary=dict(a=[dict(value='b', offset=1)])),
-    supports_steps=True,
+    supports_steps=True, stopping_conditions=[dict(trait='new', value='new')],
 )
 NOT_CHANGED = {'id': 'known from the name of the file', 'plugin': 'known from the folder of the file',
-               'module': 'the code of a planner', 'stopping_conditions': 'a planner that has them cannot be loaded'}
+               'module': 'the code of a planner'}
 EVERYTHING = '785baa02-df5d-450a-ab3a-1a863f22b4b0'  # The adversary with all abilities.
 SERVER_MADE = {('adversaries', EVERYTHING), ('objectives', DEFAULT_OBJECTIVE_ID)}
 # Older than this test: a change of these fields is refused or not the same later. The test fails once one of them works, so

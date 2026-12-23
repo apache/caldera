@@ -70,7 +70,7 @@ FILES = {
     'abilities': (Ability, dict(TECHNIQUE, platforms=dict(linux=dict(sh=dict(command='whoami'))))),
     'adversaries': (Adversary, dict(description='', atomic_ordering=[], objective='one')),
     'objectives': (Objective, dict(description='', goals=[])),
-    'planners': (Planner, dict(description='', module='app.none', params={}, stopping_conditions=[])),
+    'planners': (Planner, dict(description='', module='app.none', params={}, stopping_conditions=[dict(trait='c', value='d')])),
     'sources': (Source, dict(facts=[])),
 }
 TEXTS = {'planners': 'description'}  # planners are told apart by their name
@@ -253,7 +253,8 @@ class TestObjectFiles:
                 before = stored.everything()
                 await stored.rest_svc.update_planner(dict(name=object_id, stopping_conditions=[]))
                 after = stored.everything()
-                assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {('file', stored.path('planners', object_id))}
+                assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {
+                    ('planners', object_id), ('file', stored.path('planners', object_id))}
 
     @pytest.mark.parametrize('way', {**WAYS, **WAYS_BY_NAME})
     async def test_not_an_object_of_another_kind_with_the_same_id(self, stored, aiohttp_client, way):

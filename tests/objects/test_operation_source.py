@@ -68,7 +68,6 @@ ABSTRACT = {DataEncoder: PlainTextEncoder}  # an example of each class that has 
 
 LEFT_OUT = {
     'access': 'set on the object',
-    'stopping_conditions': 'a planner takes them in another form than its schema gives',
 }
 
 NEEDED = {

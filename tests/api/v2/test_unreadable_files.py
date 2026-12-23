@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import functools
 import inspect
 import pathlib
 
@@ -37,6 +38,7 @@ OBJECTS = dict(
     sources=lambda: Source(id='unreadable', name='old', facts=[]),
 )
 HEALTHY = 'id: unreadable\nname: old\n'
+WRONG_VALUES = ({'wrong': 1}, ['wrong'], [None], [{}], None, 5)
 NO_MAPPING = ('[', '', 'text', '- entry')
 DAMAGED = (*NO_MAPPING, 'id: unreadable\nplugin: [wrong]\nlimits: wrong\n')
 
@@ -83,3 +85,39 @@ class TestUnreadableFiles:
                 if resp.status >= 500 or (resp.status >= 400 and not unchanged):
                     failed.setdefault(kind, []).append(content)
         assert failed == self.KNOWN_ISSUES
+
+    async def test_refused_value_changes_nothing(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
+        """Every field of every kind gets values of another form. A refused one leaves the file and the object as they were, and
+        whatever the answer is, the next start can read the file."""
+        monkeypatch.chdir(tmp_path)
+        data_svc = BaseService.get_service('data_svc')
+        failed, refused = set(), 0
+        for kind, url in self._get_update_routes(api_v2_client):
+            path = pathlib.Path('data', kind, 'discovery' if kind == 'abilities' else '', 'unreadable.yml')
+            path.parent.mkdir(parents=True)
+            data_svc.ram[kind].clear()
+            obj = OBJECTS[kind]()
+            obj.access = BaseWorld.Access.RED
+            await data_svc.store(obj)
+            path.write_text(HEALTHY)
+            assert (await api_v2_client.patch(url, cookies=api_cookies, json=dict(name='old'))).status == 200
+            first, before = path.read_text(), obj.display
+            for field in [field.data_key or name for name, field in obj.schema.load_fields.items()]:
+                for wrong in WRONG_VALUES:
+                    status = (await api_v2_client.patch(url, cookies=api_cookies, json={field: wrong})).status
+                    if status == 200:
+                        data_svc.ram[kind].clear()
+                    elif path.read_text() != first or [o.display for o in data_svc.ram[kind]] != [before]:
+                        failed.add((kind, field, str(wrong)))
+                    refused += status != 200
+                    load = data_svc.load_ability_file if kind == 'abilities' else functools.partial(data_svc.load_yaml_file, type(obj))
+                    try:
+                        await load(str(path), BaseWorld.Access.RED)
+                    except Exception:
+                        failed.add((kind, field, str(wrong)))
+                    path.write_text(first)
+                    data_svc.ram[kind].clear()
+                    await load(str(path), BaseWorld.Access.RED)
+                    before = data_svc.ram[kind][0].display
+        assert failed == set()
+        assert refused >= 206
