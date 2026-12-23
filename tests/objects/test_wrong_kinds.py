@@ -23,13 +23,15 @@ import pytest
 from app.objects.c_adversary import Adversary, AdversarySchema
 from app.objects.c_objective import Objective
 from app.objects.c_source import Adjustment, Source, SourceSchema
-from tests.wrong_kinds import KINDS, find_schemas, get_hook_names, get_places
+from tests.wrong_kinds import (
+    FAULTY_FIELDS, KINDS, REFUSED_FIELDS, find_schemas, get_deep_places, get_hook_names, get_places, get_value, make_example
+)
 
 SCHEMAS = {schema.__name__: schema for schema in find_schemas()}
 # Known faults, older than these tests: an object without its parts ends in an error that is no refusal. An entry has to go when
 # its schema is repaired.
 KNOWN_FAULTS = {
-    **dict.fromkeys(('AdjustmentSchema', 'InstructionSchema', 'ObfuscatorSchema', 'ResultSchema', 'StepValueSchema'), {}),  # no request loads them so
+    **dict.fromkeys(('InstructionSchema', 'ObfuscatorSchema', 'ResultSchema', 'StepValueSchema'), {}),  # no request loads them so
     **dict.fromkeys(('PlannerSchema', 'PlannerLoadSchema'), dict(stopping_conditions=[dict(trait='text')])),
 }
 
@@ -58,6 +60,7 @@ class TestWrongKinds:
         assert len(SCHEMAS) >= 68
         assert sum(bool(schema._hooks.get('pre_load')) for schema in SCHEMAS.values()) >= 14
         assert sum(1 for schema in SCHEMAS.values() for _ in get_places(schema())) >= 3440
+        assert sum(1 for schema in SCHEMAS.values() for _ in get_deep_places(schema())) >= 5231
         assert 'phases' in get_hook_names(AdversarySchema())
 
     @pytest.mark.parametrize('name', SCHEMAS)
@@ -66,6 +69,34 @@ class TestWrongKinds:
         """`partial` is how PUT and PATCH load an object."""
         faults = list(_find_faults(SCHEMAS[name](partial=partial)))
         assert not faults, '%d faults\n%s' % (len(faults), '\n'.join(faults))
+
+    @pytest.mark.parametrize('name', SCHEMAS)
+    @pytest.mark.parametrize('partial', [False, True], ids=['whole', 'partial'])
+    def test_one_wrong_value_in_a_valid_object_is_refused(self, name, partial):
+        """The object is valid except for one field, at any depth: it has no value, one of the wrong kind, or nobody knows the field."""
+        schema, faults = SCHEMAS[name](partial=partial), []
+        schema.load(make_example(schema))
+        for place in get_deep_places(schema):
+            case = '%s = %r' % ('.'.join(map(str, place.path)), get_value(place.body, place.path))
+            try:
+                schema.load(copy.deepcopy(place.body))
+            except ma.ValidationError as e:
+                if repr(place.name) not in str(e.normalized_messages()):
+                    faults.append('%s: the error does not name the field: %s' % (case, e))
+            except Exception as e:
+                faults.append('%s: %r' % (case, e))
+            else:
+                if place.refused:
+                    faults.append('%s: taken' % case)
+        assert not faults, '%d faults\n%s' % (len(faults), '\n'.join(faults))
+
+    @pytest.mark.parametrize('name, field', sorted(REFUSED_FIELDS | FAULTY_FIELDS))
+    def test_fields_that_no_example_has_are_still_not_taken(self, name, field):
+        schema = SCHEMAS[name]()
+        value = make_example(schema.load_fields[field])
+        with pytest.raises(ma.ValidationError if (name, field) in REFUSED_FIELDS else Exception) as error:
+            schema.load(dict(make_example(schema), **{field: value}))
+        assert ((name, field) in REFUSED_FIELDS) == (isinstance(error.value, ma.ValidationError) and field in error.value.messages)
 
     @pytest.mark.parametrize('name', KNOWN_FAULTS)
     def test_known_faults_are_still_there(self, name):

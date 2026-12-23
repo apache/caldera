@@ -60,7 +60,11 @@ class AbilitySchema(ma.Schema):
     def build_ability(self, data, **kwargs):
         if 'technique' in data:
             data['technique_name'] = data.pop('technique')
-        return None if kwargs.get('partial') is True else Ability(**data)
+        if kwargs.get('partial') is True:
+            return None
+        if data.get('access'):
+            raise ma.ValidationError('An ability gets its access from the user who creates it, it cannot be sent.', 'access')
+        return Ability(**data)
 
 
 class Ability(FirstClassObjectInterface, BaseObject):

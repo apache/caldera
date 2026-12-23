@@ -17,35 +17,61 @@
 
 import json
 import pathlib
+import shutil
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.objects.c_ability import Ability
-from app.objects.c_adversary import Adversary
+from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
+from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_goal import Goal
+from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from tests.wrong_kinds import KINDS, get_places
+from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_places, get_value, make_example
 
-# One stored object for each kind that a request can change.
+DAY = 24 * 60 * 60  # seconds: an agent that may be silent so long does not turn into a lost one while a test runs
+
+
+def make_operation():
+    """An operation with a command that an agent has taken."""
+    link = Link(id=STORED, paw=STORED, command='cnVu', ability=OBJECTS['abilities'](), executor=Executor(name='sh', platform='linux', command='run'),
+                status=Link.states.fget(None)['EXECUTE'])
+    link.access, link.collect = BaseWorld.Access.RED, link.decide
+    operation = Operation(id=STORED, name='old', group='', agents=[OBJECTS['agents']()], adversary=OBJECTS['adversaries'](), planner=OBJECTS['planners'](),
+                          source=OBJECTS['sources'](), access=BaseWorld.Access.RED)
+    operation.chain = [link]
+    operation.set_start_details()
+    return operation
+
+
+# One stored object for each kind that a request can change or name.
 OBJECTS = dict(
-    abilities=lambda: Ability(ability_id='stored', name='old', tactic='discovery', technique_id='T1', technique_name='test',
+    abilities=lambda: Ability(ability_id=STORED, name='old', tactic='discovery', technique_id='T1', technique_name='test',
                               executors=[Executor(name='sh', platform='linux', command='run')]),
-    adversaries=lambda: Adversary(adversary_id='stored', name='old', atomic_ordering=['stored']),
-    agents=lambda: Agent(paw='stored', sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux'),
-    objectives=lambda: Objective(id='stored', name='old', goals=[Goal(target='a', value='b')]),
-    planners=lambda: Planner(planner_id='stored', name='old', module='app.planners.atomic', params={}),
-    sources=lambda: Source(id='stored', name='old', facts=[]),
+    adversaries=lambda: Adversary(adversary_id=STORED, name='old', atomic_ordering=[STORED]),
+    agents=lambda: Agent(paw=STORED, sleep_min=1, sleep_max=DAY, watchdog=0, executors=['sh'], platform='linux'),
+    objectives=lambda: Objective(id=STORED, name='old', goals=[Goal(target='a', value='b')]),
+    planners=lambda: Planner(planner_id=STORED, name='atomic', description='test', module='app.planners.atomic', params={}),
+    sources=lambda: Source(id=STORED, name='basic', facts=[]),
+    obfuscators=lambda: Obfuscator(name='plain-text', description='test', module='app.obfuscators.plain_text'),
+    operations=make_operation,
+    schedules=lambda: Schedule(id=STORED, schedule='0 0 * * *', task=make_operation()),
 )
 FILES = {'objectives', 'adversaries', 'abilities', 'planners', 'sources'}
 SAVES = ('POST', 'PUT', 'PATCH')
 # A known fault, older than these tests: a planner cannot be loaded with stopping conditions. The entry has to go when it can.
 KNOWN_FAULTS = {('PATCH', '/api/v2/planners/{planner_id}', 'stopping_conditions', '[{"trait": "text"}]')}
+# The same for these: they refuse an unknown field without its name.
+UNNAMED = {('DELETE', '/api/v2/facts', 'unknown'), ('DELETE', '/api/v2/relationships', 'unknown')}
 
 
 class Api:
@@ -56,15 +82,22 @@ class Api:
         self.data_svc = BaseService.get_service('data_svc')
 
     async def seed(self):
+        await self.data_svc.store(Objective(id=DEFAULT_OBJECTIVE_ID, name='default'))
         for kind, make in OBJECTS.items():
             obj = make()
             obj.access = BaseWorld.Access.RED
             await self.data_svc.store(obj)
             if kind in FILES:
                 folder = pathlib.Path('data', kind, 'discovery' if kind == 'abilities' else '')
-                folder.mkdir(parents=True)
+                folder.mkdir(parents=True, exist_ok=True)
                 content = json.dumps([obj.display] if kind == 'abilities' else obj.display)  # JSON is YAML too
-                (folder / 'stored.yml').write_text(content)
+                (folder / (STORED + '.yml')).write_text(content)
+
+    async def reset(self):
+        for objects in self.data_svc.ram.values():
+            objects.clear()
+        shutil.rmtree('data', ignore_errors=True)
+        await self.seed()
 
     def get_routes(self):
         """Every route that takes an object as JSON, with its schema, read from the routes of the app."""
@@ -76,7 +109,7 @@ class Api:
     async def send(self, method, path, body):
         """Send a body, also `null`, to the stored object."""
         for name in ('id', 'paw', 'ability_id', 'adversary_id', 'planner_id', 'link_id', 'name'):
-            path = path.replace('{%s}' % name, 'stored')
+            path = path.replace('{%s}' % name, STORED)
         resp = await self.client.request(method, path, cookies=self.cookies, data=json.dumps(body),
                                          headers={'Content-Type': 'application/json'})
         return resp.status, await resp.text()
@@ -90,6 +123,7 @@ class Api:
 @pytest.fixture
 async def api(api_v2_client, api_cookies, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Operation, 'run', AsyncMock())  # these tests are about the request, not about the work it starts
     config = {name: dict(values) for name, values in BaseWorld._app_configuration.items()}
     api = Api(api_v2_client, api_cookies)
     await api.seed()
@@ -131,6 +165,34 @@ class TestWrongKindsInRequests:
         assert len(routes) >= 34 and places >= 3052, 'Fewer than on the day this test was written: %d, %d' % (len(routes), places)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
         assert known == KNOWN_FAULTS
+
+    async def test_one_wrong_value_in_a_valid_object_is_refused(self, api, refusal):
+        """Send an object that is valid except for one field, at any depth: without a value, with a value of the wrong kind, or with
+        a field that nobody knows. If it is refused, the answer names the field and nothing is changed."""
+        places, faults, unnamed = 0, [], set()
+        for method, path, schema in api.get_routes():
+            await api.reset()
+            status, answer = await api.send(method, path, make_example(schema))
+            if status >= 300:
+                faults.append('%s %s refuses its example: %s %s' % (method, path, status, answer))
+            await api.reset()
+            before = api.get_state()
+            for place in get_deep_places(schema):
+                places += 1
+                status, answer = await api.send(method, path, place.body)
+                after = api.get_state()
+                if 400 <= status < 500 and place.name not in answer and (method, path, place.name) in UNNAMED and after == before:
+                    unnamed.add((method, path, place.name))
+                elif status >= 500 or status >= 400 and (place.name not in answer or after != before) or place.refused and status != refusal:
+                    faults.append('%s %s %s = %s: %s %s%s' % (
+                        method, path, '.'.join(map(str, place.path)), json.dumps(get_value(place.body, place.path)), status,
+                        ' '.join(answer.split())[:200], '' if after == before else ', and it changed something'))
+                if after != before:
+                    await api.reset()
+                    before = api.get_state()
+        assert places >= 3725, 'Fewer than on the day this test was written: %d' % places
+        assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
+        assert unnamed == UNNAMED
 
     @pytest.mark.parametrize('method', ['PUT', 'PATCH'])
     @pytest.mark.parametrize('field, value', [('facts', [dict(value='1')]), ('relationships', [dict(edge='has')]), ('rules', [{}])])

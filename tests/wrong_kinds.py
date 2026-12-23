@@ -16,9 +16,13 @@
 # under the License.
 
 """Finds the places in the core schemas where a value of the wrong kind can be put: a list in the place of an object, a text in
-the place of a list, an object without its parts. The tests of the schemas and of the API share it. The schemas, their fields and
-the names that only a `pre_load` hook knows are read from the code."""
+the place of a list, an object without its parts, and the same at any depth of an object that is right everywhere else. The tests of
+the schemas and of the API share it. The schemas, their fields and the names that only a `pre_load` hook knows are read from the
+code."""
 
+import copy
+import datetime
+import functools
 import importlib
 import pkgutil
 from collections import namedtuple
@@ -28,11 +32,39 @@ import marshmallow as ma
 
 import app.api.v2.schemas
 import app.objects
+from app.objects.c_adversary import STEP_PLATFORMS
+from app.objects.c_operation import Operation
 
 KINDS = dict(null=None, text='text', number=5, flag=True, list=['text'], object={'wrong': 'text'})
 
-# name: the field, None for the whole body. body: what is sent. refused: False if the value may also be taken.
-Place = namedtuple('Place', 'name body refused')
+# name: the field, None for the whole body. body: what is sent. refused: False if the value may also be taken. path: the way to a
+# field that is not one of the body itself.
+Place = namedtuple('Place', 'name body refused path', defaults=[()])
+
+STORED = 'stored'  # the id of the objects that the tests of the API have
+
+# Valid values that a field does not tell. If one is no longer valid, the example of its schema is refused, which the tests see.
+EXAMPLES = {
+    ('ConfigUpdateSchema', 'prop'): 'ability_refresh',
+    ('ConfigUpdateSchema', 'value'): '60',
+    ('ExecutorSchema', 'name'): 'sh',
+    ('LinkSchema', 'paw'): STORED,
+    ('OperationSchema', 'jitter'): '2/8',
+    ('OperationSchema', 'obfuscator'): 'plain-text',
+    ('OperationSchema', 'state'): Operation.States.RUNNING.value,
+    ('StepMetadataSchema', 'executor_facts'): {STEP_PLATFORMS[0]: [dict(trait='trait', value='value')]},
+}
+# Fields that no valid object has, because the server refuses them: the examples have none, and one more place has a valid value.
+REFUSED_FIELDS = {('AbilitySchema', 'access'), ('VisibilitySchema', 'adjustments')}
+# Known faults, older than these tests: a valid value in these fields ends in an error that is no refusal. The examples have none.
+# An entry has to go when its schema is repaired.
+FAULTY_FIELDS = {
+    ('PlannerSchema', 'stopping_conditions'), ('PlannerLoadSchema', 'stopping_conditions'),
+    # The next schemas only show an object, no request loads them.
+    ('OperationSchemaAlt', 'hosts'), ('PluginChangeResultSchema', 'not_loaded'), ('PluginChangeResultSchema', 'reasons'),
+    ('PluginChangeResultSchema', 'saved'),
+    ('VisibilitySchema', 'score'),
+}
 
 
 def find_schemas():
@@ -116,3 +148,104 @@ def get_places(schema):
     for name in get_hook_names(schema):
         for value in KINDS.values():
             yield from (Place(name, {name: v}, False) for v in (value, [value], {'wrong': value}))
+
+
+def _get_part_names(schema):
+    """The names of the fields that a valid object can have."""
+    names = {name: field.data_key or name for name, field in schema.load_fields.items()}
+    return [key for name, key in names.items() if (type(schema).__name__, name) not in REFUSED_FIELDS | FAULTY_FIELDS and not _is_ignored(schema, key)]
+
+
+def _get_field(schema, key):
+    return next(field for name, field in schema.load_fields.items() if key == (field.data_key or name))
+
+
+def make_example(field):
+    """A valid value for a field; for a schema an object with every field that it can have."""
+    if isinstance(field, ma.Schema):
+        return {key: make_example(_get_field(field, key)) for key in _get_part_names(field)}
+    known = EXAMPLES.get((type(field.parent).__name__, field.name), field.metadata.get('example'))
+    choices = [choice for check in field.validators if isinstance(check, ma.validate.OneOf) for choice in check.choices]
+    if known or choices:
+        return copy.deepcopy(known or choices[0])
+    if hasattr(field, 'enum'):
+        return next(iter(field.enum)).name
+    if isinstance(field, ma.fields.Nested):
+        return [make_example(field.schema)] if field.many else make_example(field.schema)
+    if isinstance(field, ma.fields.List):
+        return [make_example(field.inner)]
+    if isinstance(field, ma.fields.Dict):
+        return {'key': make_example(field.value_field) if field.value_field else 'text'}
+    if isinstance(field, ma.fields.Boolean):
+        return True
+    if isinstance(field, ma.fields.Number):
+        return 1
+    if isinstance(field, ma.fields.DateTime):
+        return datetime.datetime(2021, 1, 1).strftime(field.format)
+    return field.name or 'text'  # the names differ, so it is seen when a hook puts one value in the place of another
+
+
+def _find_objects(field, value, path=()):
+    """Every object in a valid value, at any depth: the way to it and its schema."""
+    if isinstance(field, ma.fields.Nested) and not field.many:
+        field = field.schema
+    if isinstance(field, ma.Schema):
+        yield path, field
+        for key in _get_part_names(field):
+            yield from _find_objects(_get_field(field, key), value[key], (*path, key))
+    elif isinstance(field, (ma.fields.List, ma.fields.Nested)):
+        yield from _find_objects(field.inner if isinstance(field, ma.fields.List) else field.schema, value[0], (*path, 0))
+    elif isinstance(field, ma.fields.Dict) and field.value_field:
+        key = next(iter(value))
+        yield from _find_objects(field.value_field, value[key], (*path, key))
+
+
+def get_value(body, path):
+    return functools.reduce(lambda part, key: part[key], path, body)
+
+
+def _put(body, path, value):
+    """A copy of a body with another value at the end of a path."""
+    body = copy.deepcopy(body)
+    get_value(body, path[:-1])[path[-1]] = value
+    return body
+
+
+def _is_replaced(objects, body, path):
+    """True if a `pre_load` hook of an object on the way takes the value away or puts another one in its place."""
+    for start, schema in objects:
+        if path[:len(start)] == start:
+            data = copy.deepcopy(get_value(body, start))
+            try:
+                for hook in schema._hooks.get('pre_load', []):
+                    data = getattr(schema, hook[0])(data)
+            except Exception:  # The load of the whole object shows whether it is a refusal.
+                continue
+            try:
+                if get_value(data, path[len(start):]) != get_value(body, path):
+                    return True
+            except (KeyError, IndexError):
+                return True
+    return False
+
+
+def get_deep_places(schema):
+    """Every field at any depth of an object that is valid everywhere else, one at a time: without a value, and with each value of
+    the wrong kind. And every object at any depth with a field that nobody knows, and with one that the server refuses."""
+    example = make_example(schema)
+    objects = list(_find_objects(schema, example))
+
+    def make_place(path, value, refused):
+        return Place(path[-1], _put(example, path, value), refused, path)
+
+    for start, part in objects:
+        inside = any(_is_replaced(objects, example, start[:end]) for end in range(1, len(start) + 1))
+        yield make_place((*start, 'unknown'), 'text', part.unknown == ma.RAISE and not inside)
+        for name, field in part.load_fields.items():
+            path = (*start, field.data_key or name)
+            if (type(part).__name__, name) in REFUSED_FIELDS:
+                yield make_place(path, make_example(field), False)
+            if path[-1] in _get_part_names(part):
+                refused = not inside and not _is_replaced(objects, example, path)
+                yield make_place(path, None, refused and not field.allow_none and not _is_replaced(objects, _put(example, path, None), path))
+                yield from (make_place(path, value, refused) for value in _get_wrong_values(field))

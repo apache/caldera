@@ -22,9 +22,6 @@ from app.utility.base_object import BaseObject
 
 class ParserConfigSchema(ma.Schema):
 
-    class Meta:
-        unknown = ma.INCLUDE
-
     source = ma.fields.String(required=True)
     edge = ma.fields.String(load_default=None)
     target = ma.fields.String(load_default=None)
@@ -34,7 +31,7 @@ class ParserConfigSchema(ma.Schema):
     def check_edge_target(self, in_data, **_):
         if isinstance(in_data, dict) and all(k in in_data for k in ['edge', 'target']) \
                 and (in_data['edge'] is None) and (in_data['target'] is not None):
-            raise ma.ValidationError('Target provided without an edge.')
+            raise ma.ValidationError('Target provided without an edge.', 'edge')
         return in_data
 
     @ma.post_load()

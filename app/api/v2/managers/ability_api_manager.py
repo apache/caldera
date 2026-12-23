@@ -87,7 +87,7 @@ class AbilityApiManager(BaseApiManager):
 
         # Validate tactic, used for directory creation, lower case if present
         if 'tactic' in data:
-            if not validator.fullmatch(data['tactic']):
+            if not isinstance(data['tactic'], str) or not validator.fullmatch(data['tactic']):
                 raise JsonHttpBadRequest(f'Invalid ability tactic {data["tactic"]}. Tactics can only contain '
                                          'alphanumeric characters, hyphens, and underscores.')
             data['tactic'] = data['tactic'].lower()
