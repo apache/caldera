@@ -379,24 +379,16 @@ class BaseKnowledgeService(BaseService):
         """
         if not criteria:
             return obj
-        criteria_matches = []
-        for k, v in criteria.items():
-            if type(v) is tuple:
-                for val in v:
-                    if getattr(obj, k) == val:
-                        criteria_matches.append(True)
-            else:
-                if getattr(obj, k) == v:
-                    criteria_matches.append(True)
-                elif isinstance(getattr(obj, k), Fact):  # this is a match based on a fact object in a relationship
-                    if isinstance(v, Fact):
-                        if getattr(obj, k) == v:
-                            criteria_matches.append(True)
-                    elif self._wildcard_match(getattr(obj, k), v):
-                        criteria_matches.append(True)
-                else:  # Wildcard match check
-                    if (k == 'source' and isinstance(obj, Fact)) or (k == 'origin' and isinstance(obj, Relationship)):
-                        if getattr(obj, k) == WILDCARD_STRING:
-                            criteria_matches.append(True)
-        if len(criteria_matches) >= len(criteria) and all(criteria_matches):
+        # A list, so that a field that does not exist is an error, whatever the other criteria say
+        if all([self._criterion_holds(obj, k, v) for k, v in criteria.items()]):
             return obj
+
+    def _criterion_holds(self, obj, k, v):
+        held = getattr(obj, k)
+        if type(v) is tuple:
+            return any(held == val for val in v)
+        if held == v:
+            return True
+        if isinstance(held, Fact):  # this is a match based on a fact object in a relationship
+            return not isinstance(v, Fact) and bool(self._wildcard_match(held, v))
+        return held == WILDCARD_STRING and (k == 'source' and isinstance(obj, Fact) or k == 'origin' and isinstance(obj, Relationship))

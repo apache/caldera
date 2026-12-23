@@ -30,18 +30,11 @@ class BaseObject(BaseWorld):
         self._created = self.get_current_timestamp()
 
     def match(self, criteria):
+        """Return this object if every criterion holds, else None. A tuple holds if one of its values is the value of the field."""
         if not criteria:
             return self
-        criteria_matches = []
-        for k, v in criteria.items():
-            if type(v) is tuple:
-                for val in v:
-                    if getattr(self, k) == val:
-                        criteria_matches.append(True)
-            else:
-                if getattr(self, k) == v:
-                    criteria_matches.append(True)
-        if len(criteria_matches) >= len(criteria) and all(criteria_matches):
+        # A list, so that a field that does not exist is an error, whatever the other criteria say
+        if all([any(getattr(self, k) == val for val in (v if type(v) is tuple else (v,))) for k, v in criteria.items()]):
             return self
 
     def update(self, field, value):
