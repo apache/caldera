@@ -248,8 +248,9 @@ async def _by_tcp(server, contact, message):
     """A session never names a link itself: Caldera sends it a command and takes the reply as the result."""
     [result] = message['results']
     command = Instruction(id=result['id'], command=result['output'], executor='sh', sleep=0)
-    reader = mock.Mock(read=mock.AsyncMock(return_value=json.dumps(dict(status=0, response='text')).encode()))
-    contact.tcp_handler.sessions.append(TCPSession(id=1, paw=PAW, reader=reader, writer=mock.Mock()))
+    reader, writer = asyncio.StreamReader(), mock.Mock(is_closing=mock.Mock(return_value=False))
+    reader.feed_data(json.dumps(dict(status=0, response='text')).encode())
+    contact.tcp_handler.sessions.append(TCPSession(id=1, paw=PAW, reader=reader, writer=writer))
     with mock.patch.object(server.contact_svc, '_get_instructions', mock.AsyncMock(return_value=[command])):
         await contact.handle_sessions()
     contact.tcp_handler.sessions.clear()

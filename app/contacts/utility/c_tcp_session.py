@@ -26,6 +26,11 @@ class TCPSession(BaseObject):
     def unique(self):
         return self.hash('%s' % self.paw)
 
+    @property
+    def ended(self):
+        """Whether the agent or the contact has closed the connection."""
+        return self._reader.at_eof() or self._writer.is_closing()
+
     def __init__(self, id, paw, reader, writer):
         super().__init__()
         self.id = id

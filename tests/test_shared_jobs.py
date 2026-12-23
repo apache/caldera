@@ -186,8 +186,10 @@ class Sessions(Feed):
         return count - 1 + len(ODD)
 
     def _add_session(self, agent, number, reply):
-        writer = SimpleNamespace(write=lambda data: self.turns.append(data) if agent.paw == 'good' and data == b'ls\n' else None)
-        self.job.tcp_handler.sessions.append(TCPSession(number, agent.paw, SimpleNamespace(read=mock.AsyncMock(return_value=reply)), writer))
+        writer = SimpleNamespace(write=lambda data: self.turns.append(data) if agent.paw == 'good' and data == b'ls\n' else None,
+                                 is_closing=lambda: False, transport=mock.Mock())
+        reader = SimpleNamespace(read=mock.AsyncMock(return_value=reply), at_eof=lambda: False)
+        self.job.tcp_handler.sessions.append(TCPSession(number, agent.paw, reader, writer))
 
 
 class Messages(Feed):

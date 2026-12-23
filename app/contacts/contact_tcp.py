@@ -100,7 +100,7 @@ class Contact(BaseWorld):
             raise
 
     async def handle_sessions(self):
-        for session in self.tcp_handler.sessions:
+        for session in [s for s in self.tcp_handler.sessions if not s.ended]:
             try:
                 _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
                 for instruction in instructions:
@@ -131,8 +131,14 @@ class TcpSessionHandler(BaseWorld):
         self.sessions = []
 
     async def refresh(self):
+        """Take the sessions off the list whose connection has ended. The blank that the others get does nothing at the
+        agent, but if the agent is no longer there, the connection ends because of it."""
         refreshed_sessions = []
         for session in self.sessions:
+            if session.ended:
+                self.log.debug('The connection of session %s has ended. Removing from session pool.', session.id)
+                session.end()
+                continue
             try:
                 session.write_bytes(str.encode(' '))
                 refreshed_sessions.append(session)
@@ -162,6 +168,10 @@ class TcpSessionHandler(BaseWorld):
         except Exception as e:
             self.log.debug('Agent %s did not confirm its name: %s', agent.paw, e)
             return
+        # an agent has one connection and makes a new one when it has lost that, which may still look alive here
+        for old_session in [s for s in self.sessions if s.paw == agent.paw]:
+            old_session.end()
+            self.sessions.remove(old_session)
         self.sessions.append(new_session)
 
     async def send(self, session_id: int, cmd: str, timeout: int = 60) -> Tuple[int, str, str, str]:
@@ -174,7 +184,7 @@ class TcpSessionHandler(BaseWorld):
         """
         try:
             try:
-                session = next(i for i in self.sessions if i.id == int(session_id))
+                session = next(i for i in self.sessions if i.id == int(session_id) and not i.ended)
             except StopIteration:
                 msg = f'Could not find session with ID {session_id}'
                 self.log.error(msg)

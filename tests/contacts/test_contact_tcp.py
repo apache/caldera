@@ -51,6 +51,9 @@ class _MockReader:
     async def readline(self):
         return b'\n'
 
+    def at_eof(self):
+        return False
+
 
 class _MockWriter:
     def __init__(self):
@@ -59,6 +62,9 @@ class _MockWriter:
 
     def write(self, data):
         self.written.append(data)
+
+    def is_closing(self):
+        return self.transport.abort.called
 
 
 class _PieceReader(asyncio.StreamReader):
@@ -106,13 +112,13 @@ class TestTcpSessionHandler:
     def test_refresh_with_socket_errors(self, event_loop):
         handler = TcpSessionHandler(services=None, log=logger)
 
-        session_with_socket_error = mock.Mock()
+        session_with_socket_error = mock.Mock(ended=False)
         session_with_socket_error.write_bytes.side_effect = socket.error()
 
         handler.sessions = [
             session_with_socket_error,
             session_with_socket_error,
-            mock.Mock()
+            mock.Mock(ended=False)
         ]
 
         event_loop.run_until_complete(handler.refresh())
@@ -122,9 +128,9 @@ class TestTcpSessionHandler:
     def test_refresh_without_socket_errors(self, event_loop):
         handler = TcpSessionHandler(services=None, log=logger)
         handler.sessions = [
-            mock.Mock(),
-            mock.Mock(),
-            mock.Mock()
+            mock.Mock(ended=False),
+            mock.Mock(ended=False),
+            mock.Mock(ended=False)
         ]
 
         event_loop.run_until_complete(handler.refresh())
@@ -149,8 +155,9 @@ class TestTcpSessionHandler:
 
     async def test_session_numbers_come_from_the_secrets_module(self, tcp_c2):
         profile = dict(executors='sh', platform='linux', host='Caldera')
+        agents = [(mock.Mock(paw='testpaw%d' % number), []) for number in range(50)]
         with mock.patch.object(TcpSessionHandler, '_handshake', side_effect=lambda reader: dict(profile)), \
-                mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(paw='testpaw'), [])), \
+                mock.patch.object(ContactService, 'handle_heartbeat', side_effect=agents), \
                 mock.patch.object(secrets, 'randbelow', wraps=secrets.randbelow) as randbelow:
             for _ in range(50):
                 await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=_MockWriter())
@@ -171,6 +178,42 @@ class TestTcpSessionHandler:
                                                       reader=_stream(json.dumps(answer).encode())))
 
         assert await tcp_c2.tcp_handler.send(str(number), 'whoami') == (0, '/tmp', 'done', '')
+
+    @pytest.mark.parametrize('ended_by', ['agent', 'contact'])
+    async def test_session_whose_connection_ended_is_not_used(self, tcp_c2, ended_by):
+        """Neither before nor after it is taken off the list"""
+        ended = TCPSession(id=1, paw='ended', reader=_stream(b'', closed=ended_by == 'agent'), writer=_MockWriter())
+        open_one = TCPSession(id=2, paw='open', reader=_stream(b''), writer=_MockWriter())
+        if ended_by == 'contact':
+            ended.end()
+        tcp_c2.tcp_handler.sessions += [ended, open_one]
+
+        with mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(), [])) as heartbeat:
+            await tcp_c2.handle_sessions()
+        assert [call.kwargs['paw'] for call in heartbeat.mock_calls] == ['open']
+        for _ in range(2):
+            assert await tcp_c2.tcp_handler.send(1, 'whoami') == (1, '~$ ', 'Could not find session with ID 1', '')
+            await tcp_c2.tcp_handler.refresh()
+            assert tcp_c2.tcp_handler.sessions == [open_one]
+        assert ended._writer.written == [] and ended._writer.transport.abort.called
+
+    async def test_agent_that_comes_back_has_one_session(self, tcp_c2):
+        """A command that waits in the old session for an answer is reported as failed."""
+        reader, writer, other = asyncio.StreamReader(), _MockWriter(), _session(_stream(b''))
+        writer.transport.abort.side_effect = reader.feed_eof
+        old = TCPSession(id=1, paw='testpaw', reader=reader, writer=writer)
+        other.paw = 'other'
+        tcp_c2.tcp_handler.sessions += [old, other]
+        waiting = asyncio.ensure_future(tcp_c2.tcp_handler.send(1, 'whoami'))
+        await asyncio.sleep(0.01)
+
+        with mock.patch.object(TcpSessionHandler, '_handshake', return_value=dict(executors='sh')), \
+                mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(paw='testpaw'), [])):
+            await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=_MockWriter())
+
+        assert [session.paw for session in tcp_c2.tcp_handler.sessions] == ['other', 'testpaw']
+        assert old not in tcp_c2.tcp_handler.sessions and old.ended and not other.ended
+        assert (await asyncio.wait_for(waiting, 5))[0] == 1
 
     @pytest.mark.parametrize('confirms', [True, False], ids=['confirms', 'leaves'])
     async def test_agent_is_listed_once_it_has_confirmed_its_name(self, tcp_c2, confirms):
@@ -287,9 +330,9 @@ class TestTcpSessionHandler:
         assert session._writer.transport.abort.called
 
     @pytest.mark.parametrize('data, closed', [
-        (b'', True), (b'{"status": 0', True), (b'{"response": "}', True), (b'not json', False), (b'[{}]', False),
+        (b'{"status": 0', True), (b'{"response": "}', True), (b'not json', False), (b'[{}]', False),
         (b'\xff\xfe', False), (b'{"response": "\xff"}', False),
-    ], ids=['nothing', 'cut-off', 'cut-off-in-a-text', 'no-json', 'no-object', 'no-text', 'no-utf-8'])
+    ], ids=['cut-off', 'cut-off-in-a-text', 'no-json', 'no-object', 'no-text', 'no-utf-8'])
     async def test_answer_that_cannot_be_read_is_reported_and_ends_the_session(self, tcp_c2, data, closed):
         session = _session(_stream(data, closed=closed))
         tcp_c2.tcp_handler.sessions.append(session)
