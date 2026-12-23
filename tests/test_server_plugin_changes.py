@@ -500,6 +500,7 @@ def test_a_fresh_start_has_nothing_of_the_plugin(install, new_server):
 
 OWN_COLLECTION = '''
 
+from app.objects.c_adversary import Adversary
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 
@@ -510,6 +511,10 @@ class Own(FirstClassObjectInterface, BaseObject):
 
     def store(self, ram):
         ram['own'].append(self)
+
+
+class OwnProfile(Adversary):
+    pass
 
 
 async def expansion(services):
@@ -568,6 +573,21 @@ class TestCodeThatIsGone:
         _turn_on(installation, how)
         saved.write_bytes(before)
         assert installation.run(self.count) == 1
+
+    def test_one_in_a_collection_of_core_is_left_out_too(self, install, caplog):
+        """With the same line in the log. The line names nothing that comes from the files of the plugin, as the encoder does."""
+        installation, _ = self.make(install)
+
+        async def store(session):
+            await BaseService.get_service('data_svc').store(sys.modules['plugins.demo.hook'].OwnProfile(adversary_id='own', name=MINE))
+            BaseService.get_service('data_svc').ram['own'].clear()
+        installation.run(store)
+        _turn_off(installation, 'folder', killed=False)
+        _, of_users, _ = installation.run(_look_at_both)
+        assert of_users == {}
+        line, = [record.getMessage() for record in caplog.records if 'Left out' in record.getMessage()]
+        backup, = (installation.folder / 'data' / 'backup').iterdir()
+        assert 'adversaries of demo' in line and 'data_encoders' not in line and backup.name in line
 
     @pytest.mark.parametrize('chosen, held_by', [(True, None), (False, 'planners')], ids=['chosen plugin', 'held by something else'])
     def test_the_state_stays_as_it_is(self, install, chosen, held_by):

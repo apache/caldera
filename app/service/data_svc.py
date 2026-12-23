@@ -228,8 +228,11 @@ class DataService(DataServiceInterface, BaseService):
                 pickle.dumps(ram)
             except Exception:  # something else holds such an object, and the state could not be saved again
                 raise unpickler.error
-            if any(objects for kind, objects in left_out.items() if kind not in self.schema):
-                # A plugin can keep things in a collection of its own that no file has, such as what a user made there
+            # What the files of a plugin hold is read again when it is back. It can also have objects that no file has, such as what a
+            # user made in a collection of its own
+            left_out = {kind: objects if kind not in self.schema else [obj for obj in objects if not getattr(obj, 'plugin', None)]
+                        for kind, objects in left_out.items() if kind != 'data_encoders'}
+            if any(left_out.values()):
                 self.log.warning('Left out of the saved state, because the code of their plugin is gone: %s. The state as it was is in %s.' % (
                     ', '.join(sorted({'%s of %s' % (kind, plugin_of(obj)) for kind, objects in left_out.items() for obj in objects})),
                     self._back_up(['data/object_store'])))
