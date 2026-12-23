@@ -24,10 +24,12 @@ class AgentApiManager(BaseApiManager):
     def __init__(self, data_svc, file_svc):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
 
-    async def get_deploy_commands(self, ability_id: str = None):
+    async def get_deploy_commands(self, access: dict, ability_id: str = None):
+        """The commands of the ability with this id if it matches the caller's access. Without an id, those of the abilities
+        in the `deployments` setting, which is one for all teams."""
         deployment_abilities = []
         if ability_id:
-            deployment_abilities.extend(await self._data_svc.locate('abilities', {'ability_id': ability_id}))
+            deployment_abilities.extend(await self._data_svc.locate('abilities', {'ability_id': ability_id, **access}))
         else:
             for deployment_id in list(self.get_config(name='agents', prop='deployments')):
                 deployment_abilities.extend(await self._data_svc.locate('abilities', {'ability_id': deployment_id}))

@@ -156,7 +156,8 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(DeployCommandsSchema, description="Json dictionary representation of deploy "
                                                                        "commands, sorted by Ability ID")
     async def get_deploy_commands(self, request: web.Request):
-        deploy_commands = await self._api_manager.get_deploy_commands()
+        access = await self.get_request_permissions(request)
+        deploy_commands = await self._api_manager.get_deploy_commands(access)
         return web.json_response(deploy_commands)
 
     @aiohttp_apispec.docs(tags=['agents'],
@@ -175,5 +176,6 @@ class AgentApi(BaseObjectApi):
                                                                        "commands for the specified Ability ID")
     async def get_deploy_commands_for_ability(self, request: web.Request):
         ability_id = request.match_info.get('ability_id')
-        deploy_commands = await self._api_manager.get_deploy_commands(ability_id)
+        access = await self.get_request_permissions(request)
+        deploy_commands = await self._api_manager.get_deploy_commands(access, ability_id)
         return web.json_response(deploy_commands)
