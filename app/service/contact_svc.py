@@ -162,7 +162,7 @@ class ContactService(ContactServiceInterface, BaseService):
             await self._save(Result(**result))
             access = operation.access if operation else self.Access.RED
             await self.get_service('event_svc').fire_event(exchange='link', queue='completed', agent=agent.display,
-                                                           pid=result['pid'], link_id=result['id'],
+                                                           pid=result.get('pid', 0), link_id=result['id'],
                                                            access=access.value)
         if unknown:
             self.log.warning('Dropped %d result(s) for unknown links from agent %.100s', unknown, agent.paw)

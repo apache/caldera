@@ -20,6 +20,7 @@ others are counted in one line of the log.
 The contacts and routes are found at run time. A new contact needs a line in SENDERS that says how a message of an agent
 reaches it."""
 import asyncio
+import inspect
 import json
 import logging
 import re
@@ -42,6 +43,7 @@ from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_instruction import Instruction
 from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_result import Result
 from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -323,7 +325,7 @@ class TestResultsOfUnknownLinks:
         assert len(contacts) >= 9
         assert not set(contacts) ^ set(SENDERS), 'say in SENDERS how a message of an agent reaches each contact'
 
-        left, bring_results, lines = {}, set(), {}
+        left, bring_results, announced, lines = {}, set(), set(), {}
         for name, contact in contacts.items():
             unknown, before = 'unknown-%s-' % name + 'x' * 200, server.kept()  # could be the name of a file
             with caplog.at_level(logging.INFO):
@@ -336,7 +338,10 @@ class TestResultsOfUnknownLinks:
             await SENDERS[name](server, contact, dict(paw=PAW, results=[_result(known.id)]))
             if (RESULTS / known.id).exists():
                 bring_results.add(name)
+            if known.id in server.completed():
+                announced.add(name)
         assert not left
+        assert announced == bring_results
         assert bring_results == set(contacts) - set(BRING_NO_RESULTS)
         assert not {name: found for name, found in lines.items()
                     if len(found) > 1 or any(len(line) > SHORT or 'x' * 101 in line for line in found)}
@@ -479,6 +484,18 @@ class TestResultsOfGivenCommands:
         await server.send([_result(link.id)])
 
         assert (RESULTS / link.id).exists() and server.completed() == [link.id]
+
+    async def test_result_is_kept_and_announced_whatever_field_an_agent_leaves_out(self, server):
+        """The fields are found in the class of a result. An agent must send those without a value of their own."""
+        fields = inspect.signature(Result).parameters.values()
+        optional = [field.name for field in fields if field.default is not field.empty]
+        assert len(optional) >= 5
+        whole = dict(_result(''), agent_reported_time='2026-01-01T00:00:00Z')
+        for left_out in [[name] for name in optional] + [optional]:
+            link = await server.known_link()
+            await server.send([{name: value for name, value in dict(whole, id=link.id).items() if name not in left_out}])
+            assert (RESULTS / link.id).exists() and link.finish, left_out
+            assert server.completed()[-1:] == [link.id], left_out
 
     async def test_result_that_arrives_twice_is_kept_twice(self, server):
         link = await server.known_link()

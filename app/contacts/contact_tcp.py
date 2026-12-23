@@ -139,7 +139,7 @@ class Contact(BaseWorld):
                 await self.contact_svc.handle_heartbeat(**beacon)
                 await asyncio.sleep(instruction.sleep)
             except Exception as e:
-                self.log.debug('[-] operation exception: %s' % e)
+                self.log.error('Command %s of session %s failed: %r', instruction.id, session.id, e)
 
 
 class TcpSessionHandler(BaseWorld):
