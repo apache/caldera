@@ -333,6 +333,7 @@ class CrashingServer:
 @pytest.fixture(scope='module')
 def crashing_server(tmp_path_factory):
     """A CrashingServer in a new folder. Everything it changes in this process is put back."""
+    gc.collect()  # Python logs the unfinished tasks of earlier test files now, and not as an error of this server.
     config = {name: BaseWorld.strip_yml(ROOT / 'conf' / (file + '.yml'))[0] for name, file in SETTINGS.items()}
     config['main'].update(exfil_dir='exfil', reports_dir='reports', requirements={}, plugins=[])
     config['agents'].update({setting: [ability_id] for setting, ability_id in FIRST_COMMANDS.items()})
