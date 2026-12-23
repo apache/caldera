@@ -435,6 +435,19 @@ class TestContact:
 
         assert calls[fails:] == [[], ['one']]
 
+    async def test_pause_of_a_command_comes_before_the_next_one(self, tcp_c2):
+        commands = [Instruction(id=name, sleep=pause, command=BaseWorld.encode_string(name), executor='sh')
+                    for name, pause in (('one', 1), ('two', 0), ('three', 0))]
+        session, sent = _session(_PieceReader([_answer(command.id) for command in commands], 10 ** 9)), []
+        session._writer.write = lambda data: sent.append((data, asyncio.get_running_loop().time()))
+        tcp_c2.tcp_handler.sessions.append(session)
+
+        with mock.patch.object(ContactService, 'handle_heartbeat', return_value=(mock.Mock(), commands)):
+            await asyncio.wait_for(tcp_c2.handle_sessions(), 10)
+
+        assert [data for data, _ in sent] == [b'one\n', b'two\n', b'three\n']
+        assert sent[1][1] - sent[0][1] >= 0.99
+
 
 class TestContactStop:
     """Stopping the contact ends every connection, whatever its client did: Python 3.12 waits for the open ones."""
@@ -534,6 +547,30 @@ class TestContactStop:
         stop.result()
         assert tcp_c2.server_task.done() and tcp_c2.op_loop_task.done()
         assert closed == [True]
+
+    async def test_stop_ends_the_commands_of_agents(self, tcp_c2):
+        """One agent is in the pause after a command, another one still runs its command."""
+        command = Instruction(id='one', sleep=1000, command=BaseWorld.encode_string('one'), executor='sh')
+        reported = []
+
+        async def heartbeat(paw, results=(), **profile):
+            reported.extend(paw for _ in results)
+            return mock.Mock(paw=paw), [] if results else [command]
+
+        with mock.patch.object(ContactService, 'handle_heartbeat', side_effect=heartbeat):
+            for paw, answer in (('pausing', _answer('done')), ('running', b'')):
+                reader, writer = _stream(json.dumps(dict(executors='sh', paw=paw)).encode() + b'\n\n' + answer), _MockWriter()
+                writer.transport.abort.side_effect = reader.feed_eof
+                await tcp_c2.accept(reader, writer)
+            await self._until(lambda: reported == ['pausing'] and writer.written[-1:] == [b'one\n'])
+            jobs = list(tcp_c2.jobs)
+            assert len(jobs) == 2 and not any(job.done() for job in jobs)
+
+            await asyncio.wait_for(tcp_c2.stop(), 5)
+
+            assert all(job.done() for job in jobs)
+            await asyncio.sleep(0.5)
+        assert reported == ['pausing']
 
     async def test_stop_before_start(self, tcp_c2):
         await tcp_c2.stop()
