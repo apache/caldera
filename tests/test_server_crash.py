@@ -25,14 +25,18 @@ moment; each state of these files is found by looking after every step of the ag
 is tested without a change here.
 """
 
+import ast
 import asyncio
 import gc
+import inspect
 import itertools
 import logging
 import pickle
+import re
 import shutil
 import signal
 import tarfile
+import textwrap
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -224,6 +228,12 @@ class CrashingServer:
             if filename.startswith('new_') and not saves:
                 raise OSError('mock error')
             await real_save(file_svc, filename, *args, **kwargs)
+            path = self.folder / args[1] / filename
+            if path in self.read_files() and not filename.startswith('new_'):  # the server may end when half of a file in data/ is written
+                content = path.read_bytes()
+                path.write_bytes(content[:len(content) // 2])
+                add_moment(self)
+                path.write_bytes(content)
 
         def append_record(file_svc, *args):
             if not saves:
@@ -352,6 +362,23 @@ def killed_runs(crashing_server, whole_run):
     moments = whole_run.moments + crashing_server.run(crashing_server.files, busy=True).moments
     states = {pickle.dumps(sorted(files.items())): (given, ended, files) for given, ended, files in moments}
     return [(given, ended, crashing_server.run(files, user=True)) for given, ended, files in states.values()]
+
+
+@pytest.fixture(scope='module')
+def unreadable_operation(crashing_server, whole_run):
+    """The server was killed when each operation had given a command. This is the run after it, which cannot read all values of the
+    operation 'first'."""
+    async def hold(operation):
+        if operation.id != 'first':
+            return await real_hold(operation)
+        with mock.patch.object(Operation, 'is_finished', side_effect=ValueError('mock error')):
+            return await real_hold(operation)
+
+    real_hold = Operation.hold
+    files = next(files for given, ended, files in whole_run.moments if not ended and {command.split(' ')[0] for _, command in given} >= set(STEPS))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(Operation, 'hold', hold)
+        return crashing_server.run(files)
 
 
 class TestNoCommandTwice:
@@ -494,6 +521,41 @@ class TestStartAfterAKill:
         """This includes tasks that failed without anybody looking at them, for example an event that cannot be sent. No file
         is incomplete."""
         assert [message for _, _, again in killed_runs for message in again.messages('ERROR') + again.messages('WARNING', 'not complete')] == []
+
+    def test_the_log_names_each_command_that_is_dropped(self, killed_runs):
+        """An agent got it without an operation, and may have run it."""
+        problems, count = [], 0
+        for given, _, again in killed_runs:
+            dropped = {(agent.paw, link.id) for agent in again.services['data_svc'].ram['agents'] for link in agent.links if link.can_ignore()}
+            named = again.messages('WARNING', 'may have run the command')
+            if len(named) != len(dropped) or not all(any(paw in text and link_id in text for text in named) for paw, link_id in dropped):
+                problems.append(dict(before=given, dropped=dropped, named=named))
+            count += len(dropped)
+        assert problems == []
+        assert count
+
+    def test_an_operation_that_cannot_be_read(self, unreadable_operation):
+        """It waits like the others, and gives no command."""
+        operations = unreadable_operation.operations()
+        assert unreadable_operation.messages('ERROR', 'The operation %s is paused' % operations['first'].id)
+        assert {op.state for op in operations.values()} == {'paused'} and all('waits' in unreadable_operation.warning(op) for op in operations.values())
+        assert not {command for _, command in unreadable_operation.given} & {command for _, command in OF_OPERATIONS}
+
+    def test_everything_that_the_log_can_say(self, crashing_server, whole_run, killed_runs, unreadable_operation):
+        """Each line that AppService can log about the commands that agents got comes in one of the runs."""
+        kept = 'COMMANDS_GIVEN', 'SERVED_AGENTS', '_served'
+        code = [textwrap.dedent(inspect.getsource(method)) for method in vars(AppService).values() if inspect.isfunction(method)]
+        calls = [node for text in code if any(name in text for name in kept) for node in ast.walk(ast.parse(text))
+                 if isinstance(node, ast.Call) and ast.unparse(node.func).startswith('self.log.')]
+        lines = [next(node.value for node in ast.walk(call) if isinstance(node, ast.Constant)) for call in calls]
+        assert len(lines) >= 9, lines
+
+        files = next(files for given, _, files in whole_run.moments if TestSeveralEnds._own(given) == TestSeveralEnds.OWN)
+        folder = {path / 'folder' if path.name == 'served_agents_store' else path: content for path, content in files.items()}
+        runs = [unreadable_operation, crashing_server.run(folder), crashing_server.run(crashing_server.files, saves=False), *(again for _, _, again in killed_runs)]
+        said = [message for run in runs for _, message in run.log]
+        patterns = {line: re.compile(re.sub('%[sdr]', '.*', re.escape(line))) for line in lines}
+        assert [line for line, pattern in patterns.items() if not any(map(pattern.match, said))] == []
 
     def test_a_user_who_does_what_the_log_says_gets_everything_done(self, killed_runs):
         """All operations end, and each command was given. The log asks to let an operation go on only if it is paused."""
