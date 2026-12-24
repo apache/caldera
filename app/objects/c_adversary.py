@@ -158,6 +158,13 @@ class AdversarySchema(ma.Schema):
             data.pop('has_repeatable_abilities', None)
         return data
 
+    @ma.post_dump
+    def sort_tags(self, adversary, **_):
+        """An adversary holds its tags as a set, which has another order after each start."""
+        if adversary.get('tags'):
+            adversary['tags'].sort(key=str)
+        return adversary
+
     @ma.validates('atomic_ordering')
     def validate_step_ids(self, steps, **_):
         step_ids = [step['metadata']['step_id'] for step in steps

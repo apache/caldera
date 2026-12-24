@@ -68,7 +68,7 @@ class LearningService(LearningServiceInterface, BaseService):
 
     async def _store_results(self, link, facts, operation=None):
         facts_covered = []
-        for relationship in self.model:
+        for relationship in sorted(self.model, key=sorted):  # in the same order after each start: what it finds is saved
             matches = []
             for fact in facts:
                 if fact.trait in relationship:

@@ -267,8 +267,15 @@ class Link(BaseObject):
     def __eq__(self, other):
         if isinstance(other, Link):
             return other.paw == self.paw and other.ability.ability_id == self.ability.ability_id \
-                   and other.used == self.used
+                   and self.used_the_same(other)
         return False
+
+    def used_the_same(self, other) -> bool:
+        """Whether both have the same facts for each trait. Earlier versions did not save the traits in a fixed order."""
+        def by_trait(facts):
+            return sorted(facts, key=lambda fact: str(fact.trait))  # the order of those of one trait counts: the first one is in the command
+
+        return self.used == other.used or len(self.used) == len(other.used) and by_trait(self.used) == by_trait(other.used)
 
     async def parse(self, operation, result):
         if self.status != 0:

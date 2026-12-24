@@ -114,7 +114,8 @@ class BasePlanningService(BaseService):
         for link in links:
             try:
                 decoded_test = agent.replace(link.command, file_svc=self.get_service('file_svc'))
-                variables = set(x for x in re.findall(self.re_variable, decoded_test) if not self.is_global_variable(x))
+                # In the order of the command, because a set has another one after each start of the server
+                variables = list(dict.fromkeys(x for x in re.findall(self.re_variable, decoded_test) if not self.is_global_variable(x)))
             except Exception as ex:
                 logging.error('The variables of the ability %s could not be checked: %r' % (link.ability.ability_id, ex))
                 self._note(notes, link, link.ability, agent, 'no_command', 'The variables could not be checked: %s' % self.describe_error(ex))
@@ -189,7 +190,7 @@ class BasePlanningService(BaseService):
         def is_completed(link):
             if link.step_id is None:
                 return any(link == done for done in completed_links if done.step_id is None)
-            return any(link.used == done.used or link.plaintext_command == done.plaintext_command
+            return any(link.used_the_same(done) or link.plaintext_command == done.plaintext_command
                        for done in completed_links if done.step_id == link.step_id)
 
         singleton_links = await BasePlanningService._list_historic_duplicate_singletons(operation)
