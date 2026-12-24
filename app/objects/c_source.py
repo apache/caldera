@@ -80,7 +80,11 @@ class SourceSchema(ma.Schema):
 
     @ma.post_load()
     def build_source(self, data, **kwargs):
-        return None if kwargs.get('partial') is True else Source(**data)
+        if kwargs.get('partial') is True:
+            return None
+        source = Source(**data)
+        source.loaded_facts = [fact.dump_loadable_fields() for fact in source.facts]
+        return source
 
     @staticmethod
     def _fix_loaded_object_origins(input_data, partial=None):
@@ -110,6 +114,10 @@ class Source(FirstClassObjectInterface, BaseObject):
     schema = SourceSchema()
     display_schema = SourceSchema()
 
+    # The facts as they were loaded, None if that is not known. Class default, because sources restored from an older version
+    # have none.
+    loaded_facts = None
+
     @property
     def unique(self):
         return self.hash('%s' % self.id)
@@ -124,13 +132,21 @@ class Source(FirstClassObjectInterface, BaseObject):
         self.relationships = relationships
         self.plugin = plugin
 
+    def take_next_facts(self):
+        """Somebody sends the facts of this source: the next ones that are stored count, also if they are those of the file."""
+        self.loaded_facts = None
+
     def store(self, ram):
+        """Store the source, or update the stored one. Operations change the score and the links of its facts, so these stay
+        when the same facts are loaded again, at a restart or with another name."""
         existing = self.retrieve(ram['sources'], self.unique)
         if not existing:
             ram['sources'].append(self)
             return self.retrieve(ram['sources'], self.unique)
         existing.update('name', self.name)
-        existing.update('facts', self.facts)
+        if self.loaded_facts is None or self.loaded_facts != existing.loaded_facts:
+            existing.update('facts', self.facts)
+            existing.loaded_facts = self.loaded_facts
         existing.update('rules', self.rules)
         existing.update('relationships', self.relationships)
         existing.update('adjustments', self.adjustments)

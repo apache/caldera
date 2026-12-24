@@ -43,13 +43,35 @@ class BaseObject(BaseWorld):
         """
         Updates the given field to the given value as long as the value is not None and the new value is different from
         the current value. Ignoring None prevents current property values from being overwritten to None if the given
-        property is not intentionally passed back to be updated (example: Agent heartbeat)
+        property is not intentionally passed back to be updated (example: Agent heartbeat). Objects within the value that
+        count as equal are different if one of their fields that can be set differs.
 
         :param field: object property to update
         :param value: value to update to
         """
-        if (value is not None) and (value != self.__getattribute__(field)):
+        if (value is not None) and not self._is_same(value, self.__getattribute__(field)):
             self.__setattr__(field, value)
+
+    def dump_loadable_fields(self) -> dict:
+        """The values of the fields that can be set, without those that are only shown."""
+        dumped = self.schema.dump(self)
+        keys = {field.data_key or name for name, field in self.schema.load_fields.items()}
+        return {k: v for k, v in dumped.items() if k in keys}
+
+    @classmethod
+    def _is_same(cls, value: Any, current: Any) -> bool:
+        """True if nothing is lost when the current value stays. A class can compare only a part of its fields, as Fact does."""
+        if value is current:
+            return True
+        if value != current:
+            return False
+        if isinstance(value, (list, tuple)):
+            return all(cls._is_same(*pair) for pair in zip(value, current))
+        if isinstance(value, dict):
+            return all(cls._is_same(item, current[key]) for key, item in value.items())
+        if isinstance(value, BaseObject) and value.schema:
+            return value.dump_loadable_fields() == current.dump_loadable_fields()
+        return True
 
     def search_tags(self, value):
         tags = getattr(self, 'tags', None)

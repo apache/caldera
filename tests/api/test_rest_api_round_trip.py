@@ -438,7 +438,7 @@ class TestLegacyApiRoundTrip:
     CANNOT_SEND_BACK = {'abilities': 'It shows executors and reads platforms.',
                         'agents': 'It only takes the fields that can be changed, not the whole agent.'}
     WRITES_BEFORE_IT_CHECKS = set()
-    SHOWS_OLDER_VALUES = {'sources'}  # A fact with another score or limit counts as the same fact, so the new one is only in the file.
+    SHOWS_OLDER_VALUES = set()
     # A text or a mapping in the place of these lists of an ability is saved.
     TAKEN_AS_A_LIST = {('abilities', name) for name in ('buckets', 'payloads', 'uploads', 'variations')}
 

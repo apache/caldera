@@ -997,6 +997,8 @@ class RestService(RestServiceInterface, BaseService):
         return loaded_abilities[0].display
 
     async def _persist_source(self, access, source):
+        for stored in await self.get_service('data_svc').locate('sources', match=dict(id=source.get('id'))):
+            stored.take_next_facts()
         return await self._persist_item(access, 'sources', Source, source)
 
     async def _persist_objective(self, access, objective):

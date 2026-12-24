@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Any
+
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpBadRequest
 
@@ -29,3 +31,12 @@ class FactSourceApiManager(BaseApiManager):
         if source_id and await self._data_svc.is_fact_source_id(source_id, self._get_allowed_from_access(access)):
             raise JsonHttpBadRequest(f'The id is in use already, choose another one for the fact source: {source_id}')
         return await super().create_on_disk_object(data, access, ram_key, id_property, obj_class)
+
+    async def update_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str, obj_class: type):
+        if 'facts' in data:
+            obj.take_next_facts()
+        return await super().update_on_disk_object(obj, data, ram_key, id_property, obj_class)
+
+    async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
+        obj.take_next_facts()
+        return await super().replace_on_disk_object(obj, data, ram_key, id_property)

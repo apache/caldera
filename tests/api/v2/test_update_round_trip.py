@@ -31,6 +31,7 @@ without a change here. The tables below hold what the app cannot tell:
 
 import asyncio
 import copy
+import functools
 import json
 import os
 import pickle
@@ -129,6 +130,7 @@ KNOWN_ISSUES = {
 }
 
 SEEDED = 2
+IN_THE_LIST = ' in the list'
 
 Target = namedtuple('Target', 'route method path schema accepted by_criteria')
 Case = namedtuple('Case', 'route path choice accepted kind')
@@ -220,7 +222,8 @@ class Api:
         - as text: the same, with numbers and flags as text,
         - null: the whole object without a value for the field,
         - left out: the whole object without the field, as PUT allows,
-        - alone: only the value, as PATCH allows.
+        - alone: only the value, as PATCH allows,
+        - in the list: the whole object with one value changed in each object of a list, and the rest of the list as it was.
 
         The fields of a nested object count one by one if the route accepts the object, a list counts as one field.
         """
@@ -234,12 +237,37 @@ class Api:
                         yield Case(target.route, path, None, True, 'null')
                     if accepted and target.method == 'PUT':
                         yield Case(target.route, path, None, True, 'left out')
+                    for item_path in self.item_paths(f) if accepted else ():
+                        yield Case(target.route, path, None, True, '.'.join(item_path) + IN_THE_LIST)
                     for choice in self.choices(f) or [None]:
                         yield Case(target.route, path, choice, accepted is not None, 'changed')
                         if accepted and self._has_numbers(f):
                             yield Case(target.route, path, choice, True, 'as text')
                         if accepted and target.method == 'PATCH':
                             yield Case(target.route, path, choice, True, 'alone')
+
+    @staticmethod
+    def item_paths(field):
+        """The fields of the objects in a list, also those of an object within such an object."""
+        def paths(schema, parents):
+            for f in schema.load_fields.values():
+                nested = isinstance(f, ma.fields.Nested) and not f.many and type(f.schema) not in parents
+                for path in paths(f.schema, (*parents, type(f.schema))) if nested else [()]:
+                    yield (_key(f), *path)
+
+        item = field.inner if isinstance(field, ma.fields.List) else field if getattr(field, 'many', False) else None
+        return list(paths(item.schema, (type(item.schema),))) if isinstance(item, ma.fields.Nested) else []
+
+    def change_items(self, field, item_path, items):
+        """The objects of a list, each with another value at the path. An empty list gets an object."""
+        inner = self.field((field.inner if isinstance(field, ma.fields.List) else field).schema, item_path)
+        changed = []
+        for item in items or self.example(field, 1):
+            current = item
+            for key in item_path:
+                current = (current or {}).get(key)
+            changed.append(_with(item, item_path, self.another_example(inner, current)))
+        return changed
 
     def _has_numbers(self, field):
         if isinstance(field, ma.fields.List):
@@ -586,6 +614,8 @@ class Server:
             url, criteria = await self.pick(target)
             self._picked[route] = (url, criteria, *await self.read(target, url, criteria))
         url, criteria, shown, before = self._picked[route]
+        if callable(value):  # a change of the current value
+            value = sent = value(before[path[0]] if len(path) == 1 else before[path[0]][path[1]])
         body = _with({} if alone else shown, path, sent)
         status, answer = await self._send(target, url, criteria, body)
         if status == HTTPStatus.UNPROCESSABLE_ENTITY and set(body) - set(target.accepted):
@@ -700,6 +730,10 @@ class TestUpdateRoundTrip:
         routes = {route for route in API.routes if route.split()[0] in ('PATCH', 'PUT')}
         assert {case.route for case in CASES.values()} == routes - set(EXEMPT_ROUTES)
 
+    def test_no_fewer_fields_in_lists(self):
+        """126 were found when the test was written. A lower number needs a reason, for example a field that is gone."""
+        assert len([case for case in CASES.values() if case.kind.endswith(IN_THE_LIST)]) >= 126
+
     def test_tables_match_the_app(self):
         """An entry has to go when there is nothing left it is about."""
         assert set(EXEMPT_ROUTES) <= set(API.routes)
@@ -742,10 +776,14 @@ class TestUpdateRoundTrip:
         value = ma.missing if case.kind == 'left out' else case.choice
         if value is None and case.kind != 'null':
             value = API.another_example(field, API.example(field, 1))
+        item_path = ()
+        if case.kind.endswith(IN_THE_LIST):
+            item_path = tuple(case.kind[:-len(IN_THE_LIST)].split('.'))
+            value = functools.partial(API.change_items, field, item_path)
         outcome = update(case.route, case.path, value, _as_text(value) if case.kind == 'as text' else value, case.kind == 'alone')
         if not case.accepted:
             return _check(outcome, not_stored=outcome.not_stored)
-        name = '%s.%s' % (getattr(API.owner(schema), '__name__', ''), '.'.join(case.path))
+        name = '%s.%s' % (getattr(API.owner(schema), '__name__', ''), '.'.join((*case.path, *item_path)))
         not_stored = [n.split('.', 1)[1] for n in SET_BY_SERVER if (n + '.').startswith(name + '.')]
         own = API.collection_of(schema)
         if own and field.name == API.collections[own].id_property and len(case.path) == 1:
