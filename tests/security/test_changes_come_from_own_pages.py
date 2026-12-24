@@ -173,14 +173,19 @@ async def test_the_refusal_says_what_to_do(ask, log_in):
 
 
 async def test_a_refusal_is_one_line_of_the_log(api_v2_client, any_body, ask, log_in, caplog):
-    """Also with a line break in the address. The addresses with a name in them come from the routes of the server."""
-    login, requests = await log_in(), {request for request in _changing_requests(api_v2_client.app, 'a%0Ab') if 'a%0Ab' in request[1]}
-    assert len(requests) >= 29
+    """Also with a line break in the address, and so is every other line about a request, with and without a login. The addresses
+    with a name in them come from the routes of the server."""
+    login, requests = await log_in(), {request for request in _all_requests(api_v2_client.app, 'a%0Ab') if 'a%0Ab' in request[1]}
+    changes = {request for request in requests if request[0] not in READS}
+    assert len(changes) >= 29 and len(requests - changes) >= 44
     for method, path in sorted(requests):
-        caplog.clear()
-        assert (await ask(method, path, login, json={}, headers=dict(Origin=OTHER_PAGE))).status == HTTPStatus.FORBIDDEN
-        lines = [record.getMessage() for record in caplog.records]
-        assert OTHER_PAGE in ''.join(lines) and not [line for line in lines if len(line.splitlines()) > 1], (method, path)
+        for caller in (login, None):
+            caplog.clear()
+            status = (await ask(method, path, caller, json={}, headers=dict(Origin=OTHER_PAGE))).status
+            lines = [record.getMessage() for record in caplog.records]
+            assert [line for line in lines if len(line.splitlines()) > 1] == [], (method, path)
+            if caller and (method, path) in changes:
+                assert status == HTTPStatus.FORBIDDEN and OTHER_PAGE in ''.join(lines), (method, path)
 
 
 async def test_a_login_page_on_another_server_can_send_its_answer(ask, log_in):
