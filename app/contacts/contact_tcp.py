@@ -25,9 +25,18 @@ from typing import Tuple
 
 from app.utility.base_world import BaseWorld
 from app.contacts.utility.c_tcp_session import TCPSession
+from app.objects.secondclass.c_instruction import Instruction
 
 REPLY_READ_SIZE = 65536
 SESSION_ID_LIMIT = 2 ** 53  # a web page holds each whole number below this exactly
+
+# The commands for files, which an agent of this contact runs itself. It answers a command with status 0 only once it is done.
+FETCH = 'download'  # with the name of a file: put this file of the server into the current folder, under the same name
+DELETE = 'delete'  # with the path of a file: delete it
+
+
+class MissingFile(Exception):
+    """A file that belongs to a step is not at the agent."""
 
 
 class Contact(BaseWorld):
@@ -130,13 +139,10 @@ class Contact(BaseWorld):
         for instruction in instructions:
             try:
                 self.log.debug('TCP instruction: %s' % instruction.id)
-                status, _, response, agent_reported_time = await self.tcp_handler.send(
-                    session.id,
-                    self.decode_bytes(instruction.command),
-                    timeout=instruction.timeout
-                )
+                status, response, error, agent_reported_time = await self.tcp_handler.send_step(session, instruction)
                 beacon = dict(paw=session.paw,
-                              results=[dict(id=instruction.id, output=self.encode_string(response), status=status, agent_reported_time=agent_reported_time)])
+                              results=[dict(id=instruction.id, output=self.encode_string(response), stderr=self.encode_string(error), status=status,
+                                            agent_reported_time=agent_reported_time)])
                 await self.contact_svc.handle_heartbeat(**beacon)
                 await session.pause(instruction.sleep)
             except Exception as e:
@@ -215,22 +221,82 @@ class TcpSessionHandler(BaseWorld):
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
 
-            return await asyncio.shield(self._run_command(session, str.encode('%s\n' % cmd)))
+            return await asyncio.shield(self._run_command(session, cmd))
         except Exception as e:
             self.log.exception(e)
             return 1, '~$ ', str(e), ''
 
-    async def _run_command(self, session, command):
+    async def send_step(self, session: TCPSession, instruction: Instruction) -> Tuple[int, str, str, str]:
+        """Send a step of an operation to an agent -> the status, output, error and time of the step.
+
+        An agent first fetches the files that belong to the step, and afterwards deletes them if the step says so. The
+        command runs only when all of them are there. If not, the error says which one is missing and why.
+        """
+        command = self.decode_bytes(instruction.command)
+        if not instruction.payloads:
+            status, _, output, agent_reported_time = await self.send(session.id, command, timeout=instruction.timeout)
+            return status, output, '', agent_reported_time
+        try:
+            return await asyncio.shield(self._run_with_files(session, command, instruction.payloads, instruction.delete_payload))
+        except MissingFile as e:
+            self.log.warning('Step %s of session %s did not run: %s', instruction.id, session.id, e)
+            return 1, '', f'The command did not run. {e}', ''
+        except Exception as e:
+            self.log.exception(e)
+            return 1, '', str(e), ''
+
+    async def _run_with_files(self, session, command, names, delete):
+        """The agent gets nothing else in between, not even what a user types, so it stays in the folder with the files."""
+        paths = []
         async with session.lock:
             try:
-                session.write_bytes(command)
-                answers = await self._read_answers(session, command.count(b'\n'))
-            except Exception as e:
-                # nobody can tell any more where the next answer starts
-                session.end()
-                msg = f'Failed to read data from session {session.id}: {e}'
-                self.log.error(msg)
-                return 1, '~$ ', msg, ''
+                await self._check_that_files_are_confirmed(session)
+                for name in names:
+                    paths.append(await self._fetch(session, name))
+                status, _, output, agent_reported_time = await self._exchange(session, command)
+                return status, output, '', agent_reported_time
+            finally:
+                for path in paths if delete else ():
+                    if session.ended:
+                        break
+                    status, _, answer, _ = await self._exchange(session, f'{DELETE} {path}')
+                    if status:
+                        self.log.debug('File %s stays at the agent of session %s: %s', path, session.id, answer.strip())
+
+    async def _check_that_files_are_confirmed(self, session):
+        """An agent of an older version answers before the file is there, and always that all is well, so nobody would know
+        what a step runs with. It also says so when no file is named, which cannot succeed."""
+        status, *_ = await self._exchange(session, FETCH)
+        if not status:
+            raise MissingFile('This agent does not say whether a file has arrived. Start it again with the program that the server hands out now.')
+
+    async def _fetch(self, session, name):
+        """Have an agent fetch a file of the server -> its path there"""
+        if '\n' in name:
+            raise MissingFile(f'The name of a file has more than one line: {name!r}')
+        status, folder, answer, _ = await self._exchange(session, f'{FETCH} {name}')
+        if status:
+            raise MissingFile(f'The file {name} is missing: {answer.strip()}')
+        return f'{folder}/{name}'
+
+    async def _run_command(self, session, command):
+        async with session.lock:
+            return await self._exchange(session, command)
+
+    async def _exchange(self, session, command):
+        """Send a command to an agent and read its answer, while the caller holds the lock of the session"""
+        command = str.encode('%s\n' % command)
+        try:
+            if session.ended:
+                raise ConnectionError('the connection has ended')
+            session.write_bytes(command)
+            answers = await self._read_answers(session, command.count(b'\n'))
+        except Exception as e:
+            # nobody can tell any more where the next answer starts
+            session.end()
+            msg = f'Failed to read data from session {session.id}: {e}'
+            self.log.error(msg)
+            return 1, '~$ ', msg, ''
         # the status of the command is that of its last line that is not empty
         lines = command.split(b'\n')[:-1]
         last = next((answer for line, answer in zip(reversed(lines), reversed(answers)) if line.strip()), answers[-1])
