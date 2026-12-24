@@ -20,10 +20,11 @@
 The event loop itself refers to its tasks only weakly. So whoever starts one waits for it, or starts it with
 run_in_background. The places are found in the code of core.
 
-The code is read, not run, so this is not seen: a wait that comes before the start, is skipped because of an error or a
-condition, or ends because its own function is cancelled; a name that gets a second task while the first one runs; an error
-that the waiting function catches and drops, or does not ask for after asyncio.wait, which raises none; a coroutine that
-nobody starts; threads; and the tasks that a library starts for us. What is not understood counts as dropped.
+The code is read, not run, so this is not seen: a wait that comes before the start; a wait or a cancel() that is skipped
+because of an error or a condition; a wait that ends because its own function is cancelled, for example by a time limit where
+that is called; a name that gets a second task while the first one runs; an error that the waiting function catches and drops,
+or does not ask for after asyncio.wait, which raises none; a function that starts tasks and is looked up by its name as a text;
+a coroutine that nobody starts; threads; and the tasks that a library starts for us. What is not understood counts as dropped.
 """
 
 import ast
@@ -61,13 +62,10 @@ def _name(node):
     return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None
 
 
-def _loses(call, is_result_used):
-    """Whether this call, which waits for tasks, can end before they do and leave them running, or hides their errors."""
-    options = {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
-    return {'wait': options.get('timeout', 'None') != 'None' or 'FIRST' in options.get('return_when', ''),
-            # it ends with the first error, or else its result is the only place where an error is
-            'gather': options.get('return_exceptions') != 'True' or not is_result_used,
-            'shield': True}.get(_name(call.func), False)  # it ends when the function that waits is cancelled
+def _ends_by_itself(wait):
+    """Whether this call of asyncio.wait can end before its tasks do because of its own options"""
+    options = {keyword.arg: ast.unparse(keyword.value) for keyword in wait.keywords}  # those of **options have the name None
+    return None in options or options.get('timeout', 'None') != 'None' or not options.get('return_when', 'ALL_COMPLETED').endswith('ALL_COMPLETED')
 
 
 class _Source:
@@ -95,7 +93,7 @@ class _Source:
         places = {}
         for start in self.starts():
             if not isinstance(start, ast.Call) or not self._is_waited_for(start):
-                places.setdefault('%s %s' % (self.path, getattr(self._around(start, FUNCTIONS), 'name', '')), []).append(start.lineno)
+                places.setdefault('%s %s' % (self.path, getattr(self._around(start), 'name', '')), []).append(start.lineno)
         return places
 
     @staticmethod
@@ -106,19 +104,33 @@ class _Source:
     def _is_waited_for(self, start):
         if self._is_in_group(start):
             return True
-        end, early = self._follow(start)
-        if isinstance(end, ast.Await):
-            return not early
-        targets = end.targets if isinstance(end, ast.Assign) else [end.target] if isinstance(end, (ast.AnnAssign, ast.NamedExpr)) else []
-        names = {target.id for target in targets if isinstance(target, ast.Name)}
-        function, loop = self._around(start, FUNCTIONS), self._around(start, LOOPS)
-        uses = [node for node in ast.walk(loop if isinstance(loop, LOOPS) else function) if isinstance(node, ast.Name) and
-                isinstance(node.ctx, ast.Load) and node.id in names and self._around(node, FUNCTIONS) is function]
-        ends = [(end, early | more) for end, more in map(self._follow, uses) if isinstance(end, ast.Await)]
-        if any(isinstance(self.parents[node], ast.Attribute) and self.parents[node].attr == 'cancel' for node in uses):
-            return bool(ends)  # a wait that ends early is enough then
-        kept = {'shield'} if len(names) < len(targets) else set()  # in an attribute too, so the task goes on without the wait
-        return any(early <= kept for _, early in ends)
+        end, calls = self._follow(start)
+        uses, is_kept = self._uses(end)
+        ways = [(end, calls), *((end, calls + more) for end, more in map(self._follow, uses))]
+        losses = [self._losses(end, calls) for end, calls in ways if self._is_wait(end)]
+        cancels = [node for node in uses if isinstance(self.parents[node], ast.Attribute) and self.parents[node].attr == 'cancel']
+        if cancels and {'wait', 'shield'} & {_name(call.func) for call in calls}:
+            return False  # it cancels the wait, not the task
+        if any(self._is_cleanup(node) for node in cancels):
+            return bool(losses)  # a wait that ends early is enough then
+        # A task that is in an attribute too goes on without the wait. After a wait that ends without an error the next lines run.
+        harmless = ({'shield'} if is_kept else set()) | ({'wait'} if cancels else set())
+        return any(lost <= harmless for lost in losses)
+
+    def _losses(self, end, calls):
+        """What on the way of a task to the place that waits for it can leave the task running, or hides its error"""
+        losses = set()
+        for number, call in enumerate(calls):
+            name, options = _name(call.func), {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
+            if name == 'wait':  # it does not cancel its tasks when it is cancelled itself: by a time limit, or by a task group
+                losses |= {'wait'} if _ends_by_itself(call) else set()
+                losses |= {'wait_for'} & {_name(outer.func) for outer in calls[number:]}
+                losses |= {'async with'} if isinstance(self._around(end, ast.AsyncWith), ast.AsyncWith) else set()
+            elif name == 'shield':  # it ends when the function that waits is cancelled
+                losses.add(name)
+            elif name == 'gather' and (options.get('return_exceptions') != 'True' or not self._is_used(end)):
+                losses.add(name)  # it ends with the first error, or else its result is the only place where an error is
+        return losses
 
     def _is_in_group(self, start):
         """Whether it is group.create_task(), in the block of `async with TaskGroup() as group`, which waits for its tasks."""
@@ -131,25 +143,44 @@ class _Source:
         return False
 
     def _follow(self, node):
-        """Where a value goes: out of the collections and calls that only pass it on. A call that runs it counts as await.
-        -> that node, and the names of the calls on the way that lose the task or its error"""
+        """Where a value goes: out of the collections and calls that only pass it on -> that node, and the calls on the way"""
         calls = [node] if isinstance(node, ast.Call) else []
         while True:
             child, node = node, self.parents.get(node)
-            is_call = isinstance(node, ast.Call) and child is not node.func
-            if is_call and _name(node.func) in PASS_ON:
+            if isinstance(node, ast.Call) and child is not node.func and _name(node.func) in PASS_ON:
                 calls.append(node)
             elif not isinstance(node, COLLECTIONS):
-                end = ast.Await(value=child) if is_call and _name(node.func) in RUNNERS else node
-                return end, {_name(call.func) for call in calls if _loses(call, self._is_used(node))}
+                return node, calls
+
+    @staticmethod
+    def _is_wait(node):
+        return isinstance(node, ast.Await) or isinstance(node, ast.Call) and _name(node.func) in RUNNERS
+
+    def _uses(self, node):
+        """Where the names are read that get a value here: in the same function, and in the same loop if it is in one
+        -> these places, and whether the value goes somewhere else too"""
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AnnAssign, ast.NamedExpr)) else []
+        names = {target.id for target in targets if isinstance(target, ast.Name)}
+        function, loop = self._around(node), self._around(node, *LOOPS)
+        return [use for use in ast.walk(loop if isinstance(loop, LOOPS) else function) if isinstance(use, ast.Name) and
+                isinstance(use.ctx, ast.Load) and use.id in names and self._around(use) is function], len(names) < len(targets)
 
     def _is_used(self, node):
-        """Whether the value of this node goes anywhere"""
+        """Whether anybody can look at the value of this node"""
         user = self.parents.get(node)
-        return not isinstance(user, ast.Expr) and not (isinstance(user, ast.Assign) and [_name(target) for target in user.targets] == ['_'])
+        uses, is_kept = self._uses(user)
+        return bool(uses) or is_kept or not isinstance(user, (ast.Expr, ast.Assign, ast.AnnAssign))
 
-    def _around(self, node, kinds):
-        """The nearest node of these kinds around this one, but not outside of its function"""
+    def _is_cleanup(self, node):
+        """Whether this runs after an error too: in a block of `finally` or `except`"""
+        while node in self.parents and not isinstance(node, FUNCTIONS):
+            child, node = node, self.parents[node]
+            if isinstance(node, ast.ExceptHandler) or isinstance(node, ast.Try) and child in node.finalbody:
+                return True
+        return False
+
+    def _around(self, node, *kinds):
+        """The nearest node of these kinds around this one, or else its function"""
         while node in self.parents and not isinstance(node, (*kinds, *FUNCTIONS)):
             node = self.parents[node]
         return node
@@ -191,10 +222,26 @@ class TestEveryTask:
         (False, 'await asyncio.wait({asyncio.create_task(work())}, timeout=5)'),
         (False, 'task = asyncio.create_task(work()); await asyncio.wait([task], timeout=5)'),
         (False, 'await asyncio.wait({asyncio.create_task(work(x)) for x in all}, return_when=asyncio.FIRST_COMPLETED)'),
+        (False, 'task = asyncio.create_task(work()); await asyncio.wait([task], return_when=when)'),
+        (False, 'task = asyncio.create_task(work()); await asyncio.wait([task], **options)'),
+        (False, 'await asyncio.wait_for(asyncio.wait({asyncio.create_task(work())}), 5)'),
+        (False, 'task = asyncio.create_task(work()); await asyncio.wait_for(asyncio.wait([task]), timeout=5)'),
+        (False, 'waiter = asyncio.wait({asyncio.create_task(work())}); await asyncio.wait_for(waiter, 5)'),
+        (False, 'return await asyncio.wait_for(asyncio.gather(asyncio.wait({asyncio.create_task(work())}), return_exceptions=True), 5)'),
+        (False, 'loop.run_until_complete(asyncio.wait_for(asyncio.wait({loop.create_task(work())}), 5))'),
+        (False, 'async with asyncio.timeout(5): await asyncio.wait({asyncio.create_task(work())})'),
+        (False, 'task = asyncio.create_task(work())\n    async with asyncio.timeout_at(end): await asyncio.wait({task})'),
+        (False, 'limit = asyncio.timeout(5)\n    async with limit: await asyncio.wait({asyncio.create_task(work())})'),
+        (False, 'waiter = asyncio.wait({asyncio.create_task(work())})\n    async with asyncio.timeout(5): await waiter'),
+        (False, 'async with asyncio.TaskGroup() as group: await asyncio.wait({asyncio.create_task(work())})'),
+        (False, 'task = asyncio.create_task(work()); await asyncio.wait_for(asyncio.wait([task]), 5); task.cancel()'),
+        (False, 'waiter = asyncio.create_task(asyncio.wait({asyncio.create_task(work())})); await waiter; waiter.cancel()'),
         (False, 'await asyncio.gather(work(), work())'),
         (False, 'await asyncio.wait_for(asyncio.gather(work(), work()), 5)'),
         (False, 'await asyncio.gather(work(), work(), return_exceptions=True)'),
         (False, 'task = asyncio.create_task(work()); _ = await asyncio.gather(task, return_exceptions=True)'),
+        (False, 'errors = await asyncio.gather(work(), work(), return_exceptions=True)'),
+        (False, 'task = asyncio.gather(work(), work(), return_exceptions=True); await task'),
         (False, 'loop.run_until_complete(asyncio.gather(work(), return_exceptions=True))'),
         (False, 'await asyncio.shield(work())'),
         (False, 'task = asyncio.create_task(work()); await asyncio.wait_for(asyncio.shield(task), 5)'),
@@ -211,15 +258,22 @@ class TestEveryTask:
         (True, 'await asyncio.wait({asyncio.ensure_future(work())})'),
         (True, 'task = asyncio.create_task(work()); await asyncio.wait([task])'),
         (True, 'task = asyncio.create_task(work()); await asyncio.wait([task], timeout=5); task.cancel()'),
+        (True, 'task = asyncio.create_task(work())\n    try: await asyncio.wait_for(asyncio.wait([task]), 5)\n    finally: task.cancel()'),
+        (True, 'task = asyncio.create_task(work())\n    try: await asyncio.wait_for(asyncio.wait([task]), 5)\n    except TimeoutError: task.cancel()'),
+        (True, 'await asyncio.wait([asyncio.create_task(work())], timeout=None, return_when=asyncio.ALL_COMPLETED)'),
+        (True, 'waiter = asyncio.wait({asyncio.create_task(work())}); await waiter'),
         (True, 'task = asyncio.create_task(work()); await asyncio.wait_for(task, 5)'),
+        (True, 'await asyncio.wait({asyncio.ensure_future(asyncio.wait_for(asyncio.create_task(work()), 5))})'),
+        (True, 'async with asyncio.timeout(5): await asyncio.create_task(work())'),
         (True, 'return await asyncio.wait_for(asyncio.gather(work(), work(), return_exceptions=True), 5)'),
         (True, 'for error in await asyncio.gather(work(), work(), return_exceptions=True): log(error)'),
+        (True, 'self.errors = await asyncio.gather(work(), work(), return_exceptions=True)'),
         (True, 'self.task = task = asyncio.create_task(work()); return await asyncio.shield(task)'),
         (True, "await asyncio.shield(run_in_background(work(), 'The work'))"),
         (True, 'for x in all: task = asyncio.create_task(work(x)); await task'),
         (True, 'tasks = {asyncio.create_task(work(x)): x for x in all}; await asyncio.wait(tasks)'),
         (True, 'async with asyncio.TaskGroup() as group: group.create_task(work())'),
-        (True, 'errors = loop.run_until_complete(asyncio.gather(work(), return_exceptions=True))'),
+        (True, 'errors = loop.run_until_complete(asyncio.gather(work(), return_exceptions=True)); log(errors)'),
         (True, 'loop.run_until_complete(loop.create_task(work()))'),
     ])
     def test_what_counts_as_waiting(self, waits, text):
