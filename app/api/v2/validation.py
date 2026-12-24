@@ -20,12 +20,12 @@ import re
 from urllib.parse import urlsplit
 
 from app.api.v2.errors import DataValidationError
+from app.utility.config_util import PLAIN_NAME
 
 FLAGS = re.ASCII | re.IGNORECASE
 HTTP_ADDRESS = re.compile(r'https?://([a-z0-9_][a-z0-9_.-]*|\[[0-9a-f:.]+])(:[0-9]{1,5})?(/[a-z0-9._~/-]*)?', FLAGS)
 HOST_NAME = re.compile(r'[a-z0-9_][a-z0-9_-]{0,62}(\.[a-z0-9_-]{1,63})*', FLAGS)
 IP_ADDRESS = re.compile(r'[0-9.]+|[0-9a-f.]*:[0-9a-f.:]*', FLAGS)
-PLAIN_NAME = re.compile(r'[a-z0-9_][a-z0-9_.-]{0,127}', FLAGS)
 WEB_PATH = re.compile(r'(/[a-z0-9_~-][a-z0-9_.~-]*)+', FLAGS)
 # the first parts of the web paths that the server answers, then those of the pages of the web interface
 SERVER_PATHS = ('api', 'assets', 'beacon', 'enter', 'file', 'gui', 'logout', 'plugin', 'static',

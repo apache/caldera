@@ -21,6 +21,7 @@ import errno
 import logging
 import os
 import pathlib
+import re
 import secrets
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -50,6 +51,7 @@ Log into Caldera with the following admin credentials:
 To modify these values, stop Caldera, edit the {{ config_path }} file and start Caldera again.
 """)
 LOCAL_CONF_PATH = 'conf/local.yml'
+PLAIN_NAME = re.compile(r'[a-z0-9_][a-z0-9_.-]{0,127}', re.ASCII | re.IGNORECASE)  # of a setting that may be a part of a command
 SECRET_OPTIONS = ('api_key_blue', 'api_key_red', 'app.contact.ftp.pword', 'app.contact.tunnel.ssh.user_password',
                   'crypt_salt', 'encryption_key')
 HASHED_OPTIONS = ('api_key_blue', 'api_key_red')

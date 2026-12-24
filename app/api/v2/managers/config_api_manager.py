@@ -188,10 +188,10 @@ class ConfigApiManager(BaseApiManager):
             validation.check_positive_integer(watchdog, name='watchdog')
             set_config(name='agents', prop='watchdog', value=watchdog)
         if implant_name is not None:
-            validation.check_not_empty_string(implant_name, name='implant_name')
+            validation.check_plain_name(implant_name, name='implant_name')  # a part of commands, as the next one
             set_config(name='agents', prop='implant_name', value=implant_name)
         if architecture is not None:
-            validation.check_not_empty_string(architecture, name='architecture')
+            validation.check_plain_name(architecture, name='architecture')
             set_config(name='agents', prop='architecture', value=architecture)
         if bootstrap_abilities is not None:
             await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities', access)

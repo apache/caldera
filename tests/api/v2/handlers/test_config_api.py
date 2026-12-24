@@ -116,6 +116,7 @@ EXAMPLES = {
                                 ['', '0', '0.0', '0.01', '-1', '.5', '365.1', '366', '1e1', 'nan', 'never']),
 }
 NOT_PLAIN = ' "\'$;&`|<>(){}\\\n\0'
+AGENT_TEXTS = [name for name, field in AgentConfigUpdateSchema().fields.items() if isinstance(field, ma.fields.String) and not field.dump_only]
 ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
                  if isinstance(field, ma.fields.List) and not field.dump_only]
 
@@ -158,14 +159,21 @@ async def abilities(config_client):
 
 
 @pytest.fixture
-def save_ability_list(config_client, api_v2_client):
-    """Saves one list of abilities as a user of a team, through the v2 or the legacy API -> the answer."""
-    async def _save(api, team, name, ability_ids):
+def save_agent_setting(config_client, api_v2_client):
+    """Saves one setting of new agents as a user of a team, through the v2 or the legacy API -> the answer."""
+    async def _save(api, team, name, value):
         if api == 'v2':
-            return await config_client.patch('/config/agents', headers=KEYS[team], json={name: ability_ids})
+            return await config_client.patch('/config/agents', headers=KEYS[team], json={name: value})
         settings = dict(dict.fromkeys(ABILITY_LISTS), sleep_min=30, sleep_max=60, watchdog=0, untrusted=90, implant_name='')
-        settings[name] = ', '.join(ability_ids)
+        settings[name] = value
         return await api_v2_client.put('/api/rest', headers=KEYS[team], json=dict(settings, index='agents'))
+    return _save
+
+
+@pytest.fixture
+def save_ability_list(save_agent_setting):
+    async def _save(api, team, name, ability_ids):
+        return await save_agent_setting(api, team, name, ability_ids if api == 'v2' else ', '.join(ability_ids))
     return _save
 
 
@@ -387,3 +395,23 @@ class TestAgentAbilityLists:
         shared = abilities[BaseWorld.Access.APP]
         await save_ability_list(api, team, name, shared)
         assert BaseWorld.get_config(name, 'agents') == shared
+
+
+@pytest.mark.parametrize('name', AGENT_TEXTS)
+@pytest.mark.parametrize('api', ['v2', 'legacy'])
+class TestAgentTexts:
+    """The texts among the settings of new agents become a part of commands, so they have plain characters only."""
+
+    async def test_a_plain_name_is_saved(self, save_agent_setting, api, name):
+        for value in (*PLAIN_NAME[0], 'x86_64', 'arm64'):
+            resp = await save_agent_setting(api, 'red', name, value)
+            if api == 'legacy' and resp.status == HTTPStatus.BAD_REQUEST:
+                return  # the legacy API does not have this setting
+            assert (resp.status, BaseWorld.get_config(name, 'agents')) == (HTTPStatus.OK, value)
+
+    async def test_any_other_text_is_refused(self, save_agent_setting, api, name):
+        assert len(AGENT_TEXTS) >= 2
+        before = copy.deepcopy(BaseWorld.get_config(name='agents'))
+        for value in (*filter(None, PLAIN_NAME[1]), '..', *('a%sb' % character for character in NOT_PLAIN)):
+            resp = await save_agent_setting(api, 'red', name, value)
+            assert (resp.status, BaseWorld.get_config(name='agents')) == (HTTPStatus.BAD_REQUEST, before), value
