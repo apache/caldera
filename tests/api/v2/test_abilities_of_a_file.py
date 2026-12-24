@@ -78,7 +78,7 @@ AS_STORED = '''---
 AS_SHOWN = dict(ability_id='from-the-api', name='Who are they', description='Find the users', tactic='discovery', technique_id='T1033',
                 technique_name='System Owner/User Discovery', executors=[dict(name='sh', platform='linux', command='who', timeout=5)])
 
-WRONG_OR_NOT = ('text', '', '5', 5, 1.5, True, [], ['text'], [5], [[]], {}, {'a': 'b'}, {'a': 5}, [{}], [{'a': 'b'}])
+WRONG_OR_NOT = ('text', '', 'false', '5', 5, 1.5, True, [], ['text'], [5], [[]], {}, {'a': 'b'}, {'a': 5}, [{}], [{'a': 'b'}])
 JUDGED_AS_LEFT_OUT = {
     ('ability_id', 5): 'the server reads a number in a file as the text of the id',
     ('ability_id', 1.5): 'the same, and the id cannot have a dot',
@@ -192,8 +192,10 @@ class TestAbilitiesOfAFile:
         path.write_text('[')
         assert 'damaged' in await refused([ability('new'), ability('damaged')])
 
-    async def test_an_id_that_is_twice_in_the_file_is_refused(self, refused):
-        assert 'same' in await refused([ability('same'), ability('other'), ability('same')])
+    @pytest.mark.parametrize('tactic', ['discovery', 'impact'])
+    async def test_an_id_that_is_twice_in_the_file_is_refused(self, refused, tactic):
+        """Also if the two would get files in different folders."""
+        assert 'same' in await refused([ability('same'), ability('other'), ability('same') | dict(tactic=tactic)])
 
     @pytest.mark.parametrize('wrong', [
         'text', ['text'], dict(name='no more'), ability('no/path'), ability('a') | dict(tactic='../..'), ability('a') | dict(executors=[]),
@@ -376,6 +378,18 @@ class TestAFileIsJudgedLikeARequest:
             answer = await send(again)
             assert answer.status == HTTPStatus.OK, await answer.text()
             assert (await answer.json())[0] == first
+
+    async def test_a_word_for_yes_or_no_is_not_kept_as_a_text(self, send):
+        """The answer of the server shows no difference, but every text that is not empty counts as a yes."""
+        fields = [name for name, field in AbilitySchema().load_fields.items() if isinstance(field, ma.fields.Boolean)]
+        assert len(fields) >= 3
+        words = {word: meaning for meaning, all_words in ((True, ma.fields.Boolean.truthy), (False, ma.fields.Boolean.falsy))
+                 for word in all_words if isinstance(word, str)}
+        answer = await send([ability('word-%d' % number) | dict.fromkeys(fields, word) for number, word in enumerate(words)])
+        assert answer.status == HTTPStatus.OK, await answer.text()
+        stored = {each.ability_id: each for each in BaseService.get_service('data_svc').ram['abilities']}
+        for number, meaning in enumerate(words.values()):
+            assert [getattr(stored['word-%d' % number], name) for name in fields] == [meaning] * len(fields)
 
     @pytest.mark.parametrize('path', FIELDS, ids='.'.join)
     async def test_every_value_is_judged_the_same(self, send, by_hand, path):
