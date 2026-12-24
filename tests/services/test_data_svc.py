@@ -1,17 +1,23 @@
+import copy
 import glob
+import importlib
+import inspect
 import json
 import logging
+import pkgutil
 import yaml
 
 from unittest import mock
 from unittest.mock import patch, call
 
+import app.objects
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
+from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.secondclass.c_executor import Executor
 from app.service.data_svc import DataService
 from app.utility.base_world import BaseWorld
@@ -218,6 +224,48 @@ class TestDataService:
         event_loop.run_until_complete(data_svc.remove('agents', match=dict(paw=a1.paw)))
         agents = event_loop.run_until_complete(data_svc.locate('agents', match=dict(paw=a1.paw)))
         assert len(agents) == 0
+
+    async def test_remove_takes_out_what_locate_finds(self, data_svc, monkeypatch):
+        """
+        An object is gone after it was removed, whichever of its fields the filter names.
+
+        The kinds of objects and their fields are read from the classes, so a new one is checked without a change here.
+        """
+        def make_object(kind, number):
+            values = {arg.name: f'{arg.name}-{number}' for arg in inspect.signature(kind).parameters.values()
+                      if arg.name == 'name' or arg.default is arg.empty and arg.kind is not arg.VAR_KEYWORD}
+            return kind(**values)
+
+        for module in pkgutil.iter_modules(app.objects.__path__):
+            importlib.import_module(f'app.objects.{module.name}')
+        kinds = [kind for kind in FirstClassObjectInterface.__subclasses__()
+                 if kind.__module__.startswith('app.objects.') and not inspect.isabstract(kind)]
+        assert len(kinds) >= 10, 'too few kinds of objects found, so this test proves little'
+        filters_tried = 0
+        for kind in kinds:
+            fields = [name.lstrip('_') for name in vars(make_object(kind, 0))]
+            for field in fields:
+                monkeypatch.setattr(data_svc, 'ram', copy.deepcopy(data_svc.schema))
+                objects = [await data_svc.store(make_object(kind, number)) for number in range(2)]
+                if not hasattr(objects[0], field):
+                    continue
+                object_name = next(name for name, stored in data_svc.ram.items() if stored)
+                value = getattr(objects[0], field)
+                match = {field: (value,) if isinstance(value, tuple) else value}  # a tuple in a filter lists the accepted values
+                found = await data_svc.locate(object_name, match)
+                assert objects[0] in found, f'{kind.__name__}, filter {match}'
+                await data_svc.remove(object_name, match)
+                assert data_svc.ram[object_name] == [obj for obj in objects if obj not in found], f'{kind.__name__}, filter {match}'
+                filters_tried += 1
+        assert filters_tried >= 130, 'too few fields found, so this test proves little'
+
+    async def test_removed_agents_lose_their_trust(self, data_svc):
+        agents = [await data_svc.store(Agent(paw=f'trust-{number}', group='trust-test')) for number in range(3)]
+        agents[2].trusted = False
+        await data_svc.remove('agents', match=dict(trusted=True, group='trust-test'))
+        assert await data_svc.locate('agents', match=dict(group='trust-test')) == agents[2:]
+        assert [agent.trusted for agent in agents] == [False] * 3
+        await data_svc.remove('agents', match=dict(group='trust-test'))
 
     def test_no_autogen_cleanup_cmds(self, event_loop, data_svc):
         cleanup_executor = Executor(name='sh', platform='linux', cleanup='rm #{payload}')

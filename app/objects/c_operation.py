@@ -238,20 +238,26 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.finish = self.get_current_timestamp()
 
     async def wait_for_completion(self):
-        for member in self.agents:
-            if not member.trusted:
+        """
+        Wait until every agent has finished its links. The caller has to set a time limit, because the cleanup links of a
+        deleted agent are waited for as well: it can call again as a new agent and finish them.
+        :return: None
+        """
+        for member in list(self.agents):
+            agent = await self._get_agent(member.paw) or member
+            if not agent.trusted:
                 for link in await self._unfinished_links_for_agent(member.paw):
-                    link.status = link.states['UNTRUSTED']
-                continue
-            while len(await self._unfinished_links_for_agent(member.paw)) > 0:
+                    if not self._can_still_finish(link, agent):
+                        link.status = link.states['UNTRUSTED']
+            while any(self._can_still_finish(link, agent) for link in await self._unfinished_links_for_agent(member.paw)):
                 await asyncio.sleep(3)
-                if not member.trusted:
-                    break
+                # the agent can be deleted, and call again as a new agent, while its links run, so look it up on each round
+                agent = await self._get_agent(member.paw) or member
 
     async def wait_for_links_completion(self, link_ids):
         """
         Wait for started links to be completed. Waiting for a link also ends when its agent
-        is no longer trusted or is no longer part of the operation.
+        is no longer trusted, is no longer part of the operation, or was deleted and came back as a new agent.
         :param link_ids:
         :return: None
         """
@@ -262,7 +268,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             while not (link.finish or link.can_ignore()):
                 # self.agents can change while the link runs, so look the agent up on each round
                 member = next((member for member in self.agents if member.paw == link.paw), None)
-                if not member or not member.trusted:
+                if not member or not member.trusted or self._was_collected_by_deleted_agent(link, member):
                     break
                 await asyncio.sleep(5)
 
@@ -487,6 +493,30 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def _unfinished_links_for_agent(self, paw):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
+
+    async def _get_agent(self, paw):
+        """
+        Get an agent as it is now, or None if it was deleted. The operation can still list a deleted agent, but only
+        without trust. An agent that called again is on the server, although the operation may not list it.
+        """
+        member = next((member for member in self.agents if member.paw == paw and member.trusted), None)
+        return member or next(iter(await BaseService.get_service('data_svc').locate('agents', match=dict(paw=paw))), None)
+
+    def _can_still_finish(self, link, agent):
+        """Whether to wait for an unfinished link. For a deleted agent that is only the case for its cleanup."""
+        if link.status == link.states['UNTRUSTED']:
+            return False  # given up, no agent gets it any more
+        if link.cleanup:
+            return agent.can_do_cleanup()
+        return bool(agent.trusted) and not self._was_collected_by_deleted_agent(link, agent)
+
+    @staticmethod
+    def _was_collected_by_deleted_agent(link, agent):
+        """
+        A deleted agent that calls again is a new agent with the same paw. The server does not save a result that comes
+        with this first call, so a link that was collected before it may never finish.
+        """
+        return bool(link.collect) and link.collect < agent.created
 
     async def _get_all_possible_abilities_by_agent(self, data_svc):
         abilities = {'all_abilities': [ab for ab_id in self.adversary.atomic_ordering

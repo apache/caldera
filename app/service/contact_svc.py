@@ -90,6 +90,9 @@ class ContactService(ContactServiceInterface, BaseService):
                            agent.paw)
             await agent.deadman(data_svc)
         await self.get_service('event_svc').fire_event(exchange='agent', queue='added', agent=agent.display)
+        if results:
+            # an agent does not read the answer to a call that brings results, so its commands wait for the next call
+            return agent, []
         return agent, await self._get_instructions(agent)
 
     async def build_filename(self):

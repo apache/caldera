@@ -1,11 +1,14 @@
 import base64
 import json
 import os
+from unittest import mock
+
 import pytest
 
 from app.service.rest_svc import RestService
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_result import Result
+from app.utility.base_world import BaseWorld
 
 
 class TestProcessor:
@@ -20,7 +23,7 @@ class TestProcessor:
 @pytest.fixture
 def setup_contact_service(event_loop, data_svc, agent, ability, operation, link, adversary):
     texecutor = Executor(name='special_executor', platform='darwin', command='whoami', payloads=['wifi.sh'])
-    tability = ability(tactic='discovery', technique_id='T1033', technique_name='Find', name='test',
+    tability = ability(ability_id='find-user', tactic='discovery', technique_id='T1033', technique_name='Find', name='test',
                        description='find active user', privilege=None, executors=[texecutor])
     tability.HOOKS['special_executor'] = TestProcessor()
     event_loop.run_until_complete(data_svc.store(tability))
@@ -97,3 +100,25 @@ class TestContactSvc:
             os.remove(os.path.join('data', 'results', '12345'))
         except FileNotFoundError:
             print('Unable to cleanup test_save_ability_hooks_with_no_link result files')
+
+    @pytest.mark.parametrize('deleted', [False, True])
+    async def test_no_command_is_in_the_answer_to_a_result(self, deleted, setup_contact_service, contact_svc, data_svc, agent_config, link,
+                                                           fire_event_mock):
+        """An agent does not read the answer to a call that brings a result. This can be the first call after the agent was deleted."""
+        step = setup_contact_service
+        tagent = (await data_svc.locate('agents', match=dict(paw=step.paw)))[0]
+        toperation = next(op for op in await data_svc.locate('operations') if tagent in op.agents)
+        agent_config['bootstrap_abilities'] = [step.ability.ability_id]
+        profile = dict(paw=tagent.paw, platform=step.executor.platform, executors=tagent.executors)
+        with mock.patch.dict(BaseWorld._app_configuration, agents=agent_config):
+            _, instructions = await contact_svc.handle_heartbeat(**profile)
+            assert [instruction.id for instruction in instructions] == [step.id]
+            if deleted:
+                await data_svc.remove('agents', match=dict(paw=tagent.paw))
+            else:
+                await tagent.bootstrap(data_svc)
+            toperation.chain.append(link(command='', paw=tagent.paw, ability=step.ability, id='cleanup', executor=step.executor, cleanup=1))
+            tagent, instructions = await contact_svc.handle_heartbeat(**profile, results=[dict(id=step.id, output='', pid=1, status=0)])
+            assert not instructions
+            _, instructions = await contact_svc.handle_heartbeat(**profile)
+        assert [instruction.id for instruction in instructions] == ['cleanup', tagent.links[0].id]

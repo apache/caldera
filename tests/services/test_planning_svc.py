@@ -351,6 +351,23 @@ class TestPlanningService:
         assert len(link_list) == 1
         assert BaseWorld.decode_bytes(link_list[0].command) == executor.cleanup[0]
 
+    @pytest.mark.parametrize('trusted', [True, False])
+    @pytest.mark.parametrize('deleted, calls_again', [(False, False), (True, False), (True, True)], ids=['on_server', 'deleted', 'deleted_and_back'])
+    async def test_deleting_an_agent_does_not_change_whether_its_cleanup_is_planned(
+            self, trusted, deleted, calls_again, setup_planning_test, data_svc, planning_svc):
+        """A deleted agent can call again and do its cleanup. The operation may not list it then, because it can have another group."""
+        ability, agent, operation, _ = setup_planning_test
+        await data_svc.store(agent)
+        agent.trusted = trusted
+        operation.add_link(Link.load(dict(command='', paw=agent.paw, ability=ability, executor=next(ability.executors), status=0)))
+        if deleted:
+            await data_svc.remove('agents', match=dict(paw=agent.paw))
+        if calls_again:
+            await data_svc.store(Agent(paw=agent.paw, group='another group'))
+        links = list(await planning_svc.get_cleanup_links(operation=operation, agent=agent))
+        assert len(links) == trusted
+        await data_svc.remove('agents', match=dict(paw=agent.paw))
+
     async def test_generate_and_trim_links(self, setup_planning_test, planning_svc):
         ability, agent, operation, _ = setup_planning_test
         generated_links = await planning_svc.generate_and_trim_links(agent, operation, [ability])

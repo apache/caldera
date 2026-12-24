@@ -5,12 +5,17 @@ import inspect
 import json
 import os
 import signal
+import uuid
 from base64 import b64encode
+from datetime import datetime, timezone
 from unittest import mock
 from unittest.mock import MagicMock
 
 import pytest
 
+from app.api.v2.managers.agent_api_manager import AgentApiManager
+from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
@@ -39,6 +44,11 @@ LINK2_COLLECT_TIME = '2021-01-01T09:01:00Z'
 LINK2_FINISH_TIME = '2021-01-01T09:02:00Z'
 
 
+# both ways in which an operation waits for a link
+WAITS = pytest.mark.parametrize('wait', [lambda op, link: op.wait_for_links_completion([link.id]),
+                                         lambda op, link: op.wait_for_completion()], ids=['links', 'operation'])
+
+
 @contextlib.contextmanager
 def processor_time_limit(seconds):
     """Stop code that loops without a pause. An asyncio timeout cannot do that, and a busy machine does not matter here."""
@@ -52,6 +62,73 @@ def processor_time_limit(seconds):
     finally:
         signal.setitimer(signal.ITIMER_VIRTUAL, 0)
         signal.signal(signal.SIGVTALRM, previous_handler)
+
+
+async def call_method(owner, name, op, link, agent, services, **known_args):
+    """Call a method with every argument that is known by its name, and with its default or a stand-in for any other."""
+    known_args = dict(services, services=services, operation=op, state=op.state, link_status=op.link_status(), link=link, links=[link],
+                      link_ids=[link.id], ability=link.ability, agent=agent, paw=agent.paw, agent_paw=agent.paw, agent_executors=['psh'],
+                      agent_ran=set(), planner=LogicalPlanner(op, services['planning_svc']), bucket='discovery', current_bucket='discovery',
+                      state_machine=['discovery'], cleanup_link_count=1, logs=[], op_facts=[], output=False, ram=dict(operations=[])) | known_args
+    method = getattr(owner, name)
+    result = method(*[known_args.get(arg.name, mock.MagicMock() if arg.default is arg.empty else arg.default)
+                      for arg in inspect.signature(method).parameters.values()])
+    if inspect.isawaitable(result):
+        await result
+
+
+class FakeClock:
+    """Stands in for asyncio.sleep and asyncio.wait_for, so that waiting takes no time. Others act while the tested code sleeps."""
+
+    TOO_LONG = 3600  # seconds, more than any time limit in these tests
+
+    def __init__(self, *others):
+        self.now, self.limit, self.others = 0, self.TOO_LONG, others
+
+    async def sleep(self, seconds):
+        self.now += seconds
+        for act in self.others:
+            await act(self.now)
+        if self.now >= self.limit:
+            raise asyncio.TimeoutError
+
+    async def wait_for(self, awaitable, timeout):
+        outer_limit, self.limit = self.limit, min(self.limit, self.now + timeout)
+        try:
+            return await awaitable
+        finally:
+            self.limit = outer_limit
+
+    @contextlib.contextmanager
+    def running(self):
+        with mock.patch('asyncio.sleep', self.sleep), mock.patch('asyncio.wait_for', self.wait_for), processor_time_limit(5):
+            yield
+
+
+class PretendAgent:
+    """
+    An agent that calls the server like Sandcat does: every ten seconds for new commands, also while others run, and once more for each
+    result. It is deleted when the clock first ticks. If a command ends before it calls again, its first call brings that result.
+    """
+
+    def __init__(self, agent, call_server, delete=None, calls_after=0, command_takes=20):
+        self.agent, self.call_server, self.delete, self.calls_after = agent, call_server, delete, calls_after
+        self.command_takes, self.silent_until, self.next_call, self.running = command_takes, 0, 0, []
+
+    async def act(self, now=0):
+        if self.delete and now:
+            await self.delete()
+            self.delete = None
+            self.silent_until = self.next_call = FakeClock.TOO_LONG if self.calls_after is None else now + self.calls_after
+        if now < self.silent_until:
+            return
+        ended = [link_id for link_id, end in self.running if end <= now]
+        self.running = [(link_id, end) for link_id, end in self.running if end > now]
+        for link_id in ended:
+            await self.call_server(self.agent, results=[dict(id=link_id, output='', pid=1, status=0)])
+        if now >= self.next_call:
+            self.next_call = now + 10
+            self.running += [(new.id, now + self.command_takes) for new in await self.call_server(self.agent)]
 
 
 @pytest.fixture
@@ -72,6 +149,38 @@ def untrusted_operation_agent(operation_agent):
 @pytest.fixture
 def op_agent_creation_time(operation_agent):
     return operation_agent.created.strftime(BaseObject.TIME_FORMAT)
+
+
+@pytest.fixture
+async def stored_agent(operation_agent, data_svc):
+    """An agent that is on the server. The data service is shared, so one of an earlier test can still be there."""
+    await data_svc.remove('agents', match=dict(paw=operation_agent.paw))
+    return await data_svc.store(operation_agent)
+
+
+@pytest.fixture
+async def stored_operation(data_svc):
+    """A running operation that every agent joins when it calls the server for the first time."""
+    operation = await data_svc.store(Operation(name='stored operation', state='running'))
+    yield operation
+    await data_svc.remove('operations', match=dict(id=operation.id))
+
+
+@pytest.fixture
+def call_server(app_svc, contact_svc, obfuscator, agent_config, fire_event_mock):
+    """
+    Let an agent call the server, the way a contact passes it on, and return the commands that the agent gets. When Sandcat brings
+    results, it names neither its group nor its executors, and does not read the answer.
+    """
+    RestService()  # the operation asks this service for its agents
+
+    async def _call_server(agent, results=()):
+        profile = dict(paw=agent.paw, platform=agent.platform, contact=agent.contact)
+        profile |= dict(results=results) if results else dict(group=agent.group, executors=agent.executors)
+        with mock.patch.dict(BaseWorld._app_configuration, agents=agent_config):
+            _, instructions = await contact_svc.handle_heartbeat(**profile)
+        return [] if results else instructions
+    return _call_server
 
 
 @pytest.fixture
@@ -527,6 +636,143 @@ class TestOperation:
             assert mock_sleep.await_count == 1
         assert not test_link.finish
 
+    @pytest.mark.parametrize('delete_agent', [
+        lambda data_svc, paw: RestService().delete_agent(dict(paw=paw)),
+        lambda data_svc, paw: AgentApiManager(data_svc, None).remove_object_from_memory_by_id(paw, 'agents', 'paw')
+    ], ids=['rest_svc', 'api_v2'])
+    @WAITS
+    async def test_waiting_ends_when_agent_is_deleted_on_the_server(self, wait, delete_agent, make_test_link, stored_agent,
+                                                                    data_svc, planning_svc, mocker):
+        """Both ways to delete an agent end the wait, although the operation still has the agent for its report."""
+        op = Operation(name='test', agents=[stored_agent], state='running')
+        test_link = make_test_link(9876, stored_agent.paw)
+        op.add_link(test_link)
+
+        async def delete_once(_):
+            assert await data_svc.locate('agents', match=dict(paw=stored_agent.paw)), 'still waiting for a deleted agent'
+            await delete_agent(data_svc, stored_agent.paw)
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_once) as mock_sleep:
+            await wait(op, test_link)
+            assert mock_sleep.await_count == 1
+        assert op.agents == [stored_agent]
+        assert not await planning_svc.generate_and_trim_links(stored_agent, op, [test_link.ability], trim=False)
+
+    async def test_waiting_ends_when_deleted_agent_calls_again(self, make_test_link, stored_operation, stored_agent, test_agent,
+                                                               call_server, data_svc, mocker):
+        """The result of a link that the deleted agent had collected is lost, also while another agent is waited for."""
+        op = stored_operation
+        op.agents = [test_agent, stored_agent]
+        other_link, lost_link = op.chain = [make_test_link(i, agent.paw, Link().states['EXECUTE']) for i, agent in enumerate(op.agents)]
+        for agent in list(op.agents):
+            await call_server(agent)
+        assert lost_link.collect
+
+        async def delete_agent_that_calls_again(_):
+            assert not other_link.finish, 'still waiting for a deleted agent'
+            await data_svc.remove('agents', match=dict(paw=stored_agent.paw))
+            await call_server(stored_agent, results=[dict(id=lost_link.id, output='', pid=1, status=0)])
+            other_link.finish = MOCK_LINK_FINISH_TIME
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent_that_calls_again):
+            await op.wait_for_links_completion([other_link.id, lost_link.id])
+            await op.wait_for_completion()
+        assert not lost_link.finish
+        assert [agent.trusted for agent in op.agents if agent.paw == stored_agent.paw] == [True]
+        assert stored_agent not in op.agents
+
+    @WAITS
+    async def test_link_collected_by_new_agent_is_waited_for(self, wait, make_test_link, stored_operation, stored_agent,
+                                                             call_server, data_svc, mocker):
+        """A link that the deleted agent had not collected goes to the new agent, so it does finish."""
+        op = stored_operation
+        test_link = make_test_link(9876, stored_agent.paw, Link().states['EXECUTE'])
+        op.add_link(test_link)
+        await data_svc.remove('agents', match=dict(paw=stored_agent.paw))
+        await call_server(stored_agent)
+        assert test_link.collect
+
+        async def finish_link(_):
+            test_link.finish = MOCK_LINK_FINISH_TIME
+
+        with mocker.patch('asyncio.sleep', side_effect=finish_link) as mock_sleep:
+            await wait(op, test_link)
+            assert mock_sleep.await_count == 1
+
+    @pytest.mark.parametrize('slower_agent_first', [False, True])
+    @pytest.mark.parametrize('joins_again', [True, False])
+    @pytest.mark.parametrize('collected, calls_after', [(False, 0), (False, 40), (False, None), (True, 0), (True, None)])
+    async def test_deleted_agent_can_finish_its_cleanup(self, collected, calls_after, joins_again, slower_agent_first, make_test_link,
+                                                        stored_operation, stored_agent, test_agent, call_server, data_svc):
+        """An agent is deleted during the final wait. Until the time limit it can call again, and its cleanup is waited for."""
+        op = stored_operation
+        op.group = stored_agent.group if joins_again else 'another group'
+        op.agents = [test_agent, stored_agent] if slower_agent_first else [stored_agent]
+        op.chain = [make_test_link(i, agent.paw, link_cleanup=1) for i, agent in enumerate(op.agents)]
+        test_link = op.chain[-1]
+        agents = [PretendAgent(test_agent, call_server, command_takes=60),
+                  PretendAgent(stored_agent, call_server, lambda: data_svc.remove('agents', match=dict(paw=stored_agent.paw)), calls_after)]
+        if collected:
+            await agents[1].act()
+            assert test_link.collect
+
+        clock = FakeClock(*[agent.act for agent in agents])
+        with clock.running():
+            await op._safely_handle_cleanup(len(op.chain))
+        time_limit = op.base_timeout + op.link_timeout * len(op.chain)
+        if calls_after is None:
+            assert op.state == op.states['OUT_OF_TIME']
+            assert time_limit <= clock.now < time_limit + 5
+        else:
+            assert all(link.finish and link.status == 0 for link in op.chain), 'did not wait for a cleanup command that is running'
+            assert op.state != op.states['OUT_OF_TIME']
+            assert clock.now < time_limit
+
+    @pytest.mark.parametrize('deleted_afterwards', [False, True])
+    @pytest.mark.parametrize('from_the_start', [True, False])
+    async def test_cleanup_of_agent_without_trust_is_not_waited_for(self, from_the_start, deleted_afterwards, make_test_link, stored_agent, data_svc,
+                                                                    fire_event_mock):
+        """An agent loses its trust when it is silent for too long, or when a user takes it away."""
+        op = Operation(name='test', agents=[stored_agent], state='running')
+        op.chain = [make_test_link(i, stored_agent.paw, link_cleanup=i) for i in range(2)]
+
+        async def lose_trust(_=None):
+            assert stored_agent.trusted, 'still waiting for an agent without trust'
+            stored_agent.trusted = False
+            if deleted_afterwards:
+                await data_svc.remove('agents', match=dict(paw=stored_agent.paw))
+
+        if from_the_start:
+            await lose_trust()
+        with FakeClock(lose_trust).running():
+            await op.wait_for_completion()
+        assert {link.status for link in op.chain} == {Link().states['UNTRUSTED' if from_the_start else 'EXECUTE']}
+
+    @pytest.mark.parametrize('collected', [True, False])
+    async def test_only_cleanup_of_agent_deleted_before_is_waited_for(self, collected, make_test_link, stored_operation, stored_agent,
+                                                                      call_server, data_svc):
+        """
+        The commands of an agent that was deleted before the final wait are given up, so they do not use up the time for its cleanup.
+        If the agent had collected one, its first call brings the result, and only the next call can get the cleanup command.
+        """
+        op = stored_operation
+        op.agents = [stored_agent]
+        lost_link = make_test_link('lost', stored_agent.paw)
+        op.chain = [lost_link]
+        pretend_agent = PretendAgent(stored_agent, call_server, command_takes=0)
+        if collected:
+            await pretend_agent.act()
+            assert lost_link.collect
+        await data_svc.remove('agents', match=dict(paw=stored_agent.paw))
+        cleanup_link = make_test_link('cleanup', stored_agent.paw, link_cleanup=1)
+        op.chain.append(cleanup_link)
+        clock = FakeClock(pretend_agent.act)
+        with clock.running():
+            await op.wait_for_completion()
+        assert cleanup_link.finish and cleanup_link.status == 0
+        assert not lost_link.finish and lost_link.status == Link().states['UNTRUSTED']
+        assert clock.now < 60
+
     async def test_wait_for_links_completion_ignorable_link(self, make_test_link, operation_agent):
         test_agent = operation_agent
         test_link = make_test_link(9876, test_agent.paw, Link().states['DISCARD'])
@@ -839,23 +1085,22 @@ class TestOperation:
         assert [host['paw'] for host in report['host_group']] == expected
         assert list(report['steps']) == expected
 
+    @pytest.mark.usefixtures('stored_agent')
+    @pytest.mark.parametrize('calls_again', [False, True])
     @pytest.mark.parametrize('deleted_while_waiting', [False, True])
     @pytest.mark.parametrize('tested_class, fewest_methods', [(Operation, 40), (PlanningService, 15)])
     async def test_every_method_works_with_a_deleted_agent(
-            self, tested_class, fewest_methods, deleted_while_waiting, operation_agent, test_agent, operation_adversary,
+            self, tested_class, fewest_methods, deleted_while_waiting, calls_again, operation_agent, test_agent, operation_adversary,
             ability, executor, test_ability, make_test_link, agent_config, data_svc, knowledge_svc, planning_svc, obfuscator,
             fake_event_svc):
         """No method that runs an operation may fail, or loop without a limit, because an agent was deleted.
 
         The methods are read from the classes, so a new one is checked without a change here.
         """
-        # wait_for_completion keeps waiting for a deleted agent, but its caller stops it after a time limit
-        expected_errors = {'wait_for_completion'} if tested_class is Operation and deleted_while_waiting else set()
         next_ability = ability(ability_id='not-run-yet', name='not run yet', buckets=['discovery'],
                                executors=[executor(name='psh', platform='windows', command='whoami')])
         await data_svc.store(next_ability)
         operation_adversary.atomic_ordering = [next_ability.ability_id]
-        await data_svc.remove('agents', match=dict(paw=operation_agent.paw))
         await data_svc.store(Objective(id='default', name='default', goals=[Goal()]))
         services = dict(data_svc=data_svc, event_svc=fake_event_svc, planning_svc=planning_svc,
                         file_svc=mock.MagicMock(spec=FileSvc), rest_svc=mock.MagicMock(spec=RestService))
@@ -870,30 +1115,34 @@ class TestOperation:
             return op
 
         async def error_when_called(name):
+            await data_svc.remove('agents', match=dict(paw=operation_agent.paw))
+            operation_agent.trusted = True
+            await data_svc.store(operation_agent)
             op = make_operation()
             running_link = op.chain[1]
+            running_link.collect = datetime.now(timezone.utc)
 
-            async def delete_agent(_):
-                if operation_agent not in op.agents:
+            async def delete_agent(_=None):
+                if operation_agent in await data_svc.locate('agents'):
+                    await data_svc.remove('agents', match=dict(paw=operation_agent.paw))
+                    if calls_again:
+                        new_agent = Agent(paw=operation_agent.paw, platform=operation_agent.platform, executors=operation_agent.executors)
+                        op.agents = [await data_svc.store(new_agent), test_agent]
+                    return
+                # an agent that called again finishes every link that it can still get
+                new_links = [link for link in op.chain if link is not running_link and not link.finish]
+                if not calls_again or not new_links:
                     raise asyncio.TimeoutError('still waiting for a deleted agent')
-                op.agents = [test_agent]
+                for link in new_links:
+                    link.finish = MOCK_LINK_FINISH_TIME
 
             if not deleted_while_waiting:
                 op.agents = [test_agent]
-            known_args = dict(services, services=services, ability=test_ability, agent=operation_agent, agent_executors=['psh'],
-                              agent_paw=operation_agent.paw, agent_ran=set(), cleanup_link_count=1, link=running_link,
-                              link_ids=[running_link.id], logs=[], op_facts=[], output=False, paw=operation_agent.paw,
-                              ram=dict(operations=[]), state=op.state, operation=op, planner=LogicalPlanner(op, planning_svc),
-                              abilities=[next_ability], links=[running_link], link_status=op.link_status(), bucket='discovery',
-                              current_bucket='discovery', state_machine=['discovery'])
-            method = getattr(op if tested_class is Operation else planning_svc, name)
-            args = [known_args.get(arg.name, mock.MagicMock() if arg.default is arg.empty else arg.default)
-                    for arg in inspect.signature(method).parameters.values()]
+                await delete_agent()
             try:
                 with mock.patch('asyncio.sleep', side_effect=delete_agent), processor_time_limit(5):
-                    result = method(*args)
-                    if inspect.isawaitable(result):
-                        await result
+                    await call_method(op if tested_class is Operation else planning_svc, name, op, running_link, operation_agent, services,
+                                      abilities=[next_ability])
             except Exception as error:
                 return repr(error)
 
@@ -902,9 +1151,94 @@ class TestOperation:
         assert len(methods) > fewest_methods, 'too few methods found, so this test proves little'
         with mock.patch.dict(BaseWorld._app_configuration, main=dict(reports_dir='/tmp'), agents=agent_config):
             errors = {name: error for name in methods if (error := await error_when_called(name))}
-            assert set(errors) == expected_errors, errors
+            assert not errors
+            operation_agent.trusted = True
             with mock.patch('asyncio.sleep', side_effect=asyncio.TimeoutError), processor_time_limit(5):
                 assert await planning_svc.get_links(make_operation(), agent=operation_agent), 'no links, so every loop would end anyway'
+
+    @pytest.mark.parametrize('slower_agent_first', [False, True])
+    @pytest.mark.parametrize('calls_after', [0, 40, None])
+    @pytest.mark.parametrize('tested_class, fewest_waits', [(Operation, 8), (PlanningService, 3)])
+    async def test_every_wait_goes_on_for_an_agent_that_calls_again(
+            self, tested_class, fewest_waits, calls_after, slower_agent_first, agent, ability, executor, call_server, data_svc,
+            knowledge_svc, planning_svc):
+        """
+        An agent is deleted while the operation waits. Whatever the agent can still finish after that is waited for, and
+        no wait goes on without a time limit.
+
+        A method that waits is one that sleeps when nobody is deleted. All methods are tried, so a new one is checked
+        without a change here.
+        """
+        abilities = [ability(ability_id=f'wait-{name}', name=name, buckets=['discovery'], executors=[
+            executor(name='psh', platform='windows', command=f'do {name}', cleanup=f'undo {name}')]) for name in ('done', 'running', 'open', 'next')]
+        for each in abilities:
+            await data_svc.store(each)
+        await data_svc.store(Objective(id='default', name='default', goals=[Goal()]))
+        services = dict(data_svc=data_svc, event_svc=BaseService.get_service('event_svc'), planning_svc=planning_svc,
+                        file_svc=mock.MagicMock(spec=FileSvc), rest_svc=mock.MagicMock(spec=RestService))
+
+        async def try_method(name, is_deleted):
+            """Run one method, and return how long it took, the state of the operation then, and which commands were finished."""
+            agents = [await data_svc.store(agent(paw=paw, group='waits', platform='windows', executors=['psh'], sleep_min=1, sleep_max=1, watchdog=0))
+                      for paw in (['slower', 'deleted'] if slower_agent_first else ['deleted'])]
+            op = await data_svc.store(Operation(
+                name='test', agents=agents, group='waits', adversary=Adversary(adversary_id='waits', name='waits', atomic_ordering=['wait-next']),
+                planner=Planner(name='atomic', module='app.planners.atomic'), source=Source(name='test')))
+            op.set_start_details()
+            op.objective = Objective(id='obj', name='test', goals=[Goal()])
+
+            def make_link(member, of_ability):
+                return Link(command='', paw=member.paw, ability=of_ability, executor=next(of_ability.executors), id=str(uuid.uuid4()))
+
+            async def go_on(now):
+                if now >= 15 and op.state == op.states['PAUSED']:
+                    op.state = op.states['RUNNING']
+
+            async def delete():
+                await data_svc.remove('agents', match=dict(paw='deleted'))
+
+            pretend_agents = [PretendAgent(member, call_server, delete if is_deleted and member.paw == 'deleted' else None, calls_after,
+                                           command_takes=120 if member.paw == 'slower' else 20) for member in agents]
+            done, running, not_collected, _ = abilities
+            op.chain = [make_link(member, each) for each in (done, running) for member in agents]
+            for link in op.chain[:len(agents)]:
+                link.finish = MOCK_LINK_FINISH_TIME
+            for pretend_agent in pretend_agents:
+                await pretend_agent.act()
+            op.chain[:0] = [make_link(member, not_collected) for member in agents]  # first, so the agent is deleted while they are waited for
+            op.state = op.states['PAUSED']
+            clock = FakeClock(go_on, *[pretend_agent.act for pretend_agent in pretend_agents])
+            with clock.running(), contextlib.suppress(asyncio.TimeoutError):
+                await call_method(op if tested_class is Operation else planning_svc, name, op, make_link(agents[-1], done), agents[-1], services,
+                                  abilities=abilities, link_ids=[link.id for link in op.chain], cleanup_link_count=len(op.chain))
+            await data_svc.remove('operations', match=dict(id=op.id))
+            await data_svc.remove('agents', match=dict(group='waits'))
+            return clock.now, op.state, {(link.paw, link.ability.name, link.cleanup) for link in op.chain if link.finish}
+
+        def can_finish(paw, name, cleanup):
+            if paw == 'slower':
+                return True
+            if (name, cleanup) == ('running', 0) or calls_after is None:
+                return False  # its result can get lost, or nobody is there to send one
+            return calls_after == 0 or bool(cleanup and name != 'next')  # a command that is not cleanup is waited for only until the next look
+
+        waits, missed = 0, {}
+        with mock.patch.dict(BaseWorld._app_configuration, main=dict(reports_dir='/tmp')):
+            for name, method in vars(tested_class).items():
+                if not inspect.iscoroutinefunction(method):
+                    continue
+                duration, _, finished = await try_method(name, is_deleted=False)
+                assert duration < FakeClock.TOO_LONG, f'{name} does not even end when no agent is deleted'
+                if not duration:
+                    continue
+                waits += 1
+                duration, state, finished_with_deletion = await try_method(name, is_deleted=True)
+                assert duration < FakeClock.TOO_LONG, f'{name} waits for a deleted agent without a time limit'
+                assert calls_after is None or state != Operation.States.OUT_OF_TIME.value, f'{name} waits for a command that nobody can finish'
+                if not_finished := {link for link in finished - finished_with_deletion if can_finish(*link)}:
+                    missed[name] = not_finished
+        assert waits >= fewest_waits, 'too few methods that wait, so this test proves little'
+        assert not missed, 'commands that an agent could still finish were not waited for'
 
     async def test_init_source_seeds_relationship_with_resolved_facts(self, knowledge_svc, fire_event_mock, adversary):
         """Relationships in a fact source that use trait-only fact references should be seeded
