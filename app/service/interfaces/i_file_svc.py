@@ -18,6 +18,8 @@
 import abc
 from typing import Optional
 
+from app.objects.c_operation import Operation
+
 
 class FileServiceInterface(abc.ABC):
 
@@ -50,11 +52,22 @@ class FileServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def save_multipart_file_upload(self, request, target_dir):
+    def find_running_operation(self, paw: str) -> Optional[Operation]:
+        """
+        Find the operation that the files of an agent belong to
+        :param paw: the paw of the agent
+        :return: the first operation that is not over and holds the agent, or None
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def save_multipart_file_upload(self, request, target_dir, encrypt=True, keep_existing=False):
         """
         Accept a multipart file via HTTP and save it to the server
         :param request:
         :param target_dir: The path of the directory to save the uploaded file to.
+        :param encrypt: Whether to encrypt the file if the server encrypts its files.
+        :param keep_existing: Whether a file of the same name stays: the new one then goes into '<target_dir>_2', '<target_dir>_3' ...
         """
         raise NotImplementedError
 

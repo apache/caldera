@@ -19,6 +19,7 @@ import asyncio
 import base64
 import binascii
 import copy
+import itertools
 import json
 import os
 import re
@@ -34,12 +35,14 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from app.objects.c_operation import Operation
 from app.service.interfaces.i_file_svc import FileServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.payload_encoder import xor_bytes
 
 _SAFE_FILENAME_RE = re.compile(r'^[a-zA-Z0-9._\-]+$')
 FILE_ENCRYPTION_FLAG = '%encrypted%'
+MAX_FOLDER_NAME = 255  # characters of one byte: the longest name that the usual file systems of Linux, macOS and Windows take
 URL_SANITIZATION_REGEX = re.compile(r'^[\w\-\.:%+/]+$')
 ALLOWED_DEFAULT_LDFLAG_REGEX = re.compile(r'^[\w\-\.]+$')
 ALLOWED_LDFLAG_REGEXES = {
@@ -136,20 +139,31 @@ class FileSvc(FileServiceInterface, BaseService):
     async def create_exfil_operation_directory(self, dir_name, agent_name):
         """
         Create the folder for a file of an agent: '<name>_<start>' of the running operation that holds the agent, or
-        'no_running_operation_<now>', so that a later file with the same name does not replace this one.
+        'no_running_operation_<now>'. A name that no folder can have is cut and gets a '_' for each character that is not ASCII.
         :param dir_name: the folder of the agent
         :param agent_name: the paw of the agent
         :return: the path of the folder
         """
-        op_list = self.data_svc.ram['operations']
-        op_list_filtered = [x for x in op_list if x.state not in x.get_finished_states()]
-        special_chars = {ord(c): '_' for c in r':<>"/\|?*'}
-        name, start = next(((x.name.translate(special_chars), x.start) for x in op_list_filtered if agent_name in [y.paw for y in x.agents]),
-                           ('no_running_operation', datetime.now(timezone.utc)))
-        path = os.path.join(dir_name, '%s_%s' % (name, start.strftime('%Y-%m-%d_%H%M%SZ')))
-        if not os.path.exists(path):
-            os.makedirs(path)
+        operation = self.find_running_operation(agent_name)
+        name, start = (operation.name, operation.start) if operation else ('no_running_operation', datetime.now(timezone.utc))
+        name = str(name).translate({ord(c): '_' for c in ':<>"/\\|?*\0'})
+        end = start.strftime('_%Y-%m-%d_%H%M%SZ')
+        path = os.path.join(dir_name, name + end)
+        try:
+            os.makedirs(path, exist_ok=True)
+        except (OSError, UnicodeEncodeError):  # which names a folder can have depends on the file system
+            path = os.path.join(dir_name, re.sub('[^ -~]', '_', name)[:MAX_FOLDER_NAME - len(end)] + end)
+            os.makedirs(path, exist_ok=True)
         return path
+
+    def find_running_operation(self, paw: str) -> Optional[Operation]:
+        """
+        Find the operation that the files of an agent belong to
+        :param paw: the paw of the agent
+        :return: the first operation that is not over and holds the agent, or None
+        """
+        return next((operation for operation in self.data_svc.ram['operations'] if operation.state not in operation.get_finished_states()
+                     and paw in [agent.paw for agent in operation.agents]), None)
 
     @staticmethod
     def _validate_filename(name):
@@ -166,7 +180,15 @@ class FileSvc(FileServiceInterface, BaseService):
             return False
         return True
 
-    async def save_multipart_file_upload(self, request, target_dir, encrypt=True):
+    @staticmethod
+    def _folder_without(folder, filename):
+        """Get the folder, or the first of '<folder>_2', '<folder>_3' ..., that has no file of this name. It is created if needed."""
+        for path in itertools.chain([folder], ('%s_%d' % (folder, number) for number in itertools.count(2))):
+            if not os.path.lexists(os.path.join(path, filename)):
+                os.makedirs(path, exist_ok=True)
+                return path
+
+    async def save_multipart_file_upload(self, request, target_dir, encrypt=True, keep_existing=False):
         try:
             reader = await request.multipart()
             headers = CIMultiDict(request.headers)
@@ -178,9 +200,11 @@ class FileSvc(FileServiceInterface, BaseService):
                     self.log.warning('Invalid filename rejected: %r', field.filename)
                     raise web.HTTPBadRequest(reason='Invalid filename: disallowed characters or path traversal')
                 _, filename = os.path.split(field.filename)
-                await self.save_file(filename, bytes(await field.read()), target_dir,
-                                     encrypt=encrypt, encoding=headers.get('x-file-encoding'))
-                self.log.debug('Uploaded file %s/%s' % (target_dir, filename))
+                content = bytes(await field.read())
+                # Nothing waits between this look and the write, so no other upload can take the name.
+                folder = self._folder_without(target_dir, filename) if keep_existing else target_dir
+                await self.save_file(filename, content, folder, encrypt=encrypt, encoding=headers.get('x-file-encoding'))
+                self.log.debug('Uploaded file %s/%s' % (folder, filename))
             return web.Response()
         except web.HTTPException:
             raise

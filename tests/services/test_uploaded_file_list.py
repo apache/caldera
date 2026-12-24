@@ -22,7 +22,10 @@ The functions of app/ that keep an uploaded file are found in the code. A new on
 operation come from Operation."""
 
 import ast
+import asyncio
 import logging
+import string
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,12 +46,17 @@ APP = Path(app.__file__).parent
 HOST = 'a-host'
 STATES = [state.value for state in Operation.States]
 PAWS = ['abcdef', 'abc', 'abcdefg', 'web-server-01', 'server-01', '01', 'name.with_dots', 'x' * 60]
+# every character that a file name of Linux, macOS or Windows can refuse, alone and inside a name, and long names of 1 to 4 bytes a character
+NAMES = ['', 'a name', '.', '..', '../../a', 'Straße 日本', None, 5] + [
+    name % character for character in [*string.punctuation, *map(chr, range(32)), '\x7f', '\ud800', '\udcff', '\uffff', '\u0378']
+    for name in ('%s', 'a%sb')] + [character * length for character in 'aü日😀' for length in (59, 64, 118, 128, 230, 236, 237, 255, 256, 5000)]
 OLD = 'the list has no place for a file that is not in the folder of an operation, as in 5.3.0'
 
 
-async def _by_route(client, folder):
+async def _by_route(client, folder, *contents):
     form = aiohttp.FormData()
-    form.add_field('file', b'content', filename='file')
+    for content in contents or [b'content']:
+        form.add_field('file', content, filename='file')
     async with client.post('/file/upload', data=form, headers={'X-Request-ID': folder}) as answer:
         assert answer.status == 200
 
@@ -62,13 +70,14 @@ async def _by_dns(client, folder):
 
 
 async def _by_ftp(client, folder):
-    await contact_ftp.FtpHandler.submit_uploaded_file(_contact(), folder, 'file', b'content')
+    await contact_ftp.FtpHandler.submit_uploaded_file(_contact(), folder, 'file-%s' % uuid.uuid4(), b'content')  # the agent adds the id
 
 
 def _by_chunks(contact):
     async def upload(client, folder):
         whole = mock.Mock(filename='file', export_contents=lambda: b'content')
-        await contact._submit_uploaded_file(_contact(pending_uploads={folder: {'id': whole}}), folder, 'id')
+        upload_id = uuid.uuid4().hex
+        await contact._submit_uploaded_file(_contact(pending_uploads={folder: {upload_id: whole}}), folder, upload_id)
     return upload
 
 
@@ -118,12 +127,12 @@ async def test_uploaded_file_is_listed_for_its_operation(client, function, folde
     assert {operation: await _listed(client, operation_id=operation) for operation in files} == files
 
 
-async def _store(agent, state='running', name='op', deleted=False):
+async def _store(agent, state='running', name='op', deleted=False, id=None):
     """Keep an agent on the server, unless it was deleted, and in an operation, unless the state is None."""
     data_svc = BaseService.get_service('data_svc')
     objects = [] if deleted else [agent]
     if state:
-        objects.append(Operation(id=name, name=name, agents=[agent], adversary=Adversary(adversary_id='x', name='x'), state=state))
+        objects.append(Operation(id=id or name, name=name, agents=[agent], adversary=Adversary(adversary_id='x', name='x'), state=state))
         objects[-1].set_start_details()
     for obj in objects:
         obj.access = BaseWorld.Access.RED
@@ -162,13 +171,52 @@ async def test_file_of_a_deleted_agent_of_an_operation_is_kept(web_client, state
     assert list(_kept().values()) == [b'content']
 
 
-async def test_later_file_with_the_same_name_does_not_replace_the_first(web_client, monkeypatch):
+@pytest.mark.parametrize('function', UPLOADS)
+async def test_file_is_kept_whatever_the_operation_is_called(web_client, function):
+    upload, only_paw = UPLOADS[function]
+    folders = {}
+    for number, name in enumerate(NAMES):
+        paw = 'paw%d' % number
+        await _store(Agent(paw=paw, host=HOST), name=name, id=paw)
+        await upload(web_client, paw if only_paw else '%s-%s' % (HOST, paw))
+        [path] = Path(BaseWorld.get_config('exfil_dir'), paw if only_paw else '%s-%s' % (HOST, paw)).rglob('file*')
+        folders[name] = path.parent.name
+        if upload is _by_route:  # the others: see OLD
+            assert await _listed(web_client, operation_id=paw) == {str(path)}
+            assert path.parent.parent.name == '%s-%s' % (HOST, paw)
+    assert len(_kept()) == len(NAMES) >= 100
+    if upload is _by_route:  # a name that a folder can have stays as it is, and of any other name the start stays
+        assert folders['a name'].startswith('a name_2') and folders['Straße 日本'].startswith('Straße 日本_2')
+        assert folders['a' * 5000].startswith('a' * 200) and folders['a\0b'].startswith('a_b_2')
+
+
+@pytest.mark.parametrize('function', [
+    pytest.param(function, marks=pytest.mark.xfail(strict=True, reason='files of one agent share one folder there'))
+    if upload is _by_dns else function for function, (upload, _) in UPLOADS.items()])
+async def test_file_with_the_same_name_does_not_replace_another(web_client, monkeypatch, function):
+    """Without a running operation, also in the same second."""
+    upload, only_paw = UPLOADS[function]
     await _store(Agent(paw='abcdef', host=HOST), None)
-    for second in range(2):
+    for second in (0, 0, 0, 1):
         now = datetime(2030, 1, 1, second=second, tzinfo=timezone.utc)
         monkeypatch.setattr('app.service.file_svc.datetime', mock.Mock(now=mock.Mock(return_value=now)))
-        await _by_route(web_client, HOST + '-abcdef')
-    assert len(_kept()) == 2
+        await upload(web_client, 'abcdef' if only_paw else HOST + '-abcdef')
+    assert len(_kept()) == 4
+
+
+async def test_files_with_the_same_name_sent_together_are_all_kept(web_client):
+    await _store(Agent(paw='abcdef', host=HOST), None)
+    await asyncio.gather(*(_by_route(web_client, HOST + '-abcdef', b'%d' % number, b'%d again' % number) for number in range(10)))
+    kept = _kept()
+    assert sorted(kept.values()) == sorted(content % number for number in range(10) for content in (b'%d', b'%d again'))
+    assert await _listed(web_client) == set(kept)
+
+
+async def test_file_with_the_same_name_replaces_the_first_during_an_operation(web_client):
+    await _store(Agent(paw='abcdef', host=HOST))
+    for content in (b'first', b'second'):
+        await _by_route(web_client, HOST + '-abcdef', content)
+    assert list(_kept().values()) == [b'second']
 
 
 @pytest.mark.parametrize('sender, paw', [

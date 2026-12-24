@@ -183,7 +183,8 @@ class RestApi(BaseWorld):
         created_dir = os.path.normpath('/' + sender).lstrip('/')
         saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
         operation_dir = await self.file_svc.create_exfil_operation_directory(dir_name=saveto_dir, agent_name=paw)
-        return await self.file_svc.save_multipart_file_upload(request, operation_dir)
+        return await self.file_svc.save_multipart_file_upload(request, operation_dir,
+                                                              keep_existing=self.file_svc.find_running_operation(paw) is None)
 
     async def download_file(self, request):
         try:

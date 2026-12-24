@@ -113,7 +113,7 @@ class TestV1FileEndpointAccessHandler:
         assert resp.status == 200
         api.auth_svc.check_permissions.assert_not_awaited()
         api.file_svc.save_multipart_file_upload.assert_awaited_once_with(
-            request, '/tmp/caldera/test-agent-paw/op')
+            request, '/tmp/caldera/test-agent-paw/op', keep_existing=False)
 
     async def test_upload_with_directory_header_calls_auth_check(self):
         api = self._build_api()
