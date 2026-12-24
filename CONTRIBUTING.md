@@ -67,7 +67,10 @@ python3 -m venv venv
 3. Install dependencies:
 ```
 pip install -r requirements.txt -r requirements-dev.txt
+pip install -r plugins/debrief/requirements.txt -r plugins/training/requirements.txt
 ```
+
+The second line is for the debrief and training plugins, which are enabled by default. Without it, the tests of all plugins (`tests/all_plugins`) leave them out.
 
 4. Install the pre-commit hooks:
 ```

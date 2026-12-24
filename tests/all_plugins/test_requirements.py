@@ -19,16 +19,20 @@
 
 - Core lists what core imports. What only a plugin imports stands in the requirements.txt of the plugin.
 - A package that is named in several places has one version that fits all of them.
-- Who follows the README, builds the Docker image or runs tox has all that the plugins which are on by default need.
+- Who follows a guide (README, CONTRIBUTING, the manual), builds the Docker image or runs tox has all that the plugins which are on
+  by default need.
 """
 
 import ast
 import configparser
 import importlib.metadata
+import os
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from functools import cache
+from pathlib import Path
 
 import pytest
 import yaml
@@ -56,13 +60,26 @@ NOT_IMPORTED = {
 BROUGHT_ALONG = {
     'multidict': 'aiohttp',
 }
+# The same for a plugin: the package that brings it along is in core's list or in the list of the plugin.
+BROUGHT_ALONG_FOR_PLUGINS = {
+    ('fieldmanual', 'pygments'): 'sphinx',
+    ('human', 'requests'): 'webdriver-manager',
+    ('stockpile', 'requests'): 'sphinx',
+}
+# Packages of plugins that need not be installed here and that code imports by another name.
+IMPORTED_AS = {
+    'bs4': 'beautifulsoup4',
+    'donut': 'donut-shellcode',
+}
+# Folders of a plugin with code that does not run in the server: it runs on other computers, or somebody else wrote it.
+NOT_THE_SERVER = {'data', 'node_modules', 'payloads', 'tests'}
 # What a plugin lists but the steps leave out, and why.
 LEFT_OUT = {
     ('debrief', 'svglib'): 'optional, and licensed under the LGPL 3.0',
     ('stockpile', 'donut-shellcode'): 'only for .donut payloads, and it cannot be installed on ARM',
-    ('stockpile', 'matplotlib'): 'no code of the plugin uses it',
-    ('stockpile', 'networkx'): 'no code of the plugin uses it',
-    ('stockpile', 'numpy'): 'no code of the plugin uses it',
+    ('stockpile', 'matplotlib'): 'only for the guided planner',
+    ('stockpile', 'networkx'): 'only for the guided planner',
+    ('stockpile', 'numpy'): 'only for the guided planner',
 }
 # The lists that the steps install and `tox -e safety` does not check, and why.
 NOT_CHECKED = {
@@ -75,11 +92,10 @@ def listed(file: str) -> dict[str, Requirement]:
     return {canonicalize_name(entry.name): entry for entry in map(Requirement, filter(None, lines))}
 
 
-@cache
-def imported_by_core() -> set[str]:
-    """The packages that the server needs, by the name under which pip installs them."""
-    names, packages = set(), importlib.metadata.packages_distributions()
-    for path in (ROOT / 'server.py', *(ROOT / 'app').rglob('*.py')):
+def imported(paths: Iterable[Path]) -> set[str]:
+    """The packages that the files import, by the name under which pip installs them."""
+    names, packages = set(), importlib.metadata.packages_distributions() | {name: [package] for name, package in IMPORTED_AS.items()}
+    for path in paths:
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if isinstance(node, ast.Import):
                 names |= {alias.name.split('.')[0] for alias in node.names}
@@ -89,33 +105,62 @@ def imported_by_core() -> set[str]:
             for package in packages.get(name, [name])}
 
 
+@cache
+def imported_by_core() -> set[str]:
+    return imported((ROOT / 'server.py', *(ROOT / 'app').rglob('*.py')))
+
+
+def files_of(plugin: str) -> Iterator[Path]:
+    """The Python files of a plugin that run in the server."""
+    for folder, folders, files in os.walk(ROOT / 'plugins' / plugin):
+        folders[:] = set(folders) - NOT_THE_SERVER
+        yield from (Path(folder) / name for name in files if name.endswith('.py') and name != 'conftest.py')
+
+
+def brought_by(package: str) -> set[str]:
+    return {canonicalize_name(Requirement(each).name) for each in importlib.metadata.requires(package)}
+
+
 def plugin_lists() -> dict[str, dict[str, Requirement]]:
     plugin_files()  # skips when the plugins are not checked out
     return {name: listed('plugins/%s/requirements.txt' % name) for name in PLUGINS if (ROOT / 'plugins' / name / 'requirements.txt').is_file()}
 
 
 def named_by(text: str) -> tuple[set[str], list[Requirement]]:
-    """What the `pip3 install` lines of a text name: the lists, and the single packages."""
+    """What the `pip3 install` and `pip3 download` lines of a text name: the lists, and the single packages."""
     lists, packages = set(), []
-    for folder, line in re.findall(r'(?:cd /usr/src/app/([^;\s]+);[\s\\]*)?pip3 install (.+)', text):
+    for folder, line in re.findall(r'(?:cd /usr/src/app/([^;\s]+);[\s\\]*)?pip3? (?:install|download) (.+)', text):
         words = line.split('#')[0].split()
         for before, word in zip([''] + words, words):
             if before == '-r':
-                lists.add('%s/%s' % (folder, word) if folder else word)
-            elif re.match('[A-Za-z]', word):
+                lists.add('%s/%s' % (folder, word) if folder else word.removeprefix('caldera/'))
+            elif re.match('[A-Za-z][^/]*$', word):
                 packages.append(Requirement(word))
     return lists, packages
 
 
+def guides() -> dict[str, str]:
+    """The commands of every part of core's texts and of the manual that installs or downloads the packages of core."""
+    found = {}
+    for path in (*sorted(ROOT.glob('*.md')), *sorted((ROOT / 'plugins/fieldmanual').rglob('*.md'))):
+        parts = re.split(r'^#+ (.+)\n', path.read_text(encoding='utf-8'), flags=re.M)
+        for heading, text in zip(parts[1::2], parts[2::2]):
+            for command in ('install', 'download'):
+                lines = '\n'.join(re.findall(r'^(?:sudo )?(pip3? %s .+)' % command, text, re.M))
+                if CORE_LISTS[0] in named_by(lines)[0]:
+                    found['%s, %s, %s' % (path.name, heading, command)] = lines
+    return found
+
+
 def ways_to_install() -> dict[str, str]:
-    """The Dockerfile, the short steps of the README, its full steps, and the test runs."""
+    """The Dockerfile, the short steps of the README, its full steps, the test runs, and the guides."""
     readme = (ROOT / 'README.md').read_text()
     short = next(block for block in re.findall(r'```.*?\n(.*?)```', readme, re.S) if 'git clone' not in block and 'pip3 install' in block)
     install = readme[readme.index(short) + len(short):readme.index('### Update an installation')]
     tox = configparser.ConfigParser(interpolation=None)
     tox.read(ROOT / 'tox.ini')
     test_runs = '\n'.join('pip3 install %s' % re.sub(r'^-r\s*', '-r ', line) for line in tox['testenv']['deps'].split('\n') if line)
-    return {'Dockerfile': (ROOT / 'Dockerfile').read_text(), 'README, short steps': short, 'README, full steps': install, 'tox': test_runs}
+    return {'Dockerfile': (ROOT / 'Dockerfile').read_text(), 'README, short steps': short, 'README, full steps': install, 'tox': test_runs, **guides()}
 
 
 class TestRequirements:
@@ -125,7 +170,20 @@ class TestRequirements:
         own = {name for file in CORE_LISTS for name in listed(file)}
         assert imported_by_core() - own == set(BROUGHT_ALONG)
         for name, package in BROUGHT_ALONG.items():
-            assert package in own and name in {canonicalize_name(Requirement(each).name) for each in importlib.metadata.requires(package)}
+            assert package in own and name in brought_by(package)
+
+    def test_every_package_that_a_plugin_imports_is_listed(self):
+        """By core or by the plugin itself, so that a change of one list shows who loses a package."""
+        own, lists = {name for file in CORE_LISTS for name in listed(file)}, plugin_lists()
+        packages = {(plugin, package) for plugin in PLUGINS for package in imported(files_of(plugin))}
+        assert len(packages) >= 48  # as many as on 23 Dec 2026
+        installed = {canonicalize_name(each) for names in importlib.metadata.packages_distributions().values() for each in names}
+        at_hand = {plugin: own | set(lists.get(plugin, ())) for plugin in PLUGINS}
+        assert {(plugin, name) for plugin, name in packages if name not in at_hand[plugin]} == set(BROUGHT_ALONG_FOR_PLUGINS)
+        for (plugin, name), package in BROUGHT_ALONG_FOR_PLUGINS.items():
+            assert package in at_hand[plugin], '%s loses %s, which came with %s' % (plugin, name, package)
+            if package in installed:  # not every plugin's list is installed where the tests run
+                assert name in brought_by(package)
 
     def test_core_lists_no_package_that_only_a_plugin_needs(self):
         own = {name for file in CORE_LISTS for name in listed(file)}
@@ -161,6 +219,6 @@ class TestRequirements:
     def test_every_list_that_the_steps_install_is_checked_for_known_faults(self):
         plugin_lists()
         lists = set().union(*(named_by(text)[0] for text in ways_to_install().values()))
-        assert len(lists) >= 5
+        assert len(lists) >= 5 and len(guides()) >= 6
         checked = re.findall(r'pip-audit -r (\S+)', (ROOT / 'tox.ini').read_text())
         assert {name for name in lists if listed(name)} - set(checked) == set(NOT_CHECKED)
