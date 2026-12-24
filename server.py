@@ -269,7 +269,7 @@ def init_swagger_documentation(app):
     app.middlewares.append(validation_middleware)
 
 
-def get_ui_dev_address():
+def get_ui_dev_address() -> str:
     return "http://" + args.uiDevHost + ":3000"
 
 
