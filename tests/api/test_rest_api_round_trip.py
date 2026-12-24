@@ -869,11 +869,10 @@ class TestLegacyApiRoundTrip:
                 assert await legacy_api.send('PUT', kind, dict(bulk=[body, value])) == (400, dict(bulk={'1': ['Invalid input type.']}))
             assert await legacy_api.get_state() == before
 
-    @pytest.mark.parametrize('payloads, fewest', [(False, 1309), pytest.param(True, 55, marks=pytest.mark.xfail(
-        strict=True, raises=TypeError, reason='The check of all abilities after they are read ends at a payload that is no text.'))])
+    @pytest.mark.parametrize('payloads, fewest', [(False, 1309), (True, 55)])
     async def test_files_with_values_of_the_wrong_kind_do_not_stop_the_start(self, legacy_api, monkeypatch, payloads, fewest):
         """Read a folder with such files as the start of the server does. Every file beside them is still read. The payloads of an
-        ability are tested alone, because they are a known fault."""
+        ability are tested alone."""
         monkeypatch.setitem(BaseWorld._app_configuration, 'payloads', {})
         written = 0
         for kind, (_, content) in FILES.items():

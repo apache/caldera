@@ -526,8 +526,8 @@ class DataService(DataServiceInterface, BaseService):
 
                 language = executor.get('language')
                 build_target = executor.get('build_target')
-                payloads = executor.get('payloads')
-                uploads = executor.get('uploads')
+                payloads = self._get_file_names(executor, 'payloads')
+                uploads = self._get_file_names(executor, 'uploads')
                 timeout = executor.get('timeout', 60)
                 variations = executor.get('variations', [])
 
@@ -540,6 +540,14 @@ class DataService(DataServiceInterface, BaseService):
                                                   payloads=payloads, uploads=uploads, timeout=timeout,
                                                   parsers=parsers, cleanup=cleanup, variations=variations))
         return executors
+
+    @staticmethod
+    def _get_file_names(executor: dict, field: str) -> list:
+        """The file names in a field of an executor. Without quotes, a name such as 42 is a number in the file."""
+        names = executor.get(field) or []
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ValueError(f'{field} has to be a list of names, not {names!r}. A name that looks like something else, such as 42, needs quotes.')
+        return names
 
     async def load_executors_from_list(self, executors: list):
         return [ExecutorSchema().load(entry) for entry in executors]
@@ -879,18 +887,23 @@ class DataService(DataServiceInterface, BaseService):
                 if not getattr(ability, field):
                     setattr(ability, field, 'auto-generated')
                     self.log.warning('Missing required field in ability %s: %s' % (ability.ability_id, field))
-            for executor in ability.executors:
-                for payload in executor.payloads:
-                    payload_name = payload
-                    if self.is_uuid4(payload):
-                        payload_name, _ = self.get_service('file_svc').get_payload_name_from_uuid(payload)
-                    if (executor.code and payload_name == executor.build_target) or \
-                            any(payload_name.endswith(extension) for extension in special_extensions):
-                        continue
-                    _, path = await self.get_service('file_svc').find_file_path(payload_name)
-                    if not path:
-                        self.log.warning('Payload referenced in %s but not found: %s', ability.ability_id, payload)
-                        continue
+            try:
+                await self._verify_payloads(ability, special_extensions)
+            except Exception as e:
+                self.log.error('Failed to look for the payloads of ability %s: %r', ability.ability_id, e)
+
+    async def _verify_payloads(self, ability, special_extensions):
+        for executor in ability.executors:
+            for payload in executor.payloads:
+                payload_name = payload
+                if self.is_uuid4(payload):
+                    payload_name, _ = self.get_service('file_svc').get_payload_name_from_uuid(payload)
+                if (executor.code and payload_name == executor.build_target) or \
+                        any(payload_name.endswith(extension) for extension in special_extensions):
+                    continue
+                _, path = await self.get_service('file_svc').find_file_path(payload_name)
+                if not path:
+                    self.log.warning('Payload referenced in %s but not found: %s', ability.ability_id, payload)
 
     async def _verify_default_objective_exists(self):
         """Make the default objective if there is none. It is known by its id, because a user can give it another name."""

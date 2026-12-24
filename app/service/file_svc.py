@@ -258,7 +258,7 @@ class FileSvc(FileServiceInterface, BaseService):
     def get_payload_name_from_uuid(self, payload):
         for t in ['standard_payloads', 'special_payloads']:
             for k, v in self.get_config(prop=t, name='payloads').items():
-                if v['id'] == payload:
+                if isinstance(v, dict) and v.get('id') == payload:
                     if v.get('obfuscation_name'):
                         return k, v['obfuscation_name'][0]
                     return k, k

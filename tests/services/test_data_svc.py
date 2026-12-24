@@ -18,9 +18,11 @@
 import copy
 import glob
 import importlib.util
+import inspect
 import json
 import logging
 import pathlib
+import re
 import sys
 import traceback
 
@@ -32,14 +34,14 @@ from unittest import mock
 from unittest.mock import patch, call
 
 from app.objects.c_ability import Ability, AbilitySchema
-from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
+from app.objects.c_adversary import Adversary, AdversarySchema, DEFAULT_OBJECTIVE_ID, StepMetadataSchema, StepSchema
 from app.objects.c_agent import Agent
-from app.objects.c_objective import Objective
+from app.objects.c_objective import LimitsSchema, Objective, ObjectiveSchema
 from app.objects.c_operation import Operation
-from app.objects.c_planner import Planner
+from app.objects.c_planner import Planner, PlannerLoadSchema
 from app.objects.c_plugin import Plugin
-from app.objects.c_source import Source
-from app.objects.secondclass.c_executor import Executor
+from app.objects.c_source import Source, SourceSchema
+from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship
@@ -51,6 +53,7 @@ from app.utility.base_world import BaseWorld
 from tests.wrong_kinds import KINDS
 
 
+PAYLOAD_ID = '4c4a1d0e-7c7e-4a52-9a52-2b8b1f7f0a11'
 PAYLOAD_CONFIG_YAMLS = {
     'path1': [yaml.safe_load('''
 ---
@@ -650,6 +653,18 @@ class TestDataService:
         messages = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
         assert len(messages) == 1 and str(tmp_path / collection / 'b.yml') in messages[0] and cause in messages[0]
 
+    @pytest.mark.parametrize('field', ['payloads', 'uploads'])
+    @pytest.mark.parametrize('names', ['[42]', '42', '[file, null]', 'file'])
+    async def test_ability_file_with_a_file_name_that_is_no_text(self, tmp_path, caplog, field, names):
+        data_svc = DataService()
+        for name, value in dict(a='["42"]', b=names, z='[]').items():
+            (tmp_path / f'{name}.yml').write_text(
+                f'- id: {name}\n  name: {name}\n  platforms: {{linux: {{sh: {{command: id, {field}: {value}}}}}}}\n')
+            await data_svc.load_ability_file(str(tmp_path / f'{name}.yml'), BaseWorld.Access.RED)
+        assert {ability.name: [getattr(executor, field) for executor in ability.executors] for ability in await data_svc.locate('abilities')} == dict(a=[['42']], z=[[]])
+        [message] = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+        assert str(tmp_path / 'b.yml') in message and f'{field} has to be a list of names' in message
+
     async def test_objective_file_with_an_unknown_operator(self, tmp_path, caplog):
         data_svc = DataService()
         (tmp_path / 'objectives').mkdir()
@@ -670,10 +685,43 @@ class TestUnreadableDataFiles:
     MIN_FOLDERS = 17
     GOOD_FILE = 'id: {0}\nname: {0}\n'
     GOOD_FILES = {  # For the folders where GOOD_FILE is not valid.
-        'abilities': '- {{id: {0}, name: {0}, tactic: test, technique_id: T1, technique_name: test}}\n',
+        'abilities': '- {{id: {0}, name: {0}, tactic: test, technique_id: T1, technique_name: test, executors: [{{name: sh, platform: linux, '
+                     'command: run, payloads: [%s, own.made]}}]}}\n' % PAYLOAD_ID,
         'data_encoders': 'import app.data_encoders.plain_text as plain_text\n\n\ndef load():\n    encoder = plain_text.load()\n    encoder.name = "{0}"\n    return encoder\n',
         'packers': 'name = "{0}"\n\n\nasync def check_dependencies(app_svc):\n    return True\n',
-        'payloads': 'standard_payloads: {{{0}: {{id: 1}}}}\n',
+        'payloads': 'standard_payloads: {{{0}: {{id: 1}}}}\nextensions: {{.made: os.path.join}}\n',
+    }
+    WRONG_VALUES = (None, True, 42, 'text', '', 'no\0name', [], [42], [None], ['no\0name'], {}, {42: 42})
+    WITHOUT_A_NAME = [{}]  # An ability like any other. The log says that its fields are missing.
+    # Files that can be read, with every name that the loaders ask for. A list has one file after the other.
+    FULL_FILES = {
+        'abilities': [[dict(
+            id='b', name='b', description='text', tactic='test', technique=dict(attack_id='T1', name='test'),
+            privilege='User', repeatable=False, singleton=False, requirements=[{'module': [dict(source='a', edge='b')]}], buckets=['test'],
+            access='RED', plugin='test', delete_payload=True,
+            platforms=dict(linux=dict(sh=dict(
+                command='run', cleanup='undo', code='source', language='go', build_target='program', payloads=['program', 'file'], uploads=['file'],
+                timeout=60, variations=[dict(description='text', command='run')], parsers=dict(module=[dict(source='a', edge='b', target='c')])))))],
+            [dict(id='b', name='b', description='text', tactic='test', technique_id='T1', technique_name='test', delete_payload=True,
+                  requirements=[dict(module='module', relationship_match=[dict(source='a', edge='b')])],
+                  executors=[dict(
+                      name='sh', platform='linux', command='run', cleanup=['undo'], code='source', language='go', build_target='program',
+                      payloads=['program', 'file'], uploads=['file'], timeout=60, variations=[dict(description='text', command='run')],
+                      parsers=[dict(module='module', parserconfigs=[dict(source='a', edge='b', target='c')])], additional_info=dict(a='b'))])]],
+        'adversaries': [
+            dict(id='b', name='b', description='text', objective='b', tags=['text'], plugin='test', atomic_ordering=[
+                'a', dict(ability_id='z', metadata=dict(step_id='1', group='text', executor_facts=dict(linux=[dict(trait='a', value='b')])))]),
+            dict(adversary_id='b', name='b', phases={1: ['a']})],
+        'objectives': [dict(id='b', name='b', description='text', goals=[dict(target='a', value='b', count=1, operator='==')],
+                            limits=dict(max_steps=1, max_minutes=1))],
+        'planners': [dict(id='b', name='b', description='text', module='module', params=dict(a='b'), stopping_conditions=[],
+                          ignore_enforcement_modules=['module'], allow_repeatable_abilities=False, supports_steps=True, plugin='test')],
+        'sources': [dict(
+            id='b', name='b', plugin='test', facts=[dict(trait='a', value='b', score=1, technique_id='T1', limit_count=1, collected_by=['a'])],
+            rules=[dict(action='DENY', trait='a', match='.*')], adjustments=dict(b=dict(trait=[dict(value='b', offset=1)])),
+            relationships=[dict(source=dict(trait='a', value='b'), edge='b', target=dict(trait='a', value='b'), score=1, origin='text')])],
+        'payloads': [dict(standard_payloads=dict(b=dict(id=PAYLOAD_ID, description='text', obfuscation_name=['text'])),
+                          special_payloads=dict(b=dict(service='data_svc', function='locate')), extensions={'.b': 'module.part.function'})],
     }
     UNREADABLE = {'.yml': (b'[', b'text', b'\xff'), '.py': (b'(', b'raise OSError', b'')}
     # The first two get a part of an ability file, the last one reads the settings.
@@ -768,3 +816,56 @@ class TestUnreadableDataFiles:
 
         new_folders = {'data/notes', 'plugins/test/data/notes'}
         assert await self._find_failures(ServiceWithNewKind, tmp_path, monkeypatch, caplog) == (new_folders, new_folders)
+
+    @classmethod
+    def _replace_each(cls, value):
+        """The value with each other kind of value in each of its places, one after the other."""
+        for key in value if isinstance(value, dict) else range(len(value)) if isinstance(value, list) else ():
+            for other in (*cls.WRONG_VALUES, *cls._replace_each(value[key])):
+                changed = copy.copy(value)
+                changed[key] = other
+                yield changed
+
+    @staticmethod
+    def _get_names_asked_for():
+        """The names that the loaders look up in a file, and the fields of the objects that they make of it."""
+        loaders = [value for name, value in vars(DataService).items() if re.match('_?(load|convert|get_file)_', name)]
+        names = {name for loader in loaders for name in re.findall(r"""(?:get|pop)\('(\w+)'""", inspect.getsource(getattr(loader, '__func__', loader)))}
+        for schema in (AbilitySchema, ExecutorSchema, AdversarySchema, StepSchema, StepMetadataSchema, SourceSchema, PlannerLoadSchema, ObjectiveSchema, LimitsSchema):
+            names |= {field.data_key or name for name, field in schema().fields.items() if not field.dump_only}
+        return names
+
+    @pytest.mark.parametrize('kind', FULL_FILES)
+    async def test_a_file_with_a_wrong_value_does_not_stop_the_start(self, tmp_path, monkeypatch, caplog, kind):
+        """A number instead of a name, or nothing at all: the other files are loaded, and so is the default objective. A file that
+        is not loaded is named in the log. An error that comes later names the ability that needs something of the file."""
+        monkeypatch.chdir(tmp_path)
+        good_names = {f'{folder}_{position}' for folder in self.FULL_FILES for position in ('a', 'z')}
+        for name in good_names:
+            folder = pathlib.Path('data', name[:-2])
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f'{name}.yml').write_text(self.GOOD_FILES.get(folder.name, self.GOOD_FILE).format(name))
+        file, tried, failed = pathlib.Path('data', kind, 'm.yml'), 0, {}
+        full_files = self.FULL_FILES[kind]
+        for content in [*full_files, *(changed for full_file in full_files for changed in self._replace_each(full_file))]:
+            file.write_text(yaml.safe_dump(content))
+            caplog.clear()
+            tried += 1
+            try:
+                stored, searched = await self._load(DataService, monkeypatch)
+            except Exception as e:
+                failed[str(content)] = 'The start ends: %r' % e
+                continue
+            assert self.FULL_FILES.keys() == {pathlib.PurePath(folder).name for folder, suffix in searched if suffix == '.yml'}
+            messages = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+            errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+            assert tried > len(full_files) or 'b' in stored and not errors, 'The full file is wrong.'
+            lost = (good_names | {DEFAULT_OBJECTIVE_ID}) - stored
+            unnamed = [error for error in errors if str(file) not in error and 'abilities_' not in error]
+            if lost or unnamed or 'b' not in stored and content != self.WITHOUT_A_NAME and not any(str(file) in message for message in messages):
+                failed[str(content)] = lost, unnamed
+        assert failed == {}
+        assert tried >= 145
+
+    def test_the_full_files_have_all_names(self):
+        assert self._get_names_asked_for() - self._get_words(self.FULL_FILES) == set()
