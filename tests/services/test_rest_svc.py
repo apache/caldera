@@ -17,6 +17,7 @@
 
 import asyncio
 import base64
+import gc
 import marshmallow as ma
 import os
 import pytest
@@ -31,6 +32,7 @@ from app.objects.c_adversary import Adversary
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
 from app.objects.c_objective import Objective
+from app.objects.c_operation import Operation
 from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
 
@@ -436,10 +438,38 @@ class TestRestSvc:
             serving_loop.run_until_complete(asyncio.sleep(0.1))
             stored = serving_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation[0]['id'])))
             objective = stored[0].display['objective']
-            assert objective and objective['name'] == 'default'
+            assert objective
+            assert 'default' == objective['name']
         finally:
             asyncio.set_event_loop(event_loop)
             serving_loop.close()
+
+    def test_create_operation_keeps_a_waiting_operation_alive(self, event_loop, rest_svc, data_svc, monkeypatch):
+        internal_rest_svc = rest_svc(event_loop)
+        destroyed = []
+
+        async def wait_on_a_future_nothing_else_holds(operation, services):
+            try:
+                await asyncio.get_running_loop().create_future()
+            except GeneratorExit:
+                destroyed.append(operation.name)
+                raise
+
+        async def create_then_collect_garbage():
+            await internal_rest_svc.create_operation(access=dict(
+                access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
+                data=dict(name='Waiting', group='no-agents', planner='test', source='123'))
+            await asyncio.sleep(0)
+            gc.collect()
+
+        monkeypatch.setattr(Operation, 'run', wait_on_a_future_nothing_else_holds)
+        try:
+            event_loop.run_until_complete(create_then_collect_garbage())
+            assert not destroyed
+        finally:
+            for task in asyncio.all_tasks(event_loop):
+                task.cancel()
+            event_loop.run_until_complete(asyncio.sleep(0))
 
     def test_delete_ability(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)
