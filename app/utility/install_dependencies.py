@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Preview or install Python dependencies for a selected Caldera plugin set."""
 
 import argparse
@@ -11,7 +27,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPATIBILITY = {'training': 'requirements-training.txt', 'fieldmanual': 'requirements-fieldmanual.txt'}
+CORE = 'requirements.txt'
 
 
 @dataclass(frozen=True)
@@ -19,6 +35,7 @@ class Plan:
     plugins: tuple
     files: tuple
     without_manifest: tuple
+    skipped: tuple = ()
 
 
 def configured_plugins(path):
@@ -28,17 +45,18 @@ def configured_plugins(path):
         raise ValueError('Reading YAML needs PyYAML. Install PyYAML or use --plugins for initial setup.') from error
     try:
         config = yaml.safe_load(path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeError, yaml.YAMLError) as error:
-        raise ValueError('Cannot read the selected YAML configuration. Check its path, permissions and syntax.') from error
+    except (OSError, ValueError, KeyError, IndexError, AttributeError, RecursionError, yaml.YAMLError) as error:
+        # The same errors as in doctor.load_config: besides YAMLError, for example an impossible date or !!bool word.
+        raise ValueError(f'Cannot read {path.name}. Check its path, permissions and YAML syntax.') from error
     if not isinstance(config, dict) or 'plugins' not in config:
         raise ValueError('Configuration must contain a plugins list. Use plugins: [] for core and Magma only.')
     return config['plugins']
 
 
-def selection(names):
+def check_names(names):
     if not isinstance(names, list) or any(not isinstance(p, str) or not re.fullmatch(r'\w[\w-]*', p, flags=re.ASCII) for p in names):
         raise ValueError('Plugin selection must be a list of directory names, without paths or empty names.')
-    return tuple(sorted(set(names) | {'magma'}))
+    return set(names)
 
 
 def manifest(root, name):
@@ -48,23 +66,26 @@ def manifest(root, name):
     declared = directory / 'requirements.txt'
     if declared.is_file():
         return declared.relative_to(root).as_posix()
-    return COMPATIBILITY.get(name)
+    return None
 
 
-def make_plan(root, names):
-    plugins = selection(names)
-    files = ['requirements-core.txt']
-    without_manifest = []
+def make_plan(root, names, skip=()):
+    """List the requirements files for core and the selected plugins, leaving out those of the plugins in skip."""
+    plugins = tuple(sorted(check_names(names) | {'magma'}))
+    skipped = tuple(sorted(check_names(list(skip))))
+    unknown = [name for name in skipped if name not in plugins]
+    if unknown:
+        raise ValueError(f'Cannot skip the requirements of a plugin which is not selected: {", ".join(unknown)}')
+    if not (root / CORE).is_file():
+        raise ValueError(f'Requirements file is missing: {CORE}')
+    files, without_manifest = [CORE], []
     for name in plugins:
         requirement = manifest(root, name)
         if requirement is None:
             without_manifest.append(name)
-        elif requirement not in files:
+        elif name not in skipped:
             files.append(requirement)
-    for requirement in files:
-        if not (root / requirement).is_file():
-            raise ValueError(f'Requirements file is missing: {requirement}')
-    return Plan(plugins, tuple(files), tuple(without_manifest))
+    return Plan(plugins, tuple(files), tuple(without_manifest), skipped)
 
 
 def pip_command(plan):
@@ -82,11 +103,18 @@ def install(plan, root):
     return subprocess.run(pip_command(plan), cwd=root, check=False).returncode
 
 
+def split_names(value):
+    return value.split(',') if value else []
+
+
 def requested_plugins(args):
     if args.plugins is not None:
-        return args.plugins.split(',') if args.plugins else []
-    config = args.config if args.config is not None else ROOT / 'conf' / 'default.yml'
-    return configured_plugins(config)
+        return split_names(args.plugins)
+    if args.config is not None:
+        return configured_plugins(args.config)
+    # Like the server, prefer conf/local.yml. It does not exist before the first start.
+    local = ROOT / 'conf' / 'local.yml'
+    return configured_plugins(local if local.exists() else ROOT / 'conf' / 'default.yml')
 
 
 def display_plan(plan):
@@ -94,6 +122,8 @@ def display_plan(plan):
     print('Requirements files:\n  ' + '\n  '.join(plan.files))
     if plan.without_manifest:
         print('No Python requirements manifest: ' + ', '.join(plan.without_manifest))
+    if plan.skipped:
+        print('Requirements left out, install them yourself if you need them: ' + ', '.join(plan.skipped))
     print('Command (run from the Caldera directory): ' + shlex.join(pip_command(plan)))
     print('Use the same configuration and --plugins ' + ','.join(plan.plugins) + ' when starting server.py.')
 
@@ -101,15 +131,17 @@ def display_plan(plan):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Preview Python dependencies for enabled plugins; add --install to run pip in a virtual environment.')
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--config', type=Path, help='Read the plugins list from this YAML file (default: conf/default.yml).')
+    group.add_argument('--config', type=Path, help='Read the plugins list from this YAML file (default: conf/local.yml, or conf/default.yml when it does not exist).')
     group.add_argument('--plugins', help='Comma-separated plugin names; an empty string selects only core and automatic Magma.')
+    parser.add_argument('--skip-requirements', metavar='PLUGINS', default='',
+                        help='Comma-separated selected plugins whose packages are not installed, for example because one does not support this platform.')
     parser.add_argument('--install', action='store_true', help='Install the displayed plan using this interpreter (virtual environment required).')
     parser.add_argument('--json', action='store_true', help='Print the preview as JSON; incompatible with --install.')
     args = parser.parse_args(argv)
     if args.json and args.install:
         parser.error('--json is preview-only and cannot be combined with --install')
     try:
-        plan = make_plan(ROOT, requested_plugins(args))
+        plan = make_plan(ROOT, requested_plugins(args), split_names(args.skip_requirements))
         if args.json:
             print(json.dumps(asdict(plan), indent=2))
             return 0

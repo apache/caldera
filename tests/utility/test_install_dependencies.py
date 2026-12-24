@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Selection, bootstrap previews and explicit pip execution for plugin installs."""
 import contextlib
 import io
@@ -15,12 +31,11 @@ from app.utility import install_dependencies as installer
 class TestSelectiveDependencies(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.write('requirements-core.txt', 'example-core==1.0\n')
-        self.write('requirements-training.txt', 'example-training==1.0\n')
-        self.write('requirements-fieldmanual.txt', 'example-docs==1.0\n')
+        self.write('requirements.txt', 'example-core==1.0\n')
         for plugin in ('magma', 'training', 'fieldmanual', 'custom', 'disabled'):
             self.write(f'plugins/{plugin}/hook.py', 'raise AssertionError("Hooks must not run during installation planning")\n')
         self.write('plugins/custom/requirements.txt', 'example-custom==1.0\n')
+        self.write('plugins/training/requirements.txt', 'example-training==1.0\n')
         self.write('plugins/disabled/requirements.txt', 'example-disabled==1.0\n')
         self.enterContext(patch.object(installer, 'ROOT', self.root))
 
@@ -39,7 +54,7 @@ class TestSelectiveDependencies(unittest.TestCase):
     def test_selection_excludes_disabled_plugin(self):
         plan = installer.make_plan(self.root, ['custom'])
         self.assertEqual(plan.plugins, ('custom', 'magma'))
-        self.assertEqual(plan.files, ('requirements-core.txt', 'plugins/custom/requirements.txt'))
+        self.assertEqual(plan.files, ('requirements.txt', 'plugins/custom/requirements.txt'))
         self.assertEqual(plan.without_manifest, ('magma',))
 
     def test_automatic_magma_and_duplicate_selections(self):
@@ -47,15 +62,26 @@ class TestSelectiveDependencies(unittest.TestCase):
         plan = installer.make_plan(self.root, ['custom', 'custom', 'magma'])
         self.assertEqual(len(plan.files), 2)
 
-    def test_compatibility_manifests_for_current_plugin_pins(self):
+    def test_plugin_without_a_requirements_file_is_listed(self):
         plan = installer.make_plan(self.root, ['training', 'fieldmanual'])
-        self.assertEqual(plan.files, ('requirements-core.txt', 'requirements-fieldmanual.txt', 'requirements-training.txt'))
+        self.assertEqual(plan.files, ('requirements.txt', 'plugins/training/requirements.txt'))
+        self.assertEqual(plan.without_manifest, ('fieldmanual', 'magma'))
 
-    def test_plugin_manifest_takes_precedence_over_compatibility_file(self):
-        self.write('plugins/training/requirements.txt', 'example-new==1.0\n')
-        plan = installer.make_plan(self.root, ['training'])
-        self.assertIn('plugins/training/requirements.txt', plan.files)
-        self.assertNotIn('requirements-training.txt', plan.files)
+    def test_skipped_requirements_leave_the_plugin_selected(self):
+        code, output, error = self.main(['--plugins', 'custom,training', '--skip-requirements', 'custom', '--json'])
+        self.assertEqual((code, error), (0, ''))
+        plan = json.loads(output)
+        self.assertEqual(plan['plugins'], ['custom', 'magma', 'training'])
+        self.assertEqual(plan['files'], ['requirements.txt', 'plugins/training/requirements.txt'])
+        self.assertEqual(plan['skipped'], ['custom'])
+        self.assertIn('Requirements left out, install them yourself if you need them: custom',
+                      self.main(['--plugins', 'custom', '--skip-requirements', 'custom'])[1])
+
+    def test_skipping_an_unselected_or_invalid_name_is_an_error(self):
+        for name in ('disabled', 'typo', '../outside', 'custom,'):
+            with self.subTest(name=name), patch.object(installer.subprocess, 'run') as run:
+                self.assertEqual(self.main(['--plugins', 'custom', '--skip-requirements', name, '--install'])[0], 1)
+                run.assert_not_called()
 
     def test_invalid_names_and_types(self):
         for value in (None, 'training', [False], ['../outside'], ['/absolute'], [''], ['--option'], ['a/b'], ['ș'], ['aș']):
@@ -73,15 +99,10 @@ class TestSelectiveDependencies(unittest.TestCase):
         (self.root / 'plugins/disabled/hook.py').unlink()
         self.assertEqual(installer.make_plan(self.root, []).plugins, ('magma',))
 
-    def test_missing_core_or_compatibility_manifest(self):
-        for name in ('requirements-core.txt', 'requirements-training.txt'):
-            with self.subTest(name=name):
-                path = self.root / name
-                contents = path.read_text()
-                path.unlink()
-                with self.assertRaises(ValueError):
-                    installer.make_plan(self.root, ['training'])
-                path.write_text(contents)
+    def test_missing_core_requirements(self):
+        (self.root / 'requirements.txt').unlink()
+        with self.assertRaises(ValueError):
+            installer.make_plan(self.root, ['training'])
 
     def test_configuration_selection(self):
         config = self.write('conf/exercise.yml', 'plugins: [custom]\napi_key_red: SECRET_MUST_NOT_APPEAR\n')
@@ -90,11 +111,18 @@ class TestSelectiveDependencies(unittest.TestCase):
         self.assertEqual(json.loads(output)['plugins'], ['custom', 'magma'])
         self.assertNotIn('SECRET_MUST_NOT_APPEAR', output)
 
-    def test_default_config_is_used(self):
+    def test_local_config_is_preferred_like_in_the_server(self):
         self.write('conf/default.yml', 'plugins: [training]\n')
-        code, output, _ = self.main(['--json'])
-        self.assertEqual(code, 0)
-        self.assertIn('requirements-training.txt', json.loads(output)['files'])
+        self.assertEqual(json.loads(self.main(['--json'])[1])['plugins'], ['magma', 'training'])
+        self.write('conf/local.yml', 'plugins: [custom]\n')
+        self.assertEqual(json.loads(self.main(['--json'])[1])['plugins'], ['custom', 'magma'])
+
+    def test_broken_local_config_does_not_fall_back_to_default(self):
+        self.write('conf/default.yml', 'plugins: [training]\n')
+        self.write('conf/local.yml', 'plugins: [')
+        code, _, error = self.main([])
+        self.assertEqual(code, 1)
+        self.assertIn('local.yml', error)
 
     def test_missing_config_does_not_fall_back(self):
         self.write('conf/default.yml', 'plugins: []\n')
@@ -102,7 +130,8 @@ class TestSelectiveDependencies(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_invalid_yaml_and_plugin_lists_hide_values(self):
-        for content in ('secret: [SECRET_MUST_NOT_APPEAR', '{}', 'plugins: null', 'plugins: [false]', 'plugins: training'):
+        for content in ('secret: [SECRET_MUST_NOT_APPEAR', '{}', 'plugins: null', 'plugins: [false]', 'plugins: training',
+                        'review_date: 2025-02-30', 'x: !!bool SECRET_MUST_NOT_APPEAR', 'x: !!int ""', 'x: !!timestamp SECRET_MUST_NOT_APPEAR'):
             with self.subTest(content=content):
                 path = self.write('bad.yml', content)
                 code, output, error = self.main(['--config', str(path)])
@@ -136,7 +165,7 @@ class TestSelectiveDependencies(unittest.TestCase):
         with patch.object(installer.sys, 'prefix', 'test-venv'), patch.object(installer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 7)) as run:
             self.assertEqual(installer.install(plan, self.root), 7)
         self.assertEqual(run.call_args.args[0], [
-            sys.executable, '-m', 'pip', 'install', '-r', 'requirements-core.txt', '-r', 'plugins/custom/requirements.txt',
+            sys.executable, '-m', 'pip', 'install', '-r', 'requirements.txt', '-r', 'plugins/custom/requirements.txt',
         ])
         self.assertEqual(run.call_args.kwargs, {'cwd': self.root, 'check': False})
 
@@ -144,7 +173,7 @@ class TestSelectiveDependencies(unittest.TestCase):
         with patch.object(installer, 'install', return_value=0) as install:
             code, output, _ = self.main(['--plugins', 'training', '--install'])
         self.assertEqual(code, 0)
-        self.assertIn('requirements-training.txt', output)
+        self.assertIn('plugins/training/requirements.txt', output)
         self.assertEqual(install.call_args.args[0].plugins, ('magma', 'training'))
 
     def test_json_install_and_conflicting_selection_options_are_rejected(self):
@@ -158,4 +187,4 @@ class TestSelectiveDependencies(unittest.TestCase):
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(script), '--plugins', '', '--json'],
                                 capture_output=True, text=True, timeout=20, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['files'], ['requirements-core.txt'])
+        self.assertEqual(json.loads(result.stdout)['files'], ['requirements.txt'])
