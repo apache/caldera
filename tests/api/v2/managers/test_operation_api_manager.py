@@ -101,8 +101,9 @@ class TestHostsOfAnOperation:
         hosts = await self._hosts([moved, self._agent('new', Access.RED)], (Access.RED, Access.APP))
         assert hosts['host']['host_ip_addrs'] == ['address of new']
 
-    async def test_without_an_agent_the_link_describes_the_host(self):
-        hosts = await self._hosts([self._agent('other', Access.BLUE)], (Access.RED, Access.APP))
+    @pytest.mark.parametrize('owner', (Access.BLUE, Access.HIDDEN))
+    async def test_without_an_agent_that_the_caller_can_use_the_link_describes_the_host(self, owner):
+        hosts = await self._hosts([self._agent('other', owner)], (Access.RED, Access.APP))
         assert hosts == dict(host=dict(host='host', platform='unknown', host_ip_addrs=[], reachable_hosts=[]))
 
     @pytest.mark.parametrize('is_deleted', (True, False))

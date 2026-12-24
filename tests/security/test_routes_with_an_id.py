@@ -17,7 +17,7 @@
 
 """Asks each v2 route that reads for the objects of every owner, by id and as a list. A team gets its own objects and the
 shared ones. And asks each route that can choose the fields of its answer for every choice: a team never gets more than
-without one.
+without one. And asks each list for the order of every field.
 
 The routes come from the app and the kinds of objects from the data service, so a new one is tested without a change here.
 """
@@ -55,12 +55,12 @@ ROUTES = sorted({route.resource.canonical for route in make_app(mock.MagicMock()
 FILTERS = ('include', 'exclude')
 
 
-def _filter_routes():
+def _filter_routes(filters=FILTERS):
     """The routes that take the names of fields to show or to leave out, each with the fields of its objects."""
     return {(route.method, route.resource.canonical): set(route.handler.__self__.schema().fields)
             for route in make_app(mock.MagicMock()).router.routes() if route.method != 'HEAD'
             for schema in getattr(route.handler, '__schemas__', []) if schema['location'] == 'querystring'
-            if set(FILTERS) <= set(schema['schema'].fields)}
+            if set(filters) <= set(schema['schema'].fields)}
 
 
 def _values(part, path=()):
@@ -82,11 +82,15 @@ def _store(ram, owner):
     links = [Link(command=base64.b64encode(text.encode()).decode(), paw='id-of-%s' % agent.name, host='host-of-%s' % agent.name,
                   id=object_id if agent == owner else '%s-%s' % (object_id, agent.name), executor=executor,
                   ability=Ability(ability_id=object_id, name=text)) for agent in (KEYS if owner in KEYS else [owner])]
+    # And each operation has a link of a deleted agent on the host of every owner.
+    links += [Link(command='', paw='deleted', host='host-of-%s' % host.name, id='%s-on-%s' % (object_id, host.name), executor=executor,
+                   ability=Ability(ability_id=object_id, name=text)) for host in OWNERS]
     for cls in FirstClassObjectInterface.__subclasses__():
         if not cls.__module__.startswith('app.objects.'):
             continue
         parameters = inspect.signature(cls).parameters
-        values = dict(name=text, description=text, username=text, host='host-of-%s' % owner.name, host_ip_addrs=[text],
+        named = '%d %s' % (OWNERS.index(owner), text)  # So the objects have another order by name than by id.
+        values = dict(name=named, description=named, username=text, host='host-of-%s' % owner.name, host_ip_addrs=[text],
                       executors=[executor] if cls.__name__ == 'Ability' else ['sh'])
         id_name = next(name for name in ('id', '%s_id' % cls.__name__.lower(), 'paw', 'name') if name in parameters)
         values[id_name] = object_id
@@ -142,7 +146,7 @@ async def test_a_team_gets_what_it_can_use(ask):
 async def test_the_choice_of_fields_shows_nothing_more(ask):
     """Whoever leaves out a field gets the rest as it is without that choice. So nothing in an answer may depend on a field
     that the caller can take away."""
-    routes, chosen = _filter_routes(), 0
+    routes, chosen = _filter_routes(), set()
     for (method, route), fields in routes.items():
         for team in KEYS:
             for owner in KEYS if re.search(PARAMETER, route) else [team]:
@@ -155,5 +159,22 @@ async def test_the_choice_of_fields_shows_nothing_more(ask):
                         filtered_status, filtered = await ask(team, route, owner, method, **{name: field})
                         more = _values(json.loads(filtered)) - _values(whole)
                         assert (filtered_status, more) == (status, set()), (team, method, route, owner, name, field)
-                        chosen += len(filtered) < len(answer)
-    assert len(routes) >= 32 and chosen >= 900, (len(routes), chosen)
+                        if len(filtered) < len(answer):
+                            chosen.add((method, route, name))
+    # 11 routes take the choice and do not follow it.
+    assert len(routes) >= 32 and len(chosen) >= 21 * len(FILTERS), (len(routes), chosen)
+
+
+async def test_a_list_has_the_order_asked_for(ask):
+    """By each field that is a text. The objects have another order by name than by id."""
+    routes, ordered = _filter_routes((*FILTERS, 'sort')), set()
+    for method, route in routes:
+        whole = json.loads((await ask(Access.RED, route, Access.RED, method))[1])
+        fields = whole[0] if whole and isinstance(whole, list) else ()
+        for field in [name for name in fields if all(isinstance(item[name], str) for item in whole)]:
+            answer = json.loads((await ask(Access.RED, route, Access.RED, method, sort=field))[1])
+            if answer != whole:
+                assert [item[field] for item in answer] == sorted(item[field] for item in whole), (method, route, field)
+                ordered.add((method, route))
+    # The other lists take the choice and do not follow it: facts, relationships and the links of an operation.
+    assert len(routes) >= 17 and len(ordered) >= 11, (len(routes), ordered)

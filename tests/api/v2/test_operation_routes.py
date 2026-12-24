@@ -271,11 +271,12 @@ class TestDeletedAgents:
         await client.data_svc.remove('agents', dict(paw=self.GONE['paw']))
         lost = await names_less()
         await self._check_summary(client, operation)
-        newcomer = await client.data_svc.store(Agent(paw='newcomer', host='new', executors=['sh'], platform='linux'))
-        await client.services['contact_svc']._add_agent_to_operation(newcomer)
-        assert (newcomer in operation.agents) != is_finished
-        lost |= await names_less()
-        await self._check_summary(client, operation)
+        for paw in ('first newcomer', 'second newcomer'):  # The operation takes its list anew for each one.
+            newcomer = await client.data_svc.store(Agent(paw=paw, host='new', executors=['sh'], platform='linux'))
+            await client.services['contact_svc']._add_agent_to_operation(newcomer)
+            assert (newcomer in operation.agents) != is_finished
+            lost |= await names_less()
+            await self._check_summary(client, operation)
         operation = await client.restart(operation)
         lost |= await names_less()
         await self._check_summary(client, operation)
@@ -291,6 +292,8 @@ class TestDeletedAgents:
         await client.data_svc.store(Agent(group='blue', username='blue', host_ip_addrs=['192.0.2.2'], **self.GONE))
         whole, chosen = [json.loads((await client.request('GET', '/operations/summary' + end))[1])[0] for end in ('', '?' + query)]
         assert (chosen['agents'], chosen['hosts']) == (whole['agents'], whole['hosts'])
+        name, field = query.split('=')
+        assert set(chosen) == {'agents', 'hosts'} | (set(whole) & {field} if name == 'include' else set(whole) - {field})
         assert whole['hosts'][self.GONE['host']]['host_ip_addrs'] == ['192.0.2.1'] and 'chain' not in chosen
 
 
