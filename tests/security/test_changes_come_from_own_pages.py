@@ -25,8 +25,9 @@ from unittest import mock
 import aiohttp
 import pytest
 from aiohttp import web
+from aiohttp_security import SessionIdentityPolicy
 
-from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY
+from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY, LoginPolicy
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -44,12 +45,15 @@ BODIES = dict(json=lambda: dict(json=dict(index='agents')), text=lambda: dict(da
 CHANGES = [('POST', '/api/rest', dict(index='agents')), ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
 
 
-def _changing_requests(app):
+def _all_requests(app):
     for route in app.router.routes():
         path = re.sub(r'\{[^}]*\}', 'unknown', route.resource.canonical)
         for method in ANY_METHOD if route.method == '*' else (route.method,):
-            if method not in READS:
-                yield method, path
+            yield method, path
+
+
+def _changing_requests(app):
+    return ((method, path) for method, path in _all_requests(app) if method not in READS)
 
 
 @pytest.fixture
@@ -73,14 +77,18 @@ def log_in(ask):
 
 
 @pytest.fixture
+def any_body(api_v2_client, monkeypatch):
+    """Every body is accepted, so that a request comes as far as the check of its login."""
+    monkeypatch.setattr(type(api_v2_client.app['_apispec_parser']), 'parse', mock.AsyncMock(return_value={}))
+
+
+@pytest.fixture
 def own_page(api_v2_client):
     return str(api_v2_client.make_url('')).rstrip('/')
 
 
-async def test_no_route_takes_a_change_from_another_page(api_v2_client, ask, log_in, monkeypatch):
+async def test_no_route_takes_a_change_from_another_page(api_v2_client, any_body, ask, log_in):
     """The answer is a refusal, or the same as without a login. A route that needs a login refuses every kind of body."""
-    # Every body is accepted, so that a request comes as far as the check of its login
-    monkeypatch.setattr(type(api_v2_client.app['_apispec_parser']), 'parse', mock.AsyncMock(return_value={}))
     login, requests, answers = await log_in(), set(_changing_requests(api_v2_client.app)), {}
     is_open = {(method, BaseWorld.get_config().get(path, path)) for method, path in OPEN}
     for method, path in sorted(requests):
@@ -133,6 +141,18 @@ async def test_a_payload_is_taken_from_own_pages_only(ask, log_in, own_page, mon
                 for caller, origin in ((login, OTHER_PAGE), (None, own_page), (login, own_page))]
     assert statuses[0] == HTTPStatus.FORBIDDEN and statuses[1] != HTTPStatus.OK and statuses[2] == HTTPStatus.OK
     assert save.await_count == 1
+
+
+async def test_a_login_without_its_page_counts_for_no_route(api_v2_client, any_body, ask, log_in, monkeypatch):
+    """Else its user could read everything, and learn only from a refused change that a new login is needed."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
+        login = await log_in()
+    requests = set(_all_requests(api_v2_client.app))
+    answers = {request: [(await ask(*request, caller)).status for caller in (None, login)] for request in sorted(requests)}
+
+    assert len(requests) >= 157
+    assert {request: statuses for request, statuses in answers.items() if statuses[0] != statuses[1]} == {}
 
 
 async def test_the_plugin_switch_works_behind_a_proxy(ask, log_in):

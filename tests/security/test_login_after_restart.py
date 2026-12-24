@@ -29,12 +29,13 @@ from unittest import mock
 import pytest
 import yaml
 from aiohttp import web
+from aiohttp_security import SessionIdentityPolicy
 from aiohttp_session.cookie_storage import EncryptedCookieStorage
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 
 from app.api.v2 import security
-from app.service.auth_svc import AuthService
+from app.service.auth_svc import AuthService, LoginPolicy
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -181,6 +182,16 @@ async def test_a_login_ends_when_its_user_changes_teams(start, config):
     cookie = await (await start(config)).login('blue')
     config['users']['red']['blue'] = config['users']['blue'].pop('blue')
     assert not await (await start(config)).accepts(cookie)
+
+
+async def test_a_login_ends_when_it_does_not_hold_its_page(start, config, monkeypatch):
+    """The logins of earlier versions do not. Behind a proxy the server may need that page, so everybody logs in once after the update."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
+        cookie = await (await start(config)).login('red')
+    server = await start(config)
+    assert not await server.accepts(cookie)
+    assert await server.accepts(await server.login('red'))
 
 
 @pytest.mark.parametrize('days', ['is missing', None, '', 0, -1, 'never', [], float('inf'), float('nan')], ids=str)
