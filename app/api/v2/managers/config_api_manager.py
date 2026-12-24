@@ -174,11 +174,12 @@ class ConfigApiManager(BaseApiManager):
                                          bootstrap_abilities: List[str] = None, deadman_abilities=None):
         """Set the defaults of new agents. The lists of abilities change as select_ability_ids says.
 
-        Every value is checked before the first one is set. A name that is saved already is good: earlier versions took any text,
-        and the agents page sends every setting, also those that the user has not changed.
+        Nothing is set before every value is checked and ready. A name that is saved already may stay, because the agents page
+        sends every setting, also those that the user has not changed.
         """
         numbers = dict(sleep_min=sleep_min, sleep_max=sleep_max, untrusted_timer=untrusted_timer, watchdog=watchdog)
         names = dict(implant_name=implant_name, architecture=architecture)  # they become a part of commands
+        lists = dict(bootstrap_abilities=bootstrap_abilities, deadman_abilities=deadman_abilities)
 
         for name, value in numbers.items():
             if value is not None:
@@ -186,16 +187,15 @@ class ConfigApiManager(BaseApiManager):
         for name, value in names.items():
             if value is not None and value != self._config_interface.get_config(name='agents', prop=name):
                 validation.check_plain_name(value, name=name)
-        for name, value in {**numbers, **names}.items():
-            if value is not None:
-                self._config_interface.set_config(name='agents', prop=name, value=value)
-        if bootstrap_abilities is not None:
-            await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities', access)
-        if deadman_abilities is not None:
-            await self._update_agent_ability_list_property(deadman_abilities, 'deadman_abilities', access)
+        settings = {name: value for name, value in {**numbers, **names}.items() if value is not None}
+        for name, ability_ids in lists.items():
+            if ability_ids is not None:
+                settings[name] = await self._select_abilities(ability_ids, name, access)
+        for name, value in settings.items():
+            self._config_interface.set_config(name='agents', prop=name, value=value)
 
-    async def _update_agent_ability_list_property(self, ability_id_list, prop, access):
-        """Set the specified agent config property with the specified abilities."""
+    async def _select_abilities(self, ability_id_list, prop, access):
+        """The new list of abilities for the specified agent config property."""
         requested = [ability_id.strip() for ability_id in ability_id_list]
         current = self._config_interface.get_config(name='agents', prop=prop) or []
         abilities_to_set = select_ability_ids(requested, current, await self._data_svc.locate('abilities'), access)
@@ -203,4 +203,4 @@ class ConfigApiManager(BaseApiManager):
         for ability_id in set(filter(None, requested)).difference(abilities_to_set):
             self.log.debug('Could not find ability with id "%s"', ability_id)
 
-        self._config_interface.set_config(name='agents', prop=prop, value=abilities_to_set)
+        return abilities_to_set

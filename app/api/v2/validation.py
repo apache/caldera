@@ -20,7 +20,7 @@ import re
 from urllib.parse import urlsplit
 
 from app.api.v2.errors import DataValidationError
-from app.utility.config_util import PLAIN_NAME
+from app.utility.config_util import PLAIN_NAME_RULE, is_plain_name
 
 FLAGS = re.ASCII | re.IGNORECASE
 HTTP_ADDRESS = re.compile(r'https?://([a-z0-9_][a-z0-9_.-]*|\[[0-9a-f:.]+])(:[0-9]{1,5})?(/[a-z0-9._~/-]*)?', FLAGS)
@@ -136,7 +136,7 @@ def check_web_path(value, name=None):
 
 
 def check_plain_name(value, name=None):
-    return _checked(value, PLAIN_NAME.fullmatch(value) is not None, 'a name of letters, digits, ".", "_" and "-"', name)
+    return _checked(value, is_plain_name(value), PLAIN_NAME_RULE, name)
 
 
 def check_plain_names(value, name=None):

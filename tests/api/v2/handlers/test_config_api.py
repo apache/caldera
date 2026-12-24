@@ -34,6 +34,7 @@ import socket
 
 from http import HTTPStatus
 from pathlib import Path
+from unittest import mock
 
 import marshmallow as ma
 import pytest
@@ -51,6 +52,7 @@ from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import is_plain_name
 
 KEYS = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
 ACCESS = dict(red=(BaseWorld.Access.RED, BaseWorld.Access.APP), blue=(BaseWorld.Access.BLUE, BaseWorld.Access.APP))
@@ -116,11 +118,17 @@ EXAMPLES = {
                                 ['', '0', '0.0', '0.01', '-1', '.5', '365.1', '366', '1e1', 'nan', 'never']),
 }
 NOT_PLAIN = ' "\'$;&`|<>(){}\\\n\0'
-WRONG = {ma.fields.Integer: -1, ma.fields.String: 'a b'}  # a list has no wrong value: an ability that is not loaded is left out
+# A value of every kind that JSON knows, a few of them more than once. Each setting can use some of them and no others.
+VALUES = [None, True, -1, 5, 5.5, '', '5', '-1', 'a b', 'name', '9' * 5000, [], [5], ['name'], [['name']], {}, {'name': 5}]
+USABLE = {ma.fields.Integer: lambda value: type(value) is int and value >= 0,
+          ma.fields.String: is_plain_name,
+          ma.fields.List: lambda value: type(value) is list and all(type(entry) is str for entry in value)}
 NOT_LEGACY = {'architecture'}  # the legacy API does not have this setting
 AGENT_TEXTS = [name for name, field in AgentConfigUpdateSchema().fields.items() if isinstance(field, ma.fields.String) and not field.dump_only]
 ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
                  if isinstance(field, ma.fields.List) and not field.dump_only]
+AGENT_SETTINGS = [(api, name) for api in ('v2', 'legacy') for name, field in AgentConfigUpdateSchema().fields.items()
+                  if not field.dump_only and (api == 'v2' or name not in NOT_LEGACY)]
 
 
 def shipped_config():
@@ -370,13 +378,15 @@ def agent_settings(abilities):
 
 @pytest.fixture
 def save_agent_settings(config_client, api_v2_client):
-    """Takes what the server has and what a user sends -> the status of the answer and what the server has then."""
-    async def _save(api, saved, sent):
+    """Takes what the server has and what a user sends -> the status of the answer and what the server has then. A list is sent
+    in the form that the API takes, but not one that is given by its name."""
+    async def _save(api, saved, sent, **as_it_is):
         BaseWorld.get_config(name='agents').update(saved)
         if api == 'v2':
-            resp = await config_client.patch('/config/agents', headers=KEYS['red'], json=sent)
+            resp = await config_client.patch('/config/agents', headers=KEYS['red'], json=dict(sent, **as_it_is))
         else:
             sent = {name: ', '.join(value) if name in ABILITY_LISTS else value for name, value in sent.items() if name not in NOT_LEGACY}
+            sent.update(as_it_is)
             sent['untrusted'] = sent.pop('untrusted_timer')
             resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(sent, index='agents'))
         return resp.status, {name: BaseWorld.get_config(name, 'agents') for name in saved}
@@ -386,9 +396,9 @@ def save_agent_settings(config_client, api_v2_client):
 class TestAllAgentSettings:
     """The agents page sends every setting of new agents at once, also those that the user has not changed."""
 
-    @pytest.mark.parametrize('api, name', [(api, name) for api in ('v2', 'legacy') for name in AGENT_TEXTS if api == 'v2' or name not in NOT_LEGACY])
+    @pytest.mark.parametrize('api, name', [(api, name) for api, name in AGENT_SETTINGS if name in AGENT_TEXTS])
     async def test_a_text_that_was_saved_before_stays_until_it_is_changed(self, agent_settings, save_agent_settings, api, name):
-        """Earlier versions saved any text. It does not stop the other changes, and it does not come back."""
+        """It does not stop the other changes, and it does not come back."""
         for text in ('my agent', *PLAIN_NAME[1]):
             saved, new = dict(agent_settings[0], **{name: text}), agent_settings[1]
             for changed in saved.keys() - {name} - (NOT_LEGACY if api == 'legacy' else set()):
@@ -397,12 +407,26 @@ class TestAllAgentSettings:
             if text:  # the legacy API leaves the setting as it is when there is no text
                 assert await save_agent_settings(api, new, saved) == (HTTPStatus.BAD_REQUEST, new), text
 
-    @pytest.mark.parametrize('api, name', [(api, name) for api in ('v2', 'legacy') for name, field in AgentConfigUpdateSchema().fields.items()
-                                           if type(field) in WRONG and (api == 'v2' or name not in NOT_LEGACY)])
-    async def test_one_wrong_value_saves_nothing(self, agent_settings, save_agent_settings, api, name):
+    @pytest.mark.parametrize('api, name', AGENT_SETTINGS)
+    async def test_a_value_of_any_kind_saves_every_setting_or_none(self, agent_settings, save_agent_settings, api, name):
+        """And what it saves is of the kind that the setting has."""
         saved, new = agent_settings
-        sent = dict(new, **{name: WRONG[type(AgentConfigUpdateSchema().fields[name])]})
-        assert await save_agent_settings(api, saved, sent) == (HTTPStatus.BAD_REQUEST, saved)
+        is_usable, refused = USABLE[type(AgentConfigUpdateSchema().fields[name])], 0
+        for value in VALUES:
+            status, now = await save_agent_settings(api, saved, new, **{name: value})
+            if status == HTTPStatus.OK:
+                assert is_usable(now[name]), value
+                assert now == dict(new, **{name: now[name]}, **({other: saved[other] for other in NOT_LEGACY} if api == 'legacy' else {})), value
+            else:
+                assert (status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY), now) == (True, saved), (value, status)
+                refused += 1
+        assert refused >= 8
+
+    @pytest.mark.parametrize('api', ['v2', 'legacy'])
+    async def test_an_error_on_the_way_saves_nothing(self, agent_settings, save_agent_settings, monkeypatch, api):
+        monkeypatch.setattr(BaseService.get_service('data_svc'), 'locate', mock.AsyncMock(side_effect=OSError))
+        saved, new = agent_settings
+        assert await save_agent_settings(api, saved, new) == (HTTPStatus.INTERNAL_SERVER_ERROR, saved)
 
 
 @pytest.mark.parametrize('name', ABILITY_LISTS)

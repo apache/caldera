@@ -40,6 +40,7 @@ VALID = {  # check -> a text that it accepts
     'service.rest_svc.RestService._is_file_id': ID,
     'utility.base_world.BaseWorld.is_base64': 'YWJj',
     'utility.base_world.BaseWorld.is_uuid4': ID,
+    'utility.config_util.is_plain_name': 'splunkd',
 }
 OTHER = {
     'api.v2.managers.operation_api_manager.OperationApiManager._is_step': 'takes an ability',
@@ -73,7 +74,7 @@ def _checks():
 def test_tables_match_the_app():
     found = _checks()
     assert set(found) == set(VALID) | set(OTHER)
-    assert len(VALID) >= 10  # the rules read an address themselves now, see test_ip_rule.py
+    assert len(VALID) >= 11  # the rules read an address themselves now, see test_ip_rule.py
 
 
 @pytest.mark.parametrize('name', VALID)

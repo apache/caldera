@@ -52,6 +52,7 @@ To modify these values, stop Caldera, edit the {{ config_path }} file and start 
 """)
 LOCAL_CONF_PATH = 'conf/local.yml'
 PLAIN_NAME = re.compile(r'[a-z0-9_][a-z0-9_.-]{0,127}', re.ASCII | re.IGNORECASE)  # of a setting that may be a part of a command
+PLAIN_NAME_RULE = 'a name of letters, digits, ".", "_" and "-", without "." or "-" at its start'
 SECRET_OPTIONS = ('api_key_blue', 'api_key_red', 'app.contact.ftp.pword', 'app.contact.tunnel.ssh.user_password',
                   'crypt_salt', 'encryption_key')
 HASHED_OPTIONS = ('api_key_blue', 'api_key_red')
@@ -119,6 +120,10 @@ def each_user(users: Optional[dict]) -> Iterator[Tuple[str, str, Any]]:
     for group, members in _names_in('users', users):
         for username, password in _names_in('users.%s' % group, members):
             yield group, username, password
+
+
+def is_plain_name(value: Any) -> bool:
+    return isinstance(value, str) and PLAIN_NAME.fullmatch(value) is not None
 
 
 def _is_plain_credential(setting, val):

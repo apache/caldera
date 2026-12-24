@@ -42,7 +42,7 @@ from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.base_service import BaseService
-from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME, select_ability_ids
+from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME_RULE, is_plain_name, select_ability_ids
 from app.utility.object_files import find_object_file
 
 # The fields of an ability that the legacy API and older files have, and the names that the v2 API writes for the same values. A
@@ -709,8 +709,7 @@ class RestService(RestServiceInterface, BaseService):
 
     async def _update_global_props(self, access, sleep_min, sleep_max, watchdog, untrusted, implant_name,
                                    bootstrap_abilities, deadman_abilities):
-        """Update global agent properties. Raises HTTPBadRequest, before anything is set, for a time that is not a whole
-        number and for a new name that is not plain.
+        """Update global agent properties. Nothing is set before every value is checked and ready.
 
         :param access: Access of the caller, None for the trusted in-process path
         :type access: dict
@@ -728,30 +727,39 @@ class RestService(RestServiceInterface, BaseService):
         :type bootstrap_abilities: str
         :param deadman_abilities: Comma-separated ability UUIDs
         :type deadman_abilities: str
+        :raises web.HTTPBadRequest: a time that is not a whole number, a new name that is not plain, or abilities that are not a text
         """
         times = dict(sleep_min=sleep_min, sleep_max=sleep_max, untrusted_timer=untrusted, watchdog=watchdog)
-        times = {name: str(value) for name, value in times.items() if value is not None}
-        if not all(re.fullmatch('[0-9]+', value) for value in times.values()):
+        lists = dict(bootstrap_abilities=bootstrap_abilities, deadman_abilities=deadman_abilities)
+        try:
+            settings = {name: self._whole_number(value) for name, value in times.items() if value is not None}
+        except ValueError:
             raise web.HTTPBadRequest(body='sleep_min, sleep_max, untrusted and watchdog need a whole number of seconds')
-        is_saved = implant_name == self.get_config(name='agents', prop='implant_name')
-        if implant_name and not is_saved and not (isinstance(implant_name, str) and PLAIN_NAME.fullmatch(implant_name)):  # it is a part of commands
-            raise web.HTTPBadRequest(body='implant_name needs to be a name of letters, digits, ".", "_" and "-"')
-        for name, value in times.items():
-            self.set_config(name='agents', prop=name, value=int(value))
         if implant_name:
-            self.set_config(name='agents', prop='implant_name', value=implant_name)
-        if bootstrap_abilities is not None:
-            await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities', access)
+            if implant_name != self.get_config(name='agents', prop='implant_name') and not is_plain_name(implant_name):  # it is a part of commands
+                raise web.HTTPBadRequest(body='implant_name needs to be %s' % PLAIN_NAME_RULE)
+            settings['implant_name'] = implant_name
+        if not all(value is None or isinstance(value, str) for value in lists.values()):
+            raise web.HTTPBadRequest(body='bootstrap_abilities and deadman_abilities need to be a text: ability ids with commas between them')
+        for name, value in lists.items():
+            if value is not None:
+                settings[name] = await self._select_abilities(value, name, access)
+        for name, value in settings.items():
+            self.set_config(name='agents', prop=name, value=value)
 
-        if deadman_abilities is not None:
-            await self._update_agent_ability_list_property(deadman_abilities, 'deadman_abilities', access)
+    @staticmethod
+    def _whole_number(value):
+        """Takes a number or its text -> the number. ValueError for anything else, and for more digits than Python converts."""
+        if not re.fullmatch('[0-9]+', str(value)):
+            raise ValueError('not a whole number')
+        return int(value)
 
-    async def _update_agent_ability_list_property(self, abilities_str, prop_name, access):
-        """Set the specified agent config property with the specified abilities.
+    async def _select_abilities(self, abilities_str, prop_name, access):
+        """The new list of abilities for an agent config property, as select_ability_ids makes it.
 
         :param abilities_str: Comma-separated ability UUIDs
         :type abilities_str: str
-        :param prop_name: name of the configuration property to set (e.g. 'bootstrap_abilities', 'deadman_abilities')
+        :param prop_name: name of the configuration property that gets the list (e.g. 'bootstrap_abilities', 'deadman_abilities')
         :type prop_name: str
         :param access: Access of the caller, None for the trusted in-process path
         :type access: dict
@@ -761,7 +769,7 @@ class RestService(RestServiceInterface, BaseService):
                                        await self.get_service('data_svc').locate('abilities'), access)
         for ability_id in set(requested).difference(abilities):
             self.log.debug('Could not find ability with id "{}" for property "{}"'.format(ability_id, prop_name))
-        self.set_config(name='agents', prop=prop_name, value=abilities)
+        return abilities
 
     async def _explode_display_results(self, object_name, results, search):
         """Puts the abilities and the objective of an adversary in the place of their ids. If the search names an access, an
