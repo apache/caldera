@@ -20,7 +20,6 @@ import json
 import os
 import pytest
 import random
-import shutil
 import tracemalloc
 
 from base64 import b64decode
@@ -39,13 +38,17 @@ from app.utility.base_world import BaseWorld
 from app.utility.file_decryptor import read as decrypt_read, get_encryptor
 
 
-DNS_EXFIL_DIR = '/tmp/testdnsexfil'
 # The position and a wrong value of a label in a piece, which has these: id, type, number, count and data.
 WRONG_LABELS = [(1, 'xx'), (2, '9'), (2, 'x'), (3, 'x'), (4, 'xyz')]
 
 
 @pytest.fixture(scope='session')
-def dns_contact_base_world():
+def dns_exfil_dir(tmp_path_factory):
+    return str(tmp_path_factory.mktemp('dns_exfil'))
+
+
+@pytest.fixture(scope='session')
+def dns_contact_base_world(dns_exfil_dir):
     BaseWorld.clear_config()
     BaseWorld.apply_config(name='main', config={'app.contact.dns.domain': 'mycaldera.caldera',
                                                 'app.contact.dns.socket': '127.0.0.1:65053',
@@ -53,7 +56,7 @@ def dns_contact_base_world():
                                                 'crypt_salt': 'BLAH',
                                                 'api_key': 'ADMIN123',
                                                 'encryption_key': 'ADMIN123',
-                                                'exfil_dir': DNS_EXFIL_DIR})
+                                                'exfil_dir': dns_exfil_dir})
     BaseWorld.apply_config(name='agents', config={'sleep_max': 5,
                                                   'sleep_min': 5,
                                                   'untrusted_timer': 90,
@@ -64,8 +67,6 @@ def dns_contact_base_world():
                                                   ]})
     yield BaseWorld
     BaseWorld.clear_config()
-    if os.path.exists(DNS_EXFIL_DIR):
-        shutil.rmtree(DNS_EXFIL_DIR)
 
 
 @pytest.fixture
@@ -552,14 +553,14 @@ class TestContactDns:
         self._assert_nxdomain_response(response_msg)
 
     async def test_file_upload(self, get_dns_response, message_id, get_hex_chunks, get_file_upload_metadata_qnames,
-                               get_file_upload_data_qnames, dns_c2):
-        dns_c2.set_config('main', 'exfil_dir', DNS_EXFIL_DIR)
+                               get_file_upload_data_qnames, dns_c2, dns_exfil_dir):
+        dns_c2.set_config('main', 'exfil_dir', dns_exfil_dir)
         paw = 'asdasd'
         filename = 'testupload.txt'
         hostname = 'testhost'
         directory = '%s-%s' % (hostname, paw)
         upload_metadata = dict(paw=paw, file=filename, directory=directory)
-        target_dir = f'{DNS_EXFIL_DIR}/{directory}'
+        target_dir = f'{dns_exfil_dir}/{directory}'
         target_path = '%s/%s-%s' % (target_dir, filename, message_id)
         file_data = b'thiswilltakemultiplednsrequests' * 100
         metadata_hex_chunks = get_hex_chunks(json.dumps(upload_metadata).encode('utf-8'))
