@@ -248,7 +248,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def add_link(self, link):
         link.added_at = self.get_current_timestamp()
         self.chain.append(link)
-        self.agents_used = {**self.agents_used, **{agent.paw: agent for agent in self.agents if agent.paw == link.paw}}
+        self._remember_agents({link.paw})
 
     def has_link(self, link_id):
         return any(lnk.id == link_id for lnk in self.potential_links + self.chain)
@@ -1100,9 +1100,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
         access = saved[0].access if saved else self.access
         await services.get('rest_svc').persist_source(dict(access=[access]), data)
 
+    def _remember_agents(self, paws):
+        self.agents_used = {**self.agents_used, **{agent.paw: agent for agent in self.agents if agent.paw in paws}}
+
     async def update_operation_agents(self, services):
         """Take the agents of the group from the server. An agent that is not among them any more stays as long as the
         operation waits for one of its commands."""
+        self._remember_agents({link.paw for link in self.chain})  # An older version did not do it with each link.
         agents = await services.get('rest_svc').construct_agents_for_group(self.group, access=self.access)
         paws = {agent.paw for agent in agents}
         self.agents = agents + [agent for agent in self.agents if agent.paw not in paws and agent.trusted and

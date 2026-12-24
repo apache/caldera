@@ -223,9 +223,9 @@ class TestOperationInEachStage:
 class TestDeletedAgents:
     GONE = dict(paw='paw-of-gone', host='host-of-gone')
 
-    def _add_agent(self, client):
-        """The first one, so that others get links after it."""
-        client.data_svc.ram['agents'].insert(0, Agent(executors=['sh'], platform='linux', privilege='Elevated', host_ip_addrs=['192.0.2.1'], **self.GONE))
+    def _add_agent(self, client, place=0):
+        """The first one, if no place is given, so that others get links after it."""
+        client.data_svc.ram['agents'].insert(place, Agent(executors=['sh'], platform='linux', privilege='Elevated', host_ip_addrs=['192.0.2.1'], **self.GONE))
 
     async def _names(self, client, operation):
         """Which names of the agent each route has in its answer."""
@@ -241,10 +241,13 @@ class TestDeletedAgents:
         assert (gone['status'], gone['trusted'], len(gone['links'])) == ('dead', False, 1)
         assert (gone['privilege'], gone['host_ip_addrs'], host['host_ip_addrs']) == ('Elevated', ['192.0.2.1'], ['192.0.2.1'])
 
+    @pytest.mark.parametrize('is_upgraded', [True, False])
     @pytest.mark.parametrize('is_finished', [True, False])
-    async def test_every_route_still_names_the_agent_and_its_host(self, client, is_finished):
-        """Also when the operation has taken its list of agents anew since, and after a restart of the server."""
-        self._add_agent(client)
+    @pytest.mark.parametrize('is_first', [True, False])
+    async def test_every_route_still_names_the_agent_and_its_host(self, client, is_first, is_finished, is_upgraded):
+        """Also when the operation has taken its list of agents anew since, after a restart of the server, and if an older
+        version had saved the operation, which did not remember the agents of the links."""
+        self._add_agent(client, 0 if is_first else len(client.data_svc.ram['agents']))
         operation = await client.create()
         await operation._init_source()
         await operation._load_objective(client.data_svc)
@@ -253,6 +256,10 @@ class TestDeletedAgents:
             link.finish = BaseWorld.get_current_timestamp()  # so the operation waits for nobody
         if is_finished:
             await operation.close(client.services)
+        if is_upgraded:
+            del operation.agents_used
+            operation = await client.restart(operation)
+            assert not operation.agents_used
         before = {route: names for route, names in (await self._names(client, operation)).items() if names}
         assert len(before) >= (10 if is_finished else 11), sorted(before)
 
