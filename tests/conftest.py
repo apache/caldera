@@ -113,6 +113,13 @@ def own_config():
     BaseWorld._app_configuration = {**own, **before, **made}
 
 
+@pytest.fixture(scope='module')
+def minutes_stand_still():
+    """An operation shows the full minutes since its start. One can end between two answers that a test compares."""
+    with mock.patch.object(Operation, 'minutes_used', 0):
+        yield
+
+
 @pytest.fixture(scope='session')
 def shipped_secrets():
     """The settings of conf/default.yml that hold a password, key, token or salt -> the values they are shipped with.

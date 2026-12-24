@@ -666,7 +666,7 @@ def _known_issue(case_id):
 
 
 @pytest.fixture(scope='module')
-def seeded_server(tmp_path_factory):
+def seeded_server(tmp_path_factory, minutes_stand_still):
     services, config, folder = dict(BaseService._services), dict(BaseWorld._app_configuration), os.getcwd()
     for name, file_name in dict(main='default.yml', agents='agents.yml', payloads='payloads.yml').items():
         path = os.path.join(os.path.dirname(server.__file__), 'conf', file_name)

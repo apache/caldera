@@ -460,6 +460,7 @@ def _turn_on(installation, how):
 
 @pytest.mark.parametrize('killed', [False, True], ids=['stopped', 'killed'])
 @pytest.mark.parametrize('how', ['address', 'settings file', 'folder', 'left out'])
+@pytest.mark.usefixtures('minutes_stand_still')
 class TestWhatUsersHave:
     """However the plugin came to be off: nothing of it is there after the start, all that users have is, and the plugin is
     whole again when it is on."""
