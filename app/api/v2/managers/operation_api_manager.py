@@ -35,6 +35,8 @@ from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
 
+MANUAL_COMMAND = 'Manual Command'  # The name of the ability that a command without one gets.
+
 
 class OperationApiManager(BaseApiManager):
     def __init__(self, services):
@@ -169,7 +171,7 @@ class OperationApiManager(BaseApiManager):
         reasons; only values and conditions are left to the user. Without one it is a command that the user typed."""
         self.validate_link_data(data)
         planning_svc = self.services['planning_svc']
-        is_step = bool(data.get('ability'))
+        is_step = self._is_step(data.get('ability'))
         operation = await self.get_operation_object(operation_id, access)
         agent = await self.get_agent(operation, data)
         if data['executor']['name'] not in agent.executors:
@@ -322,6 +324,11 @@ class OperationApiManager(BaseApiManager):
         if not command:
             raise JsonHttpBadRequest('\'command\' is a required field for link executor.')
 
+    @staticmethod
+    def _is_step(ability: dict) -> bool:
+        """False for a command that the user typed, also if it is sent once more as it was shown: with the ability it got then."""
+        return bool(ability) and ability.get('name') != MANUAL_COMMAND
+
     def _require_values(self, encoded_command: str):
         """A planner gives no step whose command still has a variable."""
         planning_svc = self.services['planning_svc']
@@ -423,7 +430,7 @@ class OperationApiManager(BaseApiManager):
         if not data.get('technique_name'):
             data['technique_name'] = 'auto-generated'
         if not data.get('name'):
-            data['name'] = 'Manual Command'
+            data['name'] = MANUAL_COMMAND
         if not data.get('description'):
             data['description'] = 'Manual command ability'
         data['executors'] = [ExecutorSchema().dump(executor)]

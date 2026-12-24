@@ -244,3 +244,23 @@ class TestCommandsAddedByHand:
         body = dict(command="tmux ls -F '#{session_name}'", platform='windows')
         status, answer, _ = await self._add(api_v2_client, api_cookies, body, of_ability=None)
         assert (status, answer['command'], answer['executor']['platform']) == (HTTPStatus.OK, body['command'], 'linux')
+
+    async def test_what_was_added_can_be_added_again(self, api_v2_client, api_cookies, register, known_words):
+        """The web interface sends the link that it was shown, to run a command once more. The agent gets the same command."""
+        register('fill')
+        operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))
+        operation.state = 'running'
+        count, different, tried = len(operation.chain), {}, 0
+        parts = 'command', 'plaintext_command', 'ability'  # The plugin of the test adds its file each time.
+        typed = [(text, dict(executor=dict(name='sh', platform='linux', command=text))) for text in ("tmux ls -F '#{session_name}'", 'cat #{paw}')]
+        for kind, body in [*typed, *((kind, dict(ability=ability, executor=ability['executors'][0])) for kind, ability in make_abilities())]:
+            resp = await api_v2_client.post(URL, cookies=api_cookies, json=dict(body, paw='123'))
+            if resp.ok:
+                tried += 1
+                again = await api_v2_client.post(URL, cookies=api_cookies, json=await resp.json())
+                found = [[describe(link)[part] for part in parts] for link in operation.chain[count:]]
+                if not again.ok or found[1:] != found[:1]:
+                    different[kind] = again.status, found
+            del operation.chain[count:]
+        assert different == {}
+        assert tried >= 407
