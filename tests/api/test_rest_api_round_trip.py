@@ -51,7 +51,8 @@ FILES = dict(
     planners=(Planner, dict(id='rt-planner', name='planner', description='test', module='app.planners.atomic', params={},
                             stopping_conditions=[], ignore_enforcement_modules=[])),
     sources=(Source, dict(id='rt-source', name='facts', facts=[dict(trait='a', value='b')], rules=[dict(action='DENY', trait='a')],
-                          relationships=[dict(source=dict(trait='a', value='b'), edge='has', target=dict(trait='c', value='d'))])),
+                          relationships=[dict(source=dict(trait='a', value='b'), edge='has', target=dict(trait='c', value='d'))],
+                          adjustments=dict(ability=dict(a=[dict(value='b', offset=1)])))),
 )
 ID_KEYS = dict(abilities='ability_id', adversaries='adversary_id', agents='paw')
 CHANGES = dict(planners=('stopping_conditions', [dict(trait='c', value='d')]), agents=('sleep_max', 9))  # The others: a new name.
@@ -176,7 +177,6 @@ class TestLegacyApiRoundTrip:
                         'agents': 'It only takes the fields that can be changed, not the whole agent.',
                         'planners': 'It writes stopping conditions in a form that no file of a planner may have.'}
     WRITES_BEFORE_IT_CHECKS = {'abilities', 'planners'}
-    NOT_SHOWN = {'adjustments'}  # A client cannot know that a source has them, and removes them from its file.
 
     async def test_tables_match_the_app(self, legacy_api):
         assert set(legacy_api.saved_kinds) == set(FILES) | {'agents'} | STARTS_WORK
@@ -185,9 +185,8 @@ class TestLegacyApiRoundTrip:
             assert [value for value in shown.values() if value], kind
             fields = {name for name, field in object_class.schema.fields.items() if not field.dump_only}
             if kind not in ('abilities', 'planners'):  # These two are saved in another form than they are shown.
-                missing = fields - set(content) - self.NOT_SHOWN - {ID_KEYS.get(kind), 'plugin'}
+                missing = fields - set(content) - {ID_KEYS.get(kind), 'plugin'}
                 assert not missing, 'Give these fields an example in FILES: %s' % missing
-                assert not self.NOT_SHOWN & set(shown)
 
     async def test_what_is_shown_can_be_changed_and_sent_back(self, legacy_api):
         """Nothing that a client did not change may be lost, also after the next start of the server."""
@@ -239,6 +238,8 @@ class TestLegacyApiRoundTrip:
                     continue
                 places += 1
                 for wrong in ('abc', {'abc': 1}, '', {}, 5):
+                    if (path, wrong) == (('adjustments',), {}):
+                        continue  # the form of a source file, without an entry
                     before = (await legacy_api.get_state())[1]
                     await legacy_api.send('PUT', kind, _replace(body, path, wrong))
                     if (await legacy_api.get_state())[1] != before:

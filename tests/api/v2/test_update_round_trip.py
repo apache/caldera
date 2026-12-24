@@ -134,8 +134,6 @@ KNOWN_ISSUES = {
         ServerError, 'SourceSchema needs the id to set the origin of facts and relationships'),
     r'PUT /(sources/{id}:(facts|rules|relationships)|adversaries/{adversary_id}:atomic_ordering) left out': (
         OtherType, 'the class has an empty tuple as default for these lists'),
-    r'(PATCH|PUT) /sources/{id}:adjustments .*': (
-        NotStored, 'SourceSchema loads adjustments in the format of a source file, not in the one it shows'),
     r'PUT /agents/{paw}:(architecture|platform|server|upstream_dest|username|location|pid|ppid|executors|privilege=Elevated|'
     r'exe_name|host|contact|proxy_receivers|proxy_chain|origin_link_id|deadman_enabled|available_contacts|host_ip_addrs) .*': (
         NotStored, 'Agent.store takes over the settings of an agent, not what the agent reports'),

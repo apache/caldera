@@ -101,7 +101,7 @@ class SourceSchema(ma.Schema):
 class Source(FirstClassObjectInterface, BaseObject):
 
     schema = SourceSchema()
-    display_schema = SourceSchema(exclude=('adjustments',))
+    display_schema = SourceSchema()
 
     @property
     def unique(self):
@@ -126,5 +126,6 @@ class Source(FirstClassObjectInterface, BaseObject):
         existing.update('facts', self.facts)
         existing.update('rules', self.rules)
         existing.update('relationships', self.relationships)
+        existing.update('adjustments', self.adjustments)
         existing.update('plugin', self.plugin)
         return existing

@@ -62,8 +62,7 @@ SERVER_MADE = {('adversaries', EVERYTHING), ('objectives', DEFAULT_OBJECTIVE_ID)
 # that the entry goes away.
 KNOWN_ISSUES = {
     ('planners', 'ordinary'): {'ignore_enforcement_modules'},  # Used after the next start only.
-    ('sources', 'ordinary'): {'facts', 'relationships',  # Accepted together with the id only.
-                              'adjustments'},  # Used after the next start only.
+    ('sources', 'ordinary'): {'facts', 'relationships'},  # Accepted together with the id only.
     ('objectives', DEFAULT_OBJECTIVE_ID): {'limits'},  # Not an issue: it is shared by all teams, so it takes none.
 }
 
