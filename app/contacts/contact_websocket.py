@@ -38,7 +38,7 @@ class Contact(BaseWorld):
                 await self.stop_future
 
         except OSError as e:
-            self.log.error("WebSocket error: {}".format(e))
+            self.handler.log.error("WebSocket error: {}".format(e))  # self.log, for the lines of the library, is off
 
     async def stop(self):
         self.stop_future.set_result('')

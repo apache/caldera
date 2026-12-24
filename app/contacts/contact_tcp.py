@@ -78,6 +78,8 @@ class Contact(BaseWorld):
                 await self.server.wait_closed()
                 self.log.debug('Closed TCP contact server.')
             raise
+        except Exception as e:
+            self.log.error('The TCP contact cannot listen on %s:%s: %s', host, port, e)
 
     async def accept(self, reader, writer):
         if self.server and not self.server.is_serving():
