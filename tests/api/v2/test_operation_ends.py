@@ -694,6 +694,69 @@ class TestRunningCommand:
         assert 'added' in agent.commands
 
 
+class TestDeletedOperation:
+    """What a user deletes is gone: an operation that still waits for something when it is deleted saves nothing later. This does not
+    depend on how it was ended or deleted, nor on what it waits for."""
+
+    WAITS = ['command', 'clean-up']
+
+    def routes(self, client):
+        """The ways to delete an operation: each route of the API for it, and the older API."""
+        paths = [route.resource.canonical for resource in client.app.router.resources() for route in resource
+                 if route.method == 'DELETE' and re.fullmatch(r'.*/operations/{\w+}', route.resource.canonical)]
+        assert paths
+        return [*paths, 'legacy']
+
+    async def delete(self, user, operation, route):
+        if route == 'legacy':
+            assert await user.ask_legacy('DELETE', 'operations', id=operation)
+        else:
+            await user.ask('DELETE', re.sub(r'{\w+}', operation, route).replace('/api/v2/', '', 1))
+        assert not await BaseService.get_service('data_svc').locate('operations', dict(id=operation))
+
+    def kept(self, folder):
+        """Everything that is stored, in memory and on disk."""
+        ram = {kind: {found.unique for found in objects} for kind, objects in BaseService.get_service('data_svc').ram.items()}
+        return ram, {path for place in (folder, Path('data/sources')) for path in place.rglob('*') if path.is_file()}
+
+    @pytest.mark.parametrize('waits_for', WAITS)
+    @pytest.mark.parametrize('way, state', [*TestRunningCommand.WAYS, ('silence', None)])
+    async def test_deleted_operation_saves_nothing(self, user, deploy, way, state, waits_for, tmp_path):
+        await change_steps(cleanup=['undo %s'], parsers=[ParserEntry(module=__name__, parserconfigs=[])])
+        for route in self.routes(user.client):
+            agent = await deploy(seconds=20 if waits_for == 'clean-up' else NEVER)
+            operation = await user.start()
+            stored = await user.find(operation)
+            await user.wait_until(lambda agent=agent: agent.commands)
+            if waits_for == 'clean-up':
+                agent.loses = ['undo a%d' % i for i in range(STEPS)]
+            if way != 'silence':
+                await TestRunningCommand().end(user, operation, way, state)
+            if waits_for == 'clean-up':
+                await user.wait_until(lambda stored=stored: any(link.cleanup for link in stored.chain))
+            agent.on = way != 'silence'
+            await user.clock.pass_time(10)
+            assert running_operations()
+            await self.delete(user, operation, route)
+            before = self.kept(tmp_path)
+            await user.clock.pass_time(MINUTE)
+            assert way == 'silence' or waits_for == 'clean-up' or not running_operations(), route  # it waits for nothing any more
+            await user.clock.pass_time(HOUR)
+            assert self.kept(tmp_path) == before, route
+            assert not running_operations(), route
+            agent.on = False
+            await user.ask('DELETE', 'agents/one')
+
+    async def test_operation_that_is_not_deleted_saves_its_source_and_its_log(self, user, deploy, tmp_path):
+        """What the test above looks for is there otherwise."""
+        await deploy()
+        operation, before = await user.start(), self.kept(tmp_path)
+        await user.wait_for_end(operation, HOUR)
+        after = self.kept(tmp_path)
+        assert len(after[0]['sources'] - before[0]['sources']) == 1
+        assert {path.parent.name for path in after[1] - before[1]} >= {'sources', 'event_logs'}
+
+
 class TestAddedCommand:
     """A command cannot be added to an operation that was stopped or has ended, and the user hears it at once."""
 

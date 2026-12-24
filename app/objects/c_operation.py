@@ -132,6 +132,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     step_notes = None  # why a step gave an agent no command: {step key: {paw: {code, text, first_at, last_at}}}
     stopped_because = ''  # The limit or the error that ended the operation. Class default, for restored operations.
     is_closing = False  # True once close() waits for no command any more. Class default, for restored operations.
+    is_deleted = False  # True once the operation is removed from the data service. Class default, for restored operations.
 
     @property
     def unique(self):
@@ -379,12 +380,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return ''
 
     async def close(self, services):
+        """Clean up and save what the operation has found. An operation that was deleted, also while it waits here, cleans up and
+        saves nothing any more: no agent gets a command of it, and what a user deletes does not come back."""
         if self.state not in self.get_finished_states() and not await self._is_objective_completed():
             self.stopped_because = self.stopped_because or self.limit_reached()
         await self._wait_for_running_commands()
         self.is_closing = True
-        await self._cleanup_operation(services)
+        if not self.is_deleted:
+            await self._cleanup_operation(services)
         await self._is_objective_completed()  # Facts of the last steps may have come in since.
+        if self.is_deleted:
+            return
         await self._save_new_source(services)
         await services.get('event_svc').fire_event(
             exchange=Operation.EVENT_EXCHANGE,
@@ -401,7 +407,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         the answers are in what the operation saves at its end. Commands that may not be handed out any more are discarded."""
         begin = datetime.now(timezone.utc)
         self._discard_refused_links()
-        while any(self._may_still_answer(agent, begin) for agent in self.agents if agent.trusted):
+        while not self.is_deleted and any(self._may_still_answer(agent, begin) for agent in self.agents if agent.trusted):
             await asyncio.sleep(3)
             self._discard_refused_links()
 
@@ -721,7 +727,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             await self._wait_for_open_links()
             await self.cede_control_to_planner(services)
             await services.get('app_svc').save_state()
-            await self.write_event_logs_to_disk(services.get('file_svc'), data_svc, output=True)
+            if not self.is_deleted:
+                await self.write_event_logs_to_disk(services.get('file_svc'), data_svc, output=True)
         except Exception as e:
             logging.error(e, exc_info=True)
             if not self.finish:  # Nothing goes on with this operation any more.
