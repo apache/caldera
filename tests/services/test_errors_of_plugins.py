@@ -123,7 +123,8 @@ def find_names_of_things(function):
 def find_places():
     """The functions of core that load a module by its name, or call something out of a list or table, or by a name they are
     given. The methods of texts, lists and dictionaries in a table do not count. Not found: a method of a thing out of a list,
-    because core does that with its own objects everywhere. The plugin has one of each that is known: LearningParser, Variables."""
+    because core does that with its own objects everywhere. The plugin has one of each that is known: LearningParser, Variables.
+    With each place come the lines from which it calls outside code: those of the call, or of the function that loads a module."""
     plain = {name for kind in (str, bytes, list, dict, set) for name in dir(kind)}
     for path in APP.rglob('*.py'):
         tree = ast.parse(path.read_text())
@@ -132,9 +133,10 @@ def find_places():
             for call in [node for node in ast.walk(function) if isinstance(node, ast.Call)]:
                 name = getattr(call.func, 'attr', getattr(call.func, 'id', None))
                 called = call.func.value if isinstance(call.func, ast.Attribute) else call.func
-                if name in ('import_module', '__import__') or name not in plain and is_looked_up(called) or \
-                        isinstance(call.func, ast.Name) and name in things:
-                    yield '%s:%s' % (path.relative_to(APP).as_posix(), function.name)
+                loads = name in ('import_module', '__import__')
+                if loads or name not in plain and is_looked_up(called) or isinstance(call.func, ast.Name) and name in things:
+                    lines = function if loads else call
+                    yield '%s:%s' % (path.relative_to(APP).as_posix(), function.name), {(str(path), n) for n in range(lines.lineno, lines.end_lineno + 1)}
 
 
 def find_kinds(kind=BaseObject):
@@ -528,15 +530,14 @@ class TestOutputThatAPluginReads:
 class TestAnyPiece:
 
     async def test_every_place_and_every_piece_is_used(self, services, make_operation, run, caplog):
-        """With a plugin that works, the operation runs all steps and goes through each place in core that calls a plugin."""
-        operation, called = await make_operation(), set()
+        """With a plugin that works, the operation runs all steps, and each place in core that calls a plugin calls this one."""
+        operation, called, lines = await make_operation(), set(), set()
 
         def _note(frame, event, _):
-            code = frame.f_code
-            if event == 'call' and code.co_filename == plugin.__file__ and frame.f_back.f_code.co_filename != plugin.__file__:
-                called.add(code.co_qualname)
-            elif event == 'call' and code.co_filename.startswith(str(APP)):
-                called.add('%s:%s' % (Path(code.co_filename).relative_to(APP).as_posix(), code.co_name))
+            caller = frame.f_back
+            if event == 'call' and frame.f_code.co_filename == plugin.__file__ and caller.f_code.co_filename != plugin.__file__:
+                called.add(frame.f_code.co_qualname)
+                lines.add((caller.f_code.co_filename, caller.f_lineno))
         sys.setprofile(_note)
         try:
             commands = await run(operation)
@@ -546,10 +547,10 @@ class TestAnyPiece:
         assert_that_it_ended_and_said_why(seen, commands, caplog)
         assert sorted(commands) == ['hidden run first', 'hidden run last', 'hidden run value #{known.elsewhere}', 'hidden run what was built']
         assert seen.reasons == {} and seen.stopped_because == ''
-        places = set(find_places())
-        assert places - called == set(NOT_WHILE_RUNNING)
+        places = list(find_places())
+        assert {place for place, of_place in places if not of_place & lines} == set(NOT_WHILE_RUNNING), 'Give the plugin of the test a piece for each new place.'
         assert set(PIECES) - called == set()
-        assert len(places) >= 29 and len(PIECES) >= 19 and len(KINDS_WITH_HOOKS) >= 2 and all(kind.HOOKS for kind in KINDS_WITH_HOOKS)
+        assert len({place for place, _ in places}) >= 29 and len(PIECES) >= 19 and len(KINDS_WITH_HOOKS) >= 2 and all(kind.HOOKS for kind in KINDS_WITH_HOOKS)
 
     @pytest.mark.parametrize('error', ERRORS, ids=repr)
     @pytest.mark.parametrize('piece', PIECES)
