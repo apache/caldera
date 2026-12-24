@@ -30,7 +30,7 @@ from app.service.auth_svc import check_authorization
 from app.utility.base_world import BaseWorld
 
 CHANGES_WHAT_RUNS = {('PUT', 'operations'), ('POST', 'operation'), ('PUT', 'chain'), ('PUT', 'link'), ('PUT', 'manual_command'),
-                     ('PUT', 'schedule')}
+                     ('PUT', 'schedule'), ('POST', 'task')}
 
 
 class RestApi(BaseWorld):
@@ -107,7 +107,7 @@ class RestApi(BaseWorld):
                     contact=lambda d: self.rest_svc.download_contact_report(d, access=access),
                     link=lambda d: self.rest_svc.get_potential_links(**d, access=access),
                     operation=lambda d: self.rest_svc.update_operation(**d, access=access),
-                    task=lambda d: self.rest_svc.task_agent_with_ability(**d, access=access),
+                    task=lambda d: self._task_agent(d, access),
                     agent_configuration=lambda d: self.rest_svc.get_agent_configuration(d, access=access),
                     exfil_files=lambda d: self.rest_svc.list_exfil_files(d)
                 )
@@ -160,6 +160,9 @@ class RestApi(BaseWorld):
 
     async def _update_chain_data(self, request, data, access):
         return await self.rest_svc.update_chain_data(data, access, await self.auth_svc.get_requester(request))
+
+    async def _task_agent(self, data, access):
+        return [link.display for link in await self.rest_svc.task_agent_with_ability(**data, access=access)]
 
     async def upload_file(self, request):
         dir_name = request.headers.get('Directory', None)

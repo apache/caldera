@@ -27,7 +27,7 @@ import pathlib
 import uuid
 from datetime import datetime, timezone
 from http import HTTPStatus
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -271,6 +271,17 @@ class TestRestApiTeams:
         accepted = status == HTTPStatus.OK
         assert (operation.state, operation.autonomous) == ((state, int(not autonomous)) if accepted else (before, autonomous))
         assert bool(operation.finish) == (accepted and state == 'finished')
+
+    async def test_queued_command_is_answered(self, api_v2_client, teams):
+        agent = teams['red']['agent']
+        with patch.object(BaseService.get_service('app_svc'), 'save_state', new_callable=AsyncMock) as save_state:
+            resp = await api_v2_client.post('/api/rest', headers=KEYS['red'], json=dict(
+                index='task', paw=agent.paw, ability_id=teams['red']['ability'].ability_id, obfuscator='plain-text'))
+        assert resp.status == HTTPStatus.OK
+        answer = await resp.json()
+        assert [link['command'] for link in answer] == ['whoami']
+        assert answer == [link.display for link in agent.links]
+        save_state.assert_awaited_once()
 
     async def test_exfiltrated_files_of_an_operation(self, api_v2_client, teams):
         for operation_id, status in ((teams['red']['operation'].id, HTTPStatus.OK), ('unknown', HTTPStatus.NOT_FOUND)):

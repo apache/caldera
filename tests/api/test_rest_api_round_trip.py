@@ -407,7 +407,6 @@ class TestLegacyApiRoundTrip:
                         'planners': 'It writes stopping conditions in a form that no file of a planner may have.'}
     WRITES_BEFORE_IT_CHECKS = {'planners'}
     SHOWS_OLDER_VALUES = {'sources'}  # A fact with another score or limit counts as the same fact, so the new one is only in the file.
-    ANSWERS_WITH_AN_ERROR = {'task'}  # The agent gets its commands, but the answer cannot be made: it holds objects.
     # A text or a mapping in the place of these lists of an ability is saved.
     TAKEN_AS_A_LIST = {('abilities', name) for name in ('buckets', 'payloads', 'uploads', 'variations')}
 
@@ -690,7 +689,7 @@ class TestLegacyApiRoundTrip:
             await legacy_api.reset()
             await legacy_api.add_work()
             status, answer = await legacy_api.send(method, action, valid)
-            assert status == (400 if action in self.ANSWERS_WITH_AN_ERROR else 200), '%s %s needs another valid request: %s' % (method, action, answer)
+            assert status == 200, '%s %s needs another valid request: %s' % (method, action, answer)
             saves = method != 'DELETE' and action not in self.WRITES_BEFORE_IT_CHECKS
             if saves:
                 faults += ['%s %s, a valid request: %s' % (method, action, lost) for lost in await legacy_api.get_lost_objects()]
