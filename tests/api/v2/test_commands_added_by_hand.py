@@ -224,7 +224,7 @@ class TestCommandsAddedByHand:
                 different[kind] = (resp.status, by_hand, by_planner)
         assert {kind: found for kind, found in different.items() if kind not in DIFFERENT_ON_PURPOSE} == {}
         assert set(different) == set(DIFFERENT_ON_PURPOSE)
-        assert given[1] >= 407 and given[0] >= 121  # 124 until an ability with null as its tactic was refused by the name of the field
+        assert given[1] >= 407 and given[0] >= 121  # 3 more as long as the platform of an executor may be null.
 
     @pytest.mark.parametrize('of_ability, of_executor, reason', [
         (dict(), dict(platform='windows'), 'Needs windows'),
