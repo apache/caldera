@@ -53,6 +53,7 @@ from app.utility.base_world import BaseWorld
 PLUGINS = Path(__file__).resolve().parents[2] / 'plugins'
 LIMIT = 60  # seconds for what must happen in a test, on a busy machine
 STEP_LIMIT = 1  # seconds that a step may take by its ability; an answer that comes later is still the answer to it
+SOON = 5  # seconds for what has nothing to wait for; less than the 20 seconds between two rounds of the contact
 PAUSE = 1000  # seconds between two steps, more than a test may take
 DELAY = 0.08  # seconds that a slow line needs for each direction, and more than a shell on a slow machine needs to start
 
@@ -177,10 +178,10 @@ class _Server:
         await self.contact_svc.deregister_contacts()
 
     @staticmethod
-    async def until(condition):
-        end = time.monotonic() + LIMIT
+    async def until(condition, limit=LIMIT):
+        end = time.monotonic() + limit
         while not condition():
-            assert time.monotonic() < end, 'it did not happen in %d seconds' % LIMIT
+            assert time.monotonic() < end, 'it did not happen in %d seconds' % limit
             await asyncio.sleep(0.02)
 
     @property
@@ -307,8 +308,8 @@ async def test_each_output_stands_beside_its_command(server, program, way):
 @pytest.mark.parametrize('moment', GIVEN)
 @pytest.mark.parametrize('end', ['the program ends', 'the line ends', 'the line is silent'])
 async def test_agent_that_has_gone(server, end, moment):
-    """It is not listed or shown as seen, each command that it was given has a result, and one that was planned meanwhile
-    runs when the agent is back. Another agent is served all the time."""
+    """It is not listed or shown as seen, each command that it was given has a result soon after the end of the connection,
+    and one that was planned meanwhile runs when the agent is back. Another agent is served all the time."""
     line = server.line()
     other, session = await server.agent(), await server.agent(line=line)
     [agent] = await server.data_svc.locate('agents', dict(paw=session.paw))
@@ -323,7 +324,7 @@ async def test_agent_that_has_gone(server, end, moment):
         line.silent = True
     if end != 'the line is silent':  # nobody can know yet that this agent has gone
         await server.until(lambda: session.ended)
-        await server.until(lambda: all(link.finish for link in given))
+        await server.until(lambda: all(link.finish for link in given), SOON)
         seen = agent.last_seen
         for _ in range(3):
             await server.round()
@@ -335,10 +336,11 @@ async def test_agent_that_has_gone(server, end, moment):
     else:
         planned = []
 
-    back = await server.agent(name=session.paw)
+    back = await server.agent(name=session.paw)  # this ends the connection of a silent line
+    await server.until(lambda: all(link.finish for link in given), SOON)
     planned = planned or await server.plan(session, ['echo back'])
     await server.round()
-    await server.until(lambda: planned[0].finish and all(link.finish for link in given))
+    await server.until(lambda: planned[0].finish)
     assert [s.paw for s in server.sessions] == [other.paw, session.paw] == [other.paw, back.paw]
     assert server.shown(planned[0]) == (0, 'back')
     assert [server.shown(link)[0] for link in given] == [int(command != 'echo now') for command in GIVEN[moment]]
@@ -357,3 +359,15 @@ async def test_deleted_agent_that_has_gone_stays_deleted(server, program, moment
     for _ in range(3):
         await server.round()
     assert server.sessions == [] and await server.data_svc.locate('agents') == []
+
+
+@pytest.mark.parametrize('program', AGENTS.values(), ids=AGENTS)
+async def test_typed_command_does_not_wait_for_a_pause(server, program):
+    """Commands that a user types in the terminal window run while an operation pauses between two steps"""
+    session = await server.agent(program)
+    given = await server.give(session, 'pausing')
+    for word in ('one', 'two', 'three'):  # the first may still come before the pause has begun
+        typed = server.contact.tcp_handler.send(str(session.id), 'echo %s' % word)
+        status, _, output, _ = await asyncio.wait_for(typed, SOON)
+        assert (status, output.strip()) == (0, word)
+    assert [bool(link.finish) for link in given] == [command == 'echo now' for command in GIVEN['pausing']]
