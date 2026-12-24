@@ -29,7 +29,7 @@ from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_source import SourceSchema
 from app.objects.c_ability import AbilitySchema, MANUAL_COMMAND
-from app.objects.c_agent import Agent
+from app.objects.c_agent import Agent, AgentSchema
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link
 from app.utility.background_task import run_in_background
@@ -348,50 +348,72 @@ class OperationApiManager(BaseApiManager):
         return agent
 
     def get_agents(self, operation: dict):
+        """The agents of the links of an operation, each with its links and the host on which it got the last one. An agent
+        that was deleted is neither alive nor trusted."""
         agents = {}
         chain = operation.get('chain', [])
+        owner = self.find_object('operations', {'id': operation.get('id')})
         for link in chain:
             paw = link.get('paw')
             if not paw:
                 continue
             if paw not in agents:
-                agent_obj = self.find_object('agents', {'paw': paw})
-                if agent_obj is None:
-                    continue
-                tmp_agent = agent_obj.display
+                agent_obj = self._find_agent_of_link(owner, link)
+                tmp_agent = agent_obj.display if agent_obj else self._describe_agent_by_link(link)
+                if agent_obj not in self._data_svc.ram['agents']:
+                    tmp_agent.update(status='dead', trusted=False)
                 tmp_agent['links'] = []
                 agents[paw] = tmp_agent
             agents[paw]['links'].append(link)
+            agents[paw]['host'] = link.get('host') or agents[paw]['host']
         return agents
 
+    def _find_agent_of_link(self, operation: Operation | None, link: dict) -> Agent | None:
+        """The agent on the server or, if it was deleted, the one that the operation still has in its list. An agent of the
+        other team can have the same paw. It is another one, unless it is in that list."""
+        paw = link.get('paw')
+        known = [agent for agent in operation.agents if agent.paw == paw] if operation else []
+        stored = self.find_object('agents', {'paw': paw})
+        if stored and operation and stored.belongs_to_other_team(operation.access):
+            stored = None
+        return stored or next(iter(known), None)
+
+    @staticmethod
+    def _describe_agent_by_link(link: dict) -> dict:
+        """What a link tells about its agent. The other fields have the values of an agent that does not report them."""
+        told = dict(paw=link.get('paw'), host=link.get('host'), platform=(link.get('executor') or {}).get('platform'))
+        agent = Agent(**{name: value for name, value in told.items() if value})
+        return AgentSchema(only=[*told, 'display_name', 'host_ip_addrs', 'privilege']).dump(agent)
+
     async def get_hosts(self, operation: dict, access: dict):
-        """The hosts of the links of an operation. A host is described by the agent of the link or, if that one was deleted,
-        by an agent on a host with the same name that matches the caller's access."""
+        """The hosts of the links of an operation. A host is described by the agent of the link. If nothing but the link is
+        left of that one, or if it is on another host now, an agent on a host with the same name that matches the caller's
+        access describes the host. Without one the link does."""
         hosts = {}
         chain = operation.get('chain', [])
+        owner = self.find_object('operations', {'id': operation.get('id')})
         for link in chain:
             host = link.get('host')
             if not host:
                 continue
             if host not in hosts:
-                agent_obj = self.find_object('agents', {'paw': link.get('paw'), 'host': host}) or \
-                    self.find_object('agents', {'host': host, **access})
-                if agent_obj is None:
-                    continue
-                tmp_agent = agent_obj.display
+                agent_obj = self._find_agent_of_link(owner, link)
+                if not agent_obj or agent_obj.host != host:
+                    agent_obj = self.find_object('agents', {'host': host, **access})
+                tmp_agent = agent_obj.display if agent_obj else self._describe_agent_by_link(link)
                 tmp_host = {
                     'host': tmp_agent.get('host'),
                     'host_ip_addrs': tmp_agent.get('host_ip_addrs'),
                     'platform': tmp_agent.get('platform'),
-                    'reachable_hosts': await self.get_reachable_hosts(agent=tmp_agent)
+                    'reachable_hosts': await self.get_reachable_hosts(agent=tmp_agent, access=access)
                 }
                 hosts[host] = tmp_host
         return hosts
 
-    async def get_reachable_hosts(self, agent: dict = None, operation: dict = None):
+    async def get_reachable_hosts(self, agent: dict = None, operation: dict = None, access: dict = None):
         """
         NOTE: When agent is supplied, only hosts discovered by agent
-        are retrieved.
+        are retrieved. When access is supplied, only hosts that match it are.
         """
         trait_names = BaseWorld.get_config('reachable_host_traits') or []
         paws = ()
@@ -411,7 +433,8 @@ class OperationApiManager(BaseApiManager):
                 'collected_by': paws,
             })
             for name in fqdns:
-                hosts.append(name.value)
+                if not access or name.match(access):
+                    hosts.append(name.value)
 
         return hosts
 

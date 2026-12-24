@@ -17,17 +17,22 @@
 
 """Tests for OperationApiManager.update_object (PATCH /api/v2/operations/{id}): an update keeps the planner the
 operation was created with, whatever planner the request body names, and still applies the other fields. And tests for
-get_hosts: a host of an operation is described by the agent of the link, or by one that the caller can use."""
+get_hosts and get_agents: an operation names each host and agent of its links, also when the agent was deleted, and shows
+nothing of the other team."""
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from app.api.v2.managers.operation_api_manager import OperationApiManager
+from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
 
 Access = BaseWorld.Access
@@ -68,8 +73,9 @@ class TestHostsOfAnOperation:
         return agent
 
     async def _hosts(self, agents, access):
-        """The hosts of an operation of the red team in which the agent `mine` has run a link."""
-        data_svc = MagicMock(ram=dict(agents=agents))
+        """The hosts of an operation of the red team in which the agent `mine` has run a link. The operation does not know
+        this agent any more."""
+        data_svc = MagicMock(ram=dict(agents=agents, operations=[]))
         knowledge_svc = MagicMock(get_facts=AsyncMock(return_value=[]))
         manager = OperationApiManager(dict(data_svc=data_svc, file_svc=MagicMock(), knowledge_svc=knowledge_svc))
         chain = [dict(paw=None, host=None), dict(paw='mine', host='host')]
@@ -91,10 +97,80 @@ class TestHostsOfAnOperation:
         hosts = await self._hosts([moved, self._agent('new', Access.RED)], (Access.RED, Access.APP))
         assert hosts['host']['host_ip_addrs'] == ['address of new']
 
-    async def test_without_an_agent_there_is_no_host(self):
-        assert await self._hosts([self._agent('other', Access.BLUE)], (Access.RED, Access.APP)) == {}
+    async def test_without_an_agent_the_link_describes_the_host(self):
+        hosts = await self._hosts([self._agent('other', Access.BLUE)], (Access.RED, Access.APP))
+        assert hosts == dict(host=dict(host='host', platform='unknown', host_ip_addrs=[], reachable_hosts=[]))
 
     async def test_the_agent_of_the_link_comes_first(self):
         agents = [self._agent('other', Access.BLUE), self._agent('mine', Access.RED)]
         hosts = await self._hosts(agents, (Access.RED, Access.BLUE, Access.APP))
         assert hosts['host']['host_ip_addrs'] == ['address of mine']
+
+
+@pytest.mark.usefixtures('init_base_world')
+class TestDeletedAgentOfAnOperation:
+    """The red operation has a link of the agent `mine`, which has found the host `red-found`. An agent of the blue team with
+    the same paw, on a host with the same name, has found `blue-found`."""
+
+    @pytest.fixture
+    def mine(self):
+        return Agent(paw='mine', host='host', platform='windows', privilege='Elevated', host_ip_addrs=['red address'])
+
+    @pytest.fixture
+    def blue(self):
+        return Agent(paw='mine', host='host', platform='linux', group='blue', host_ip_addrs=['blue address'])
+
+    @staticmethod
+    async def _summary(monkeypatch, stored, known, caller=(Access.RED, Access.APP), owner=Access.RED):
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(reachable_host_traits=['remote.host.fqdn']))
+        facts = [Fact('remote.host.fqdn', 'red-found', collected_by=['mine']), Fact('remote.host.fqdn', 'blue-found', collected_by=['mine'])]
+        facts[0].access, facts[1].access = Access.RED, Access.BLUE
+        operation = Operation(id='operation', name='operation', agents=known, access=owner)
+        operation.add_link(Link(id='link', paw='mine', host='host', executor=Executor(name='psh', platform='windows'), ability=Ability(ability_id='id')))
+        data_svc = MagicMock(ram=dict(agents=stored, operations=[operation]))
+        knowledge_svc = MagicMock(get_facts=AsyncMock(return_value=facts))
+        manager = OperationApiManager(dict(data_svc=data_svc, file_svc=MagicMock(), knowledge_svc=knowledge_svc))
+        shown = operation.display
+        return manager.get_agents(shown)['mine'], (await manager.get_hosts(shown, dict(access=caller)))['host']
+
+    async def test_the_operation_describes_it_as_before(self, monkeypatch, mine):
+        """Only its status and trust are other ones."""
+        before, host_before = await self._summary(monkeypatch, [mine], [mine])
+        assert (before['status'], before['trusted'], before['privilege']) == ('alive', True, 'Elevated')
+        assert host_before == dict(host='host', platform='windows', host_ip_addrs=['red address'], reachable_hosts=['red-found'])
+        after, host_after = await self._summary(monkeypatch, [], [mine])
+        assert after == {**before, 'status': 'dead', 'trusted': False, 'links': after['links']}
+        assert [link['id'] for link in after['links']] == ['link']
+        assert host_after == host_before
+        assert mine.trusted, 'the agent itself is not changed'
+
+    async def test_the_link_describes_it_if_the_operation_does_not_know_it_any_more(self, monkeypatch):
+        agent, host = await self._summary(monkeypatch, [], [])
+        assert (agent['paw'], agent['host'], agent['platform'], agent['status'], agent['trusted']) == ('mine', 'host', 'windows', 'dead', False)
+        assert not {'created', 'last_seen', 'pid'} & set(agent), 'nobody knows these'
+        assert host == dict(host='host', platform='windows', host_ip_addrs=[], reachable_hosts=['red-found'])
+
+    @pytest.mark.parametrize('is_known', [True, False])
+    async def test_an_agent_of_the_other_team_with_its_paw_is_another_one(self, monkeypatch, mine, blue, is_known):
+        agent, host = await self._summary(monkeypatch, [blue], [mine] if is_known else [])
+        assert 'blue' not in str((agent, host))
+        assert (agent['platform'], agent['status'], agent['trusted'], host['platform']) == ('windows', 'dead', False, 'windows')
+
+    @pytest.mark.parametrize('owner', [Access.APP, Access.HIDDEN, Access.RED])
+    async def test_an_agent_that_the_operation_has_stays_as_it_is(self, monkeypatch, blue, owner):
+        """An operation without a team has agents of both. One of an older version can have such agents too."""
+        agent, host = await self._summary(monkeypatch, [blue], [blue], caller=(Access.RED, Access.BLUE, Access.APP), owner=owner)
+        assert (agent['status'], agent['trusted'], agent['host_ip_addrs'], host['host_ip_addrs']) == ('alive', True, ['blue address'], ['blue address'])
+
+    async def test_an_agent_that_calls_again_is_alive(self, monkeypatch, mine):
+        again = Agent(paw='mine', host='host', platform='windows', host_ip_addrs=['new address'])
+        agent, host = await self._summary(monkeypatch, [again], [mine])
+        assert (agent['status'], agent['trusted'], host['host_ip_addrs']) == ('alive', True, ['new address'])
+
+    @pytest.mark.parametrize('is_stored', [True, False])
+    async def test_an_agent_is_shown_on_the_host_where_it_got_its_last_link(self, monkeypatch, mine, is_stored):
+        """The web pages draw an agent at its host, so this one has to be among the hosts."""
+        mine.host = 'other host'
+        agent, host = await self._summary(monkeypatch, [mine] if is_stored else [], [mine])
+        assert (agent['host'], host['host']) == ('host', 'host')
+        assert mine.host == 'other host'

@@ -16,7 +16,8 @@
 # under the License.
 
 """An operation that the server has accepted can be worked with: none of its routes ends in a server error, from the
-moment it is created until it is finished.
+moment it is created until it is finished. And what an operation has done stays known: a route that names an agent and its
+host still does so after the agent was deleted.
 
 The routes come from the v2 API and the fields of an operation from their schemas, so a new one is tested without a change
 here.
@@ -24,6 +25,7 @@ here.
 
 import asyncio
 import copy
+import json
 import re
 from http import HTTPStatus
 from unittest import mock
@@ -61,6 +63,9 @@ ROUTES = sorted({(route.method, route.resource.canonical) for route in make_app(
                  if route.resource.canonical.startswith('/operations') and route.method not in ('HEAD', 'DELETE')}
                 - {('POST', '/operations')})
 UNKNOWN = ('unknown', '')
+# Known issues: the routes that name less of an agent once it was deleted.
+LESS_ALWAYS = {('POST', '/operations/{id}/event-logs')}  # It describes only agents that are on the server.
+LESS_WHILE_IT_RUNS = {('POST', '/operations/{id}/report')}  # It has the host as long as the agent is in the list.
 
 
 def _text_fields(schema, path=()):
@@ -129,13 +134,33 @@ class Client:
         assert status == HTTPStatus.OK, text
         return self.data_svc.ram['operations'][-1]
 
-    async def errors(self, operation):
-        """The routes for operations that end in a server error, and what they answer."""
-        names = dict(id=operation.id, paw='agent', link_id=operation.chain[0].id if operation.chain else 'link')
-        answers = {'%s %s' % (method, path): await self.request(method, re.sub('{(.*?)}', lambda name: names[name[1]], path), {})
+    async def answers(self, operation, paw='agent'):
+        """The status and the text of the answer of each route for operations, asked for an agent and its first link."""
+        names = dict(id=operation.id, paw=paw, link_id=next((link.id for link in operation.chain if link.paw == paw), 'link'))
+        answers = {(method, path): await self.request(method, re.sub('{(.*?)}', lambda name: names[name[1]], path), {})
                    for method, path in ROUTES}
         assert HTTPStatus.OK in dict(answers.values())
-        return {route: text for route, (status, text) in answers.items() if status >= HTTPStatus.INTERNAL_SERVER_ERROR}
+        return answers
+
+    async def errors(self, operation):
+        """The routes for operations that end in a server error, and what they answer."""
+        return {'%s %s' % route: text for route, (status, text) in (await self.answers(operation)).items()
+                if status >= HTTPStatus.INTERNAL_SERVER_ERROR}
+
+    async def plan_links(self, operation):
+        """Give each agent of the operation the steps that it can run."""
+        for link in await self.services['rest_svc'].build_potential_links(
+                operation, operation.agents, await self.services['rest_svc'].build_potential_abilities(operation)):
+            operation.add_link(link)
+        assert {link.paw for link in operation.chain} == {agent.paw for agent in operation.agents}
+
+    async def restart(self, operation):
+        """Restore the saved state, as a new start does. Returns the operation as it is then."""
+        await self.data_svc.save_state()
+        for objects in self.data_svc.ram.values():
+            objects.clear()
+        await self.data_svc.restore_state()
+        return (await self.data_svc.locate('operations', dict(id=operation.id)))[0]
 
 
 @pytest.fixture
@@ -183,10 +208,7 @@ class TestOperationInEachStage:
             operation.state = state.value
             assert await client.errors(operation) == {}, state
         operation.state = operation.States.RUNNING.value
-        for link in await client.services['rest_svc'].build_potential_links(
-                operation, operation.agents, await client.services['rest_svc'].build_potential_abilities(operation)):
-            operation.add_link(link)
-        assert operation.chain
+        await client.plan_links(operation)
         assert await client.errors(operation) == {}, 'with a step'
         client.data_svc.ram['agents'].clear()
         client.data_svc.ram['abilities'].clear()
@@ -196,6 +218,56 @@ class TestOperationInEachStage:
         await operation.close(client.services)
         assert operation.finish
         assert await client.errors(operation) == {}, 'finished'
+
+
+class TestDeletedAgents:
+    GONE = dict(paw='paw-of-gone', host='host-of-gone')
+
+    async def _names(self, client, operation):
+        """Which names of the agent each route has in its answer."""
+        answers = await client.answers(operation, self.GONE['paw'])
+        return {route: {name for name, value in self.GONE.items() if value in text} for route, (_, text) in answers.items()}
+
+    async def _check_summary(self, client, operation):
+        """The drawing of an operation needs each agent, and the host of each one."""
+        summary = json.loads((await client.request('GET', '/operations/summary'))[1])[0]
+        assert set(summary['agents']) == {link.paw for link in operation.chain}
+        assert set(summary['hosts']) == {link.host for link in operation.chain} >= {agent['host'] for agent in summary['agents'].values()}
+        gone = summary['agents'][self.GONE['paw']]
+        assert (gone['status'], gone['trusted'], gone['platform'], len(gone['links'])) == ('dead', False, 'linux', 1)
+
+    @pytest.mark.parametrize('is_finished', [True, False])
+    async def test_every_route_still_names_the_agent_and_its_host(self, client, is_finished):
+        """Also when the operation has taken its list of agents anew since, and after a restart of the server."""
+        await client.data_svc.store(Agent(executors=['sh'], platform='linux', **self.GONE))
+        operation = await client.create()
+        await operation._init_source()
+        await operation._load_objective(client.data_svc)
+        await client.plan_links(operation)
+        for link in operation.chain:
+            link.finish = BaseWorld.get_current_timestamp()  # so the operation waits for nobody
+        if is_finished:
+            await operation.close(client.services)
+        before = {route: names for route, names in (await self._names(client, operation)).items() if names}
+        assert len(before) >= (10 if is_finished else 11), sorted(before)
+
+        async def names_less():
+            """The routes that name less of the agent than before."""
+            after = await self._names(client, operation)
+            return {route for route, names in before.items() if not names <= after[route]}
+
+        await client.data_svc.remove('agents', dict(paw=self.GONE['paw']))
+        lost = await names_less()
+        await self._check_summary(client, operation)
+        newcomer = await client.data_svc.store(Agent(paw='newcomer', host='new', executors=['sh'], platform='linux'))
+        await client.services['contact_svc']._add_agent_to_operation(newcomer)
+        assert (newcomer in operation.agents) != is_finished
+        lost |= await names_less()
+        await self._check_summary(client, operation)
+        operation = await client.restart(operation)
+        lost |= await names_less()
+        await self._check_summary(client, operation)
+        assert lost == LESS_ALWAYS | (set() if is_finished else LESS_WHILE_IT_RUNS)
 
 
 class TestTextsInARequest:
