@@ -57,7 +57,7 @@ class TestOperationApiManager:
         assert loaded['state'] == 'running'
 
 
-@pytest.mark.usefixtures('init_base_world')
+@pytest.mark.usefixtures('own_config')
 class TestHostsOfAnOperation:
     """Several agents are on hosts with the same name."""
 
