@@ -269,10 +269,12 @@ def init_swagger_documentation(app):
     app.middlewares.append(validation_middleware)
 
 
+def get_ui_dev_address():
+    return "http://" + args.uiDevHost + ":3000"
+
+
 async def enable_cors(request, response):
-    response.headers["Access-Control-Allow-Origin"] = (
-        "http://" + args.uiDevHost + ":3000"
-    )
+    response.headers["Access-Control-Allow-Origin"] = get_ui_dev_address()
     response.headers["Access-Control-Allow-Credentials"] = "true"
     response.headers["Access-Control-Allow-Methods"] = (
         "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
@@ -420,6 +422,7 @@ if __name__ == "__main__":
                 subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
                 logging.info("VueJS front-end build complete.")
             app_svc.application.on_response_prepare.append(enable_cors)
+            auth_svc.ui_dev_address = get_ui_dev_address()
         else:
             logging.warning(
                 f"[bright_yellow]The `--uidev` flag was supplied, but the Caldera v5 Vue UI is not present."

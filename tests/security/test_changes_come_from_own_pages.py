@@ -1,0 +1,142 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""A user's login counts for a change only when a page of this server sends it. The routes come from the running app, so a
+new one is checked without a change here. A program with an API key or without a page can send changes as before."""
+
+import re
+from http import HTTPStatus
+from unittest import mock
+
+import pytest
+
+from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY
+from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
+
+LOGIN_FORM = dict(username='admin', password='admin')
+READS = ('GET', 'HEAD', 'OPTIONS')
+ANY_METHOD = ('POST', 'PUT', 'DELETE')  # those that a route for every method knows
+OTHER_PAGE = 'http://other.example'
+# Everybody may use these, so there is nothing that a login could add. The last one is the setting for an agent's address.
+OPEN = {('POST', '/enter'), ('POST', '/logout'), ('POST', '/beacon'), ('POST', '/file/upload'),
+        *((method, path) for method in ANY_METHOD for path in ('/file/download', 'app.contact.html'))}
+CHANGES = [('POST', '/api/rest', dict(index='agents')), ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
+
+
+def _changing_requests(app):
+    for route in app.router.routes():
+        path = re.sub(r'\{[^}]*\}', 'unknown', route.resource.canonical)
+        for method in ANY_METHOD if route.method == '*' else (route.method,):
+            if method not in READS:
+                yield method, path
+
+
+@pytest.fixture
+def ask(api_v2_client):
+    """Sends one request, by its path as somebody's browser or program does it. The client itself keeps no cookie."""
+    async def _ask(method, path, login=None, **kwargs):
+        api_v2_client.session.cookie_jar.clear()
+        async with api_v2_client.request(method, path, allow_redirects=False, cookies=login, **kwargs) as resp:
+            await resp.read()
+        api_v2_client.session.cookie_jar.clear()
+        return resp
+    return _ask
+
+
+@pytest.fixture
+def log_in(ask):
+    async def _log_in(**headers):
+        resp = await ask('POST', '/enter', data=LOGIN_FORM, headers=headers)
+        return {COOKIE_SESSION: resp.cookies[COOKIE_SESSION].value}
+    return _log_in
+
+
+@pytest.fixture
+def own_page(api_v2_client):
+    return str(api_v2_client.make_url('')).rstrip('/')
+
+
+async def test_no_route_takes_a_change_from_another_page(api_v2_client, ask, log_in, monkeypatch):
+    """The answer is a refusal, or the same as without a login."""
+    # Every body is accepted, so that a request comes as far as the check of its login
+    monkeypatch.setattr(type(api_v2_client.app['_apispec_parser']), 'parse', mock.AsyncMock(return_value={}))
+    login, requests, answers = await log_in(), set(_changing_requests(api_v2_client.app)), {}
+    for method, path in sorted(requests):
+        for caller in (None, login):
+            resp = await ask(method, path, caller, json=dict(index='agents'), headers=dict(Origin=OTHER_PAGE))
+            answers.setdefault((method, path), []).append(resp.status)
+
+    assert len(requests) >= 58
+    is_open = {(method, BaseWorld.get_config().get(path, path)) for method, path in OPEN}
+    not_refused = {request: statuses for request, statuses in answers.items() if statuses[1] != HTTPStatus.FORBIDDEN}
+    assert {request: statuses for request, statuses in not_refused.items() if request not in is_open or statuses[0] != statuses[1]} == {}
+    assert is_open <= set(not_refused)
+
+
+@pytest.mark.parametrize('method, path, body', CHANGES, ids=[path for _, path, _ in CHANGES])
+class TestWhereAChangeComesFrom:
+    async def _statuses(self, ask, request, login, *headers):
+        method, path, body = request
+        return [(await ask(method, path, login, json=body, headers=sent)).status for sent in headers]
+
+    async def test_own_pages_and_programs(self, ask, log_in, own_page, method, path, body):
+        own_host = own_page.split('//')[1]
+        good = [dict(), dict(Origin=own_page), dict(Origin='https://' + own_host.upper()), {'Sec-Fetch-Site': 'same-origin', 'Origin': 'https://caldera.example'},
+                {HEADER_API_KEY: 'ADMIN123', 'Origin': OTHER_PAGE}]
+        assert await self._statuses(ask, (method, path, body), await log_in(), *good) == [HTTPStatus.OK] * len(good)
+
+    async def test_other_pages(self, ask, log_in, own_page, method, path, body):
+        bad = [dict(Origin=OTHER_PAGE), dict(Origin='null'), dict(Origin=''), dict(Origin='http://[::1'), dict(Origin=own_page + '1'),
+               dict(Origin=own_page + '.other.example'), {'Sec-Fetch-Site': 'same-site', 'Origin': 'http://127.0.0.1:1'},
+               {'Sec-Fetch-Site': 'cross-site'}, {'Origin': OTHER_PAGE, 'X-Forwarded-Host': 'other.example'}, {'Origin': OTHER_PAGE, HEADER_API_KEY: 'wrong'}]
+        assert await self._statuses(ask, (method, path, body), await log_in(Origin='null'), *bad) == [HTTPStatus.FORBIDDEN] * len(bad)
+
+    @pytest.mark.parametrize('scheme', ['http', 'https'])
+    async def test_behind_a_proxy(self, ask, log_in, method, path, body, scheme):
+        """One that puts another name in Host needs no setting: the changes come from the page that the login came from."""
+        behind = dict(Host='127.0.0.1:8888')
+        login = await log_in(Origin=scheme + '://caldera.example', **behind)
+        assert await self._statuses(ask, (method, path, body), login, dict(Origin=scheme + '://caldera.example', **behind),
+                                    dict(Origin=OTHER_PAGE, **behind)) == [HTTPStatus.OK, HTTPStatus.FORBIDDEN]
+
+
+async def test_the_refusal_says_what_to_do(ask, log_in):
+    login = await log_in()
+    for method, path, body in CHANGES:
+        answer = await (await ask(method, path, login, json=body, headers=dict(Origin=OTHER_PAGE))).json()
+        assert 'page of this server' in answer['error'] and '`Host`' in answer['details']['reasons'][0] and 'Log in again' in answer['details']['reasons'][1]
+
+
+async def test_a_login_page_on_another_server_can_send_its_answer(ask, log_in):
+    """Also when the browser still has a login. The new one counts from then on, for the page that it came from."""
+    resp = await ask('POST', '/enter', await log_in(), data=LOGIN_FORM, headers=dict(Origin='https://login.example'))
+    assert (resp.status, resp.headers['Location'], COOKIE_SESSION in resp.cookies) == (HTTPStatus.FOUND, '/', True)
+
+
+async def test_a_logout_leaves_nothing_in_the_cookie(ask, log_in, own_page):
+    resp = await ask('POST', '/logout', await log_in(Origin=own_page), headers=dict(Origin=own_page))
+    assert resp.cookies[COOKIE_SESSION].value == ''
+
+
+async def test_a_page_of_the_web_development_server_can_send_changes(ask, log_in):
+    BaseService.get_service('auth_svc').ui_dev_address = 'http://localhost:3000'
+    login = await log_in()
+    for method, path, body in CHANGES:
+        for origin, status in (('http://localhost:3000', HTTPStatus.OK), ('http://localhost:3001', HTTPStatus.FORBIDDEN)):
+            resp = await ask(method, path, login, json=body, headers={'Origin': origin, 'Sec-Fetch-Site': 'same-site'})
+            assert resp.status == status, (path, origin)

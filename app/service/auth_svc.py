@@ -19,7 +19,9 @@ from collections import namedtuple
 from functools import partial
 import hmac
 from importlib import import_module
+import json
 import os
+from urllib.parse import urlsplit
 
 from aiohttp import web, web_request
 from aiohttp.web_exceptions import HTTPUnauthorized, HTTPForbidden
@@ -27,7 +29,7 @@ from aiohttp_security import api as aiohttp_security_api
 from aiohttp_security import SessionIdentityPolicy, check_permission, remember, forget
 from aiohttp_security import setup as setup_security
 from aiohttp_security.abc import AbstractAuthorizationPolicy
-from aiohttp_session import setup as setup_session
+from aiohttp_session import get_session, setup as setup_session
 from aiohttp_session.cookie_storage import EncryptedCookieStorage
 
 from app.service.interfaces.i_auth_svc import AuthServiceInterface
@@ -44,6 +46,13 @@ DEFAULT_SESSION_DAYS = 7  # as in conf/default.yml
 CONFIG_API_KEY_RED = 'api_key_red'
 CONFIG_API_KEY_BLUE = 'api_key_blue'
 CONFIG_AUTH_LOGIN_HANDLER = 'auth.login.handler.module'
+METHODS_THAT_READ = ('GET', 'HEAD', 'OPTIONS')
+LOGIN_PAGE = 'login_page'  # in a session: the `Origin` of the login
+FROM_OWN_PAGE = 'from_own_page'  # in a request that has a login: it was found to come from a page of this server
+# Only a text: a header in which a proxy names an address is not used
+NOT_FROM_OWN_PAGE = dict(error='The request does not come from a page of this server', details=dict(reasons=[
+    'When Caldera is behind a proxy, set the proxy to pass on the `Host` header of the browser unchanged, port included',
+    'Log in again on the page that you use']))
 
 
 def for_all_public_methods(decorator):
@@ -78,6 +87,15 @@ def check_authorization(func):
     return guarded
 
 
+def is_address_of_server(address: str, request: web.Request) -> bool:
+    """True if a web address has the host and port that this request was sent to."""
+    try:
+        host = urlsplit(address).netloc.lower()
+    except ValueError:  # not an address
+        return False
+    return bool(host) and host == request.host.lower()
+
+
 class AuthService(AuthServiceInterface, BaseService):
     User = namedtuple('User', ['username', 'password', 'permissions'])
 
@@ -87,6 +105,7 @@ class AuthService(AuthServiceInterface, BaseService):
         self._login_handler = None
         self._default_login_handler = None
         self._hash_checker = HashChecker()
+        self.ui_dev_address = None  # of the web pages that `--uidev` serves
         self._digest_key = os.urandom(32)
         self._known_api_keys = dict()  # name of the setting -> (its hash, a digest of the key that was found to fit it)
 
@@ -104,7 +123,7 @@ class AuthService(AuthServiceInterface, BaseService):
         # Pass max_age to the storage initializer. Lax, not Strict: a link on another page opens Caldera signed in.
         storage = EncryptedCookieStorage(secret_key, cookie_name=COOKIE_SESSION, max_age=max_age, samesite='Lax')
         setup_session(app, storage)
-        policy = SessionIdentityPolicy()
+        policy = LoginPolicy()
         setup_security(app, policy, DictionaryAuthorizationPolicy(self.user_map))
 
     @staticmethod
@@ -276,6 +295,7 @@ class AuthService(AuthServiceInterface, BaseService):
         :param request:
         :return: True for a valid API key, otherwise None
         :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        :raises web.HTTPForbidden: a change with a permitted session that does not come from a page of this server
         :raises web.HTTPException: the refusal for a request without a valid API key or permitted session
         """
         try:
@@ -287,6 +307,29 @@ class AuthService(AuthServiceInterface, BaseService):
             self.log.debug('Login handler "%s" returned a login redirect without raising; refusing the request',
                            self._login_handler.name)
             raise refusal
+        await self._require_own_page(request)
+
+    async def _require_own_page(self, request):
+        """Refuse a change that has the login of a user and does not come from a page of this server. A request with an API key
+        does not need this check."""
+        if request.method in METHODS_THAT_READ:
+            return
+        if not await self._is_from_own_page(request):
+            self.log.warning('Refused %s %s: it comes from %.200r, which is no page of this server', request.method, request.path,
+                             request.headers.get('Origin'))
+            raise web.HTTPForbidden(content_type='application/json', text=json.dumps(NOT_FROM_OWN_PAGE))
+        request[FROM_OWN_PAGE] = True
+
+    async def _is_from_own_page(self, request):
+        """A browser names the address of the page in `Origin`, and compares it with the one it sends the request to in
+        `Sec-Fetch-Site` (only over https or to this machine). That is right behind a proxy too, and so is the address
+        that the login came from. A script sends neither."""
+        origin, site = request.headers.get('Origin'), request.headers.get('Sec-Fetch-Site')
+        if origin and origin != 'null' and origin in (self.ui_dev_address, (await get_session(request)).get(LOGIN_PAGE)):
+            return True
+        if site:
+            return site in ('same-origin', 'none')
+        return origin is None or is_address_of_server(origin, request)
 
     async def get_permissions(self, request):
         identity_policy = request.config_dict.get(aiohttp_security_api.IDENTITY_KEY)
@@ -317,10 +360,14 @@ class AuthService(AuthServiceInterface, BaseService):
         """True for a request with a valid API key or the session of a user.
 
         :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        :raises web.HTTPForbidden: a change with the session of a user that does not come from a page of this server
         """
         if await self._find_api_key(request):
             return True
-        return await self.request_has_valid_user_session(request)
+        if not await self.request_has_valid_user_session(request):
+            return False
+        await self._require_own_page(request)
+        return True
 
     async def set_login_handlers(self, services, primary_handler=None):
         """Sets the default login handler for the auth service, as well as the custom login handler if specified in the
@@ -359,6 +406,18 @@ class AuthService(AuthServiceInterface, BaseService):
 
     def _configure_default_login_handler(self, services):
         self._default_login_handler = DefaultLoginHandler(services)
+
+
+class LoginPolicy(SessionIdentityPolicy):
+    """Keeps beside the user from which page the login came: behind a proxy the server may not know its own address."""
+
+    async def remember(self, request, response, identity, **kwargs):
+        await super().remember(request, response, identity, **kwargs)
+        (await get_session(request))[LOGIN_PAGE] = request.headers.get('Origin')
+
+    async def forget(self, request, response):
+        await super().forget(request, response)
+        (await get_session(request)).pop(LOGIN_PAGE, None)
 
 
 # This class and the User tuple of AuthService are adapted from demo/dictionary_auth/ in aiohttp-security 0.4.0

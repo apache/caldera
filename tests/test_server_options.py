@@ -257,6 +257,26 @@ class TestInterfaceDevelopment:
             assert installation.npm == commands
             assert {origin for _, origin in installation.answers.values()} == {'http://localhost:3000'}
 
+    def test_its_pages_can_send_changes(self, installation, monkeypatch):
+        """With the login of a user, from the address that may read the answers and from no other one."""
+        installation.use_shipped_settings()
+        installation.add_interface()
+        ask, statuses = installation._ask, {}
+
+        async def ask_as_a_page(address):
+            await ask(address)
+            allowed = installation.answers['api'][1]
+            jar = aiohttp.CookieJar(unsafe=True)  # unsafe: for an address without a name
+            async with aiohttp.ClientSession('http://%s:%s' % address, cookie_jar=jar, timeout=aiohttp.ClientTimeout(60)) as session:
+                await session.post('/enter', data=dict(username='admin', password='admin'), allow_redirects=False)
+                for origin in (allowed, allowed + '1'):
+                    async with session.post('/api/rest', json=dict(index='agents'), headers=dict(Origin=origin)) as answer:
+                        statuses[origin] = answer.status
+
+        monkeypatch.setattr(installation, '_ask', ask_as_a_page)
+        installation.run('--uidev', 'localhost')
+        assert statuses == {'http://localhost:3000': 200, 'http://localhost:30001': 403}
+
     def test_the_server_runs_without_npm(self, installation, monkeypatch):
         installation.use_shipped_settings()
         installation.add_interface()

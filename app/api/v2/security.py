@@ -18,12 +18,11 @@
 import inspect
 import functools
 import types
-from urllib.parse import urlsplit
 
 from aiohttp import web
 
 from app.api.v2.responses import JsonHttpForbidden
-from app.service.auth_svc import HEADER_API_KEY
+from app.service.auth_svc import FROM_OWN_PAGE, HEADER_API_KEY, NOT_FROM_OWN_PAGE, is_address_of_server
 
 
 def is_handler_authentication_exempt(handler):
@@ -101,15 +100,9 @@ def require_same_site(request: web.Request) -> None:
     if origin is None:
         same_site = HEADER_API_KEY in request.headers
     else:
-        try:
-            host = urlsplit(origin).netloc.lower()
-        except ValueError:  # not an address
-            host = ''
-        same_site = bool(host) and host == request.host.lower()
+        same_site = request.get(FROM_OWN_PAGE, False) or is_address_of_server(origin, request)
     if not same_site or request.content_type != 'application/json':
-        # Only a text: a header that names the address before a proxy is not used
-        raise JsonHttpForbidden('The request does not come from a page of this server', dict(reasons=[
-            'When Caldera is behind a proxy, set the proxy to pass on the `Host` header of the browser unchanged, port included']))
+        raise JsonHttpForbidden(**NOT_FROM_OWN_PAGE)
 
 
 @web.middleware
