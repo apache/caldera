@@ -704,6 +704,15 @@ async def add_waiting_page(services):
         assert [a.name for a in ram['abilities'] if a.ability_id == ABILITY] == ['My own copy']
         assert [f.value for s in ram['sources'] if s.id == 'mine' for f in s.facts] == ['memory']
 
+    async def test_files_that_were_read_twice(self, plugin_svc, add_plugin, shape):
+        data_svc, demo = BaseService.get_service('data_svc'), await add_plugin(on=False, **FILES)
+        await data_svc.reload_data()  # those of core
+        off = shape()
+        await plugin_svc.switch(demo, True)
+        await data_svc.reload_data([demo])
+        await plugin_svc.switch(demo, False)
+        assert changes(off, shape()) == {}
+
     async def test_payload_function_that_somebody_else_has_replaced_stays(self, plugin_svc, demo):
         functions = BaseService.get_service('file_svc').special_payloads
         functions['core.sh'] = replacement = functools.partial(print)

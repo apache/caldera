@@ -737,7 +737,8 @@ class DataService(DataServiceInterface, BaseService):
             except Exception as e:
                 self.log.error('Failed to load all of payload file %s: %s: %s', filename, type(e).__name__, e)
         self._plugin_payloads[plugin.name] = payload_config
-        self._plugin_payload_functions[plugin.name] = {name: function for name, function in functions.items() if before.get(name) is not function}
+        self._plugin_payload_functions.setdefault(plugin.name, {}).update(  # reading the files again can add the same function
+            {name: function for name, function in functions.items() if before.get(name) is not function})
         self._update_payload_config(payload_config, plugin.name)
 
     def _update_payload_config(self, updates, curr_plugin_name):
