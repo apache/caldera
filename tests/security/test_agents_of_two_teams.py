@@ -15,10 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""What an agent gets stays with its team.
+"""What an agent gets, and what is written about it when the server stops, stays with its team.
 
 The services run with real files in a new folder. Each command holds the mark of whom it belongs to."""
 
+import json
+from collections import defaultdict
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -128,3 +130,46 @@ class TestWaitingCommands:
         assert await server.beacon('agent', 'blue') == [] and link.is_open()
         await server.data_svc.remove('agents', dict(paw='agent'))
         assert await server.beacon('agent', 'red') == ['red'] and not link.is_open()
+
+
+class TestReportFiles:
+    async def _files_after_a_stop(self, server):
+        """{name: text} of everything that the stop wrote into the folder for reports, decrypted."""
+        await server.app_svc.teardown()
+        files = {path.name: server.file_svc._read(str(path)).decode() for path in Path('exfil/reports').rglob('*') if path.is_file()}
+        assert len(files) >= 3
+        return files
+
+    async def _work_of_both_teams(self, server):
+        for team, access in TEAMS.items():
+            operation = await server.add_operation(access)
+            operation.chain.append(_command(team + '-agent', 'command of ' + team))
+            assert await server.beacon(team + '-agent', team) == ['command of ' + team]
+            operation.agents = await server.data_svc.locate('agents', dict(access=access))
+
+    async def test_no_file_holds_the_work_of_both_teams(self, server):
+        await self._work_of_both_teams(server)
+        held = defaultdict(set)
+        for name, text in (await self._files_after_a_stop(server)).items():
+            for team in TEAMS:
+                if 'command of ' + team in text or team + '-agent' in text:
+                    held[team].add(name)
+        assert {team: len(names) for team, names in held.items()} == dict(red=2, blue=2)  # the operation and the contacts
+        assert held['red'].isdisjoint(held['blue'])
+
+    async def test_nothing_is_lost_from_the_contact_report(self, server):
+        """An agent id that both teams have used is in the file that belongs to neither of them."""
+        await self._work_of_both_teams(server)
+        for team in TEAMS:
+            await server.beacon('shared-agent', team)
+            await server.data_svc.remove('agents', dict(paw='shared-agent'))
+        files = {name: json.loads(text) for name, text in (await self._files_after_a_stop(server)).items() if name.startswith('contact_reports')}
+        assert {name: [entry['paw'] for entry in report['HTTP']] for name, report in files.items()} == {
+            'contact_reports': ['shared-agent'] * 2, 'contact_reports_red': ['red-agent'], 'contact_reports_blue': ['blue-agent']}
+
+    async def test_a_new_stop_replaces_every_contact_report(self, server):
+        await self._work_of_both_teams(server)
+        await self._files_after_a_stop(server)
+        await server.start()
+        files = await self._files_after_a_stop(server)
+        assert {text for name, text in files.items() if name.startswith('contact_reports')} == {'{}'}

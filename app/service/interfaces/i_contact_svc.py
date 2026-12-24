@@ -46,5 +46,13 @@ class ContactServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def get_reports_by_team(self):
+        """
+        Get all beacons that agents made, in one part for each team and one, under None, for what belongs to neither alone.
+        :return: a dictionary of dictionaries: access of the team, name of the contact, list of entries as in get_report
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def build_filename(self):
         raise NotImplementedError

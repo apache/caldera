@@ -129,6 +129,16 @@ class ContactService(ContactServiceInterface, BaseService):
         allowed, both_teams = set(access.get('access') or ()), {self.Access.RED, self.Access.BLUE}
         return [entry for entry in entries if self.report_access.get(entry.get('paw'), both_teams) <= allowed]
 
+    def get_reports_by_team(self) -> dict:
+        """The whole report in parts: {access of a team: {contact: the entries that get_report gives to this team}}, and under
+        None the entries that only a caller with access to both teams gets."""
+        parts = {self.Access.RED: defaultdict(list), self.Access.BLUE: defaultdict(list), None: defaultdict(list)}
+        for contact, entries in self.report.items():
+            for entry in entries:
+                teams = self.report_access.get(entry['paw'], ())
+                parts[next(iter(teams)) if len(teams) == 1 else None][contact].append(entry)
+        return parts
+
     async def build_filename(self):
         return self.get_config(name='agents', prop='implant_name')
 

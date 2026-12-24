@@ -560,9 +560,10 @@ class AppService(AppServiceInterface, BaseService):
     async def _write_reports(self):
         file_svc = self.get_service('file_svc')
         r_dir = await file_svc.create_exfil_sub_directory('%s/reports' % self.get_config('reports_dir'))
-        with self._log_failure('write the contact reports'):
-            report = json.dumps(dict(self.get_service('contact_svc').report)).encode()
-            await file_svc.save_file('contact_reports', report, r_dir)
+        for access, report in self.get_service('contact_svc').get_reports_by_team().items():
+            name = 'contact_reports_%s' % access.name.lower() if access else 'contact_reports'
+            with self._log_failure('write the file %s' % name):
+                await file_svc.save_file(name, json.dumps(report).encode(), r_dir)
         for op in await self.get_service('data_svc').locate('operations'):
             with self._log_failure('write the report of operation %s' % op.id):
                 report = json.dumps(await op.report(self.get_service('file_svc'), self.get_service('data_svc')))
