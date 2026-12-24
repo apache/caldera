@@ -118,14 +118,14 @@ class Planner(FirstClassObjectInterface, BaseObject):
 
     @classmethod
     def convert_file_data(cls, data: Any) -> Any:
-        """Reads the conditions also in the forms in which earlier versions saved them: `trait: value`, and null for none."""
+        """Reads the conditions also in the forms in which earlier versions saved them: `name: value`, and null for none.
+        An entry with nothing but `trait` has today's form: a condition without a value."""
         if not isinstance(data, dict) or 'stopping_conditions' not in data:
             return data
         conditions = [] if data['stopping_conditions'] is None else data['stopping_conditions']
         if isinstance(conditions, list):
-            fact_fields = FactSchema().fields
             conditions = [dict(trait=next(iter(each)), value=next(iter(each.values())))
-                          if isinstance(each, dict) and len(each) == 1 and not fact_fields.keys() & each.keys() else each for each in conditions]
+                          if isinstance(each, dict) and len(each) == 1 and 'trait' not in each else each for each in conditions]
         return dict(data, stopping_conditions=conditions)
 
     @staticmethod

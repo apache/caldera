@@ -67,6 +67,13 @@ class TestStoppingConditions:
             name: value for name, value in CONTENT.items() if name != 'stopping_conditions'}
         assert _conditions(Planner.load(shown)) == expected
 
+    async def test_condition_on_a_name_that_a_fact_uses_too(self, read_file):
+        """In the form of earlier versions the name can also be that of a field of a fact."""
+        names = [name for name in Fact.schema.fields if name != 'trait']
+        assert len(names) >= 12
+        planner = await read_file(dict(CONTENT, stopping_conditions=[{name: 'x'} for name in names]))
+        assert _conditions(planner) == [(name, 'x') for name in names]
+
     async def test_file_that_does_not_name_the_conditions(self, read_file):
         assert _conditions(await read_file({name: value for name, value in CONTENT.items() if name != 'stopping_conditions'})) == []
 

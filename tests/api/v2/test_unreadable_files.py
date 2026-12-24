@@ -19,12 +19,15 @@ import functools
 import inspect
 import pathlib
 
+import yaml
+
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_objective import Objective
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
+from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -40,6 +43,9 @@ OBJECTS = dict(
 HEALTHY = 'id: unreadable\nname: old\n'
 INCOMPLETE = ([{}], [{'wrong': 1}])  # A list with an object that lacks the fields it has to have.
 WRONG_VALUES = ({'wrong': 1}, ['wrong'], [None], *INCOMPLETE, None, 5)
+# For each kind whose files had another form in an earlier version: fields in that form, and as they are shown.
+OLDER_FORMS = dict(planners=[(dict(stopping_conditions=[{'a.b': 1}, {'name': 'c'}]), dict(stopping_conditions=[('a.b', '1'), ('name', 'c')])),
+                             (dict(stopping_conditions=None), dict(stopping_conditions=[]))])
 NO_MAPPING = ('[', '', 'text', '- entry')
 DAMAGED = (*NO_MAPPING, 'id: unreadable\nplugin: [wrong]\nlimits: wrong\n')
 
@@ -132,3 +138,27 @@ class TestUnreadableFiles:
                     before = data_svc.ram[kind][0].display
         assert failed == set()
         assert refused >= 206 and len(incomplete) >= 3, (refused, incomplete)
+
+    async def test_file_of_an_earlier_version_can_be_changed(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
+        """Another field is changed. What the file had in the older form stays, also after the next start."""
+        monkeypatch.chdir(tmp_path)
+        data_svc = BaseService.get_service('data_svc')
+        routes = dict(self._get_update_routes(api_v2_client))
+        converted = {kind for kind in routes if type(OBJECTS[kind]()).convert_file_data.__func__ is not BaseObject.convert_file_data.__func__}
+        assert converted == set(OLDER_FORMS), 'Give each kind that converts its files an example in OLDER_FORMS.'
+        for kind, forms in OLDER_FORMS.items():
+            path = pathlib.Path('data', kind, 'unreadable.yml')
+            path.parent.mkdir(parents=True)
+            for older, shown in forms:
+                path.write_text(yaml.safe_dump(dict(id='unreadable', name='old', **older)))
+                object_class = type(OBJECTS[kind]())
+                data_svc.ram[kind].clear()
+                await data_svc.load_yaml_file(object_class, str(path), BaseWorld.Access.RED)
+                resp = await api_v2_client.patch(routes[kind], cookies=api_cookies, json=dict(description='new'))
+                assert resp.status == 200, (kind, older, await resp.text())
+                for _ in ('now', 'after the next start'):
+                    obj, = data_svc.ram[kind]
+                    assert obj.description == 'new'
+                    assert {name: [(fact.trait, fact.value) for fact in getattr(obj, name)] for name in shown} == shown
+                    data_svc.ram[kind].clear()
+                    await data_svc.load_yaml_file(object_class, str(path), BaseWorld.Access.RED)
