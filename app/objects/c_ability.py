@@ -122,7 +122,7 @@ class Ability(FirstClassObjectInterface, BaseObject):
         if not existing:
             name_match = [x for x in ram['abilities'] if x.name == self.name]
             if name_match:
-                self.name = self.name + " (2)"
+                self.name = f'{self.name or ""} (2)'
                 logging.debug(f"Collision in ability name detected for {self.ability_id} and {name_match[0].ability_id} "
                               f"({name_match[0].name}). Modifying name of the second ability to {self.name}...")
             ram['abilities'].append(self)

@@ -73,7 +73,8 @@ class TestAbility:
 
     @pytest.mark.parametrize('of_agent, needed, can_run', [
         ('User', 'unheard of', False), ('Elevated', 'unheard of', False), ('unheard of', 'unheard of', False),
-        ('unheard of', 'Elevated', False), ('unheard of', 'User', True), ('unheard of', None, True)])
+        ('unheard of', 'Elevated', False), ('unheard of', 'User', True), ('unheard of', None, True),
+        ('Elevated', ['User'], False), ('Elevated', {'User': 1}, False)])
     def test_rights_that_caldera_does_not_know(self, of_agent, needed, can_run):
         """No agent has them, and an agent that names them has those of a user."""
         assert Agent(privilege=of_agent).privileged_to_run(Ability(privilege=needed)) is can_run

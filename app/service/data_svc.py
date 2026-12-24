@@ -27,8 +27,8 @@ import tarfile
 import shutil
 import warnings
 import pathlib
+from collections.abc import Iterable
 from importlib import import_module
-from typing import Iterable
 
 import marshmallow as ma
 
@@ -443,6 +443,8 @@ class DataService(DataServiceInterface, BaseService):
                     singleton = ab.pop('singleton', False)
                     requirements = await self.convert_v0_ability_requirements(ab.pop('requirements', None) or [])
                     buckets = ab.pop('buckets', [tactic])
+                    if buckets and not isinstance(buckets, Iterable):
+                        raise ValueError(f'buckets has to be a list of names, not {buckets!r}.')
                     ab.pop('access', None)
                     plugin = self._get_plugin_name(filename)
                     ab.pop('plugin', plugin)
@@ -528,7 +530,7 @@ class DataService(DataServiceInterface, BaseService):
                 build_target = executor.get('build_target')
                 payloads = self._get_file_names(executor, 'payloads')
                 uploads = self._get_file_names(executor, 'uploads')
-                timeout = executor.get('timeout', 60)
+                timeout = self._get_timeout(executor)
                 variations = executor.get('variations', [])
 
                 parsers = await self._load_executor_parsers(executor.get('parsers', []))
@@ -540,6 +542,15 @@ class DataService(DataServiceInterface, BaseService):
                                                   payloads=payloads, uploads=uploads, timeout=timeout,
                                                   parsers=parsers, cleanup=cleanup, variations=variations))
         return executors
+
+    @staticmethod
+    def _get_timeout(executor: dict) -> int:
+        """The seconds that a command may take. A step cannot be made with anything else, such as 60s."""
+        timeout = executor.get('timeout', 60)
+        try:
+            return int(timeout)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f'timeout has to be a whole number of seconds, not {timeout!r}.') from None
 
     @staticmethod
     def _get_file_names(executor: dict, field: str) -> list:

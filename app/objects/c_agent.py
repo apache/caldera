@@ -286,8 +286,8 @@ class Agent(FirstClassObjectInterface, BaseObject):
         """Rights that Caldera does not know are none that an agent has."""
         if not ability.privilege:
             return True
-        known = self.Privileges.__members__
-        return ability.privilege in known and known.get(self.privilege, self.Privileges.User).value >= known[ability.privilege].value
+        known, needed = self.Privileges.__members__, str(ability.privilege)
+        return needed in known and known.get(self.privilege, self.Privileges.User).value >= known[needed].value
 
     async def bootstrap(self, data_svc):
         await self._task_configured_abilities(data_svc, 'bootstrap_abilities')

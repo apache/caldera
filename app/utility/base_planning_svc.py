@@ -112,8 +112,8 @@ class BasePlanningService(BaseService):
         rule_set = RuleSet(rules=rules)
 
         for link in links:
-            decoded_test = agent.replace(link.command, file_svc=self.get_service('file_svc'))
             try:
+                decoded_test = agent.replace(link.command, file_svc=self.get_service('file_svc'))
                 variables = set(x for x in re.findall(self.re_variable, decoded_test) if not self.is_global_variable(x))
             except Exception as ex:
                 logging.error('The variables of the ability %s could not be checked: %r' % (link.ability.ability_id, ex))

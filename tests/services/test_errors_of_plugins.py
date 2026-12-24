@@ -25,6 +25,7 @@ import inspect
 import logging
 import sys
 import textwrap
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -377,6 +378,19 @@ class TestOneStepThatAPluginCannotJudge:
         text = "The variables could not be checked: RuntimeError('broken')"
         assert (await look(operation, services)).reported == dict(skipped_steps={'checked': text}, skipped_abilities={'checked': text})
         assert 'checked' in caplog.text and 'broken' in caplog.text
+
+    async def test_a_payload_whose_name_cannot_be_read(self, services, make_operation, run, caplog):
+        """The settings of the payloads come from a plugin too. An entry without an id is no reason to stop looking."""
+        payload_id = str(uuid.uuid4())
+        BaseWorld.set_config('payloads', 'standard_payloads', dict(other=dict(description='no id'), wrong=dict(id=payload_id, obfuscation_name=42)))
+        operation = await make_operation()
+        [ability] = await services['data_svc'].locate('abilities', dict(ability_id='checked'))
+        for executor in ability.executors:
+            executor.command = 'run #{payload:%s}' % payload_id
+        assert sorted(await run(operation)) == ['hidden run first', 'hidden run last', 'hidden run what was built']
+        reasons = (await look(operation, services)).reported['skipped_steps']
+        assert list(reasons) == ['checked'] and "TypeError(" in reasons['checked'] and "'int' object" in reasons['checked']
+        assert 'checked' in caplog.text
 
     async def test_two_steps_with_the_same_ability_have_their_own_reasons(self, services, make_operation, run, monkeypatch):
         async def _enforce(requirement, link, operation):
