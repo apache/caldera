@@ -365,7 +365,7 @@ class DataService(DataServiceInterface, BaseService):
         self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if id(obj) not in ids]
         for obj in removed:
             if ram_key == 'sources' and not undo:
-                self._keep_values_of_source(obj)
+                await self._keep_values_of_source(obj)
             await self._keep_access_of_facts(ram_key, obj)
 
     @staticmethod
@@ -452,7 +452,7 @@ class DataService(DataServiceInterface, BaseService):
                         operation.discard_cleanup({agent.paw for agent in removed})
             for obj in removed:
                 if object_name == 'sources':
-                    self._keep_values_of_source(obj)
+                    await self._keep_values_of_source(obj, deleted=True)
                 await self._keep_access_of_facts(object_name, obj)
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
@@ -469,11 +469,11 @@ class DataService(DataServiceInterface, BaseService):
         elif object_name == 'sources':
             await self._record_access_of_facts({removed.id}, removed.access)
 
-    def _keep_values_of_source(self, removed):
+    async def _keep_values_of_source(self, removed, deleted=False):
         """The operations of its team go on with the values that they could use until now, and so do those that a schedule starts."""
         for operation in list(self.ram['operations']):
             if operation.source and operation.source.id == removed.id and not removed.belongs_to_other_team(operation.access):
-                operation.keep_values_of(removed)
+                await operation.keep_values_of(removed, deleted)
         for schedule in self.ram['schedules']:
             task = schedule.task
             if task and task.source and task.source.id == removed.id and \

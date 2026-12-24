@@ -93,7 +93,8 @@ FILES = {
     'data/adversaries/demo.yml': '{id: demo, name: demo, description: x, atomic_ordering: [%s]}' % ABILITY,
     'data/objectives/demo.yml': '{id: demo, name: demo, description: x, goals: []}',
     'data/planners/another-name.yml': '{id: demo, name: demo, description: x, module: plugins.demo.hook}',  # a file need not be named after the id
-    'data/sources/demo.yml': '{id: demo, name: demo, facts: [{trait: a.b, value: c}]}',
+    'data/sources/demo.yml': '{id: demo, name: demo, facts: [{trait: a.b, value: c}], '
+                             'relationships: [{source: {trait: a.b, value: c}, edge: has, target: {trait: x.y, value: z}}]}',
     'data/payloads/demo.yml': '''
 id: demo
 name: Demo Payloads
@@ -319,9 +320,10 @@ LEFT_OUT = ('-P', '.')  # a start with other plugins only
 
 
 def _of_users():
-    """What users have in the store: {(kind, id): what a client sees of it, and its team}. An operation, also that of a schedule, takes
-    its facts from its own copy of the fact source only when no other is stored, so here are those that it takes. The state of an operation
-    goes on by itself."""
+    """What users have in the store: {(kind, id): what a client sees of it, and its team}. An operation, also that of a schedule, takes its
+    facts from its own copy of the fact source only when no other is stored, so here are those that it takes. The state of an operation goes
+    on by itself, and a fact source that is read again from its file has new relationships: they show when they were made and where they are
+    in memory."""
     ram = BaseService.get_service('data_svc').ram
     found = {(kind, obj.display.get('id', obj.unique)): dict(obj.display, team=obj.access.name) for kind, objects in ram.items() for obj in objects
              if kind in MADE_BY_USERS or str(obj.display.get('name', '')).startswith(MINE)}
@@ -331,6 +333,8 @@ def _of_users():
         if isinstance(own.get('source'), dict):
             stored = [source.display for source in ram['sources'] if source.id == own['source']['id']]
             own['source'] = [(fact['trait'], fact['value'], fact['score']) for fact in (stored or [own['source']])[0]['facts']]
+        for relationship in display.get('relationships', ()):
+            del relationship['unique'], relationship['source']['created'], relationship['target']['created']
     return found
 
 
@@ -403,9 +407,11 @@ async def _use_the_plugin(session):
 
 
 async def _change_the_values(session):
-    """A user changes the fact source of the plugin while the operation runs."""
-    async with session.patch('/api/v2/sources/demo', json=dict(id='demo', facts=[dict(trait='a.b', value='new')])) as answer:
-        assert answer.status == 200, await answer.text()
+    """A user changes the fact source of the plugin while the operation runs, and the relationship that the operation has from it."""
+    for path, body in [('sources/demo', dict(id='demo', facts=[dict(trait='a.b', value='new')])),
+                       ('relationships', dict(criteria=dict(origin='demo'), updates=dict(edge='had')))]:
+        async with session.patch('/api/v2/' + path, json=body) as answer:
+            assert answer.status == 200, (path, await answer.text())
 
 
 async def _do_a_step():
@@ -432,6 +438,7 @@ async def _use_of_values(operation):
     for fact in report['facts']:
         del fact['created'], fact['origin_type']
     return dict(facts=[(fact.trait, fact.value, fact.score) for fact in await operation.all_facts()], report=report,
+                relationships=sorted((item.source.value, item.edge, item.target.value) for item in await operation.all_relationships()),
                 commands=sorted(BaseWorld.decode_bytes(link.command) for link in links))
 
 
@@ -602,7 +609,7 @@ def test_an_operation_uses_the_values_it_was_given_while_the_server_runs(install
     with mock.patch.object(Operation, 'minutes_used', 0):
         found = installation.run(change)
     before = found.pop('before')
-    assert (before['facts'], before['commands']) == ([('a.b', 'new', 1)], ['echo new'])
+    assert (before['facts'], before['commands'], before['relationships']) == ([('a.b', 'new', 1)], ['echo new'], [('c', 'had', 'z')])
     assert {change: _different(before, after) for change, after in found.items()} == dict.fromkeys(found, {})
 
 

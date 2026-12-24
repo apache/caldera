@@ -1868,8 +1868,9 @@ class TestWhatIsNotOfThePlugin:
 
     @staticmethod
     async def learn(its_own):
-        """The server has learned something from the plugin's fact source, from a step and from a user."""
-        knowledge_svc = BaseService.get_service('knowledge_svc')
+        """The server has learned something from the plugin's fact source, from a step and from a user. An operation that used the
+        fact source has in its copy what is learned from that: it gets that anyway when the fact source goes away."""
+        knowledge_svc, ram = BaseService.get_service('knowledge_svc'), BaseService.get_service('data_svc').ram
         for number, (source, access) in enumerate(itertools.product((its_own['sources'].id, 'a-step', None), (BaseWorld.Access.RED, BaseWorld.Access.APP))):
             fact, target = (Fact(trait='learned.%s' % name, value=str(number), source=source, technique_id='T1') for name in ('one', 'two'))
             relationship = Relationship(source=fact, edge='has', target=target, origin=source)
@@ -1877,6 +1878,8 @@ class TestWhatIsNotOfThePlugin:
                 item.access = access
             await knowledge_svc.add_fact(fact)
             await knowledge_svc.add_relationship(relationship)
+            for used in [used for used in ram['operations'] if used.source and used.source.id == source]:
+                used.source.relationships = [*used.source.relationships, copy.deepcopy(relationship)]
         await knowledge_svc.add_rule(Rule(action=RuleAction.DENY, trait='learned.one'), constraints=dict(operation='used'))
 
     async def test_every_value_stays(self, plugin_svc, demo, tmp_path):

@@ -138,6 +138,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     is_closing = False  # True once close() waits for no command any more. Class default, for restored operations.
     is_deleted = False  # True once the operation is removed from the data service. Class default, for restored operations.
     given_at_start = None  # which facts the copy of the fact source had at the start, once it has got newer ones
+    has_own_relationships = False  # the fact source was deleted, and its stored relationships too: the operation uses those in its copy
 
     @property
     def unique(self):
@@ -298,28 +299,48 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return False
 
     async def all_relationships(self):
-        knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         seeded_relationships = []
-        if self.source:
-            seeded_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.source.id))
-            seeded_relationships = await self._without_other_team(seeded_relationships, self.source.id)
-        learned_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.id))
-        return seeded_relationships + await self._without_other_team(learned_relationships, self.id)
+        if self.source and (not self.source.belongs_to_other_team(self.access) or  # else it has to be stored, as in all_facts()
+                            await BaseService.get_service('data_svc').locate('sources', match=dict(id=self.source.id))):
+            seeded_relationships = await self._stored_relationships(self.source.id)
+        if self.has_own_relationships:
+            known = [(item.source, item.edge, item.target) for item in seeded_relationships]
+            seeded_relationships += [item for item in self.source.relationships if (item.source, item.edge, item.target) not in known]
+        return seeded_relationships + await self._stored_relationships(self.id)
 
-    def keep_values_of(self, source):
-        """The stored fact source goes away, so from now on the operation uses its own copy: that gets the facts that the operation could
-        use until now. A fact that the copy has already stays, with what was learned about it."""
+    async def _stored_relationships(self, source_id):
+        found = await BaseService.get_service('knowledge_svc').get_relationships(criteria=dict(origin=source_id))
+        return await self._without_other_team(found, source_id)
+
+    async def keep_values_of(self, source, deleted=False):
+        """The stored fact source goes away, so from now on the operation uses its own copy: that gets the values that the operation
+        could use until now. What the copy has already stays, with what was learned about it.
+
+        :param source: the stored fact source
+        :param deleted: its stored facts and relationships go away too
+        """
         def content(facts):
             return [(fact.trait, fact.value, fact.score) for fact in facts]
 
+        def ends(relationships):
+            return [(item.source, item.edge, item.target) for item in relationships]
+
+        kept = copy(self.source)  # others may hold the same object
         if content(source.facts) != content(self.source.facts):
             if self.given_at_start is None:
                 self.given_at_start = [fact.unique for fact in self.source.facts]
             own = {(fact.trait, fact.value): fact for fact in self.source.facts}
-            self.source = copy(self.source)  # others may hold the same object
-            self.source.facts = [deepcopy(own.get((fact.trait, fact.value), fact)) for fact in source.facts]
-            for fact, newest in zip(self.source.facts, source.facts):
+            kept.facts = [deepcopy(own.get((fact.trait, fact.value), fact)) for fact in source.facts]
+            for fact, newest in zip(kept.facts, source.facts):
                 fact.score = newest.score
+        # What the copy has of another origin is not stored yet: the operation is about to start
+        relationships = [item for item in self.source.relationships if item.origin != source.id]
+        relationships += [item for item in await self._stored_relationships(source.id) if item.origin == source.id]
+        if ends(relationships) != ends(self.source.relationships):
+            kept.relationships = deepcopy(relationships)
+        self.source = kept
+        if deleted:
+            self.has_own_relationships = True
 
     def ran_ability_id(self, ability_id):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]
@@ -1052,6 +1073,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 r.source = self._resolve_fact(r.source, self.source.facts)
                 r.target = self._resolve_fact(r.target, self.source.facts)
                 await knowledge_svc_handle.add_relationship(r)
+            self.has_own_relationships = False  # they are stored again
 
     @staticmethod
     def _resolve_fact(fact, fact_list):
