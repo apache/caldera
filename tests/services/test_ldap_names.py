@@ -15,10 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 """Everybody whom the LDAP directory knows can sign in with LDAP, whatever characters the name has and whatever the settings for the
-search of the group are.
+search of the group are. An answer of the directory that is an error changes no group: the next login asks again.
 
 The real login route and the real ldap3 library, with the in-memory directory of ldap3 instead of a server. The characters come
-from the string module."""
+from the string module, the errors that a directory can answer from ldap3."""
 import ast
 import inspect
 import re
@@ -31,6 +31,8 @@ from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 ldap3 = pytest.importorskip('ldap3')
+RESULT_CODES = ldap3.core.results.RESULT_CODES
+NOBODY = {ldap3.core.results.RESULT_SUCCESS, ldap3.core.results.RESULT_NO_SUCH_OBJECT}  # the answers that say that the search found nobody
 
 BASE = 'ou=people,dc=example,dc=org'
 NAMES = ['jane', 'Jane Doe', 'Jane Müller', 'Doe, Jane', 'Jane Doe (ext)', 'Doe\\, Jane'] + [
@@ -63,12 +65,13 @@ def directory(monkeypatch):
 
 @pytest.fixture
 async def sign_in(web_client, directory):
-    async def _sign_in(name, password, **settings):
-        """-> the groups of the user after the login, or None"""
+    async def _sign_in(name, password, again=False, **settings):
+        """-> the groups of the user after the login, or None. The server knows no user yet, unless it is a login again."""
         BaseWorld.set_config('main', 'ldap', dict(dn=BASE, server='ldap://in-memory', user_attr='cn') | settings)
         auth_svc = BaseService.get_service('auth_svc')
         await auth_svc.set_login_handlers(auth_svc.get_services())
-        auth_svc.user_map.clear()
+        if not again:
+            auth_svc.user_map.clear()
         web_client.session.cookie_jar.clear()
         async with web_client.post('/enter', data=dict(username=name, password=password), allow_redirects=False) as answer:
             assert answer.status == 302
@@ -119,6 +122,32 @@ async def test_user_without_an_entry_for_the_group_signs_in_as_one_without_a_gro
     assert 'group' not in caplog.text
     assert await sign_in(user, 'pw', user_format=user_format, user_attr='mail') == ('blue', 'app')
     assert 'user_attr' in caplog.text
+
+
+@pytest.mark.parametrize('code', sorted(RESULT_CODES))
+async def test_failed_search_for_the_group_gives_no_group(sign_in, monkeypatch, caplog, code):
+    """The directory accepts the password and answers the first search for the group without an entry and with this result."""
+    user = NAMES[1]  # in the red group
+    search, answers = ldap3.strategy.mockSync.MockSyncStrategy.mock_search, [code]
+
+    def fail_once(*args):
+        if answers:
+            return [], dict(resultCode=answers.pop(), matchedDN='', diagnosticMessage='', referral=None)
+        return search(*args)
+    monkeypatch.setattr(ldap3.strategy.mockSync.MockSyncStrategy, 'mock_search', fail_once)
+    first = await sign_in(user, 'pw')
+    assert not answers
+    if code in NOBODY:
+        assert first == ('blue', 'app')
+        assert 'found nobody' in caplog.text
+    else:
+        assert first is None
+        assert '(%d)' % code in caplog.text and 'found nobody' not in caplog.text
+        assert await sign_in(user, 'pw', again=True) == ('red', 'app')
+
+
+def test_result_codes_are_found():
+    assert len(RESULT_CODES) >= 50 and NOBODY < set(RESULT_CODES)
 
 
 def test_settings_match_the_app():

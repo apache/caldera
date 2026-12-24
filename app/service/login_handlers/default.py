@@ -111,6 +111,8 @@ class DefaultLoginHandler(LoginHandlerInterface):
                     auth_svc = self.services.get('auth_svc')
                     if username not in auth_svc.user_map:
                         group = await self._ldap_get_group(conn, dn, username, user_attr)
+                        if not group:
+                            return False
                         await auth_svc.create_user(username, None, group)
                     return True
         except LDAPException:
@@ -120,10 +122,11 @@ class DefaultLoginHandler(LoginHandlerInterface):
 
     async def _ldap_get_group(self, connection, dn, username, user_attr):
         """
-        Get the group of a user whose password was right.
-        :return: 'red' if the directory says so, else 'blue': also for a user in no group or one that the search does not find
+        Get the group of a user whose password was right. A user in no group, or one that the search does not find, is blue.
+        :return: 'red', 'blue', or None if the directory answers the search with an error, so that the group is not known
         """
         from ldap3.core.exceptions import LDAPAttributeError
+        from ldap3.core.results import RESULT_NO_SUCH_OBJECT, RESULT_SUCCESS
         from ldap3.utils.conv import escape_filter_chars
 
         group_attr = self._ldap_config.get('group_attr') or 'objectClass'
@@ -136,6 +139,10 @@ class DefaultLoginHandler(LoginHandlerInterface):
             return 'blue'
 
         if not connection.entries:
+            if connection.result['result'] not in (RESULT_SUCCESS, RESULT_NO_SUCH_OBJECT):
+                self.log.error('LDAP: the login of %r is refused, because the search for the group failed: %s (%s). The next login searches again.',
+                               username, connection.result['description'], connection.result['result'])
+                return None
             self.log.warning('LDAP: the search for the group of %r found nobody, so the group is blue. Check the settings dn and user_attr.', username)
             return 'blue'
         groups_result = connection.entries[0][group_attr].value
