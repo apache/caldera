@@ -105,6 +105,13 @@ async def apispec_request_validation_middleware(request, handler):
             error='Unexpected error occurred while parsing json',
             details=str(ex)
         )
+    except UnicodeDecodeError as ex:
+        if ex.object != await request.read():
+            raise  # It is about a file of the server, not about the request.
+        raise JsonHttpBadRequest(
+            error='Unexpected error occurred while parsing json',
+            details=str(ex)
+        )
 
 
 @web.middleware

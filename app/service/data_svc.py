@@ -498,6 +498,22 @@ class DataService(DataServiceInterface, BaseService):
             return await self._load_ability_requirements(requirements_data)
         return await self.load_requirements_from_list(requirements_data)
 
+    async def read_code(self, code: str) -> str:
+        """The code of an executor: the text of the file with that name, or the given text if there is no such file.
+
+        :raises ValidationError: the file is not UTF-8 text.
+        """
+        code = code.strip()
+        file_svc = self.get_service('file_svc')
+        _, code_path = await file_svc.find_file_path(code) if code else (None, None)
+        if not code_path:
+            return code
+        _, code_data = await file_svc.read_file(code)
+        try:
+            return code_data.decode('utf-8').strip()
+        except UnicodeDecodeError as e:
+            raise ma.ValidationError(f'The code of an ability has to be UTF-8 text, the file {code} is not.', 'code') from e
+
     async def load_executors_from_platform_dict(self, platforms):
         executors = []
         for platform_names, platform_executors in platforms.items():
@@ -506,12 +522,7 @@ class DataService(DataServiceInterface, BaseService):
                 command = executor['command'].strip() if executor.get('command') else None
                 cleanup = executor['cleanup'].strip() if executor.get('cleanup') else None
 
-                code = executor['code'].strip() if executor.get('code') else None
-                if code:
-                    _, code_path = await self.get_service('file_svc').find_file_path(code)
-                    if code_path:
-                        _, code_data = await self.get_service('file_svc').read_file(code)
-                        code = code_data.decode('utf-8').strip()
+                code = await self.read_code(executor['code']) if executor.get('code') else None
 
                 language = executor.get('language')
                 build_target = executor.get('build_target')

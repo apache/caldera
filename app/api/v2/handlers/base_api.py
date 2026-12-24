@@ -54,7 +54,7 @@ class BaseApi(abc.ABC):
     async def parse_json_body(request: web.Request, schema: ma.Schema):
         try:
             parsed = schema.load(await request.json())
-        except (TypeError, json.JSONDecodeError):
+        except (TypeError, json.JSONDecodeError, UnicodeDecodeError):
             raise RequestUnparsableJsonError
         except ma.ValidationError as ex:
             raise RequestValidationError(

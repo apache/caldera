@@ -127,3 +127,54 @@ async def test_encoded_payload_is_decoded_for_the_agent(client):
         [(status, name, content), *_] = await _download(client, 'tool.exe')
         assert (status, name, content) == (200, 'tool.exe', b'the tool'), route
         _take_away()
+
+
+NO_TEXT = {'latin-1': 'é'.encode('latin-1'), 'program': b'\x7fELF\xff', 'cut in a letter': 'é'.encode()[:1]}
+
+
+def _ability(code):
+    return dict(index='abilities', id='ability-1', name='test', tactic='discovery', description='test',
+                technique=dict(attack_id='T1', name='test'), platforms=dict(windows=dict(csharp=dict(code=code, build_target='a.exe'))))
+
+
+def _stored_code():
+    [ability] = BaseService.get_service('data_svc').ram['abilities']
+    return [executor.code for executor in ability.executors], Path('data/abilities/discovery/ability-1.yml').read_text()
+
+
+@pytest.mark.parametrize('content', NO_TEXT.values(), ids=NO_TEXT)
+async def test_code_of_an_ability_in_a_file_that_is_no_text(client, content):
+    """The ability is refused with the name of the file, and the one before it stays."""
+    route, *_ = await _routes_that_store(client)
+    await _upload(client, *route, 'good.cs', 'class é {}'.encode())
+    await _upload(client, *route, 'bad.cs', content)
+    async with client.put('/api/rest', json=_ability('good.cs')) as answer:
+        assert answer.status == 200, await answer.text()
+    before = _stored_code()
+    assert before[0] == ['class é {}']
+    async with client.put('/api/rest', json=_ability('bad.cs')) as answer:
+        assert (answer.status, 'bad.cs' in await answer.text()) == (400, True)
+    assert _stored_code() == before
+
+
+async def test_no_route_fails_because_a_body_is_no_text(client):
+    """A route that can say something about text, in a file or as the whole body, can also say something about other bytes."""
+    async def status(route, content, as_file):
+        body = dict(data=content, headers={'Content-Type': 'application/json'})
+        if as_file:
+            form = aiohttp.FormData()
+            form.add_field('file', content, filename='file.json')
+            body = dict(data=form)
+        async with client.request(*route, **body, allow_redirects=False) as answer:
+            return answer.status
+
+    routes = {(route.method.replace('*', 'POST'), route.resource.canonical.replace('{', '').replace('}', ''))
+              for route in client.app.router.routes() if route.resource and route.method in ('*', 'POST', 'PUT', 'PATCH')}
+    took_text, failed = set(), []
+    for route in sorted(routes):
+        for as_file in (True, False):
+            if await status(route, b'text', as_file) < 500:
+                took_text.add((route, as_file))
+                failed += [(route, as_file, name) for name, content in NO_TEXT.items() if await status(route, content, as_file) >= 500]
+    assert len(took_text) >= 53  # those found when the test was written; a lower number needs a reason
+    assert failed == [], took_text

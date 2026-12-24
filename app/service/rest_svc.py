@@ -105,6 +105,14 @@ class RestService(RestServiceInterface, BaseService):
                     and await self.get_service('data_svc').locate(ram_key, match={id_field: item_id})):
                 raise web.HTTPBadRequest(body='An id may contain only letters, digits, "-" and "_"')
 
+    async def _check_code_files(self, abilities):
+        """Raises ValidationError, before anything is written, if the code of an ability is in a file that is not text."""
+        platforms = [ability.get('platforms') for ability in abilities if isinstance(ability, dict)]
+        by_name = [executors for platform in platforms if isinstance(platform, dict) for executors in platform.values()]
+        for executor in [executor for executors in by_name if isinstance(executors, dict) for executor in executors.values()]:
+            if isinstance(executor, dict) and isinstance(executor.get('code'), str):
+                await self.get_service('data_svc').read_code(executor['code'])
+
     async def _check_stored_access(self, ram_key, id_field, items, access):
         """Takes a store key, its id field, the items of a legacy save and the caller's access -> raises HTTPForbidden,
         before anything is saved, when an item's id names a stored object the caller's access does not match.
@@ -165,6 +173,7 @@ class RestService(RestServiceInterface, BaseService):
         data = self._get_items(data)
         await self._check_file_ids('abilities', 'ability_id', data)
         await self._check_stored_access('abilities', 'ability_id', data, access)
+        await self._check_code_files(data)
         contents = []  # of the files: all are checked before the first one is written
         for ab in data:
             earlier = next((content for content in reversed(contents) if content and content['id'] == ab.get('id')), None)
