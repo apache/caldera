@@ -23,7 +23,8 @@ import pickle
 import textwrap
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -32,6 +33,7 @@ from aiohttp import web
 from rich.logging import RichHandler
 
 from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
@@ -39,7 +41,7 @@ from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.objects.secondclass.c_link import Link
-from app.service.app_svc import AppService
+from app.service.app_svc import SECONDS, AppService
 from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
@@ -487,6 +489,81 @@ class TestPluginsOfARunningServer:
         monkeypatch.setattr(BaseService, '_services', services)
         await app_svc.teardown()
         assert order[0] == 'close' and set(steps) < set(order)
+
+
+class TestJobsThatGoOn:
+    """The search for silent agents and the watch over the ability files go on whatever happens in a round. Up to 5.3.0 the
+    server saved any value for their pauses."""
+
+    @pytest.fixture
+    def start(self, monkeypatch, tmp_path, caplog):
+        """Starts a job with a setting, in a folder with one new ability, and stops it at its fifth pause -> (its pauses, the
+        ids of the abilities, the errors and warnings)"""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(BaseService, '_services', {})
+        app_svc, data_svc, abilities = AppService(None), DataService(), tmp_path / 'data' / 'abilities'
+        abilities.mkdir(parents=True)
+        (abilities / 'new.yml').write_text('- {id: new, name: new, executors: []}')
+
+        async def _start(job, value=30):
+            pauses = []
+
+            async def sleep(seconds):
+                pauses.append(seconds)
+                if len(pauses) == 5:
+                    raise _StopWatcher
+            monkeypatch.setattr(BaseWorld, '_app_configuration', dict.fromkeys(('main', 'agents'), dict.fromkeys(SECONDS, value)))
+            with mock.patch('app.service.app_svc.asyncio.sleep', new=sleep), pytest.raises(_StopWatcher):
+                await getattr(app_svc, job)()
+            logged = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+            return pauses, [ability.ability_id for ability in data_svc.ram['abilities']], logged
+        return _start
+
+    @pytest.mark.parametrize('value, silent, trusted', [
+        ('120', 170, True), ('120', 190, False), (120, 170, True), (120, 190, False), (0, 50, True), (0, 70, False),
+        ('', 140, True), ('', 160, False), (None, 160, False), (-1, 140, True), (10 ** 400, 160, False)])
+    async def test_an_agent_is_trusted_as_long_as_the_setting_says(self, start, value, silent, trusted):
+        agent = Agent(paw='silent', sleep_max=60)
+        agent.last_trusted_seen -= timedelta(seconds=silent)
+        BaseService.get_service('data_svc').ram['agents'].append(agent)
+        pauses, _, logged = await start('start_sniffer_untrusted_agents', value)
+        usable = value in ('120', 120, 0)
+        assert (bool(agent.trusted), pauses[0]) == (trusted, (int(value) if usable else SECONDS['untrusted_timer'][1]) + 1)
+        assert any('untrusted_timer' in line for line in logged) != usable
+
+    async def test_an_agent_that_cannot_be_looked_at_does_not_shield_the_next(self, start):
+        agents = [Agent(paw='odd'), Agent(paw='silent')]
+        for agent in agents:
+            agent.last_trusted_seen -= timedelta(days=1)
+        agents[0].sleep_max = 'often'
+        BaseService.get_service('data_svc').ram['agents'] += agents
+        _, _, logged = await start('start_sniffer_untrusted_agents')
+        assert [bool(agent.trusted) for agent in agents] == [True, False]
+        assert logged and all('agent odd' in line and 'often' in line for line in logged)
+
+    @pytest.mark.parametrize('value, pause', [('30', 30), (30, 30), *((value, SECONDS['ability_refresh'][1]) for value in ('', 'often', None, 0, -1, 10 ** 400))])
+    async def test_the_ability_files_are_read_as_often_as_the_setting_says(self, start, value, pause):
+        pauses, abilities, logged = await start('watch_ability_files', value)
+        assert (set(pauses), abilities) == ({pause}, ['new'])
+        assert any('ability_refresh' in line for line in logged) == (pause != 30)
+
+    async def test_a_file_that_cannot_be_looked_at_is_left_out(self, start):
+        for name, target in (('a.yml', 'a.yml'), ('b.yml', 'new.yml/b.yml'), ('c.yml', 'nowhere')):
+            Path('data/abilities', name).symlink_to(target)
+        assert (await start('watch_ability_files'))[1:] == (['new'], [])
+
+    @pytest.mark.parametrize('job', ['start_sniffer_untrusted_agents', 'watch_ability_files'])
+    async def test_an_error_in_a_round_is_logged_and_the_next_round_comes(self, start, monkeypatch, job):
+        locate = mock.AsyncMock(side_effect=[OSError('mock error'), [], [], [], []])
+        monkeypatch.setattr(BaseService.get_service('data_svc'), 'locate', locate)
+        _, _, logged = await start(job)
+        assert locate.await_count >= 2
+        assert ["it goes on: OSError('mock error')" in line for line in logged] == [True]
+
+    def test_the_pauses_are_those_of_the_shipped_settings(self):
+        conf = Path(__file__).parents[2] / 'conf'
+        shipped = {**BaseWorld.strip_yml(conf / 'default.yml')[0], **BaseWorld.strip_yml(conf / 'agents.yml')[0]}
+        assert {name: seconds for name, (_, seconds) in SECONDS.items()} == {name: shipped[name] for name in SECONDS}
 
 
 class TestScheduleTimes:

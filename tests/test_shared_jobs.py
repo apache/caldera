@@ -16,21 +16,25 @@
 # under the License.
 
 """Some jobs run as long as the server and serve everybody: they go through all schedules, agents, beacons or files again
-and again. Whatever one item holds, the job goes on and every other item gets its turn, at each level of the server's log.
+and again. Whatever one item or a setting holds, the job goes on and every other item gets its turn, at each level of the
+server's log.
 
-The jobs are found in the code of the app and the fields of an item in the item, so a new field is tested without a
-change here. FEEDS holds what the code cannot tell: where a job gets its items. A new job needs an entry there.
+The jobs are found in the code of the app, the fields of an item in the item and the settings while a job runs, so a new
+one is tested without a change here. FEEDS holds what the code cannot tell: where a job gets its items. A new job needs an
+entry there.
 """
 
 import ast
 import asyncio
 import copy
+import functools
 import importlib
 import itertools
 import json
 import logging
 import os
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,6 +72,8 @@ TURNS = 500  # of the event loop between two rounds, for what a job has started 
 TEXT = '[/x]'
 NO_DAY = '0 0 30 2 *'  # right as a cron text, but there is no such day
 ODD = (TEXT, NO_DAY, '', 5, None, [TEXT], {TEXT: 5})
+ODD_SETTINGS = (TEXT, ' ', '5', 0, -1, 10 ** 400, None)  # not '': for a folder that is the root folder
+MOST_PAUSES = 100  # of no time that a job makes one after another; the jobs of today make none
 
 
 def _find_jobs():
@@ -100,7 +106,7 @@ class Feed:
     had its turn."""
 
     def __init__(self, services, job):
-        self.services, self.job, self.turns = services, job, []
+        self.services, self.job, self.turns, self.settings = services, job, [], set()  # settings: those that the job reads
 
     def served(self):
         return len(self.turns)
@@ -241,7 +247,7 @@ class Messages(Feed):
         return len(await beacons()) + len(await results()) + len(await uploads()) - 2
 
     def served(self):
-        saved = [name for _, _, names in os.walk(self.job.get_config('exfil_dir')) for name in names if name.startswith('good')]
+        saved = [name for _, _, names in os.walk('.') for name in names if name.startswith('good')]
         return len(self.turns) if saved and self.saved.await_count >= len(ODD) else 0  # odd results got as far as the files
 
 
@@ -257,8 +263,9 @@ class Files(Feed):
             (first / ('%d.yml' % number)).write_text(content)
         for name in ('x].yml', 'x].txt'):
             (odd / name).write_text(TEXT)
-        for folder in (first, odd):
-            (folder / 'gone.yml').symlink_to('nowhere')
+        for folder in (first, odd):  # the last two cannot be looked at
+            for name, target in (('gone.yml', 'nowhere'), ('itself.yml', 'itself.yml'), ('through.yml', (first / '0.yml').absolute() / 'x')):
+                (folder / name).symlink_to(target)
         (last / 'good.yml').write_text(yaml.safe_dump([dict(item, id='good')]))
         load = self.services['data_svc'].load_ability_file
 
@@ -267,7 +274,7 @@ class Files(Feed):
             self.turns += [ability for ability in self.services['data_svc'].ram['abilities'] if ability.ability_id == 'good' == Path(filename).stem]
 
         self.services['data_svc'].load_ability_file = watched
-        return len(contents) + 4
+        return len(contents) + 8
 
 
 JOBS = _find_jobs()
@@ -312,15 +319,20 @@ def job_services(tmp_path, monkeypatch):
             Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
         return {**BaseService.get_services(), 'event_svc': SimpleNamespace(fire_event=fire_event)}
 
-    monkeypatch.chdir(tmp_path)
     services = {}
     monkeypatch.setattr(BaseService, '_services', services)
-    config = {name: BaseWorld.strip_yml(ROOT / 'conf' / file_name)[0]
-              for name, file_name in dict(main='default.yml', agents='agents.yml', payloads='payloads.yml').items()}
-    config['main'].update(exfil_dir=str(tmp_path / 'exfil'))
-    monkeypatch.setattr(BaseWorld, '_app_configuration', config)
+    encryptor = functools.cache(functools.partial(FileSvc._get_encryptor, BaseWorld))  # to make the key takes long
+    monkeypatch.setattr(FileSvc, '_get_encryptor', lambda file_svc: encryptor())
+    folders = (tmp_path / str(number) for number in itertools.count())
 
     def make():
+        folder = next(folders)
+        folder.mkdir()
+        monkeypatch.chdir(folder)
+        config = {name: BaseWorld.strip_yml(ROOT / 'conf' / file_name)[0]
+                  for name, file_name in dict(main='default.yml', agents='agents.yml', payloads='payloads.yml').items()}
+        config['main'].update(exfil_dir=str(folder / 'exfil'))
+        monkeypatch.setattr(BaseWorld, '_app_configuration', config)
         services.update(_job_services())
         return services
 
@@ -329,35 +341,52 @@ def job_services(tmp_path, monkeypatch):
 
 @pytest.fixture
 def run_job(job_services):
-    """Runs a job for some rounds without waiting between them -> (items that are not good, their feed, how it ended)."""
-    def _run_job(name, level, feed_class):
+    """Runs a job for some rounds without waiting between them -> (items that are not good, their feed, how it ended). A setting
+    (its file and name) with an odd value gets its own value back after these rounds, and as many follow."""
+    def _run_job(name, level, feed_class, setting=None, odd=None):
         async def sleep(seconds, *args):
-            nonlocal rounds
-            if asyncio.current_task() is task and seconds:
-                rounds += 1
-                for _ in range(TURNS):
+            nonlocal rounds, pauses
+            if asyncio.current_task() is task:
+                rounds, pauses = rounds + bool(seconds), 0 if seconds else pauses + 1
+                assert pauses < MOST_PAUSES, 'The job does not wait between its rounds'
+                for _ in range(TURNS if seconds else 0):
                     await real_sleep(0)
-                if rounds > ROUNDS:
+                if setting and rounds == ROUNDS:
+                    BaseWorld.set_config(*setting, right)
+                elif rounds > (2 * ROUNDS if setting else ROUNDS):
                     raise asyncio.CancelledError
             await real_sleep(0)
 
+        def get_config(prop=None, name=None):
+            if in_job.get() and prop:
+                feed.settings.add((name or 'main', prop))
+            return real_config(prop, name)
+
+        async def do_job(work):
+            in_job.set(True)  # here and in each task that the job starts, for example one for the commands of an agent
+            await work
+
         async def run():
-            nonlocal task
+            nonlocal task, feed, right
             services = job_services()
             module, class_name, method = JOBS[name]
             cls = getattr(importlib.import_module(module), class_name)
             job = services['app_svc'] if cls is AppService else cls(services)
             feed = feed_class(services, job)
             count = await feed.fill()
-            with mock.patch('asyncio.sleep', sleep), mock.patch('time.sleep'), \
+            if setting:
+                right = real_config(setting[1], setting[0])
+                BaseWorld._app_configuration[setting[0]][setting[1]] = odd
+            with mock.patch('asyncio.sleep', sleep), mock.patch('time.sleep'), mock.patch.object(BaseWorld, 'get_config', staticmethod(get_config)), \
                     mock.patch.object(Operation, 'run', lambda operation, services: feed.run_operation(operation, services)), \
                     mock.patch.object(Traceback, 'from_exception', return_value=Text()):  # to draw them takes long
-                task = asyncio.get_running_loop().create_task(getattr(job, method)())
+                task = asyncio.get_running_loop().create_task(do_job(getattr(job, method)()))
                 await asyncio.wait([task])
                 await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}), return_exceptions=True)
             return count, feed, None if task.cancelled() else task.exception() or 'it returned'
 
-        rounds, task, real_sleep = 0, None, asyncio.sleep
+        in_job = ContextVar('in_job', default=False)
+        rounds, pauses, task, feed, right, real_sleep, real_config = 0, 0, None, None, None, asyncio.sleep, BaseWorld.get_config
         loop = asyncio.new_event_loop()
         try:
             with _log_of_the_server(level):
@@ -379,6 +408,18 @@ class TestSharedJobs:
         assert count >= 35
         assert end is None, 'The job ended: %r' % end
         assert feed.served() >= ROUNDS
+
+    def test_a_job_goes_on_whatever_a_setting_holds(self, run_job, monkeypatch):
+        """The count is that of today or higher."""
+        monkeypatch.setitem(globals(), 'ODD', ODD[:1])  # the items are odd enough in the test above
+        settings = [(name, setting) for name in JOBS for setting in sorted(run_job(name, 'CRITICAL', FEEDS[name])[1].settings)]
+        assert len(settings) >= 17
+        ended = {}
+        for (name, setting), odd in itertools.product(settings, ODD_SETTINGS):
+            _, feed, end = run_job(name, 'CRITICAL', FEEDS[name], setting, odd)
+            if end or feed.served() < ROUNDS:
+                ended['%s, %s = %.20r' % (name, setting[1], odd)] = end or 'it serves nobody any more'
+        assert ended == {}
 
     @pytest.mark.parametrize('level', LEVELS)
     def test_a_schedule_that_cannot_be_used_is_skipped_and_logged(self, run_job, capsys, level):

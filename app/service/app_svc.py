@@ -52,6 +52,7 @@ _plugin_application = ContextVar('plugin_application', default=None)
 Error = namedtuple('Error', ['name', 'msg', 'optional'])
 
 PLUGIN_STOP_TIMEOUT = 5  # seconds that each plugin gets to stop
+SECONDS = dict(ability_refresh=(1, 60), untrusted_timer=(0, 90))  # setting -> its lowest value, and the one in the shipped file
 SERVED_AT_ONCE = 100  # agents that one record of SERVED_AGENTS has at most
 MAGMA_DIST = 'plugins/magma/dist'
 
@@ -88,25 +89,45 @@ class AppService(AppServiceInterface, BaseService):
         self._served_before = set()  # the agents that got some before the server ended without saving, and have not come back
 
     async def start_sniffer_untrusted_agents(self):
-        next_check = self.get_config(name='agents', prop='untrusted_timer')
+        next_check = self._get_seconds('untrusted_timer', name='agents')
+        while True:
+            await asyncio.sleep(next_check + 1)
+            try:
+                next_check = await self._find_silent_agents()
+            except Exception as e:  # must not end the search for good
+                self.log.error('The search for agents that have gone silent failed, it goes on: %r' % e, exc_info=True)
+            await asyncio.sleep(15)
+
+    async def _find_silent_agents(self) -> float:
+        """Trust no agent any more that has been silent for too long -> the seconds until the next one can be"""
+        next_check = untrusted_timer = self._get_seconds('untrusted_timer', name='agents')
+        for a, last_seen in await self._get_trusted_agents():
+            try:
+                silence_time = (datetime.now(timezone.utc) - last_seen).total_seconds()
+                if silence_time > (untrusted_timer + int(a.sleep_max)):
+                    self.log.debug('Agent (%s) now untrusted. Last seen %s sec ago' % (a.paw, int(silence_time)))
+                    a.trusted = 0
+                    await self.update_operations_with_untrusted_agent(a)
+                else:
+                    next_check = min(next_check, untrusted_timer - silence_time)
+            except Exception as e:  # must not keep the search from the other agents
+                self.log.error('Nobody knows whether agent %s has gone silent: %r' % (a.paw, e), exc_info=True)
+        return next_check
+
+    def _get_seconds(self, prop: str, name: str = 'main') -> int:
+        """A setting that is a number of seconds, for a job that must not end. Up to 5.3.0 the server also saved other values in
+        its settings files: a number as text is taken as the number, and one that is none gives way to the shipped value."""
+        lowest, shipped = SECONDS[prop]
         try:
-            while True:
-                await asyncio.sleep(next_check + 1)
-                trusted_agents = await self._get_trusted_agents()
-                next_check = self.get_config(name='agents', prop='untrusted_timer')
-                for a, last_seen in trusted_agents:
-                    silence_time = (datetime.now(timezone.utc) - last_seen).total_seconds()
-                    if silence_time > (self.get_config(name='agents', prop='untrusted_timer') + int(a.sleep_max)):
-                        self.log.debug('Agent (%s) now untrusted. Last seen %s sec ago' % (a.paw, int(silence_time)))
-                        a.trusted = 0
-                        await self.update_operations_with_untrusted_agent(a)
-                    else:
-                        trust_time_left = self.get_config(name='agents', prop='untrusted_timer') - silence_time
-                        if trust_time_left < next_check:
-                            next_check = trust_time_left
-                await asyncio.sleep(15)
-        except Exception as e:
-            self.log.error(repr(e), exc_info=True)
+            seconds = int(self.get_config(prop, name))
+            float(seconds)  # the clock of the event loop needs one
+        except (OverflowError, TypeError, ValueError):
+            seconds = None
+        if seconds is None or seconds < lowest:
+            self.log.warning('The setting %s is not a number of seconds from %d on: %r. This job uses %d instead.' % (
+                prop, lowest, self.get_config(prop, name), shipped))
+            return shipped
+        return seconds
 
     async def _get_trusted_agents(self):
         """The trusted agents, each with the time of its last call. An operation keeps an agent that was deleted. It counts
@@ -499,26 +520,29 @@ class AppService(AppServiceInterface, BaseService):
                 self.log.error('Error serving the pages of plugin=%s, %s' % (plugin.name, e))
 
     async def watch_ability_files(self):
-        await asyncio.sleep(int(self.get_config('ability_refresh')))
         while True:
-            plugins = [p for p in await self.get_service('data_svc').locate('plugins', dict(enabled=True)) if p.data_dir]
-            plugins.append(Plugin(data_dir='data'))
-            for p in plugins:
-                files = (os.path.join(rt, fle) for rt, _, f in os.walk(p.data_dir+'/abilities') for fle in f if
-                         self._is_modified_within(os.path.join(rt, fle), int(self.get_config('ability_refresh'))))
-                for f in files:
-                    if not f.endswith(('.yml', '.yaml')):
-                        self.log.debug('[%s] Skipping non YML file %s' % (p.name, f))
-                        continue
-                    self.log.debug('[%s] Reloading %s' % (p.name, f))
-                    await self.get_service('data_svc').load_ability_file(filename=f, access=p.access)
-            await asyncio.sleep(int(self.get_config('ability_refresh')))
+            refresh = self._get_seconds('ability_refresh')
+            await asyncio.sleep(refresh)
+            try:
+                plugins = [p for p in await self.get_service('data_svc').locate('plugins', dict(enabled=True)) if p.data_dir]
+                plugins.append(Plugin(data_dir='data'))
+                for p in plugins:
+                    files = (os.path.join(rt, fle) for rt, _, f in os.walk(p.data_dir+'/abilities') for fle in f if
+                             self._is_modified_within(os.path.join(rt, fle), refresh))
+                    for f in files:
+                        if not f.endswith(('.yml', '.yaml')):
+                            self.log.debug('[%s] Skipping non YML file %s' % (p.name, f))
+                            continue
+                        self.log.debug('[%s] Reloading %s' % (p.name, f))
+                        await self.get_service('data_svc').load_ability_file(filename=f, access=p.access)
+            except Exception as e:  # must not end the watch for good
+                self.log.error('Looking for changed ability files failed, it goes on: %r' % e, exc_info=True)
 
     @staticmethod
     def _is_modified_within(path, seconds):
         try:
             return time.time() - os.stat(path).st_mtime < seconds
-        except FileNotFoundError:  # removed since the folder was read, or a link to nothing
+        except OSError:  # removed since the folder was read, a link to nothing, or a file that the server may not see
             return False
 
     def register_subapp(self, path: str,  app: web.Application):
