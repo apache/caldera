@@ -33,7 +33,7 @@ import marshmallow as ma
 
 from app.objects.c_adversary import AdversarySchema, DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import Agent, AgentSchema
-from app.objects.c_source import SourceSchema
+from app.objects.c_source import Source, SourceSchema
 from app.objects.c_planner import PlannerLoadSchema
 from app.objects.c_objective import LimitsSchema, ObjectiveSchema
 from app.objects.secondclass.c_fact import FactSchema, OriginType
@@ -312,7 +312,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         found = await BaseService.get_service('knowledge_svc').get_relationships(criteria=dict(origin=source_id))
         return await self._without_other_team(found, source_id)
 
-    async def keep_values_of(self, source, deleted=False):
+    async def keep_values_of(self, source: Source, deleted: bool = False) -> None:
         """The stored fact source goes away, so from now on the operation uses its own copy: that gets the values that the operation
         could use until now. What the copy has already stays, with what was learned about it.
 

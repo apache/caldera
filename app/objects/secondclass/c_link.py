@@ -270,7 +270,7 @@ class Link(BaseObject):
                    and self.used_the_same(other)
         return False
 
-    def used_the_same(self, other) -> bool:
+    def used_the_same(self, other: 'Link') -> bool:
         """Whether both have the same facts for each trait. Earlier versions did not save the traits in a fixed order."""
         def by_trait(facts):
             return sorted(facts, key=lambda fact: str(fact.trait))  # the order of those of one trait counts: the first one is in the command
