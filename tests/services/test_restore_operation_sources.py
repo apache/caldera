@@ -347,14 +347,58 @@ class TestFactSourceThatGoesAway:
                 wrong[name, team.name, owner.name] = values
         assert wrong == {}
 
-    @pytest.mark.parametrize('way', {*WAYS_TO_GO} - {'remove'})
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_a_fact_that_it_has_stays_as_it_is(self, start, way):
+        """Also what it knows about the fact, such as its origin, whatever else is changed in the fact source."""
+        for name, change in CHANGES.items():
+            data_svc, source = start(), _with_two_facts(Access.RED)
+            await data_svc.store(source)
+            operation = await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,)))
+            await operation._init_source()
+            known = _shown(operation.source.facts[0])
+            await change(data_svc, source)
+            await WAYS_TO_GO[way](data_svc, source)
+            assert [_shown(fact) for fact in operation.source.facts if fact.value == 'kept'] == [known] * (name != 'every fact is gone'), name
+
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_operations_that_hold_the_same_object(self, start, way):
+        """Each keeps what its own team could use, also after a start."""
+        data_svc, source = start(), _with_two_facts(Access.APP)
+        await data_svc.store(source)
+        for team in TEAMS:
+            operation = await data_svc.store(_saved(Operation, ('source',), source, 'stored', (team,)))
+            await operation._init_source()
+            relationship = Relationship(source=source.facts[0], edge='is seen by', target=Fact(trait='team', value=team.name), origin=source.id)
+            relationship.access = team
+            await data_svc.get_service('knowledge_svc').add_relationship(relationship)
+
+        async def values():
+            return {operation.access.name: await _values(operation) for operation in await data_svc.locate('operations')}
+        before = await values()
+        assert {team: [other.name for other in TEAMS if other.name in str(found)] for team, found in before.items()} == {team.name: [team.name] for team in TEAMS}
+        await WAYS_TO_GO[way](data_svc, source)
+        if way == 'remove':
+            await self._delete_what_is_left(data_svc, source)
+        assert await values() == before
+        data_svc = await _restart(data_svc, start)
+        for operation in await data_svc.locate('operations'):
+            await operation._init_source()
+        assert await values() == before
+
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
     async def test_its_relationships_can_still_be_changed(self, start, way):
-        """They stay in the store when the plugin of the fact source is off, so a user can change and delete them there."""
+        """They stay in the store when the plugin of the fact source is off, so a user can change and delete them there. Those of a deleted
+        fact source are there again after a start."""
         data_svc, source = start(), _with_two_facts(Access.RED)
         await data_svc.store(source)
         operation = await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,)))
         await operation._init_source()
         await WAYS_TO_GO[way](data_svc, source)
+        if way == 'remove':
+            await self._delete_what_is_left(data_svc, source)
+            data_svc = await _restart(data_svc, start)
+            [operation] = await data_svc.locate('operations')
+            await operation._init_source()
         for name, expected in {'nothing': [('changed', 'has', 'changed'), ('kept', 'has', 'kept')],
                                'the edge of a relationship': [('changed', 'new', 'changed'), ('kept', 'has', 'kept')],
                                'a relationship is gone': [('kept', 'has', 'kept')], 'every relationship is gone': []}.items():

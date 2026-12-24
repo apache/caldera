@@ -1214,8 +1214,11 @@ class TestInUse:
         for obj in every_first_class():
             obj.store(ram)
             obj.plugin = 'demo'
+        users = [operation(source=Source(id=source.id, name='older values')) for source in ram['sources'] if source.plugin == 'demo' and source.facts]
+        ram['operations'] += users
         with pytest.raises(StopIteration):
             plugin_svc._detach(demo).send(None)
+        assert users and all(user.source.facts for user in users)
         assert [kind for kind, objects in core_objects().items() if any(getattr(obj, 'plugin', '') == 'demo' for obj in objects)] in ([], ['plugins'])
 
     async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, tmp_path, monkeypatch):
