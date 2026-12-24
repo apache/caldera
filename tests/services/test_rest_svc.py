@@ -620,9 +620,11 @@ class TestRestSvc:
         assert not os.path.exists('data/adversaries/123.yml')
 
     @pytest.mark.parametrize('adversary_file_exists', [True, False])
-    def test_delete_adversary_keeps_other_object_with_same_id(self, event_loop, rest_svc, file_svc, adversary_file_exists):
+    def test_delete_adversary_keeps_other_object_with_same_id(self, event_loop, rest_svc, data_svc, file_svc, adversary_file_exists):
         internal_rest_svc = rest_svc(event_loop)
         object_id = str(uuid.uuid4())
+        # core deletes the file of a profile that it has
+        event_loop.run_until_complete(data_svc.store(Adversary(adversary_id=object_id, name='test', description='test', atomic_ordering=[])))
         adversary_file = 'data/adversaries/%s.yml' % object_id
         source_file = 'data/sources/%s.yml' % object_id
         try:
