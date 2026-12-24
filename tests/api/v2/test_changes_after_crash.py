@@ -63,6 +63,7 @@ from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.stopped_clock import stopped_clock
 
 ROOT = Path(__file__).resolve().parents[3]
 NAME = 'example'  # the name and id of everything
@@ -188,7 +189,8 @@ class Server:
 
     async def stored(self):
         """{(kind, id): what it shows} of all that a user can delete or change."""
-        found = {(kind, obj.unique): obj.display for kind, objects in self.services['data_svc'].ram.items() for obj in objects}
+        with stopped_clock():
+            found = {(kind, obj.unique): obj.display for kind, objects in self.services['data_svc'].ram.items() for obj in objects}
         found.update({('facts', fact.unique): '' for fact in await self.services['knowledge_svc'].get_facts({})})
         found.update({('relationships', relationship.edge): '' for relationship in await self.services['knowledge_svc'].get_relationships({})})
         found.update({('payloads', name): '' for name in os.listdir('data/payloads')})

@@ -65,6 +65,7 @@ from app.service.rest_svc import RestService
 from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.stopped_clock import stopped_clock
 
 
 class ServerError(AssertionError):
@@ -669,7 +670,8 @@ def seeded_server(tmp_path_factory, minutes_stand_still):
     try:
         api_server.run(api_server.start())
         api_server.run(api_server.seed())
-        yield api_server
+        with stopped_clock():
+            yield api_server
     finally:
         api_server.run(api_server.stop())
         api_server.loop.close()

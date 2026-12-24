@@ -53,6 +53,7 @@ from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.stopped_clock import stopped_clock
 from tests.wrong_kinds import KINDS
 
 # The ids and names of the test objects that others name.
@@ -194,7 +195,8 @@ class LegacyApi:
         await self.data_svc.store(operation)
 
     def get_objects(self):
-        return {kind: [obj.display for obj in objects] for kind, objects in self.data_svc.ram.items()}
+        with stopped_clock():
+            return {kind: [obj.display for obj in objects] for kind, objects in self.data_svc.ram.items()}
 
     @property
     def saved_kinds(self):

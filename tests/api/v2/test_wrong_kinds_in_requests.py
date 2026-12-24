@@ -15,9 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import datetime
 import json
 import pathlib
 import shutil
+import sys
 from unittest.mock import AsyncMock
 
 import pytest
@@ -38,6 +40,7 @@ from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.stopped_clock import stopped_clock
 from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_places, get_value, make_example
 
 DAY = 24 * 60 * 60  # seconds: an agent that may be silent so long does not turn into a lost one while a test runs
@@ -124,7 +127,8 @@ class Api:
     def get_state(self):
         """Everything that a refused request must leave alone."""
         files = {str(path): path.read_bytes() for path in sorted(pathlib.Path('data').rglob('*')) if path.is_file()}
-        return files, {kind: [obj.display for obj in self.data_svc.ram[kind]] for kind in self.data_svc.ram}
+        with stopped_clock():
+            return files, {kind: [obj.display for obj in self.data_svc.ram[kind]] for kind in self.data_svc.ram}
 
 
 @pytest.fixture
@@ -150,6 +154,29 @@ async def refusal(api):
 
 
 class TestWrongKindsInRequests:
+
+    async def test_only_a_change_is_seen_as_one(self, api, monkeypatch):
+        """The tests compare what is stored before and after a request. How long they take makes no difference, and a change of an
+        operation does, also inside a schedule: of its times, or of anything else."""
+        class LaterTime(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return super().now(tz) + datetime.timedelta(seconds=DAY // 2)
+
+        before = api.get_state()
+        clocks = [module for name, module in sys.modules.items() if name.startswith('app.') and getattr(module, 'datetime', None) is datetime.datetime]
+        assert {Operation.__module__, Agent.__module__} <= {module.__name__ for module in clocks}
+        with monkeypatch.context() as change:
+            for module in clocks:
+                change.setattr(module, 'datetime', LaterTime)
+            assert api.get_state() == before
+        for operation in (api.data_svc.ram['operations'][0], api.data_svc.ram['schedules'][0].task):
+            for name, value in dict(start=operation.start + datetime.timedelta(microseconds=1), finish=BaseWorld.get_current_timestamp(),
+                                    chain=[], autonomous=0).items():
+                with monkeypatch.context() as change:
+                    change.setattr(operation, name, value)
+                    assert api.get_state() != before, name
+        assert api.get_state() == before
 
     async def test_a_value_of_the_wrong_kind_gets_the_refusal_of_any_wrong_value(self, api, refusal):
         """Send a value of the wrong kind in every place of every request, and objects without the parts they need. The answer names
