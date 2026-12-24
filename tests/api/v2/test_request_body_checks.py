@@ -33,6 +33,7 @@ import pytest
 from app.api.v2 import make_app
 from app.api.v2.responses import apispec_request_validation_middleware
 from app.objects.c_adversary import MAX_STEP_DEPTH, Adversary, AdversarySchema, StepField, StepSchema
+from app.objects.c_source import Adjustment, SourceSchema
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.rest_svc import RestService
 
@@ -47,7 +48,6 @@ WITHOUT_MANY_ENTRIES = {
 # Lists that every request body throws away before they are checked. An entry has to go when its list is used.
 THROWN_AWAY = {
     'LinkSchema.facts': 'a link in a body loses its facts',
-    'SourceSchema.adjustments': 'a body gives them as a dictionary, which has a test of its own',
     'VisibilitySchema.adjustments': 'a link in a body loses its visibility',
 }
 
@@ -168,7 +168,7 @@ def assert_time_grows_with(schema, body_of):
 
 class TestTimeGrowsWithTheBody:
     def test_the_lists_are_found(self):
-        assert len(LISTS) >= 42
+        assert len(LISTS) >= 43
         assert set(ALL_LISTS) - set(LISTS) == set(THROWN_AWAY)
         assert {'AdversarySchema.atomic_ordering', 'StepMetadataSchema.executor_facts', 'ObjectiveSchema.goals'} <= set(LISTS)
 
@@ -192,6 +192,22 @@ class TestTimeGrowsWithTheBody:
         schema = request_schemas()['POST /sources']
         assert len(schema.load(dict(name='source', adjustments=adjustments(3))).adjustments) == 3
         assert_time_grows_with(schema, lambda count: dict(name='source', adjustments=adjustments(count)))
+
+    def test_both_forms_of_adjustments(self):
+        """The list that is shown and the form of a file mean the same. An entry of the list has to be whole."""
+        def load(adjustments):
+            return SourceSchema().load(dict(id='source', adjustments=adjustments)).adjustments
+
+        schema = SourceSchema(partial=True)
+        listed = example(schema.load_fields['adjustments'], 2)
+        entry = listed[0]
+        in_file = {entry['ability_id']: {entry['trait']: [dict(value=entry['value'], offset=entry['offset'])]}}
+        assert load(listed) == load(in_file) == [Adjustment(**entry)]
+        assert load(schema.dump(dict(adjustments=load(in_file)))['adjustments']) == load(in_file)
+        assert not schema.validate(dict(adjustments=listed))
+        for name in entry:
+            errors = schema.validate(dict(adjustments=[{key: value for key, value in entry.items() if key != name}]))
+            assert list(errors['adjustments'][0]) == [name]
 
     @pytest.mark.parametrize('ids, named', [('abcd', []), ('abab', ['a', 'b']), ('ccca', ['c'])])
     def test_repeated_step_ids_are_named_once(self, ids, named):

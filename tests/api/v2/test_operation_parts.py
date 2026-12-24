@@ -47,7 +47,6 @@ OLD_WAYS = {
 # Known faults, older than this test: an operation of the v2 API gets copies that go through the schemas.
 LOST_IN_V2 = {
     ('adversary', 'has_repeatable_abilities'): 'the schema does not read it, so the copy says no; an operation does not use it',
-    ('source', 'adjustments'): 'the schema only reads them in the form of a data file, so the copy has none',
     ('planner', 'stopping_conditions'): 'the class only reads them in the form of a data file, so the request fails'}
 
 

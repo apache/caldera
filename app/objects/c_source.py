@@ -34,6 +34,13 @@ class AdjustmentSchema(ma.Schema):
     value = ma.fields.String()
     offset = ma.fields.Integer()
 
+    @ma.validates_schema
+    def check_all_fields(self, data, **_):
+        """A request may leave out fields of a source, but not of an adjustment in it."""
+        missing = [name for name in self.declared_fields if name not in data]  # all of them, also where only one is used
+        if missing:
+            raise ma.ValidationError({name: [self.declared_fields[name].error_messages['required']] for name in missing})
+
     @ma.post_load()
     def build_adjustment(self, data, **_):
         return Adjustment(**data)
@@ -54,9 +61,12 @@ class SourceSchema(ma.Schema):
 
     @ma.pre_load
     def fix_adjustments(self, in_data, **_):
+        """Adjustments come as a list, as a source shows them, or as in a source file: ability id, trait, list of changes."""
         x = []
-        raw_adjustments = in_data.pop('adjustments', {})
-        if raw_adjustments and isinstance(raw_adjustments, dict):
+        raw_adjustments = in_data.pop('adjustments', None)
+        if raw_adjustments is not None and not isinstance(raw_adjustments, dict):
+            x = raw_adjustments
+        elif raw_adjustments:
             for ability_id, adjustments in raw_adjustments.items():
                 for trait, block in adjustments.items():
                     for change in block:
