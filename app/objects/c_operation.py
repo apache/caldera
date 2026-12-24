@@ -24,7 +24,7 @@ import re
 import uuid
 from collections import defaultdict
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import Enum
 from importlib import import_module
 
@@ -412,18 +412,22 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     def _may_still_answer(self, agent: Agent, begin: datetime) -> bool:
         """True if the agent runs a command, or gets one with its next call, and there is still time for the answer. An answer
-        can be lost, so each command has only its own timeout, the longest time between two calls and RESULT_DELAY. An agent
+        can be lost, so each command has only its own timeout, the longest time between two calls and RESULT_DELAY. That counts
+        from the moment the agent got it or, as long as it did not, from the later of `begin` and the moment it could. An agent
         that got several commands starts them one after the other, with the pause of each (its jitter) in between."""
-        def _get_collect_time(link):
-            return link.collect.replace(tzinfo=timezone.utc) if link.collect else begin
+        def _to_seconds(moment):  # whole seconds: a date has an upper limit, a timeout or a jitter has none
+            return int(moment.replace(tzinfo=timezone.utc).timestamp())
 
-        now, next_start = datetime.now(timezone.utc), datetime.min.replace(tzinfo=timezone.utc)
+        def _get_start(link):
+            return _to_seconds(link.collect) if link.collect else max(_to_seconds(begin), _to_seconds(link.given_at))
+
+        now, next_start = _to_seconds(datetime.now(timezone.utc)), 0
         links = [link for link in self.chain if link.paw == agent.paw and (link.collect or link.is_open())]
-        for link in sorted(links, key=_get_collect_time):
-            start = max(next_start, _get_collect_time(link))
-            next_start = start + timedelta(seconds=link.jitter or 0)
+        for link in sorted(links, key=_get_start):
+            start = max(next_start, _get_start(link))
+            next_start = start + int(link.jitter or 0)
             seconds = int(link.executor.timeout or 0) + int(agent.sleep_max) + RESULT_DELAY
-            if not (link.cleanup or link.finish or link.can_ignore()) and now < start + timedelta(seconds=seconds):
+            if not (link.cleanup or link.finish or link.can_ignore()) and now < start + seconds:
                 return True
         return False
 

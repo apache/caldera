@@ -301,6 +301,13 @@ class Link(BaseObject):
         """True if the agent gets the command with its next beacon."""
         return not self.collect and self.status == self.states['EXECUTE']
 
+    @property
+    def given_at(self) -> datetime:
+        """When an agent could get the command first: when it was made or, if it waited for approval, when it was approved."""
+        if self.decision and self.decision['state'] == 'approved':
+            return self.get_timestamp_from_string(self.decision['set_at'])
+        return self.decide
+
     def is_finished(self):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],
                                self.states['ERROR'], self.states['TIMEOUT']]

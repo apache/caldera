@@ -101,7 +101,7 @@ class Clock:
     run, the clock moves on to the next moment at which something is."""
 
     def __init__(self, loop, monkeypatch):
-        self.offset, self.fast, clock = 0.0, False, self
+        self.loop, self.offset, self.fast, clock = loop, 0.0, False, self
         select = loop._selector.select
 
         def _select(timeout=None):
@@ -182,7 +182,13 @@ class User:
     """A signed-in user with a browser."""
 
     def __init__(self, client, cookies, clock):
-        self.client, self.cookies, self.clock = client, cookies, clock
+        self.client, self.cookies, self.clock, self.watch = client, cookies, clock, None
+
+    def start_the_watch(self):
+        """The server's own watch for silent agents, which begins anew with each start of the server."""
+        if self.watch:
+            self.watch.cancel()
+        self.watch = self.clock.loop.create_task(BaseService.get_service('app_svc').start_sniffer_untrusted_agents())
 
     async def ask(self, method, path, expected=(200, 201, 204), **kwargs):
         response = await self.client.request(method, '/api/v2/' + path, cookies=self.cookies, **kwargs)
@@ -222,23 +228,35 @@ class User:
         return bool((await self.find(operation)).finish) and operation not in [found.id for found in running]
 
     async def look(self, operation):
-        """The state that the user sees, and if the operation has an end time."""
-        return (await self.ask('GET', 'operations/' + operation))['state'], bool((await self.find(operation)).finish)
+        """The state that the user sees, and if the operation had an end time just before."""
+        has_end = bool((await self.find(operation)).finish)
+        return (await self.ask('GET', 'operations/' + operation))['state'], has_end
 
     async def links(self, operation):
         return await self.ask('GET', 'operations/%s/links' % operation)
 
-    async def restart_the_server(self):
-        """What a stop and a start of the server do to the operations: the objects are saved, read again, and go on."""
+    async def restart_the_server(self, off=0):
+        """What a stop and a start of the server do to the operations: the objects are saved, read again, and go on. There is no
+        server for `off` seconds."""
         for task in running_operations():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        self.clock.offset += off
+        self.start_the_watch()
         data_svc = BaseService.get_service('data_svc')
         for kind, objects in pickle.loads(pickle.dumps(dict(data_svc.ram))).items():
             data_svc.ram[kind][:] = objects
         resume = asyncio.ensure_future(BaseService.get_service('app_svc').resume_operations())
         await self.clock.pass_time(MINUTE)
         await resume
+
+    async def wait_until(self, condition, limit=HOUR):
+        """Goes on within a second after it is true."""
+        for _ in range(limit):
+            if condition():
+                return
+            await self.clock.pass_time(1)
+        pytest.fail('It did not come true within %d minutes.' % (limit // MINUTE))
 
     async def wait_for_end(self, operation, limit):
         """Seconds until the operation had ended; fails if that takes longer than the limit."""
@@ -285,14 +303,15 @@ def user(event_loop, api_v2_client, api_cookies, clock, monkeypatch, tmp_path):
 
     event_loop.run_until_complete(_prepare())
     known = set(asyncio.all_tasks(event_loop))
-    watch = event_loop.create_task(BaseService.get_service('app_svc').start_sniffer_untrusted_agents())
-    yield User(api_v2_client, api_cookies, clock)
+    user = User(api_v2_client, api_cookies, clock)
+    user.start_the_watch()
+    yield user
 
     async def _end():
         tasks = [task for task in asyncio.all_tasks() if task not in known and task is not asyncio.current_task()]
-        for task in [watch, *tasks]:
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(watch, *tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
     event_loop.run_until_complete(_end())
     BaseWorld._app_configuration.clear()
     BaseWorld._app_configuration.update(before)
@@ -506,9 +525,9 @@ class TestRunningCommand:
         else:
             await getattr(user, way)(operation, state)
 
-    async def add(self, user, operation):
+    async def add(self, user, operation, command='added', jitter=0, **kwargs):
         return await user.ask('POST', 'operations/%s/potential-links' % operation, json=dict(
-            paw='one', executor=dict(name='sh', platform='linux', command='added', cleanup=['undo added'])))
+            paw='one', jitter=jitter, executor=dict(name='sh', platform='linux', command=command, cleanup=['undo ' + command], **kwargs)))
 
     async def wait_for_the_last_step(self, user, agent):
         """It runs for 5 more seconds after this, and the next call of the agent comes 10 seconds later."""
@@ -598,6 +617,47 @@ class TestRunningCommand:
         await user.stop(operation)
         await user.wait_for_end(operation, 10 * MINUTE)
         assert self.saved_log(operation, tmp_path)['run 0']['status'] == 0
+
+    @pytest.mark.parametrize('way', ['added', 'approved'])
+    async def test_command_given_during_the_wait_gets_its_whole_time(self, user, deploy, way):
+        """The operation ended by itself and waits for a long command. Just before that one ends, the user adds another command, or
+        approves one that was added long before. The agent gets it, and its clean-up only after its end."""
+        await change_steps(cleanup=['undo %s'])
+        agent = await deploy(seconds=20)
+        operation = await user.start()
+        await self.wait_for_the_last_step(user, agent)
+        agent.seconds = HOUR + 20
+        await self.add(user, operation, 'long', timeout=2 * HOUR)
+        await user.wait_until(lambda: 'long' in agent.commands)
+        agent.seconds, stored = 20, await user.find(operation)
+        if way == 'approved':
+            stored.autonomous = 0
+            added = await self.add(user, operation)
+            stored.autonomous = 1
+        await user.clock.pass_time(HOUR + 15)
+        assert 'long' not in dict(agent.done) and not stored.finish
+        if way == 'approved':
+            assert added['status'] == Link().states['PAUSE']
+            await user.ask('PATCH', 'operations/%s/links/%s' % (operation, added['id']), json=dict(status=Link().states['EXECUTE']))
+        else:
+            await self.add(user, operation)
+        await user.wait_for_end(operation, 10 * MINUTE)
+        done = dict(agent.done)
+        assert not [command for command in done['added'] if command.startswith('undo')]
+        assert 'undo added' in done and 'undo long' in done
+
+    @pytest.mark.parametrize('number', [10 ** 12, 10 ** 400], ids=lambda number: '%d digits' % len(str(number)))
+    async def test_any_number_of_seconds_can_be_awaited(self, user, deploy, number):
+        """Each number that the server accepts as a timeout or as a pause. The answer arrives, so the operation ends."""
+        await change_steps(timeout=number)
+        agent = await deploy(seconds=2 * MINUTE)
+        operation = await user.start()
+        await user.wait_until(lambda: agent.commands)
+        await self.add(user, operation, jitter=number)
+        await user.wait_until(lambda: 'added' in agent.commands)
+        assert not agent.done
+        await user.stop(operation)
+        await user.wait_for_end(operation, 10 * MINUTE)
 
     @pytest.mark.parametrize('stop', [False, True])
     @planners
