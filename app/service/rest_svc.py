@@ -43,6 +43,10 @@ from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.config_util import CONTACT_SECRETS, select_ability_ids
 
+# The fields of an ability that the legacy API and older files have, and the names that the v2 API writes for the same values. A
+# file can have a value only under one of its names.
+V2_NAMES = dict(platforms=('executors',), technique=('technique_id', 'technique_name'))
+
 
 class RestService(RestServiceInterface, BaseService):
 
@@ -153,12 +157,11 @@ class RestService(RestServiceInterface, BaseService):
         data = self._get_items(data)
         self._check_file_ids(data)
         await self._check_stored_access('abilities', 'ability_id', data, access)
+        contents = []  # of the files: all are checked before the first one is written
         for ab in data:
-            await self._check_ability(ab)
-        r = []
-        for ab in data:
-            r.append(await self._persist_ability(access, ab))
-        return r
+            earlier = next((content for content in reversed(contents) if content and content['id'] == ab.get('id')), None)
+            contents.append(await self._get_ability_content(ab, earlier))
+        return [await self._persist_ability(access, content) if content else [] for content in contents]
 
     async def persist_source(self, access, data):
         """Persist sources. Accepts single source or bulk set of sources.
@@ -834,81 +837,95 @@ class RestService(RestServiceInterface, BaseService):
             a.has_repeatable_abilities = a.check_repeatable_abilities(self.get_service('data_svc').ram['abilities'])
         return [a.display for a in stored_adv]
 
-    async def _persist_ability(self, access, ab):
-        """Persist ability.
+    async def _get_ability_content(self, ab, earlier=None):
+        """Get what the file of an ability will hold. Nothing is written.
 
         The model/format of the incoming ability (i.e. 'ab') is most similar to the ability
         yaml file definition, with a few exceptions:
           - 'platforms' sub-dict has sub executor keys split out versus a joined csv string
           - 'platforms' executor sub-dicts dont have a 'parsers' field
           - 'platforms' executor sub-dicts have a 'timeout' field
+        So a stored ability is updated with the new one, and its executors keep their parsers.
 
-        Update Strategy:
-            'new' ability is the ability dict that is supplied
-            'current' ability is the ability dict as read in directly from yaml file
-            ------------
-            - on new ability, stash executor timeouts and then drop from new ability
-            - on new ability, combine executors that are the same under common platform
-            - on current ability, stash parsers and then drop from current ability
-            - update current ability with new ability
-            - add parsers back in to current ability
-            - save current ability to disk, then re-load ability from file
+        :param ab: Ability to add or update
+        :type ab: dict
+        :param earlier: What an earlier item of the same request puts into this file, if there is one
+        :type earlier: dict
+        :return: The content, None for an ability that is not saved: one without an executor or a tactic that can name a folder
+        :rtype: dict
+        :raises ValidationError: If the ability could not be loaded again from its file or not be shown
+        """
+        ab['id'] = ab.get('id') or str(uuid.uuid4())
+        tactic = ab.get('tactic')
+        if tactic and not isinstance(tactic, str):
+            raise ma.ValidationError(dict(tactic=['Not a valid string.']))
+        if not self._is_file_id(tactic):
+            self.log.debug('Invalid ability tactic "%s". Tactics can only contain '
+                           'alphanumeric characters, hyphens, and underscores.' % tactic)
+            return None
+        ab['tactic'] = tactic.lower()
+        if not ab.get('platforms'):
+            self.log.debug('At least one executor is required to save ability.')
+            return None
+        twice = {v2_name: ['Send either this or "%s".' % name] for name, v2_names in V2_NAMES.items() if name in ab
+                 for v2_name in v2_names if v2_name in ab}
+        if twice:
+            raise ma.ValidationError(twice)
+        if not isinstance(ab.get('requirements'), (list, type(None))):
+            raise ma.ValidationError(dict(requirements=['Not a valid list.']))
+
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % ab['id'], location='abilities')
+        stored = copy.deepcopy(earlier) if earlier else dict(self.strip_yml(file_path)[0][0]) if file_path else {}
+        stored, parsers = await self._strip_parsers_from_ability(self._rename_ability_fields(stored, ab))
+        content = {**stored, **ab}
+        await self._check_ability(content)  # first: parsers can only be added to executors in the right form
+        if any(parsers.values()):
+            content = await self._add_parsers_to_ability(content, parsers)
+            await self._check_ability(content)
+        return content
+
+    @staticmethod
+    def _rename_ability_fields(stored, sent):
+        """Give the values of a stored ability that a request replaces the names that the request has for them."""
+        if 'executors' in stored:
+            platforms = stored.setdefault('platforms', {})
+            for executor in stored.pop('executors') or []:  # the request has the executors, only the parsers are kept
+                parsers = platforms.setdefault(executor['platform'], {}).setdefault(executor.get('name'), {}).setdefault('parsers', {})
+                for parser in executor.get('parsers') or []:
+                    parsers.setdefault(parser['module'], []).extend(parser['parserconfigs'])
+        if 'technique' in sent:
+            stored = {name: value for name, value in stored.items() if name not in V2_NAMES['technique']}
+        elif 'technique' in stored and any(name in sent for name in V2_NAMES['technique']):
+            technique = stored.pop('technique')
+            stored.update(technique_id=technique.get('attack_id'), technique_name=technique.get('name'))
+        return stored
+
+    async def _persist_ability(self, access, content):
+        """Persist ability.
+
         :param access: Current access list
         :type access: dict
-        :param ab: Ability to add or
-        :type ab: dict
+        :param content: What the file of the ability will hold, from _get_ability_content()
+        :type content: dict
         :return: Created / updated ability
         :rtype: Ability
         """
-        # Set ability ID if undefined
-        if not ab.get('id'):
-            ab['id'] = str(uuid.uuid4())
-
-        # Validate ID, used for file creation
-        if not ab.get('id') or not re.fullmatch(r'[a-zA-Z0-9-_]+', ab.get('id')):
-            self.log.debug('Invalid ability ID "%s". IDs can only contain '
-                           'alphanumeric characters, hyphens, and underscores.' % ab.get('id'))
-            return []
-
-        # Validate tactic, used for directory creation, lower case if present
-        if not ab.get('tactic') or not re.fullmatch(r'[a-zA-Z0-9-_]+', ab.get('tactic')):
-            self.log.debug('Invalid ability tactic "%s". Tactics can only contain '
-                           'alphanumeric characters, hyphens, and underscores.' % ab.get('tactic'))
-            return []
-        ab['tactic'] = ab.get('tactic').lower()
-
-        # Validate platforms, ability will not be loaded if empty
-        if not ab.get('platforms'):
-            self.log.debug('At least one executor is required to save ability.')
-            return []
-
-        # Update or create ability
-        _, file_path = await self.get_service('file_svc').find_file_path('{}.yml'.format(ab['id']), location='abilities')
-        if file_path:
-            # Ability exists, update
-            current_ability = dict(self.strip_yml(file_path)[0][0])
-            current_ability, current_parsers = await self._strip_parsers_from_ability(current_ability)
-            current_ability.update(ab)
-            final = await self._add_parsers_to_ability(current_ability, current_parsers)
-            # Get access
-            found_abilities = await self.get_service('data_svc').locate('abilities', dict(ability_id=ab['id']))
-            allowed = found_abilities[0].access if found_abilities else self._get_allowed_from_access(access)
-        else:
-            # Create new ability, create file / directory
-            tactic_dir = os.path.join('data', 'abilities', ab.get('tactic'))
+        data_svc = self.get_service('data_svc')
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % content['id'], location='abilities')
+        found_abilities = await data_svc.locate('abilities', dict(ability_id=content['id'])) if file_path else []
+        allowed = found_abilities[0].access if found_abilities else self._get_allowed_from_access(access)
+        if not file_path:
+            tactic_dir = os.path.join('data', 'abilities', content['tactic'])
             if not os.path.exists(tactic_dir):
                 os.makedirs(tactic_dir)
-            file_path = os.path.join(tactic_dir, '%s.yml' % ab['id'])
-            final = ab
-            # Get access
-            allowed = self._get_allowed_from_access(access)
+            file_path = os.path.join(tactic_dir, '%s.yml' % content['id'])
 
-        await self.get_service('file_svc').save_file(file_path, yaml.dump([final], encoding='utf-8', sort_keys=False),
+        await self.get_service('file_svc').save_file(file_path, yaml.dump([content], encoding='utf-8', sort_keys=False),
                                                      '', encrypt=False)
-        await self.get_service('data_svc').remove('abilities', dict(ability_id=final['id']))
-        await self.get_service('data_svc').load_ability_file(file_path, allowed)
+        await data_svc.remove('abilities', dict(ability_id=content['id']))
+        await data_svc.load_ability_file(file_path, allowed)
 
-        loaded_abilities = await self.get_service('data_svc').locate('abilities', dict(ability_id=final['id']))
+        loaded_abilities = await data_svc.locate('abilities', dict(ability_id=content['id']))
         if not loaded_abilities:
             self.log.error('An error occurred when attempting to load the newly-created ability')
             return {}
@@ -968,16 +985,11 @@ class RestService(RestServiceInterface, BaseService):
             raise ma.ValidationError(errors)
         return content
 
-    async def _check_ability(self, ability):
-        """Raises ValidationError, before anything is written, for an ability that could not be loaded again from its file or
-        not be shown. One without a tactic or an executor is not saved at all."""
-        tactic = ability.get('tactic')
-        if tactic and not isinstance(tactic, str):
-            raise ma.ValidationError(dict(tactic=['Not a valid string.']))
-        if not ability.get('platforms') or not self._is_file_id(tactic):
-            return
-        if not await self._can_load(ability, tactic):
-            wrong = [name for name, value in ability.items() if not await self._can_load({name: value}, tactic)]
+    async def _check_ability(self, content):
+        """Raises ValidationError for the content of an ability file that could not be loaded, or whose ability not be shown."""
+        tactic = content['tactic']
+        if not await self._can_load(content, tactic):
+            wrong = [name for name, value in content.items() if not await self._can_load({name: value}, tactic)]
             raise ma.ValidationError({name: ['The ability cannot be loaded with this. The server log shows the reason.'] for name in wrong or ['_schema']})
 
     async def _can_load(self, ability, tactic):
