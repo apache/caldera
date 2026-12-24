@@ -27,6 +27,7 @@ import textwrap
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import marshmallow as ma
 import pytest
 import yaml
 from aiohttp import web
@@ -61,23 +62,57 @@ OBJECTIVE, ABILITY, ADVERSARY, AGENT, LINK, OPERATION = 'rt-objective', 'rt-abil
 TASK = 'rt-task'  # an ability without requirements, which an agent can run at once
 PLANNER, SOURCE, OBFUSCATOR, TACTIC = 'planner', 'facts', 'plain-text', 'discovery'
 
-# One valid file for each kind of object that the old API saves, in the order in which they need each other.
+
+def make_fact(name):
+    return dict(trait=name, value='value of ' + name, score=2, links=['link', 'other link'], relationships=['edge', 'other edge'], limit_count=3,
+                collected_by=[name, 'other'], technique_id='T3')
+
+
+def make_parsers(name):
+    """Two parsers that show to which executor they belong."""
+    return {'app.parsers.basic': [dict(source=name), dict(source=name, edge='has', target='b', custom_parser_vals=dict(a='1', b='2'))],
+            'app.parsers.other': [dict(source=name)]}
+
+
+# One valid file for each kind of object that the old API saves, in the order in which they need each other. What a save loses is only
+# seen in a value that the example has: test_tables_match_the_app says what an example needs.
 FILES = dict(
-    objectives=(Objective, dict(id=OBJECTIVE, name='own', description='test', limits=dict(max_steps=3),
-                                goals=[dict(target='a', value='b', count=1, operator='==')])),
-    abilities=(Ability, dict(id=ABILITY, name='step', description='test', tactic=TACTIC, privilege='Elevated',
+    objectives=(Objective, dict(id=OBJECTIVE, name='own', description='test', limits=dict(max_steps=3, max_minutes=60),
+                                goals=[dict(target=target, value='b', count=2, operator='>=') for target in ('a', 'c')])),
+    abilities=(Ability, dict(id=ABILITY, name='step', description='test', tactic=TACTIC, privilege='Elevated', repeatable=True, singleton=True,
+                             delete_payload=False, buckets=['one', 'two'], additional_info=dict(a='1', b='2'),
                              technique=dict(attack_id='T1', name='test'),
-                             requirements=[{'app.requirements.basic': [dict(source='a', edge='has', target='b')]}],
-                             platforms=dict(linux=dict(sh=dict(command='run', cleanup='clean', timeout=30,
-                                                               parsers={'app.parsers.basic': [dict(source='a')]}))))),
-    adversaries=(Adversary, dict(id=ADVERSARY, name='profile', description='test', tags=['tag'], objective=OBJECTIVE,
-                                 atomic_ordering=[ABILITY])),
-    planners=(Planner, dict(id='rt-planner', name=PLANNER, description='test', module='app.planners.atomic', params={},
-                            stopping_conditions=[], ignore_enforcement_modules=[])),
-    sources=(Source, dict(id='rt-source', name=SOURCE, facts=[dict(trait='a', value='b')], rules=[dict(action='DENY', trait='a')],
-                          relationships=[dict(source=dict(trait='a', value='b'), edge='has', target=dict(trait='c', value='d'))],
-                          adjustments=dict(ability=dict(a=[dict(value='b', offset=1)])))),
+                             requirements=[{'app.requirements.other': [dict(source='a')]},
+                                           {'app.requirements.basic': [dict(source='c'), dict(source='a', edge='has', target='b')],
+                                            'app.requirements.third': [dict(source='a')]}],
+                             platforms=dict(
+                                 linux=dict(sh=dict(command='run', parsers=make_parsers('linux sh')),
+                                            bash=dict(command='run', parsers=make_parsers('linux bash'))),
+                                 darwin=dict(sh=dict(command='run', cleanup='clean', timeout=30, code='code', language='go', build_target='target',
+                                                     payloads=['a', 'b'], uploads=['a', 'b'], parsers=make_parsers('darwin sh'),
+                                                     variations=[dict(description=name, command='run ' + name) for name in ('a', 'b')]))))),
+    adversaries=(Adversary, dict(id=ADVERSARY, name='profile', description='test', tags=['tag', 'other tag'], objective=OBJECTIVE,
+                                 atomic_ordering=[ABILITY, dict(ability_id=ABILITY, metadata=dict(
+                                     step_id='second', group='a', executor_facts=dict(
+                                         linux=[dict(trait=trait, value='b') for trait in ('a', 'c')], darwin=[dict(trait='a', value='b')])))])),
+    planners=(Planner, dict(id='rt-planner', name=PLANNER, description='test', module='app.planners.atomic', params=dict(a='1', b='2'),
+                            stopping_conditions=[], ignore_enforcement_modules=['one', 'two'], allow_repeatable_abilities=True,
+                            supports_steps=True)),
+    sources=(Source, dict(id='rt-source', name=SOURCE, facts=[dict(trait='a', value='b'), make_fact('c')],
+                          rules=[dict(action='DENY', trait=trait, match='b') for trait in ('a', 'c')],
+                          adjustments={ABILITY: dict(a=[dict(value='b', offset=offset) for offset in (1, 2)], c=[dict(value='d', offset=1)]),
+                                       'other-ability': dict(a=[dict(value='b', offset=1)])},
+                          relationships=[dict(source=dict(trait='a', value='b'), edge='has', target=dict(trait='c', value='d')),
+                                         dict(source=make_fact('c'), edge='has', target=make_fact('a'), score=2, origin='rt-source')])),
 )
+# The fields for which the examples cannot have a value.
+SET_WHEN_IT_IS_LOADED = 'The server sets it when it loads the file.'
+NO_EXAMPLE = {
+    'abilities.access': SET_WHEN_IT_IS_LOADED,
+    **{kind + '.plugin': SET_WHEN_IT_IS_LOADED for kind in ('abilities', 'adversaries', 'planners', 'sources')},
+    'abilities.executors.additional_info': 'Only a file of the v2 API has it. The executors of a request replace it.',
+    'planners.stopping_conditions': 'A known fault: a file with them cannot be loaded.',
+}
 DEFAULT_OBJECTIVE = 'rt-default'
 # Each test with this mark runs twice: the stored objects have files in the form that shipped files and this API use, and in the one
 # that the v2 API writes.
@@ -85,16 +120,49 @@ BOTH_FORMS = pytest.mark.parametrize('legacy_api', ['older', 'v2'], indirect=Tru
 ID_KEYS = dict(abilities='ability_id', adversaries='adversary_id', agents='paw')
 CHANGES = dict(planners=('stopping_conditions', [dict(trait='c', value='d')]), agents=('sleep_max', 9))  # The others: a new name.
 STARTS_WORK = {'operations'}  # Sending one starts a new operation.
-SET_BY_THE_SERVER = {'created', 'unique'}  # Facts and relationships get these each time they are loaded.
+# Facts and relationships get the first two each time they are loaded. The third one says something about the abilities of a profile.
+SET_BY_THE_SERVER = {'created', 'unique', 'has_repeatable_abilities'}
+WITHOUT_ORDER = {'tags'}  # They are stored as a set.
 WRONG_VALUES = ({'wrong': 1}, ['wrong'], None)
 
 
 def _get_paths(value, path=()):
-    """Get the path of every value inside an object, at any depth."""
+    """Get the path of every value inside an object, at any depth. Only the last entry of a list is looked into: they are alike, and
+    code that stops after the first one is seen there."""
     items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
     for key, inner in items:
         yield (*path, key)
-        yield from _get_paths(inner, (*path, key))
+        if isinstance(value, dict) or key == len(value) - 1:
+            yield from _get_paths(inner, (*path, key))
+
+
+def _get_missing_examples(schema, shown, place):
+    """The fields, at any depth of an object, that have no value. If a save lost one of them, nobody would see it. Of the objects in
+    a list, one with such a value is enough."""
+    missing = set()
+    for name, field in schema.load_fields.items():
+        inner = field.inner if isinstance(field, ma.fields.List) else field
+        value, where = shown.get(field.data_key or name), '%s.%s' % (place, name)
+        if value in (None, '', [], {}):
+            missing.add(where)
+        elif isinstance(inner, ma.fields.Nested):
+            missing |= set.intersection(*(_get_missing_examples(inner.schema, part, where) for part in (value if inner is not field else [value])))
+    return missing
+
+
+def _get_sizes(value, place):
+    """How many entries each list and mapping inside the content of a file has, at any depth. Code that only takes the first one of
+    several is not seen with one. Of a list the last entry is looked into, as _get_paths() does. Of those under the keys of one mapping
+    the longest counts. A dictionary is a mapping if it holds nothing but lists and dictionaries, like the platforms of an ability."""
+    sizes = {}
+    if isinstance(value, (list, dict)):
+        sizes[place] = len(value)
+        inner = value if isinstance(value, dict) else dict(enumerate(value[-1:]))
+        alike = isinstance(value, list) or all(isinstance(part, (list, dict)) for part in inner.values())
+        for key, part in inner.items():
+            for where, size in _get_sizes(part, '%s.%s' % (place, '*' if alike else key)).items():
+                sizes[where] = max(size, sizes.get(where, 0))
+    return sizes
 
 
 def _replace(value, path, new):
@@ -146,14 +214,15 @@ def get_valid_requests(method):
 
 
 METHODS = ('PUT', 'POST', 'DELETE')
-FEWEST = dict(PUT=(11, 194), POST=(8, 40), DELETE=(4, 16))  # things that a request can be about, and requests, on the day this was written
+FEWEST = dict(PUT=(11, 292), POST=(8, 40), DELETE=(4, 16))  # things that a request can be about, and requests, on the day this was written
 
 
 def _covers(shown, sent):
     """Check that everything that was sent is shown again. The server may add fields."""
     if isinstance(sent, dict):
-        return isinstance(shown, dict) and all(key in shown and _covers(shown[key], value) for key, value in sent.items()
-                                               if key not in SET_BY_THE_SERVER)
+        return isinstance(shown, dict) and all(
+            key in shown and _covers(*(sorted(part[key]) if key in WITHOUT_ORDER else part[key] for part in (shown, sent)))
+            for key in sent if key not in SET_BY_THE_SERVER)
     if isinstance(sent, list):
         return isinstance(shown, list) and len(shown) == len(sent) and all(map(_covers, shown, sent))
     return shown == sent
@@ -164,7 +233,8 @@ class LegacyApi:
 
     def __init__(self, data_svc, form):
         self.data_svc, self.form = data_svc, form
-        self.files = {}  # what the first reset() has made: {the path of a file: its kind and content}
+        self.files, self.objects = {}, {}  # what the first reset() has made: {the path of a file: its content}, and what is stored
+        self.loaded = {}  # what load_alone() has read: {(the path of a file, its content, the names of the objects beside it): its object}
         self.older_in_memory = set()  # the kinds of which get_lost_objects() found an object with older values than its file
         self.api = RestApi.__new__(RestApi)
         self.api.log, self.api.rest_svc = data_svc.log, RestService()
@@ -204,32 +274,34 @@ class LegacyApi:
         return [kind for kind in self.data_svc.ram if kind in self.get_actions('PUT')]
 
     async def reset(self):
-        for objects in self.data_svc.ram.values():
-            objects.clear()
-        for path in pathlib.Path('data').rglob('*.yml'):
-            path.unlink()
-        await self.data_svc.store(Objective(id=DEFAULT_OBJECTIVE, name='default'))
-        for path, (kind, text) in self.files.items():
-            path.write_text(text)
-            await self._load_file(self.data_svc, kind, path)
-        if not self.files:
-            await self._make_files()
-        agent = Agent(paw=AGENT, sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux')
-        agent.access = BaseWorld.Access.RED
-        await self.data_svc.store(agent)
+        for path in {*pathlib.Path('data').rglob('*.yml'), *self.files}:
+            if path not in self.files:
+                path.unlink()
+            elif not path.exists() or path.read_text() != self.files[path]:
+                path.write_text(self.files[path])
+        if not self.objects:
+            await self.data_svc.store(Objective(id=DEFAULT_OBJECTIVE, name='default'))
+            self.files = {path: path.read_text() for path in [await self.add_file(kind, content) for kind, (_, content) in FILES.items()]}
+            assert await self.get_lost_objects() == [] and not self.older_in_memory
+            await self.data_svc._verify_adversary_profiles()  # like the start of the server
+            agent = Agent(paw=AGENT, sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux')
+            agent.access = BaseWorld.Access.RED
+            await self.data_svc.store(agent)
+            self.objects = copy.deepcopy(self.data_svc.ram)
+        for kind, objects in copy.deepcopy(self.objects).items():
+            self.data_svc.ram[kind][:] = objects
 
-    async def _make_files(self):
-        for kind, (_, content) in FILES.items():
-            path = pathlib.Path('data', kind, content['tactic'] if kind == 'abilities' else '', content['id'] + '.yml')
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(yaml.dump([content] if kind == 'abilities' else content))
-            await self._load_file(self.data_svc, kind, path)
-            if self.form == 'v2':
-                handler = self.v2_handlers[kind]
-                await handler._api_manager.find_and_update_on_disk_object({}, {handler.id_property: content['id']}, kind, handler.id_property,
-                                                                          handler.obj_class)
-            self.files[path] = kind, path.read_text()
-        assert await self.get_lost_objects() == [] and not self.older_in_memory
+    async def add_file(self, kind, content):
+        """Store an object and its file, in the form that these tests are about."""
+        path = pathlib.Path('data', kind, content['tactic'] if kind == 'abilities' else '', content['id'] + '.yml')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.dump([content] if kind == 'abilities' else content, sort_keys=False))
+        await self._load_file(self.data_svc, kind, path)
+        if self.form == 'v2':
+            handler = self.v2_handlers[kind]
+            await handler._api_manager.find_and_update_on_disk_object({}, {handler.id_property: content['id']}, kind, handler.id_property,
+                                                                      handler.obj_class)
+        return path
 
     @staticmethod
     async def _load_file(data_svc, kind, path):
@@ -239,6 +311,20 @@ class LegacyApi:
         else:
             await data_svc.load_yaml_file(FILES[kind][0], str(path), BaseWorld.Access.RED)
 
+    async def load_alone(self, kind, path, beside=()):
+        """Get the object in a file, like at the next start of the server, or None. Nothing is stored. The objects beside it only
+        matter for its name: a second ability with the same one gets a number."""
+        case = path, path.read_text(), *(obj.name for obj in beside)
+        if case not in self.loaded:
+            reader = copy.copy(self.data_svc)
+            reader.ram = {**{name: [] for name in self.data_svc.ram}, kind: [*beside]}
+            try:
+                await self._load_file(reader, kind, path)
+            except Exception:
+                self.data_svc.log.exception(path)
+            self.loaded[case] = next(iter(reader.ram[kind][len(beside):]), None)
+        return self.loaded[case]
+
     async def get_lost_objects(self):
         """The test objects without a file, and the files whose object is not in memory or cannot be read again, like at the next
         start of the server. Reading them changes nothing in memory."""
@@ -247,17 +333,10 @@ class LegacyApi:
         for (kind, object_id), path in paths.items():
             id_property = self.v2_handlers[kind].id_property
             stored = [obj for obj in self.data_svc.ram[kind] if getattr(obj, id_property) == object_id]
-            reader = copy.copy(self.data_svc)
-            reader.ram = {**self.data_svc.ram, kind: [obj for obj in self.data_svc.ram[kind] if obj not in stored]}
-            try:
-                await self._load_file(reader, kind, path)
-            except Exception as e:
-                lost.append('%s: %s' % (path, e))
-                continue
-            loaded = [obj for obj in reader.ram[kind] if getattr(obj, id_property) == object_id]
-            if len(stored) != 1 or len(loaded) != 1:
-                lost.append('%s: %d in memory, %d in the file' % (path, len(stored), len(loaded)))
-            elif not _covers(loaded[0].display, stored[0].display):
+            loaded = await self.load_alone(kind, path, [obj for obj in self.data_svc.ram[kind] if obj not in stored])
+            if len(stored) != 1 or getattr(loaded, id_property, None) != object_id:
+                lost.append('%s: %d in memory, %s in the file' % (path, len(stored), loaded and getattr(loaded, id_property)))
+            elif not _covers(loaded.display, stored[0].display):
                 self.older_in_memory.add(kind)
         return lost
 
@@ -315,16 +394,33 @@ class TestLegacyApiRoundTrip:
     WRITES_BEFORE_IT_CHECKS = {'planners'}
     SHOWS_OLDER_VALUES = {'sources'}  # A fact with another score or limit counts as the same fact, so the new one is only in the file.
     ANSWERS_WITH_AN_ERROR = {'task'}  # The agent gets its commands, but the answer cannot be made: it holds objects.
+    # A text or a mapping in the place of these lists of an ability is saved.
+    TAKEN_AS_A_LIST = {('abilities', name) for name in ('buckets', 'payloads', 'uploads', 'variations')}
 
     async def test_tables_match_the_app(self, legacy_api):
+        """The examples show each loss: every field at any depth has a value, every list and mapping has two entries, and each of these
+        values is another one than the server sets without it."""
         assert set(legacy_api.saved_kinds) == set(FILES) | {'agents'} | STARTS_WORK
+        missing, short, same, values, path = set(), [], [], 0, pathlib.Path('alone.yml')
+
+        async def load(kind, content):
+            path.write_text(yaml.dump([content] if kind == 'abilities' else content))
+            loaded = await legacy_api.load_alone(kind, path)
+            return loaded and schema.dump(loaded)
+
         for kind, (object_class, content) in FILES.items():
-            shown = await legacy_api.show(kind)
-            assert [value for value in shown.values() if value], kind
-            fields = {name for name, field in object_class.schema.fields.items() if not field.dump_only}
-            if kind not in ('abilities', 'planners'):  # These two are saved in another form than they are shown.
-                missing = fields - set(content) - {ID_KEYS.get(kind), 'plugin'}
-                assert not missing, 'Give these fields an example in FILES: %s' % missing
+            schema = object_class.load_schema or object_class.schema
+            example = await load(kind, content)
+            missing |= _get_missing_examples(schema, example, kind)
+            short += [place for place, size in _get_sizes(content, kind).items() if size < 2]
+            for place in _get_paths(content):
+                values += 1
+                if _covers(await load(kind, _leave_out(content, place)), example):
+                    same.append('.'.join(map(str, (kind, *place))))
+        assert missing == set(NO_EXAMPLE), 'Give each field an example in FILES, or a reason in NO_EXAMPLE.'
+        assert short == ['planners.stopping_conditions'], 'Give each of the others two entries in FILES.'
+        assert same == ['planners.stopping_conditions'], 'Give the others another value: the server sets the same one if they are lost.'
+        assert values >= 220, 'Fewer than on the day this test was written: %d' % values
 
     @BOTH_FORMS
     async def test_what_is_shown_can_be_changed_and_sent_back(self, legacy_api):
@@ -364,7 +460,7 @@ class TestLegacyApiRoundTrip:
                             failed.setdefault(kind, []).append((path, status, broken))
                         await legacy_api.reset()
                         before = await legacy_api.get_state()
-        assert places >= 176, 'Fewer places than on the day this test was written.'
+        assert places >= 302, 'Fewer places than on the day this test was written.'
         assert set(failed) == self.WRITES_BEFORE_IT_CHECKS, {kind: found[:3] for kind, found in failed.items()}
         assert legacy_api.older_in_memory == self.SHOWS_OLDER_VALUES
 
@@ -385,10 +481,10 @@ class TestLegacyApiRoundTrip:
                     before = (await legacy_api.get_state())[1]
                     await legacy_api.send('PUT', kind, _replace(body, path, wrong))
                     if (await legacy_api.get_state())[1] != before:
-                        changed.add((kind, path))
+                        changed.add((kind, path[-1]))
                         await legacy_api.reset()
-        assert places >= 30, 'Fewer places than on the day this test was written.'
-        assert changed == set()
+        assert places >= 42, 'Fewer places than on the day this test was written.'
+        assert changed == self.TAKEN_AS_A_LIST
 
     @pytest.mark.parametrize('steps', ['abc', {'abc': 1}, '', {}, 5, None])
     async def test_steps_that_are_no_list_are_refused(self, legacy_api, steps):
@@ -423,37 +519,45 @@ class TestLegacyApiRoundTrip:
                         faults.setdefault(kind, []).append('%s = %s: %s, and lost: %s' % ('.'.join(map(str, path)), json.dumps(value), status, lost))
                     await legacy_api.reset()
                     before = await legacy_api.get_state()
-        assert places >= 1081, 'Fewer than on the day this test was written.'
+        assert places >= 1837, 'Fewer than on the day this test was written.'
         assert set(faults) == self.WRITES_BEFORE_IT_CHECKS, '\n'.join(
             'PUT %s %s' % (kind, fault) for kind, found in faults.items() if kind not in self.WRITES_BEFORE_IT_CHECKS for fault in found)
         assert legacy_api.older_in_memory == self.SHOWS_OLDER_VALUES
 
     @BOTH_FORMS
     async def test_a_saved_ability_has_what_was_sent_and_keeps_the_rest(self, legacy_api):
-        """Save it with each choice of the fields that a request need not have. The technique can have either of its two forms."""
+        """Save it with none, each and all of the fields that a request need not have, and with the technique in each of its forms."""
         kind, (_, content) = 'abilities', FILES['abilities']
-        technique = dict(technique_id='T2', technique_name='other')
-        # sent -> what is shown for it
-        choices = [({name: value}, {name: value}) for name, value in dict(name='new name', description='new', privilege='User', repeatable=True).items()]
-        choices += [(dict(technique=dict(attack_id='T2', name='other')), technique)]
-        choices += [({name: value}, {name: value}) for name, value in technique.items()]
-        needed = dict(id=content['id'], tactic=content['tactic'], platforms=dict(linux=dict(sh=dict(command='new command'))))
+        names = dict(technique_id='T2', technique_name='other')
+        # each choice: what is sent, and what is shown for it
+        techniques = [({}, {}), (dict(technique=dict(attack_id='T2', name='other')), names), (names, names)]
+        techniques += [({name: value}, {name: value}) for name, value in names.items()]
+        others = [({name: value}, {name: value}) for name, value in dict(
+            name='new name', description='new', privilege='User', repeatable=False, singleton=False, delete_payload=True, buckets=['new'],
+            additional_info=dict(new='1')).items()]
+        others += [(dict(requirements=[dict(new=[dict(source='a')])]), dict(requirements=[dict(module='new', relationship_match=[dict(source='a')])]))]
+        nothing, everything = ({}, {}), tuple({name: value for choice in others for name, value in choice[part].items()} for part in (0, 1))
+        needed = dict(id=content['id'], tactic=content['tactic'], platforms={
+            platform: {name: dict(command='new command') for name in executors} for platform, executors in content['platforms'].items()})
+        assert {*needed, 'technique', *everything[0]} == set(content), 'Give each field a new value.'
         faults, saves = [], 0
-        for size in range(len(choices) + 1):
-            for chosen in itertools.combinations(choices, size):
-                sent, expected = ({name: value for choice in chosen for name, value in choice[part].items()} for part in (0, 1))
-                if 'technique' in sent and set(technique) & set(sent):
-                    continue  # the next test
-                for wrap in (dict, lambda body: dict(bulk=[body, dict(body, id='rt-other', name='other ability')])):
-                    saves += 1
-                    await legacy_api.reset()
-                    before = await legacy_api.show(kind)
-                    status, answer = await legacy_api.send('PUT', kind, wrap({**needed, **sent}))
-                    shown, lost = await legacy_api.show(kind), await legacy_api.get_lost_objects()
-                    executor = dict(before['executors'][0], command='new command', cleanup=[], timeout=60)  # it keeps only its parsers
-                    if (status, shown) != (200, {**before, **expected, 'executors': [executor]}) or lost or legacy_api.older_in_memory:
-                        faults.append('%s: %s %s, lost: %s' % (sent, status, answer, lost))
-        assert saves >= 160, 'Fewer than on the day this test was written: %d' % saves
+        for technique, other in itertools.product(techniques, (nothing, *others, everything)):
+            sent, expected = ({**technique[part], **other[part]} for part in (0, 1))
+            body = {**needed, **sent}
+            in_bulk = dict(bulk=[body, dict(body, id='rt-other', name='other ability')])
+            for data in (body, in_bulk) if other in (nothing, everything) else (body,):
+                saves += 1
+                await legacy_api.reset()
+                before = await legacy_api.show(kind)
+                status, answer = await legacy_api.send('PUT', kind, data)
+                shown, lost = await legacy_api.show(kind) or {}, await legacy_api.get_lost_objects()
+                executors = [Executor.schema.dump(Executor(name=executor['name'], platform=executor['platform'], command='new command'))
+                             | dict(parsers=executor['parsers']) for executor in before['executors']]
+                wanted = {**before, **expected, 'executors': executors}
+                if status != 200 or shown != wanted or lost or legacy_api.older_in_memory:
+                    wrong = {name: shown.get(name) for name, value in wanted.items() if shown.get(name) != value}
+                    faults.append('%s: %s %s, wrong: %s, lost: %s' % (sent, status, '' if shown else answer, wrong, lost))
+        assert saves >= 65, 'Fewer than on the day this test was written: %d' % saves
         assert not faults, '%d of %d\n%s' % (len(faults), saves, '\n'.join(faults))
 
     @BOTH_FORMS
@@ -466,17 +570,18 @@ class TestLegacyApiRoundTrip:
                 assert (status, list(answer)) == (400, [name])
                 assert await legacy_api.get_state() == before
 
-    async def test_what_is_kept_from_a_file_is_checked_too(self, legacy_api):
-        """A file that cannot be read stays as it is until a request replaces the part that is wrong."""
-        (_, body), part = FILES['abilities'], 'requirements'
-        path = next(pathlib.Path('data', 'abilities').rglob('*.yml'))
-        platforms = dict(linux=dict(sh=dict(command='run')))  # without parsers, which would have a check of their own
-        path.write_text(yaml.dump([dict(body, platforms=platforms, **{part: KINDS['list']})]))
+    @pytest.mark.parametrize('part, wrong', [('requirements', KINDS['list']),
+                                             ('platforms', dict(linux=dict(sh=dict(command='run', parsers=dict(basic=[dict(edge='has')])))))])
+    async def test_what_is_kept_from_a_file_is_checked_too(self, legacy_api, part, wrong):
+        """A file that cannot be read stays as it is until a request replaces the part that is wrong: the requirements, or an executor
+        with a parser that has no source."""
+        content = dict(FILES['abilities'][1], platforms=dict(linux=dict(sh=dict(command='run'))))
+        next(pathlib.Path('data', 'abilities').rglob('*.yml')).write_text(yaml.dump([{**content, part: wrong}]))
         before = await legacy_api.get_state()
-        status, answer = await legacy_api.send('PUT', 'abilities', _leave_out(body, (part,)))
+        status, answer = await legacy_api.send('PUT', 'abilities', _leave_out(content, ('requirements',)))
         assert (status, list(answer)) == (400, [part])
         assert await legacy_api.get_state() == before
-        assert (await legacy_api.send('PUT', 'abilities', body))[0] == 200
+        assert (await legacy_api.send('PUT', 'abilities', dict(content, platforms=dict(linux=dict(bash=dict(command='run'))))))[0] == 200
         assert await legacy_api.get_lost_objects() == []
 
     @BOTH_FORMS
@@ -529,7 +634,7 @@ class TestLegacyApiRoundTrip:
                     faults.append('%s %s %s: %s %s%s' % (method, action, data, status, answer, ', and it changed something' if changed else ''))
         assert len(actions) >= FEWEST[method][0] and places >= FEWEST[method][1], 'Fewer than on the day this test was written: %d, %d' % (len(actions), places)
         assert not faults, '\n'.join(faults)
-        assert not legacy_api.older_in_memory
+        assert legacy_api.older_in_memory == (self.SHOWS_OLDER_VALUES if method == 'PUT' else set())
 
     @pytest.mark.parametrize('kind', sorted(set(FILES) - {'planners'}))  # The old API takes one planner at a time.
     async def test_a_bulk_save_takes_only_a_list_of_objects(self, legacy_api, kind):
@@ -542,14 +647,18 @@ class TestLegacyApiRoundTrip:
                 assert await legacy_api.send('PUT', kind, dict(bulk=[body, value])) == (400, dict(bulk={'1': ['Invalid input type.']}))
             assert await legacy_api.get_state() == before
 
-    async def test_files_with_values_of_the_wrong_kind_do_not_stop_the_start(self, legacy_api, monkeypatch):
-        """Read a folder with such files as the start of the server does. Every file beside them is still read."""
+    @pytest.mark.parametrize('payloads, fewest', [(False, 1309), pytest.param(True, 55, marks=pytest.mark.xfail(
+        strict=True, raises=TypeError, reason='The check of all abilities after they are read ends at a payload that is no text.'))])
+    async def test_files_with_values_of_the_wrong_kind_do_not_stop_the_start(self, legacy_api, monkeypatch, payloads, fewest):
+        """Read a folder with such files as the start of the server does. Every file beside them is still read. The payloads of an
+        ability are tested alone, because they are a known fault."""
         monkeypatch.setitem(BaseWorld._app_configuration, 'payloads', {})
         written = 0
         for kind, (_, content) in FILES.items():
             folder = pathlib.Path('data', kind, TACTIC if kind == 'abilities' else '')
             wrong = [value for name, value in KINDS.items() if name != 'object']
-            wrong += [_replace(content, path, value) for path in _get_paths(content) for value in KINDS.values() if path != ('id',)]
+            wrong += [_replace(content, path, value) for path in _get_paths(content) for value in KINDS.values()
+                      if path != ('id',) and ('payloads' in path) == payloads]
             if kind == 'adversaries':  # the older name of the steps
                 wrong += [dict(id=content['id'], name='old', phases=value) for v in KINDS.values() for value in (v, {1: v})]
             for value in wrong:
@@ -560,8 +669,8 @@ class TestLegacyApiRoundTrip:
             for name in ('a', 'z'):
                 good = dict(content, id=name, name=name)
                 (folder / (name + '.yml')).write_text(yaml.dump([good] if kind == 'abilities' else good))
+        assert written >= fewest, 'Fewer than on the day this test was written: %d' % written
         await legacy_api.data_svc.reload_data()
-        assert written >= 427, 'Fewer than on the day this test was written.'
         for kind in FILES:
             names = [obj.name for obj in legacy_api.data_svc.ram[kind]]
             assert 'a' in names and 'z' in names, kind

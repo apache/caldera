@@ -533,7 +533,8 @@ class TestRestSvc:
     async def test_persist_objective_keeps_limits_that_are_not_sent(self, init_base_world, data_svc, file_svc):
         access = {'access': [BaseWorld.Access.RED]}
         try:
-            for sent, stored in (({'limits': {'max_steps': 5}}, {'max_steps': 5}), ({}, {'max_steps': 5}), ({'limits': {}}, {})):
+            limits = {'max_steps': 5, 'max_minutes': 60}
+            for sent, stored in (({'limits': limits}, limits), ({}, limits), ({'limits': {}}, {})):
                 saved = await RestService().persist_objective(access, {'id': 'limits-kept', 'name': 'kept', **sent})
                 assert saved[0]['limits'] == stored
         finally:
