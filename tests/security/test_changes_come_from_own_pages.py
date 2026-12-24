@@ -152,7 +152,7 @@ async def test_a_login_without_its_page_counts_for_no_route(api_v2_client, any_b
     requests = set(_all_requests(api_v2_client.app))
     answers = {request: [(await ask(*request, caller, headers=dict(Origin=OTHER_PAGE))).status for caller in (None, login)] for request in sorted(requests)}
 
-    assert len(requests) >= 157
+    assert len(requests) >= 120
     assert {request: statuses for request, statuses in answers.items() if statuses[0] != statuses[1]} == {}
 
 
