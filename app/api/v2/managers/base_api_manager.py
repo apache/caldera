@@ -67,9 +67,12 @@ class BaseApiManager(BaseWorld):
                           key=lambda x: 0 if x[sort] == self._data_svc.get_config(f"objects.{ram_key}.default") else 1)
         return sorted_objs
 
+    @classmethod
+    def dump_object_with_filters(cls, obj: Any, include: List[str] = None, exclude: List[str] = None) -> dict:
+        return cls.filter_fields(obj.display, include, exclude)
+
     @staticmethod
-    def dump_object_with_filters(obj: Any, include: List[str] = None, exclude: List[str] = None) -> dict:
-        dumped = obj.display
+    def filter_fields(dumped: dict, include: List[str] = None, exclude: List[str] = None) -> dict:
         if include:
             exclude_attributes = list(set(dumped.keys()) - set(include))
             exclude = set(exclude + exclude_attributes) if exclude else exclude_attributes

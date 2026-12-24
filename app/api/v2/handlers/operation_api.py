@@ -100,14 +100,13 @@ class OperationApi(BaseObjectApi):
     async def get_operations_summary(self, request: web.Request):
         remove_props = ['chain', 'host_group', 'source', 'visibility']
         access = await self.get_request_permissions(request)
-        operations = await self.get_all_objects(request)
+        query = request['querystring']
         operations_mod = []
-        for op in operations:
-            op['agents'] = self._api_manager.get_agents(op)
-            op['hosts'] = await self._api_manager.get_hosts(op, access)
-            for prop in remove_props:
-                op.pop(prop, None)
-            operations_mod.append(op)
+        # The filters come last: they choose the fields of the answer, not what the agents and hosts are made of.
+        for op in self._api_manager.find_and_dump_objects(self.ram_key, access, query.get('sort', 'name')):
+            agents, hosts = self._api_manager.get_agents(op), await self._api_manager.get_hosts(op, access)
+            shown = self._api_manager.filter_fields(op, query.get('include'), [*query.get('exclude', ()), *remove_props])
+            operations_mod.append(dict(shown, agents=agents, hosts=hosts))
         return web.json_response(operations_mod)
 
     @aiohttp_apispec.docs(tags=['operations'],

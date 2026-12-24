@@ -223,6 +223,10 @@ class TestOperationInEachStage:
 class TestDeletedAgents:
     GONE = dict(paw='paw-of-gone', host='host-of-gone')
 
+    def _add_agent(self, client):
+        """The first one, so that others get links after it."""
+        client.data_svc.ram['agents'].insert(0, Agent(executors=['sh'], platform='linux', privilege='Elevated', host_ip_addrs=['192.0.2.1'], **self.GONE))
+
     async def _names(self, client, operation):
         """Which names of the agent each route has in its answer."""
         answers = await client.answers(operation, self.GONE['paw'])
@@ -240,8 +244,7 @@ class TestDeletedAgents:
     @pytest.mark.parametrize('is_finished', [True, False])
     async def test_every_route_still_names_the_agent_and_its_host(self, client, is_finished):
         """Also when the operation has taken its list of agents anew since, and after a restart of the server."""
-        gone = Agent(executors=['sh'], platform='linux', privilege='Elevated', host_ip_addrs=['192.0.2.1'], **self.GONE)
-        client.data_svc.ram['agents'].insert(0, gone)  # the first one, so that others get links after it
+        self._add_agent(client)
         operation = await client.create()
         await operation._init_source()
         await operation._load_objective(client.data_svc)
@@ -270,6 +273,18 @@ class TestDeletedAgents:
         lost |= await names_less()
         await self._check_summary(client, operation)
         assert lost == LESS_ALWAYS | (set() if is_finished else LESS_WHILE_IT_RUNS)
+
+    @pytest.mark.parametrize('query', ['exclude=id', 'exclude=chain', 'include=chain', 'include=name'])
+    async def test_the_choice_of_fields_does_not_change_the_agents_and_hosts(self, client, query):
+        """Another agent has the paw of the deleted agent now."""
+        self._add_agent(client)
+        operation = await client.create()
+        await client.plan_links(operation)
+        await client.data_svc.remove('agents', dict(paw=self.GONE['paw']))
+        await client.data_svc.store(Agent(group='blue', username='blue', host_ip_addrs=['192.0.2.2'], **self.GONE))
+        whole, chosen = [json.loads((await client.request('GET', '/operations/summary' + end))[1])[0] for end in ('', '?' + query)]
+        assert (chosen['agents'], chosen['hosts']) == (whole['agents'], whole['hosts'])
+        assert whole['hosts'][self.GONE['host']]['host_ip_addrs'] == ['192.0.2.1'] and 'chain' not in chosen
 
 
 class TestTextsInARequest:

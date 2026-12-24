@@ -15,13 +15,16 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Asks each v2 route that has an id for the objects of every owner. A team gets its own objects and the shared ones.
+"""Asks each v2 route that reads for the objects of every owner, by id and as a list. A team gets its own objects and the
+shared ones. And asks each route that can choose the fields of its answer for every choice: a team never gets more than
+without one.
 
 The routes come from the app and the kinds of objects from the data service, so a new one is tested without a change here.
 """
 
 import base64
 import inspect
+import json
 import pkgutil
 import re
 from importlib import import_module
@@ -33,9 +36,12 @@ import app.objects
 from app.api.v2 import make_app
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
+from app.objects.c_planner import Planner
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_variation import Variation
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -45,7 +51,25 @@ KEYS = {Access.RED: {'KEY': 'ADMIN123'}, Access.BLUE: {'KEY': 'BLUEADMIN123'}}
 OWNERS = (Access.RED, Access.BLUE, Access.HIDDEN, Access.APP)
 PARAMETER = r'{(\w+)(?::(?:[^{}]|{[^{}]*})*)?}'
 ROUTES = sorted({route.resource.canonical for route in make_app(mock.MagicMock()).router.routes()
-                 if route.method == 'GET' and re.search(PARAMETER, route.resource.canonical)})
+                 if route.method == 'GET'})
+FILTERS = ('include', 'exclude')
+
+
+def _filter_routes():
+    """The routes that take the names of fields to show or to leave out, each with the fields of its objects."""
+    return {(route.method, route.resource.canonical): set(route.handler.__self__.schema().fields)
+            for route in make_app(mock.MagicMock()).router.routes() if route.method != 'HEAD'
+            for schema in getattr(route.handler, '__schemas__', []) if schema['location'] == 'querystring'
+            if set(FILTERS) <= set(schema['schema'].fields)}
+
+
+def _values(part, path=()):
+    """Every value in an answer with its place, and how long each list is."""
+    if isinstance(part, dict):
+        return {value for name, item in part.items() for value in _values(item, (*path, name))}
+    if isinstance(part, list):
+        return {(path, 'length', len(part))}.union(*(_values(item, path) for item in part))
+    return {(path, 'value', repr(part))}
 
 
 def _store(ram, owner):
@@ -54,13 +78,16 @@ def _store(ram, owner):
         import_module('app.objects.%s' % module.name)
     object_id, text = 'id-of-%s' % owner.name, 'text of %s' % owner.name
     executor = Executor('sh', 'linux', command=text, variations=[Variation(text, text)])
-    link = Link(command=base64.b64encode(text.encode()).decode(), paw=object_id, id=object_id, executor=executor,
-                ability=Ability(ability_id=object_id, name=text))
+    # The operation of a team has a link for the paw of the agent of each team.
+    links = [Link(command=base64.b64encode(text.encode()).decode(), paw='id-of-%s' % agent.name, host='host-of-%s' % agent.name,
+                  id=object_id if agent == owner else '%s-%s' % (object_id, agent.name), executor=executor,
+                  ability=Ability(ability_id=object_id, name=text)) for agent in (KEYS if owner in KEYS else [owner])]
     for cls in FirstClassObjectInterface.__subclasses__():
         if not cls.__module__.startswith('app.objects.'):
             continue
         parameters = inspect.signature(cls).parameters
-        values = dict(name=text, description=text, host=text, executors=[executor] if cls.__name__ == 'Ability' else ['sh'])
+        values = dict(name=text, description=text, username=text, host='host-of-%s' % owner.name, host_ip_addrs=[text],
+                      executors=[executor] if cls.__name__ == 'Ability' else ['sh'])
         id_name = next(name for name in ('id', '%s_id' % cls.__name__.lower(), 'paw', 'name') if name in parameters)
         values[id_name] = object_id
         values.update({name: None for name, parameter in parameters.items() if name not in values and
@@ -69,20 +96,29 @@ def _store(ram, owner):
         obj = made(**{name: value for name, value in values.items() if name in parameters})
         obj.access = owner
         if cls.__name__ == 'Operation':
-            obj.adversary, obj.chain = Adversary(name=text), [link]
+            obj.adversary, obj.planner, obj.chain = Adversary(name=text), Planner('planner', text), links
+            obj.set_start_details()
+            obj.finish = obj.get_current_timestamp()
         obj.store(ram)
 
 
 @pytest.fixture
-async def ask(api_v2_client):
-    ram = BaseService.get_service('data_svc').ram
+async def ask(api_v2_client, monkeypatch):
+    ram, knowledge_svc = BaseService.get_service('data_svc').ram, BaseService.get_service('knowledge_svc')
+    monkeypatch.setattr(BaseService.get_service('event_svc'), 'fire_event', mock.AsyncMock())  # nobody listens here
     for owner in OWNERS:
         _store(ram, owner)
+        object_id = 'id-of-%s' % owner.name
+        fact = Fact('trait', 'text of %s' % owner.name, source=object_id)
+        relationship = Relationship(source=fact, edge='edge', target=fact, origin=object_id)
+        fact.access = relationship.access = owner
+        await knowledge_svc.add_fact(fact)
+        await knowledge_svc.add_relationship(relationship)
     assert len(ram) >= 11 and all(len(objects) >= len(OWNERS) for objects in ram.values())
 
-    async def ask(team, route, owner):
+    async def ask(team, route, owner, method='GET', **filters):
         path = re.sub(PARAMETER, 'id-of-%s' % owner.name, route)
-        response = await api_v2_client.get('/api/v2' + path, headers=KEYS[team], json={})
+        response = await api_v2_client.request(method, '/api/v2' + path, headers=KEYS[team], json={}, params=filters)
         return response.status, await response.text()
     return ask
 
@@ -98,5 +134,25 @@ async def test_a_team_gets_what_it_can_use(ask):
                     assert owner in (team, Access.APP), (team, route, owner)
                     shown.add((route, team, owner))
     # these show what belongs to the own team and to everyone
-    assert len({route for route, _, _ in shown}) >= 13 and len(ROUTES) >= 20
+    assert len({route for route, _, _ in shown}) >= 26 and len(ROUTES) >= 39
     assert len(shown) == len({route for route, _, _ in shown}) * 4
+
+
+async def test_the_choice_of_fields_shows_nothing_more(ask):
+    """Whoever leaves out a field gets the rest as it is without that choice. So nothing in an answer may depend on a field
+    that the caller can take away."""
+    routes, chosen = _filter_routes(), 0
+    for (method, route), fields in routes.items():
+        for team in KEYS:
+            for owner in KEYS if re.search(PARAMETER, route) else [team]:
+                status, answer = await ask(team, route, owner, method)
+                assert status < 500, (method, route, owner)
+                whole = json.loads(answer)
+                shown = whole if isinstance(whole, dict) else whole[0] if whole else {}
+                for field in sorted(fields.union(shown)):
+                    for name in FILTERS:
+                        filtered_status, filtered = await ask(team, route, owner, method, **{name: field})
+                        more = _values(json.loads(filtered)) - _values(whole)
+                        assert (filtered_status, more) == (status, set()), (team, method, route, owner, name, field)
+                        chosen += len(filtered) < len(answer)
+    assert len(routes) >= 32 and chosen >= 900, (len(routes), chosen)
