@@ -193,9 +193,8 @@ class OperationApiManager(BaseApiManager):
                               relationships=data.get('relationships', [])))
         link.apply_id(agent.host)
         link.plaintext_command = link.command
-        unset = set(planning_svc.re_variable.findall(planning_svc.decode_bytes(link.command))) if is_step else ()
-        if unset:
-            raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command.")
+        if is_step:
+            self._require_values(link.command)
         refusal = operation.get_refusal(link)
         if refusal:
             raise JsonHttpForbidden(refusal)
@@ -322,6 +321,13 @@ class OperationApiManager(BaseApiManager):
     def _require_command(command: str):
         if not command:
             raise JsonHttpBadRequest('\'command\' is a required field for link executor.')
+
+    def _require_values(self, encoded_command: str):
+        """A planner gives no step whose command still has a variable."""
+        planning_svc = self.services['planning_svc']
+        unset = set(planning_svc.re_variable.findall(planning_svc.decode_bytes(encoded_command)))
+        if unset:
+            raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command.")
 
     async def get_agent(self, operation: Operation, data: dict):
         paw = data['paw']
