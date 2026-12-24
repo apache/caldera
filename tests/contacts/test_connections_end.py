@@ -18,6 +18,7 @@
 """No contact or tunnel keeps a connection that it does not serve: that of a client that is no agent, or has left."""
 
 import asyncio
+import contextlib
 import contextvars
 import importlib
 
@@ -48,6 +49,14 @@ async def listening(init_base_world, app_svc, contact_svc, data_svc, file_svc, t
     """All contacts and tunnels, started on free ports -> (name, server) of each that takes connections, and what it took"""
     servers, taken, before, name = [], [], asyncio.all_tasks(), contextvars.ContextVar('name')
     create_server = asyncio.base_events.BaseEventLoop.create_server
+    init_protocol = asyncio.StreamReaderProtocol.__init__
+
+    def init_protocol_that_closes_nothing(protocol, reader, serve=None, *args, **kwargs):
+        """As in Python 3.11.2. A newer Python closes the connection of a client whose service fails."""
+        async def serve_and_keep(*streams):
+            with contextlib.suppress(Exception):
+                await serve(*streams)
+        init_protocol(protocol, reader, serve and serve_and_keep, *args, **kwargs)
 
     async def recording_create_server(loop, protocol_factory, *args, **kwargs):
         def make_protocol():
@@ -63,6 +72,7 @@ async def listening(init_base_world, app_svc, contact_svc, data_svc, file_svc, t
     monkeypatch.setitem(BaseWorld._app_configuration, 'main', LocalSettings())
     monkeypatch.setattr(app_svc, '_application', web.Application())
     monkeypatch.setattr(asyncio.base_events.BaseEventLoop, 'create_server', recording_create_server)
+    monkeypatch.setattr(asyncio.StreamReaderProtocol, '__init__', init_protocol_that_closes_nothing)
     for contact in CONTACTS:
         name.set(contact)
         await contact_svc.register_contact(importlib.import_module('app.contacts.%s' % contact).Contact(app_svc.get_services()))
