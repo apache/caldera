@@ -20,6 +20,8 @@ from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.managers.ability_api_manager import AbilityApiManager
+from app.api.v2.responses import JsonHttpBadRequest
+from app.api.v2.schemas.ability_schemas import AbilityFileRequestSchema
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.objects.c_ability import Ability, AbilitySchema
 
@@ -35,6 +37,7 @@ class AbilityApi(BaseObjectApi):
         router.add_get('/abilities', self.get_abilities)
         router.add_get('/abilities/{ability_id}', self.get_ability_by_id)
         router.add_post('/abilities', self.create_ability)
+        router.add_post('/abilities/upload', self.create_abilities_of_file)
         router.add_put('/abilities/{ability_id}', self.create_or_update_ability)
         router.add_patch('/abilities/{ability_id}', self.update_ability)
         router.add_delete('/abilities/{ability_id}', self.delete_ability)
@@ -73,6 +76,21 @@ class AbilityApi(BaseObjectApi):
     async def create_ability(self, request: web.Request):
         ability = await self.create_on_disk_object(request)
         return web.json_response(ability.display)
+
+    @aiohttp_apispec.docs(tags=['abilities'], summary='Creates the abilities of a file.',
+                          description='Creates every ability of a YAML file, or none if one of them is refused. The file has one '
+                                      'ability or a list of them, as Caldera stores them ("id", "platforms") or as this API shows '
+                                      'them ("ability_id", "executors"). An ability with an id that exists already is refused.')
+    @aiohttp_apispec.form_schema(AbilityFileRequestSchema)
+    @aiohttp_apispec.response_schema(AbilitySchema(many=True),
+                                     description='The created abilities, in the order of the file.')
+    async def create_abilities_of_file(self, request: web.Request):
+        access = await self.get_request_permissions(request)
+        upload = request['form']['file']
+        if not isinstance(upload, web.FileField):
+            raise JsonHttpBadRequest('The form field "file" has no file')
+        abilities = await self._api_manager.create_abilities_of_file(upload.file, access)
+        return web.json_response([ability.display for ability in abilities])
 
     @aiohttp_apispec.docs(tags=['abilities'], summary='Replaces an existing ability.',
                           description='Replaces an ability based on the `AbilitySchema` values provided '
