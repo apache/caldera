@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import glob
 import importlib.util
 import json
@@ -550,6 +551,20 @@ class TestDataService:
         assert {name: name in loaded for name in contents} == dict(a_good=True, b_shape=False, c_yaml=False, d_good=True)
         logged = ' '.join(str(argument) for entry in log.error.call_args_list for argument in entry.args)
         assert log.error.call_count == 2 and 'b_shape.yml' in logged and 'c_yaml.yml' in logged
+
+    @pytest.mark.parametrize('module', ['app.planners.atomic', 'app.planners.other'])
+    async def test_two_planner_files_with_the_same_id_are_two_planners(self, data_svc, tmp_path, module):
+        """Whoever copies the file of a planner and changes its name has both, also when only the values are other ones."""
+        data_svc, planner = copy.copy(data_svc), 'id: "1"\nname: %s\nmodule: %s\nparams: {depth: %d}\n'
+        data_svc.ram = dict(planners=[])
+        (tmp_path / 'planners').mkdir()
+        (tmp_path / 'planners' / 'a.yml').write_text(planner % ('first', 'app.planners.atomic', 1))
+        (tmp_path / 'planners' / 'b.yml').write_text(planner % ('second', module, 2))
+        for _ in range(2):  # the second time as after a restart, with the planners of the saved state
+            await data_svc._load_planners(Plugin(data_dir=str(tmp_path), access=BaseWorld.Access.RED))
+            assert {p.name: (p.module, p.params) for p in data_svc.ram['planners']} == {
+                'first': ('app.planners.atomic', dict(depth=1)), 'second': (module, dict(depth=2))}
+            assert len(data_svc.ram['planners']) == 2
 
     async def test_only_the_atomic_planner_of_core_is_marked_for_steps(self, data_svc):
         await data_svc._load_planners(Plugin(data_dir='data', access=BaseWorld.Access.RED))

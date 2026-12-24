@@ -21,13 +21,12 @@ from app.objects.c_planner import Planner
 
 
 class TestPlannerStore:
-    def test_store_finds_a_planner_by_its_id_or_name(self):
+    def test_store_finds_a_planner_by_its_name(self):
         ram = dict(planners=[])
         stored = Planner(name='first', planner_id='1').store(ram)
-        assert Planner(name='renamed', planner_id='1').store(ram) is stored
-        assert Planner(name='renamed', planner_id='2', description='same name').store(ram) is stored
-        assert Planner(name='second', planner_id='2').store(ram) is not stored
-        assert [(p.name, p.planner_id) for p in ram['planners']] == [('renamed', '1'), ('second', '2')]
+        assert Planner(name='first', planner_id='2', description='same name').store(ram) is stored
+        assert Planner(name='second', planner_id='1').store(ram) is not stored
+        assert [(p.name, p.planner_id) for p in ram['planners']] == [('first', '1'), ('second', '1')]
         assert stored.description == 'same name'
 
     @pytest.mark.parametrize('field, value', [

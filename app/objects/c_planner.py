@@ -98,14 +98,11 @@ class Planner(FirstClassObjectInterface, BaseObject):
         self.supports_steps = supports_steps
 
     def store(self, ram):
-        """A stored planner is found by its id, so that it can be renamed, else by its name."""
-        existing = next((p for p in ram['planners'] if p.planner_id == self.planner_id), None) or \
-            self.retrieve(ram['planners'], self.unique)
+        existing = self.retrieve(ram['planners'], self.unique)
         if not existing:
             ram['planners'].append(self)
             return self.retrieve(ram['planners'], self.unique)
         else:
-            existing.update('name', self.name)
             existing.update('stopping_conditions', self.stopping_conditions)
             existing.update('params', self.params)
             existing.update('plugin', self.plugin)

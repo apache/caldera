@@ -84,4 +84,5 @@ class PlannerApi(BaseObjectApi):
                                      description='JSON dictionary representation of the replaced Planner.')
     async def update_planner(self, request: web.Request):
         planner = await self.update_on_disk_object(request)
+        await self.save_state()  # The next start takes a planner that was saved under another name for a second one.
         return web.json_response(planner.display)

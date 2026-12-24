@@ -20,9 +20,11 @@ import pytest
 import yaml
 
 from http import HTTPStatus
+from unittest.mock import AsyncMock, patch
 
 from app.objects.c_planner import Planner
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
@@ -115,6 +117,33 @@ class TestPlannersApi:
         assert error in answer['error'] if error else answer['name'] == name
         names = {p.planner_id: p.name for p in await BaseService.get_service('data_svc').locate('planners')}
         assert names == {'123': '123test planner' if error else name, '456': 'atomic'}
+
+    async def test_rename_one_of_two_planners_with_the_same_id(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
+        """The planner of the file with this id gets the new name, also in the saved state. The other one stays, and a refused change
+        leaves both as they were."""
+        monkeypatch.chdir(tmp_path)
+        data_svc, app_svc = BaseService.get_service('data_svc'), BaseService.get_service('app_svc')
+        planners = [Planner(name='copy', planner_id='1', module='own'), Planner(name='shipped', planner_id='1', module='app.planners.atomic')]
+        for planner in planners:
+            planner.access = BaseWorld.Access.RED
+            await data_svc.store(planner)
+        path = tmp_path / 'data' / 'planners' / '1.yml'
+        path.parent.mkdir(parents=True)
+        path.write_text(yaml.dump(dict(id='1', name='shipped', module='app.planners.atomic')))
+        for sent, status, names in ((dict(name='copy'), HTTPStatus.BAD_REQUEST, ['copy', 'shipped']),
+                                    (dict(name='renamed', params={'a': 1}), HTTPStatus.OK, ['copy', 'renamed'])):
+            with patch.object(app_svc, 'save_state', new_callable=AsyncMock) as save_state:
+                resp = await api_v2_client.patch('/api/v2/planners/1', cookies=api_cookies, json=sent)
+            assert resp.status == status
+            assert [p.name for p in await data_svc.locate('planners')] == names
+            assert yaml.safe_load(path.read_text())['name'] == names[1]
+            assert save_state.await_count == (status == HTTPStatus.OK)
+        assert (await resp.json())['name'] == 'renamed'
+        assert await data_svc.locate('planners') == planners
+        assert [(p.module, p.params) for p in planners] == [('own', {}), ('app.planners.atomic', {'a': 1})]
+        with patch.object(data_svc, 'load_yaml_file', side_effect=OSError):
+            assert (await api_v2_client.patch('/api/v2/planners/1', cookies=api_cookies, json=dict(name='again'))).status >= 500
+        assert [p.name for p in planners] == ['copy', 'renamed']
 
     async def test_update_planner_cannot_set_module(self, api_v2_client, api_cookies, test_planner, mocker):
         # A PATCH keeps the planner's stored `module`, while a legitimate field
