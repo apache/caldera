@@ -19,6 +19,7 @@ import ast
 import asyncio
 import inspect
 import logging
+import os
 import pickle
 import textwrap
 import time
@@ -596,6 +597,74 @@ class TestJobsThatGoOn:
         conf = Path(__file__).parents[2] / 'conf'
         shipped = {**BaseWorld.strip_yml(conf / 'default.yml')[0], **BaseWorld.strip_yml(conf / 'agents.yml')[0]}
         assert {name: seconds for name, (_, seconds) in SECONDS.items()} == {name: shipped[name] for name in SECONDS}
+
+
+class TestChangedAbilityFiles:
+    """The server loads ability files again that have changed. Others get their turn meanwhile, and can change something, too."""
+
+    REFRESH = 60
+
+    @pytest.fixture
+    def folder(self, monkeypatch, tmp_path):
+        """The abilities of a plugin, with a clock that only a test moves."""
+        clock = SimpleNamespace(now=time.time())
+        monkeypatch.setattr('app.service.app_svc.time', SimpleNamespace(time=lambda: clock.now, monotonic=lambda: clock.now))
+        monkeypatch.chdir(tmp_path)
+        abilities = tmp_path / 'watched' / 'abilities'
+        abilities.mkdir(parents=True)
+
+        def write(name, ability_id):
+            path = abilities / name
+            path.write_text('- {id: %s, name: %s, tactic: discovery}' % (ability_id, ability_id))
+            os.utime(path, (clock.now, clock.now))
+        return SimpleNamespace(clock=clock, write=write, delete=lambda name: (abilities / name).unlink(),
+                               plugin=Plugin(name='watched', enabled=True, data_dir=str(abilities.parent)))
+
+    async def _watch(self, monkeypatch, folder, rounds, seconds, meanwhile=None):
+        """Runs some rounds -> the ids of the stored abilities after each. To read a file takes some seconds. In the first one
+        `meanwhile` is called."""
+        monkeypatch.setattr(BaseService, '_services', {})
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(ability_refresh=self.REFRESH))
+        app_svc, data_svc, stored, left, real_sleep = AppService(None), DataService(), [], [meanwhile] if meanwhile else [], asyncio.sleep
+        await data_svc.store(folder.plugin)
+
+        async def read(*args):
+            abilities = await DataService.read_ability_file(data_svc, *args)
+            folder.clock.now += seconds
+            if left:
+                left.pop()(folder)
+            return abilities
+
+        async def sleep(wait):
+            stored.append(sorted(ability.ability_id for ability in data_svc.ram['abilities']))
+            if len(stored) > rounds:
+                raise _StopWatcher
+            folder.clock.now += wait
+            await real_sleep(0)
+
+        monkeypatch.setattr(data_svc, 'read_ability_file', read)
+        folder.clock.now -= 1  # the first wait began before the files were written
+        with mock.patch('app.service.app_svc.asyncio.sleep', new=sleep), pytest.raises(_StopWatcher):
+            await app_svc.watch_ability_files()
+        return stored[1:]
+
+    @pytest.mark.parametrize('meanwhile, stored', [
+        (lambda folder: None, [['old'], ['old']]),
+        (lambda folder: folder.write('a.yml', 'new'), [[], ['new']]),
+        (lambda folder: folder.delete('a.yml'), [[], []]),
+        (lambda folder: setattr(folder.plugin, 'enabled', False), [[], []]),
+    ], ids=['nothing', 'changed', 'deleted', 'plugin turned off'])
+    async def test_what_happens_while_a_file_is_read(self, monkeypatch, folder, meanwhile, stored):
+        folder.write('a.yml', 'old')
+        assert await self._watch(monkeypatch, folder, 2, 5, meanwhile) == stored
+
+    async def test_a_round_that_takes_longer_than_the_time_between_two(self, monkeypatch, folder):
+        """Each file is loaded, also one that is new in a folder that was looked at before."""
+        names = ['a', 'b', 'c']
+        for name in names:
+            folder.write(name + '.yml', name)
+        stored = await self._watch(monkeypatch, folder, 2, self.REFRESH, lambda folder: folder.write('d.yml', 'd'))
+        assert stored == [names, [*names, 'd']]
 
 
 class TestScheduleTimes:

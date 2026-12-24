@@ -529,23 +529,44 @@ class AppService(AppServiceInterface, BaseService):
                 self.log.error('Error serving the pages of plugin=%s, %s' % (plugin.name, e))
 
     async def watch_ability_files(self):
+        took = 0  # seconds of the last round: others get their turn in it, so a file can change after its folder was read
         while True:
             refresh = self._get_seconds('ability_refresh')
             await asyncio.sleep(refresh)
+            started = time.monotonic()
             try:
                 plugins = [p for p in await self.get_service('data_svc').locate('plugins', dict(enabled=True)) if p.data_dir]
-                plugins.append(Plugin(data_dir='data'))
+                plugins.append(Plugin(data_dir='data', enabled=True))
                 for p in plugins:
                     files = (os.path.join(rt, fle) for rt, _, f in os.walk(p.data_dir+'/abilities') for fle in f if
-                             self._is_modified_within(os.path.join(rt, fle), refresh))
+                             self._is_modified_within(os.path.join(rt, fle), refresh + took + time.monotonic() - started))
                     for f in files:
                         if not f.endswith(('.yml', '.yaml')):
                             self.log.debug('[%s] Skipping non YML file %s' % (p.name, f))
                             continue
                         self.log.debug('[%s] Reloading %s' % (p.name, f))
-                        await self.get_service('data_svc').load_ability_file(filename=f, access=p.access)
+                        await self._load_changed_ability_file(f, p)
             except Exception as e:  # must not end the watch for good
                 self.log.error('Looking for changed ability files failed, it goes on: %r' % e, exc_info=True)
+            took = time.monotonic() - started
+
+    async def _load_changed_ability_file(self, filename, plugin):
+        """Read an ability file in a thread, so that others do not wait. If somebody changes or deletes the file or turns the plugin off
+        meanwhile, nothing is stored: who did that has seen to it, or the next round does."""
+        data_svc, version = self.get_service('data_svc'), self._get_version(filename)
+        abilities = await asyncio.get_running_loop().run_in_executor(None, lambda: asyncio.run(data_svc.read_ability_file(filename, plugin.access)))
+        if plugin.enabled and version == self._get_version(filename):
+            for ability in abilities:
+                await data_svc.store_with_file(ability, filename)
+
+    @staticmethod
+    def _get_version(path):
+        """Another value after each change of a file, None if there is none."""
+        try:
+            status = os.stat(path)
+            return status.st_mtime_ns, status.st_size, status.st_ino
+        except OSError:
+            return None
 
     @staticmethod
     def _is_modified_within(path, seconds):

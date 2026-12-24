@@ -284,13 +284,14 @@ class Files(Feed):
             for name, target in (('gone.yml', 'nowhere'), ('itself.yml', 'itself.yml'), ('through.yml', (first / '0.yml').absolute() / 'x')):
                 (folder / name).symlink_to(target)
         (last / 'good.yml').write_text(yaml.safe_dump([dict(item, id='good')]))
-        load = self.services['data_svc'].load_ability_file
+        store = self.services['data_svc'].store_with_file
 
-        async def watched(filename, access):
-            await load(filename=filename, access=access)
-            self.turns += [ability for ability in self.services['data_svc'].ram['abilities'] if ability.ability_id == 'good' == Path(filename).stem]
+        async def watched(ability, filename):
+            stored = await store(ability, filename)
+            self.turns += [stored] if stored.ability_id == 'good' else []
+            return stored
 
-        self.services['data_svc'].load_ability_file = watched
+        self.services['data_svc'].store_with_file = watched
         return len(contents) + 8
 
 
