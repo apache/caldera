@@ -31,7 +31,7 @@ class AgentApiManager(BaseApiManager):
         if ability_id:
             deployment_abilities.extend(await self._data_svc.locate('abilities', {'ability_id': ability_id, **access}))
         else:
-            for deployment_id in list(self.get_config(name='agents', prop='deployments')):
+            for deployment_id in self.get_ids('deployments', name='agents'):
                 deployment_abilities.extend(await self._data_svc.locate('abilities', {'ability_id': deployment_id}))
 
         raw_abilities = []

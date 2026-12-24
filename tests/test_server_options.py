@@ -119,7 +119,8 @@ class Installation:
         beacon = base64.b64encode(json.dumps(dict(paw='agent', platform='linux', executors=['sh'])).encode())
         requests = dict(plugins=('GET', '/api/v2/plugins', None), agents=('GET', '/api/v2/agents', None),  # before the new agent
                         agent=('POST', '/beacon', beacon), page=('GET', '/', None), api=('GET', '/api/v2/health', None),
-                        docs=('GET', '/api/docs/swagger.json', None), nothing=('GET', '/api/v2/nothing', None))
+                        docs=('GET', '/api/docs/swagger.json', None), nothing=('GET', '/api/v2/nothing', None),
+                        deploy=('GET', '/api/v2/deploy_commands', None))
         self.answers, texts = {}, {}
         async with aiohttp.ClientSession('http://%s:%s' % address, timeout=aiohttp.ClientTimeout(60)) as session:
             for name, (method, path, data) in requests.items():
@@ -395,6 +396,6 @@ class TestChangedSettings:
         path = Path('conf/agents.yml')
         path.write_text(text)
         installation.run(meanwhile=lambda: BaseWorld.set_config('agents', 'untrusted_timer', 5))
-        assert _statuses(installation.answers)['agent'] == 200
+        assert _statuses(installation.answers)['agent'] == _statuses(installation.answers)['deploy'] == 200
         installation.run()
         assert BaseWorld.get_config(name='agents') == yaml.safe_load(path.read_text()) == dict(untrusted_timer=5)
