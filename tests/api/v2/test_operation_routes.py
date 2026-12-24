@@ -233,13 +233,15 @@ class TestDeletedAgents:
         summary = json.loads((await client.request('GET', '/operations/summary'))[1])[0]
         assert set(summary['agents']) == {link.paw for link in operation.chain}
         assert set(summary['hosts']) == {link.host for link in operation.chain} >= {agent['host'] for agent in summary['agents'].values()}
-        gone = summary['agents'][self.GONE['paw']]
-        assert (gone['status'], gone['trusted'], gone['platform'], len(gone['links'])) == ('dead', False, 'linux', 1)
+        gone, host = summary['agents'][self.GONE['paw']], summary['hosts'][self.GONE['host']]
+        assert (gone['status'], gone['trusted'], len(gone['links'])) == ('dead', False, 1)
+        assert (gone['privilege'], gone['host_ip_addrs'], host['host_ip_addrs']) == ('Elevated', ['192.0.2.1'], ['192.0.2.1'])
 
     @pytest.mark.parametrize('is_finished', [True, False])
     async def test_every_route_still_names_the_agent_and_its_host(self, client, is_finished):
         """Also when the operation has taken its list of agents anew since, and after a restart of the server."""
-        await client.data_svc.store(Agent(executors=['sh'], platform='linux', **self.GONE))
+        gone = Agent(executors=['sh'], platform='linux', privilege='Elevated', host_ip_addrs=['192.0.2.1'], **self.GONE)
+        client.data_svc.ram['agents'].insert(0, gone)  # the first one, so that others get links after it
         operation = await client.create()
         await operation._init_source()
         await operation._load_objective(client.data_svc)

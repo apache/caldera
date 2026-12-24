@@ -369,10 +369,10 @@ class OperationApiManager(BaseApiManager):
         return agents
 
     def _find_agent_of_link(self, operation: Operation | None, link: dict) -> Agent | None:
-        """The agent on the server or, if it was deleted, the one that the operation still has in its list. An agent of the
-        other team can have the same paw. It is another one, unless it is in that list."""
+        """The agent on the server or, if it was deleted, the one that the operation knows. An agent of the other team can have
+        the same paw. It is another one, unless the operation knows it."""
         paw = link.get('paw')
-        known = [agent for agent in operation.agents if agent.paw == paw] if operation else []
+        known = [agent for agent in (*operation.agents, *operation.agents_used.values()) if agent.paw == paw] if operation else []
         stored = self.find_object('agents', {'paw': paw})
         if stored and operation and stored.belongs_to_other_team(operation.access):
             stored = None

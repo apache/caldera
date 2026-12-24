@@ -27,6 +27,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from enum import Enum
 from importlib import import_module
+from types import MappingProxyType
 
 import marshmallow as ma
 
@@ -126,6 +127,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
     # The id of the fact source that the operation has saved. An operation restored from a data/object_store saved before
     # this attribute existed does not have it.
     saved_source_id = None
+    # By paw: the agents that got a link, also one that is not in the list `agents` any more.
+    agents_used = MappingProxyType({})
 
     # Defaults on the class, because operations restored from an older saved state do not run the constructor.
     # Values are plain data, so that an older version can still load a state saved by this one.
@@ -245,6 +248,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def add_link(self, link):
         link.added_at = self.get_current_timestamp()
         self.chain.append(link)
+        self.agents_used = {**self.agents_used, **{agent.paw: agent for agent in self.agents if agent.paw == link.paw}}
 
     def has_link(self, link_id):
         return any(lnk.id == link_id for lnk in self.potential_links + self.chain)
