@@ -173,7 +173,7 @@ class TestRestSvc:
             stored = serving_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation[0]['id'])))
             objective = stored[0].display['objective']
             assert objective
-            assert objective['name'] == 'default'
+            assert 'default' == objective['name']
         finally:
             asyncio.set_event_loop(event_loop)
             serving_loop.close()
@@ -199,7 +199,7 @@ class TestRestSvc:
         monkeypatch.setattr(Operation, 'run', wait_on_a_future_nothing_else_holds)
         try:
             event_loop.run_until_complete(create_then_collect_garbage())
-            assert destroyed == []
+            assert not destroyed
         finally:
             for task in asyncio.all_tasks(event_loop):
                 task.cancel()
