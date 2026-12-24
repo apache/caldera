@@ -59,6 +59,9 @@ class JsonHttpConflict(JsonHttpErrorResponse, web.HTTPConflict):
 class JsonHttpRequestEntityTooLarge(JsonHttpErrorResponse, web.HTTPRequestEntityTooLarge):
     """An HTTP 413 response with a json formatted body."""
 
+    def __init__(self, error, details=None, max_size=0, **kwargs):  # aiohttp asks for the limit, but uses it only in a text of its own
+        super().__init__(error, details, max_size=max_size, **kwargs)
+
 
 class JsonHttpInternalServerError(JsonHttpErrorResponse, web.HTTPInternalServerError):
     """An HTTP 500 response with a json formatted body."""
