@@ -670,7 +670,7 @@ class TestJobs:
         """A job can work before the server is ready, for example on a schedule that is due at once."""
         [start] = [node for node in ast.walk(ast.parse(inspect.getsource(server.run_tasks))) if isinstance(node, ast.Try) and node.finalbody]
         started = {node.args[0].func.attr for step in start.body for node in ast.walk(step)
-                   if isinstance(node, ast.Call) and ast.unparse(node.func) == 'loop.create_task'}
+                   if isinstance(node, ast.Call) and ast.unparse(node.func) == 'run_in_background'}
         found, jobs = {}, started - {'validate_requirements'}  # that one only checks the installed programs
 
         def watch(call):

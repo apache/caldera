@@ -53,6 +53,7 @@ from app.service.learning_svc import LearningService
 from app.service.planning_svc import PlanningService
 from app.service.plugin_svc import PluginService
 from app.service.rest_svc import RestService
+from app.utility.background_task import run_in_background
 from app.utility.base_object import AppConfigGlobalVariableIdentifier
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import ensure_local_config, warn_about_agent_names
@@ -158,12 +159,12 @@ def run_tasks(services, run_vue_server=False):
     # service captures at construction time (asyncio.get_event_loop() in
     # __init__) is a different loop that never runs, and tasks created on it
     # never start.  Schedule background work on the running loop instead,
-    # e.g. asyncio.get_running_loop().create_task() inside a coroutine.
+    # with run_in_background() inside a coroutine.
     asyncio.set_event_loop(loop)
     restored = False
     state_saved = True  # or there is nothing new to save
     try:
-        loop.create_task(app_svc.validate_requirements())
+        run_in_background(app_svc.validate_requirements(), 'The check of the requirements')
         # the facts first: restoring the objects records on them which team they belong to
         loop.run_until_complete(knowledge_svc.restore_state())
         loop.run_until_complete(data_svc.restore_state())
@@ -201,11 +202,11 @@ def run_tasks(services, run_vue_server=False):
         )
         loop.run_until_complete(RestApi(services).enable())
         loop.run_until_complete(auth_svc.set_login_handlers(services))
-        loop.create_task(app_svc.start_sniffer_untrusted_agents())
-        loop.create_task(app_svc.resume_operations())
-        loop.create_task(app_svc.run_scheduler())
-        loop.create_task(learning_svc.build_model())
-        loop.create_task(app_svc.watch_ability_files())
+        run_in_background(app_svc.start_sniffer_untrusted_agents(), 'The search for agents that have gone silent')
+        run_in_background(app_svc.resume_operations(), 'Resuming the saved operations')
+        run_in_background(app_svc.run_scheduler(), 'The scheduler')
+        run_in_background(learning_svc.build_model(), 'Building the model of the learning service')
+        run_in_background(app_svc.watch_ability_files(), 'The watch over the ability files')
         loop.run_until_complete(start_server())
         loop.run_until_complete(event_svc.fire_event(exchange="system", queue="ready"))
         if run_vue_server:

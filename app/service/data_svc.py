@@ -45,6 +45,7 @@ from app.objects.secondclass.c_parser import Parser
 from app.objects.secondclass.c_requirement import Requirement, RequirementSchema
 from app.service.interfaces.i_data_svc import DataServiceInterface
 from app.service.plugin_svc import plugin_of
+from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -272,8 +273,7 @@ class DataService(DataServiceInterface, BaseService):
             self.ram[collection] = []
 
     async def load_data(self, plugins=()):
-        loop = asyncio.get_event_loop()
-        loop.create_task(self._load(plugins))
+        run_in_background(self._load(plugins), 'Loading the data of the plugins')
 
     async def reload_data(self, plugins=()):
         await self._load(plugins)
