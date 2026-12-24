@@ -52,7 +52,6 @@ _plugin_application = ContextVar('plugin_application', default=None)
 Error = namedtuple('Error', ['name', 'msg', 'optional'])
 
 PLUGIN_STOP_TIMEOUT = 5  # seconds that each plugin gets to stop
-SECONDS = dict(ability_refresh=(1, 60), untrusted_timer=(0, 90))  # setting -> its lowest value, and the one in the shipped file
 SERVED_AT_ONCE = 100  # agents that one record of SERVED_AGENTS has at most
 MAGMA_DIST = 'plugins/magma/dist'
 
@@ -89,7 +88,7 @@ class AppService(AppServiceInterface, BaseService):
         self._served_before = set()  # the agents that got some before the server ended without saving, and have not come back
 
     async def start_sniffer_untrusted_agents(self):
-        next_check = self._get_seconds('untrusted_timer', name='agents')
+        next_check = self.get_seconds('untrusted_timer', name='agents')
         while True:
             await asyncio.sleep(next_check + 1)
             try:
@@ -100,7 +99,7 @@ class AppService(AppServiceInterface, BaseService):
 
     async def _find_silent_agents(self) -> float:
         """Trust no agent any more that has been silent for too long -> the seconds until the next one can be"""
-        next_check = untrusted_timer = self._get_seconds('untrusted_timer', name='agents')
+        next_check = untrusted_timer = self.get_seconds('untrusted_timer', name='agents')
         for a, last_seen in await self._get_trusted_agents():
             try:
                 silence_time = (datetime.now(timezone.utc) - last_seen).total_seconds()
@@ -113,23 +112,6 @@ class AppService(AppServiceInterface, BaseService):
             except Exception as e:  # must not keep the search from the other agents
                 self.log.error('Nobody knows whether agent %s has gone silent: %r' % (a.paw, e), exc_info=True)
         return next_check
-
-    def _get_seconds(self, prop: str, name: str = 'main') -> int:
-        """A setting that is a number of seconds, for a job that must not end. Up to 5.3.0 the server also saved other values in
-        its settings files: a number as text is taken as the number, and one that is none gives way to the shipped value."""
-        lowest, shipped = SECONDS[prop]
-        value = None
-        try:
-            value = self.get_config(prop, name)
-            seconds = int(value)
-            float(seconds)  # the clock of the event loop needs one
-        except (AttributeError, OverflowError, TypeError, ValueError):  # the first one: the settings file is there but holds none
-            seconds = None
-        if seconds is None or seconds < lowest:
-            self.log.warning('The setting %s is not a number of seconds from %d on: %r. This job uses %d instead.' % (
-                prop, lowest, value, shipped))
-            return shipped
-        return seconds
 
     async def _get_trusted_agents(self):
         """The trusted agents, each with the time of its last call. An operation keeps an agent that was deleted. It counts
@@ -531,7 +513,7 @@ class AppService(AppServiceInterface, BaseService):
     async def watch_ability_files(self):
         took = 0  # seconds of the last round: others get their turn in it, so a file can change after its folder was read
         while True:
-            refresh = self._get_seconds('ability_refresh')
+            refresh = self.get_seconds('ability_refresh')
             await asyncio.sleep(refresh)
             started = time.monotonic()
             try:

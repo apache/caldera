@@ -21,7 +21,7 @@ import yaml
 from datetime import datetime, timezone
 from marshmallow import ValidationError
 
-from app.utility.base_world import AccessSchema, BaseWorld, PrivilegesSchema
+from app.utility.base_world import SECONDS, AccessSchema, BaseWorld, PrivilegesSchema
 
 
 class TestBaseWorld:
@@ -34,7 +34,7 @@ class TestBaseWorld:
     def reset_config(self):
         BaseWorld.apply_config(**self.default_config)
         yield
-        BaseWorld._app_configuration = dict()
+        BaseWorld.clear_config()
 
     @pytest.fixture
     def yaml_file(self, tmpdir):
@@ -59,6 +59,19 @@ class TestBaseWorld:
     def test_set_prop_from_config(self):
         BaseWorld.set_config(name='main', prop='newprop', value='unittest')
         assert BaseWorld.get_config(name='main', prop='newprop') == 'unittest'
+
+    @pytest.mark.usefixtures('reset_config')
+    @pytest.mark.parametrize('name', SECONDS)
+    def test_a_setting_that_is_no_number_of_seconds_is_named_once(self, caplog, name):
+        """For each value that it has had, and again if a right one came between."""
+        lowest, shipped = SECONDS[name]
+        for value, seconds, named in [
+                ('often', shipped, True), ('often', shipped, False), ('', shipped, True), (float('nan'), shipped, True), (None, shipped, True),
+                (lowest, lowest, False), (None, shipped, True), (lowest - 1, shipped, True), (True, shipped, True), (str(lowest + 5), lowest + 5, False)]:
+            caplog.clear()
+            BaseWorld.get_config()[name] = value
+            assert [BaseWorld.get_seconds(name) for _ in range(3)] == [seconds] * 3
+            assert [name in line and repr(value) in line and str(shipped) in line for line in caplog.messages] == [True] * named
 
     def test_encode_and_decode_string(self):
         plaintext = 'unit testing string'

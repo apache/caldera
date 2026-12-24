@@ -42,13 +42,13 @@ from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
 from app.objects.secondclass.c_link import Link
-from app.service.app_svc import SECONDS, AppService
+from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.utility.base_service import BaseService
-from app.utility.base_world import BaseWorld
+from app.utility.base_world import SECONDS, BaseWorld
 
 
 @pytest.fixture
@@ -503,6 +503,7 @@ class TestJobsThatGoOn:
         is ... for a settings file that holds nothing."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(BaseService, '_services', {})
+        monkeypatch.setattr(BaseWorld, '_unusable_settings', {})
         app_svc, data_svc, abilities = AppService(None), DataService(), tmp_path / 'data' / 'abilities'
         abilities.mkdir(parents=True)
         (abilities / 'new.yml').write_text('- {id: new, name: new, executors: []}')
@@ -534,7 +535,7 @@ class TestJobsThatGoOn:
         pauses, _, logged = await start('start_sniffer_untrusted_agents', value)
         usable = value in ('120', 120, 0)
         assert (bool(agent.trusted), pauses[0]) == (trusted, (int(value) if usable else SECONDS['untrusted_timer'][1]) + 1)
-        assert any('untrusted_timer' in line for line in logged) != usable
+        assert sum('untrusted_timer' in line for line in logged) == (not usable)  # once, although each round asks for it
 
     async def test_an_agent_that_cannot_be_looked_at_does_not_shield_the_next(self, start):
         agents = [Agent(paw='odd'), Agent(paw='silent')]
@@ -578,7 +579,7 @@ class TestJobsThatGoOn:
     async def test_the_ability_files_are_read_as_often_as_the_setting_says(self, start, value, pause):
         pauses, abilities, logged = await start('watch_ability_files', value)
         assert (set(pauses), abilities) == ({pause}, ['new'])
-        assert any('ability_refresh' in line for line in logged) == (pause != 30)
+        assert sum('ability_refresh' in line for line in logged) == (pause != 30)
 
     async def test_a_file_that_cannot_be_looked_at_is_left_out(self, start):
         for name, target in (('a.yml', 'a.yml'), ('b.yml', 'new.yml/b.yml'), ('c.yml', 'nowhere')):

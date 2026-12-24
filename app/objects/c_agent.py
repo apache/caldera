@@ -113,7 +113,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
     @property
     def status(self):
         now = datetime.now(timezone.utc)
-        untrusted_buffer = int(self.get_config(name='agents', prop='untrusted_timer'))
+        untrusted_buffer = self.get_seconds('untrusted_timer', name='agents')
         time_diff = (now - self.last_seen).total_seconds()
         expired = time_diff > int(self.sleep_max) + untrusted_buffer
         if self._marked_for_stop:
@@ -390,7 +390,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
     async def _get_configured_abilities(self, data_svc, prop):
         """Get the abilities named by a setting that all teams share: those of this agent's team and the shared ones."""
         abilities = []
-        for i in self.get_config(name='agents', prop=prop) or []:
+        for i in self.get_ids(prop, name='agents'):
             for a in await data_svc.locate('abilities', match=dict(ability_id=i)):
                 if a.access in (self.Access.APP, self.access):
                     abilities.append(a)

@@ -100,9 +100,9 @@ class ContactService(ContactServiceInterface, BaseService):
                 return agent, []
             return agent, await self._get_instructions(agent)
         agent = await self.get_service('data_svc').store(
-            Agent.load(dict(sleep_min=self.get_config(name='agents', prop='sleep_min'),
-                            sleep_max=self.get_config(name='agents', prop='sleep_max'),
-                            watchdog=self.get_config(name='agents', prop='watchdog'),
+            Agent.load(dict(sleep_min=self.get_seconds('sleep_min', name='agents'),
+                            sleep_max=self.get_seconds('sleep_max', name='agents'),
+                            watchdog=self.get_seconds('watchdog', name='agents'),
                             **kwargs))
         )
         await self._add_agent_to_operation(agent)

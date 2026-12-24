@@ -34,6 +34,9 @@ from app.utility.config_util import hash_config_creds, write_config_file
 
 MAX_ERROR_LENGTH = 1000  # characters of an error that a report shows
 
+# a setting that is a number of seconds -> its lowest value, and the one in the shipped file
+SECONDS = dict(ability_refresh=(1, 60), sleep_max=(0, 60), sleep_min=(0, 30), untrusted_timer=(0, 90), watchdog=(0, 0))
+
 
 class BaseWorld:
     """
@@ -41,6 +44,7 @@ class BaseWorld:
     """
 
     _app_configuration = dict()
+    _unusable_settings = dict()  # (configuration, setting) -> its value that the log has named
 
     re_base64 = re.compile('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', flags=re.DOTALL)
     TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
@@ -65,6 +69,7 @@ class BaseWorld:
     @staticmethod
     def clear_config():
         BaseWorld._app_configuration = {}
+        BaseWorld._unusable_settings = {}
 
     @staticmethod
     def get_config(prop=None, name=None):
@@ -72,6 +77,43 @@ class BaseWorld:
         if prop:
             return BaseWorld._app_configuration[name].get(prop)
         return BaseWorld._app_configuration[name]
+
+    @classmethod
+    def get_seconds(cls, prop: str, name: str = 'main') -> int:
+        """A setting that is a number of seconds, for work that must go on whatever the setting holds. Up to 5.3.0 the server also
+        saved other values in its settings files: a number as text counts as the number, and for one that is none the shipped value does."""
+        lowest, shipped = SECONDS[prop]
+
+        def convert(value):
+            seconds = int(value)
+            float(seconds)  # the clock of the event loop needs one
+            return None if isinstance(value, bool) or seconds < lowest else seconds  # YAML takes a word such as off for a bool
+        return cls._get_usable_config(prop, name, convert, shipped, 'a number of seconds from %d on' % lowest)
+
+    @classmethod
+    def get_ids(cls, prop: str, name: str = 'main') -> list:
+        """A setting that is a list of ids, for work that must go on whatever the setting holds. If it is none, no id counts, also
+        not the shipped ones: what an id stands for may run on an agent, and nobody asked for that."""
+        return cls._get_usable_config(prop, name, lambda value: None if value and isinstance(value, str) else list(value or ()), [], 'a list of ids')
+
+    @classmethod
+    def _get_usable_config(cls, prop, name, convert, otherwise, wanted):
+        """The setting as convert returns it. If that is None or an error, `otherwise` counts and the log names the setting, but once
+        for each value: this is asked for whenever an agent calls."""
+        value = usable = None
+        try:
+            value = cls.get_config(prop, name)
+            usable = convert(value)
+        except (AttributeError, OverflowError, TypeError, ValueError):  # the first one: the settings file holds no settings
+            pass
+        named = BaseWorld._unusable_settings
+        if usable is not None:
+            named.pop((name, prop), None)
+            return usable
+        if named.get((name, prop), ...) is not value:
+            named[name, prop] = value
+            logging.warning('The setting %s is not %s: %r. The server uses %r instead.' % (prop, wanted, value, otherwise))
+        return otherwise
 
     @staticmethod
     def set_config(name, prop, value):
