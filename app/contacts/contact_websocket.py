@@ -16,9 +16,13 @@
 # under the License.
 
 import asyncio
+import json
 import websockets
 
 from app.utility.base_world import BaseWorld
+
+NOT_PERMITTED = 'Refused: this connection has no permission for what it asks.'
+NO_PERMITS = 'Refused: this plugin does not say who may use it. Install the version that fits this Caldera.'
 
 
 class Contact(BaseWorld):
@@ -45,6 +49,11 @@ class Contact(BaseWorld):
 
 
 class Handler:
+    """Gives each connection to the handles whose `tag` its path starts with.
+
+    A handle says who may use it: `async permits(request)` is asked first, and `async run(connection, path, services)` only
+    gets a connection that it permits. A handle without `permits` gets none.
+    """
 
     def __init__(self, services):
         self.services = services
@@ -54,7 +63,20 @@ class Handler:
     async def handle(self, connection):
         try:
             path = connection.request.path
-            for handle in [h for h in self.handles if path.split('/', 1)[1].startswith(h.tag)]:
+            found = [(h, await self._refusal(h, connection.request)) for h in self.handles if path.split('/', 1)[1].startswith(h.tag)]
+            for handle in [h for h, refusal in found if not refusal]:
                 await handle.run(connection, path, self.services)
+            if found and all(refusal for _, refusal in found):
+                reason = found[0][1]
+                # a page does not show why a connection was closed, but one with a terminal shows an answer of this form
+                await connection.send(json.dumps(dict(response=reason, pwd='')))
+                await connection.close(websockets.CloseCode.POLICY_VIOLATION, reason)
         except Exception as e:
             self.log.debug(e)
+
+    async def _refusal(self, handle, request):
+        """Why the handle does not get the connection, or None if it does."""
+        if not hasattr(handle, 'permits'):
+            self.log.warning('%s (%s)', NO_PERMITS, type(handle).__module__)
+            return NO_PERMITS
+        return None if await handle.permits(request) else NOT_PERMITTED

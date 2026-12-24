@@ -118,6 +118,8 @@ class _Handle:
         self.callback = callback
         self.authorization = authorization
 
+    async def permits(self, request):
+        return secrets.compare_digest(request.headers.get('Authorization', ''), self.authorization)
+
     async def run(self, socket, path, services):
-        if secrets.compare_digest(socket.request.headers.get('Authorization', ''), self.authorization):
-            return await self.callback(socket, path, services)
+        return await self.callback(socket, path, services)

@@ -66,6 +66,10 @@ class _EchoHandle:
     tag = 'echo'
 
     @staticmethod
+    async def permits(request):
+        return True
+
+    @staticmethod
     async def run(connection, path, services):
         await connection.send('%s %s' % (path, await connection.recv()))
 

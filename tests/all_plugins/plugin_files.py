@@ -37,7 +37,7 @@ TODAY = {
         access=5, atomic=11, builder=7, compass=3, debrief=34, emu=16, fieldmanual=1, gameboard=16, human=10, magma=4, manx=8, response=44, sandcat=22, ssl=4,
         stockpile=102, training=140),
     'services': dict(
-        access=4, atomic=2, builder=6, compass=5, debrief=9, emu=6, fieldmanual=1, gameboard=11, human=7, magma=4, manx=13, response=19, sandcat=7, ssl=2,
+        access=4, atomic=2, builder=6, compass=5, debrief=9, emu=6, fieldmanual=1, gameboard=11, human=7, magma=4, manx=10, response=19, sandcat=7, ssl=2,
         stockpile=11, training=73),
     'calls': dict(
         access=19, atomic=24, builder=67, compass=14, debrief=155, emu=58, fieldmanual=1, gameboard=96, human=28, magma=2, manx=25, response=167, sandcat=46,
@@ -45,7 +45,7 @@ TODAY = {
     'fields': dict(
         access=5, builder=47, compass=2, debrief=180, emu=20, gameboard=75, manx=2, response=124, sandcat=1, stockpile=182, training=116),
     'settings': dict(
-        builder=4, debrief=3, emu=2, gameboard=4, manx=1, response=10, sandcat=3, stockpile=1, training=4),
+        builder=4, debrief=3, emu=2, gameboard=4, response=10, sandcat=3, stockpile=1, training=4),
     'settings_files': dict(
         builder=1, debrief=1, emu=1, gameboard=1, response=1, stockpile=1),
     'pages': dict(
@@ -57,7 +57,7 @@ TODAY = {
     'requests': dict(
         access=9, builder=1, compass=4, debrief=17, emu=2, gameboard=8, human=6, manx=6, response=6, training=8),
     'named_files': dict(
-        access=1, atomic=2, compass=1, debrief=35, emu=2, gameboard=1, human=2, manx=7, response=3, stockpile=4, training=6),
+        access=1, atomic=2, compass=1, debrief=35, emu=2, gameboard=1, human=2, manx=6, response=3, stockpile=4, training=6),
     'profiles': dict(
         gameboard=1, manx=1, response=4, stockpile=27, training=6),
     'abilities': dict(

@@ -25,9 +25,11 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import cache
+from unittest.mock import AsyncMock, Mock
 
 from aiohttp import FormData, web
 
+from app.contacts.utility.c_tcp_session import TCPSession
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
@@ -79,6 +81,9 @@ async def add_things(access: BaseWorld.Access = BaseWorld.Access.RED) -> None:
     operation.chain.append(link)
     for thing in (ability, agent, adversary, source, operation, Obfuscator(name=OWN, description=OWN, module='app.obfuscators.plain_text')):
         await data_svc().store(thing)
+    line = Mock(read=AsyncMock(return_value=b'{}'), at_eof=Mock(return_value=False), is_closing=Mock(return_value=False))
+    terminals = await BaseService.get_service('contact_svc').get_contact('tcp')
+    terminals.tcp_handler.sessions.append(TCPSession(id=1, paw=OWN, reader=line, writer=line))
     for certificate in data_svc().ram.get('certifications', ()):
         for flag in [flag for badge in certificate.badges for flag in badge.flags]:
             flag.completed = True
@@ -98,6 +103,7 @@ def examples() -> dict[tuple[str, str], object]:
     found = {
         ('POST', '/plugin/compass/adversary'): a_file('file', json.dumps(layer).encode()),
         ('POST', '/plugin/debrief/logo'): a_file('header-logo', b'own'),
+        ('POST', '/plugin/manx/command'): dict(session=1, cmd=OWN),
         ('POST', '/plugin/debrief/pdf'): {'graphs': {}, 'operations': [OWN], 'report-sections': ['statistics']},
         ('POST', '/plugin/responder/update'): dict(adversary_id=OWN),
         ('POST', '/plugins/emu/beacons'): dict(guid=OWN, platform='linux', hostName=OWN, user=OWN, pid=1, ppid=1),
@@ -160,7 +166,7 @@ async def answer_of(client, method: str, path: str, fields: dict | FormData | No
         kwargs = dict(data=fields)
     else:
         path = re.sub(r'\{(\w+)\}', lambda found: str(fields.get(found[1], OWN)), path)
-        kwargs = dict(params=fields) if method == 'GET' else dict(data=json.dumps(fields))
+        kwargs = dict(params=fields) if method == 'GET' else dict(json=fields)
     client.session.cookie_jar.clear()
     async with client.request(method, path, headers=headers, allow_redirects=False, **kwargs) as answer:
         yield answer

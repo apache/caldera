@@ -152,6 +152,10 @@ class _WebsocketHandle:
     tag = ''
 
     @staticmethod
+    async def permits(request):
+        return True
+
+    @staticmethod
     async def run(connection, path, services):
         await connection.send(ANSWER % path[1:])
 

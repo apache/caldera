@@ -19,8 +19,10 @@ import re
 from importlib import import_module
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
+import websockets
 import yaml
 from aiohttp.test_utils import make_mocked_request
 
@@ -82,6 +84,21 @@ class TestPluginsOnAServer:
         refused = {page: [await is_refused(server, *page, headers) for headers in CALLERS] for page in pages()}
         check_enough('pages', map(plugin_of_page, refused))
         assert {page for page in refused if not all(refused[page])} == {*OPEN, *KNOWN} & set(pages())
+
+    async def test_every_websocket_needs_permission(self, server, monkeypatch):
+        """Whatever listens at the port of the websockets, for core or for a plugin, is out of reach for the same callers."""
+        await BaseService.get_service('event_svc').observe_event(AsyncMock())  # so that core has one too
+        handler = (await BaseService.get_service('contact_svc').get_contact('websocket')).handler
+        ends = {}
+        async with websockets.serve(handler.handle, '127.0.0.1', 0) as opened:
+            for handle in handler.handles:
+                monkeypatch.setattr(handle, 'run', AsyncMock())
+                for number, headers in enumerate(CALLERS):
+                    address = 'ws://127.0.0.1:%d/%s' % (opened.sockets[0].getsockname()[1], handle.tag)
+                    async with websockets.connect(address, additional_headers=headers, proxy=None) as connection:
+                        await connection.wait_closed()
+                    ends[handle.tag, number] = connection.close_code
+        assert ends and {way for way, code in ends.items() if code != websockets.CloseCode.POLICY_VIOLATION} == set()
 
     @pytest.mark.usefixtures('quiet')
     async def test_every_page_opens_and_does_its_work(self, server):
