@@ -710,7 +710,7 @@ class RestService(RestServiceInterface, BaseService):
     async def _update_global_props(self, access, sleep_min, sleep_max, watchdog, untrusted, implant_name,
                                    bootstrap_abilities, deadman_abilities):
         """Update global agent properties. Raises HTTPBadRequest, before anything is set, for a time that is not a whole
-        number and for a name that is not plain.
+        number and for a new name that is not plain.
 
         :param access: Access of the caller, None for the trusted in-process path
         :type access: dict
@@ -733,7 +733,8 @@ class RestService(RestServiceInterface, BaseService):
         times = {name: str(value) for name, value in times.items() if value is not None}
         if not all(re.fullmatch('[0-9]+', value) for value in times.values()):
             raise web.HTTPBadRequest(body='sleep_min, sleep_max, untrusted and watchdog need a whole number of seconds')
-        if implant_name and not (isinstance(implant_name, str) and PLAIN_NAME.fullmatch(implant_name)):  # it is a part of commands
+        is_saved = implant_name == self.get_config(name='agents', prop='implant_name')
+        if implant_name and not is_saved and not (isinstance(implant_name, str) and PLAIN_NAME.fullmatch(implant_name)):  # it is a part of commands
             raise web.HTTPBadRequest(body='implant_name needs to be a name of letters, digits, ".", "_" and "-"')
         for name, value in times.items():
             self.set_config(name='agents', prop=name, value=int(value))

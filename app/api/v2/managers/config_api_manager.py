@@ -172,27 +172,23 @@ class ConfigApiManager(BaseApiManager):
     async def update_global_agent_config(self, access: dict, sleep_min: int = None, sleep_max: int = None, watchdog: int = None,
                                          untrusted_timer: int = None, implant_name: str = None, architecture: str = None,
                                          bootstrap_abilities: List[str] = None, deadman_abilities=None):
-        """Set the defaults of new agents. The lists of abilities change as select_ability_ids says."""
-        set_config = self._config_interface.set_config
+        """Set the defaults of new agents. The lists of abilities change as select_ability_ids says.
 
-        if sleep_min is not None:
-            validation.check_positive_integer(sleep_min, name='sleep_min')
-            set_config(name='agents', prop='sleep_min', value=sleep_min)
-        if sleep_max is not None:
-            validation.check_positive_integer(sleep_max, name='sleep_max')
-            set_config(name='agents', prop='sleep_max', value=sleep_max)
-        if untrusted_timer is not None:
-            validation.check_positive_integer(untrusted_timer, name='untrusted_timer')
-            set_config(name='agents', prop='untrusted_timer', value=untrusted_timer)
-        if watchdog is not None:
-            validation.check_positive_integer(watchdog, name='watchdog')
-            set_config(name='agents', prop='watchdog', value=watchdog)
-        if implant_name is not None:
-            validation.check_plain_name(implant_name, name='implant_name')  # a part of commands, as the next one
-            set_config(name='agents', prop='implant_name', value=implant_name)
-        if architecture is not None:
-            validation.check_plain_name(architecture, name='architecture')
-            set_config(name='agents', prop='architecture', value=architecture)
+        Every value is checked before the first one is set. A name that is saved already is good: earlier versions took any text,
+        and the agents page sends every setting, also those that the user has not changed.
+        """
+        numbers = dict(sleep_min=sleep_min, sleep_max=sleep_max, untrusted_timer=untrusted_timer, watchdog=watchdog)
+        names = dict(implant_name=implant_name, architecture=architecture)  # they become a part of commands
+
+        for name, value in numbers.items():
+            if value is not None:
+                validation.check_positive_integer(value, name=name)
+        for name, value in names.items():
+            if value is not None and value != self._config_interface.get_config(name='agents', prop=name):
+                validation.check_plain_name(value, name=name)
+        for name, value in {**numbers, **names}.items():
+            if value is not None:
+                self._config_interface.set_config(name='agents', prop=name, value=value)
         if bootstrap_abilities is not None:
             await self._update_agent_ability_list_property(bootstrap_abilities, 'bootstrap_abilities', access)
         if deadman_abilities is not None:

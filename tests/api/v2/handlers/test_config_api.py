@@ -119,6 +119,8 @@ NOT_PLAIN = ' "\'$;&`|<>(){}\\\n\0'
 AGENT_TEXTS = [name for name, field in AgentConfigUpdateSchema().fields.items() if isinstance(field, ma.fields.String) and not field.dump_only]
 ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
                  if isinstance(field, ma.fields.List) and not field.dump_only]
+WRONG = {ma.fields.Integer: -1, ma.fields.String: 'a b'}  # a list has no wrong value: an ability that is not loaded is left out
+NOT_LEGACY = {'architecture'}  # the legacy API does not have this setting
 
 
 def shipped_config():
@@ -395,6 +397,53 @@ class TestAgentAbilityLists:
         shared = abilities[BaseWorld.Access.APP]
         await save_ability_list(api, team, name, shared)
         assert BaseWorld.get_config(name, 'agents') == shared
+
+
+@pytest.fixture
+def agent_settings(abilities):
+    """Two good values for each setting of new agents -> two sets of settings, as the agents page shows and sends them."""
+    good = {ma.fields.Integer: lambda number: 10 + number, ma.fields.String: 'name-{}'.format,
+            ma.fields.List: lambda number: abilities[BaseWorld.Access.APP][:1 + number]}
+    fields = {name: type(field) for name, field in AgentConfigUpdateSchema().fields.items() if not field.dump_only}
+    assert len(fields) >= 8
+    return [{name: good[kind](number) for name, kind in fields.items()} for number in range(2)]
+
+
+@pytest.fixture
+def save_agent_settings(config_client, api_v2_client):
+    """Takes what the server has and what a user sends -> the status of the answer and what the server has then."""
+    async def _save(api, saved, sent):
+        BaseWorld.get_config(name='agents').update(saved)
+        if api == 'v2':
+            resp = await config_client.patch('/config/agents', headers=KEYS['red'], json=sent)
+        else:
+            sent = {name: ', '.join(value) if name in ABILITY_LISTS else value for name, value in sent.items() if name not in NOT_LEGACY}
+            sent['untrusted'] = sent.pop('untrusted_timer')
+            resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(sent, index='agents'))
+        return resp.status, {name: BaseWorld.get_config(name, 'agents') for name in saved}
+    return _save
+
+
+class TestAllAgentSettings:
+    """The agents page sends every setting of new agents at once, also those that the user has not changed."""
+
+    @pytest.mark.parametrize('api, name', [(api, name) for api in ('v2', 'legacy') for name in AGENT_TEXTS if api == 'v2' or name not in NOT_LEGACY])
+    async def test_a_text_that_was_saved_before_stays_until_it_is_changed(self, agent_settings, save_agent_settings, api, name):
+        """Earlier versions saved any text. It does not stop the other changes, and it does not come back."""
+        for text in ('my agent', *PLAIN_NAME[1]):
+            saved, new = dict(agent_settings[0], **{name: text}), agent_settings[1]
+            for changed in saved.keys() - {name} - (NOT_LEGACY if api == 'legacy' else set()):
+                sent = dict(saved, **{changed: new[changed]})
+                assert await save_agent_settings(api, saved, sent) == (HTTPStatus.OK, sent), (text, changed)
+            if text:  # the legacy API leaves the setting as it is when there is no text
+                assert await save_agent_settings(api, new, saved) == (HTTPStatus.BAD_REQUEST, new), text
+
+    @pytest.mark.parametrize('api, name', [(api, name) for api in ('v2', 'legacy') for name, field in AgentConfigUpdateSchema().fields.items()
+                                           if type(field) in WRONG and (api == 'v2' or name not in NOT_LEGACY)])
+    async def test_one_wrong_value_saves_nothing(self, agent_settings, save_agent_settings, api, name):
+        saved, new = agent_settings
+        sent = dict(new, **{name: WRONG[type(AgentConfigUpdateSchema().fields[name])]})
+        assert await save_agent_settings(api, saved, sent) == (HTTPStatus.BAD_REQUEST, saved)
 
 
 @pytest.mark.parametrize('name', AGENT_TEXTS)
