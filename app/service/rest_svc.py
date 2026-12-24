@@ -30,6 +30,7 @@ class RestService(RestServiceInterface, BaseService):
     def __init__(self):
         logging.getLogger('asyncio').setLevel(logging.WARNING)
         self.log = self.add_service('rest_svc', self)
+        self._operation_tasks = set()
 
     async def persist_adversary(self, access, data):
         """Persist adversaries. Accepts single adversary or bulk set of adversaries.
@@ -167,7 +168,9 @@ class RestService(RestServiceInterface, BaseService):
         operation = await self._build_operation_object(access, data)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
-        asyncio.create_task(operation.run(self.get_services()))
+        task = asyncio.create_task(operation.run(self.get_services()))
+        self._operation_tasks.add(task)
+        task.add_done_callback(self._operation_tasks.discard)
         return [operation.display]
 
     async def create_schedule(self, access, data):
