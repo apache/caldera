@@ -315,7 +315,7 @@ class AuthService(AuthServiceInterface, BaseService):
         if request.method in METHODS_THAT_READ:
             return
         if not await self._is_from_own_page(request):
-            self.log.warning('Refused %s %s: it comes from %.200r, which is no page of this server', request.method, request.path,
+            self.log.warning('Refused %s %.200r: it comes from %.200r, which is no page of this server', request.method, request.path,
                              request.headers.get('Origin'))
             raise web.HTTPForbidden(content_type='application/json', text=json.dumps(NOT_FROM_OWN_PAGE))
         request[FROM_OWN_PAGE] = True

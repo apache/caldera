@@ -45,15 +45,15 @@ BODIES = dict(json=lambda: dict(json=dict(index='agents')), text=lambda: dict(da
 CHANGES = [('POST', '/api/rest', dict(index='agents')), ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
 
 
-def _all_requests(app):
+def _all_requests(app, name='unknown'):
     for route in app.router.routes():
-        path = re.sub(r'\{[^}]*\}', 'unknown', route.resource.canonical)
+        path = re.sub(r'\{[^}]*\}', name, route.resource.canonical)
         for method in ANY_METHOD if route.method == '*' else (route.method,):
             yield method, path
 
 
-def _changing_requests(app):
-    return ((method, path) for method, path in _all_requests(app) if method not in READS)
+def _changing_requests(app, name='unknown'):
+    return ((method, path) for method, path in _all_requests(app, name) if method not in READS)
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ class TestWhereAChangeComesFrom:
     async def test_own_pages_and_programs(self, ask, log_in, own_page, method, path, body):
         own_host = own_page.split('//')[1]
         good = [dict(), dict(Origin=own_page), dict(Origin='https://' + own_host.upper()), {'Sec-Fetch-Site': 'same-origin', 'Origin': 'https://caldera.example'},
-                {HEADER_API_KEY: 'ADMIN123', 'Origin': OTHER_PAGE}]
+                {'Sec-Fetch-Site': 'none'}, {HEADER_API_KEY: 'ADMIN123', 'Origin': OTHER_PAGE}]
         assert await self._statuses(ask, (method, path, body), await log_in(), *good) == [HTTPStatus.OK] * len(good)
 
     async def test_other_pages(self, ask, log_in, own_page, method, path, body):
@@ -169,6 +169,17 @@ async def test_the_refusal_says_what_to_do(ask, log_in):
     for method, path, body in CHANGES:
         answer = await (await ask(method, path, login, json=body, headers=dict(Origin=OTHER_PAGE))).json()
         assert 'page of this server' in answer['error'] and '`Host`' in answer['details']['reasons'][0] and 'Log in again' in answer['details']['reasons'][1]
+
+
+async def test_a_refusal_is_one_line_of_the_log(api_v2_client, any_body, ask, log_in, caplog):
+    """Also with a line break in the address. The addresses with a name in them come from the routes of the server."""
+    login, requests = await log_in(), {request for request in _changing_requests(api_v2_client.app, 'a%0Ab') if 'a%0Ab' in request[1]}
+    assert len(requests) >= 29
+    for method, path in sorted(requests):
+        caplog.clear()
+        assert (await ask(method, path, login, json={}, headers=dict(Origin=OTHER_PAGE))).status == HTTPStatus.FORBIDDEN
+        lines = [record.getMessage() for record in caplog.records]
+        assert OTHER_PAGE in ''.join(lines) and not [line for line in lines if len(line.splitlines()) > 1], (method, path)
 
 
 async def test_a_login_page_on_another_server_can_send_its_answer(ask, log_in):
