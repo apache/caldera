@@ -41,7 +41,7 @@ from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.stopped_clock import stopped_clock
-from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_places, get_value, make_example
+from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_places, get_unknown_values, get_value, make_example
 
 DAY = 24 * 60 * 60  # seconds: an agent that may be silent so long does not turn into a lost one while a test runs
 
@@ -239,6 +239,27 @@ class TestWrongKindsInRequests:
         assert places >= 3725, 'Fewer than on the day this test was written: %d' % places
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
         assert unnamed == UNNAMED
+
+    async def test_a_value_that_nobody_knows_is_refused_or_finds_nothing(self, api):
+        """Put an unknown text or number in the place of every value of a valid object, at any depth. It is never an error of the
+        server, and a refused request changes nothing."""
+        places, refusals, faults = 0, 0, []
+        for method, path, schema in api.get_routes():
+            await api.reset()
+            before = api.get_state()
+            for place in get_unknown_values(schema):
+                places += 1
+                status, answer = await api.send(method, path, place.body)
+                after = api.get_state()
+                refusals += 400 <= status < 500
+                if status >= 500 or status >= 400 and after != before:
+                    faults.append('%s %s %s: %s %s%s' % (method, path, '.'.join(map(str, place.path)), status, ' '.join(answer.split())[:200],
+                                                         '' if after == before else ', and it changed something'))
+                if after != before:
+                    await api.reset()
+                    before = api.get_state()
+        assert places >= 764 and refusals >= 50, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
+        assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
 
     async def test_an_object_without_an_id_gets_one(self, api):
         """Every kind of object that a POST can store. The answer has the new id, and what is stored has it too."""

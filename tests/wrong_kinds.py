@@ -249,3 +249,18 @@ def get_deep_places(schema):
                 refused = not inside and not _is_replaced(objects, example, path)
                 yield make_place(path, None, refused and not field.allow_none and not _is_replaced(objects, _put(example, path, None), path))
                 yield from (make_place(path, value, refused) for value in _get_wrong_values(field))
+
+
+def get_unknown_values(schema):
+    """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it."""
+    example = make_example(schema)
+
+    def find(value, path=()):
+        items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+        for key, inner in items:
+            yield from find(inner, (*path, key))
+        if type(value) in (str, int) and path:
+            yield path, 'unknown text' if isinstance(value, str) else 7777
+
+    for path, value in find(example):
+        yield Place(path[-1], _put(example, path, value), False, path)
