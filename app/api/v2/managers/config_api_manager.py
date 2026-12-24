@@ -197,7 +197,7 @@ class ConfigApiManager(BaseApiManager):
     async def _select_abilities(self, ability_id_list, prop, access):
         """The new list of abilities for the specified agent config property."""
         requested = [ability_id.strip() for ability_id in ability_id_list]
-        current = self._config_interface.get_config(name='agents', prop=prop) or []
+        current = self._config_interface.get_ids(prop, name='agents')
         abilities_to_set = select_ability_ids(requested, current, await self._data_svc.locate('abilities'), access)
 
         for ability_id in set(filter(None, requested)).difference(abilities_to_set):

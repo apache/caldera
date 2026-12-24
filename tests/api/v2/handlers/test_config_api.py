@@ -51,7 +51,7 @@ from app.objects.c_ability import Ability
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
 from app.utility.base_service import BaseService
-from app.utility.base_world import BaseWorld
+from app.utility.base_world import SECONDS, BaseWorld
 from app.utility.config_util import is_plain_name
 
 KEYS = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
@@ -129,6 +129,9 @@ ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items(
                  if isinstance(field, ma.fields.List) and not field.dump_only]
 AGENT_SETTINGS = [(api, name) for api in ('v2', 'legacy') for name, field in AgentConfigUpdateSchema().fields.items()
                   if not field.dump_only and (api == 'v2' or name not in NOT_LEGACY)]
+AGENT_TIMES = [name for name in AgentConfigUpdateSchema().fields if name in SECONDS]
+LEGACY_NAMES = {'untrusted_timer': 'untrusted'}
+LEGACY_AGENT_SETTINGS = dict(dict.fromkeys(ABILITY_LISTS), implant_name='', **{LEGACY_NAMES.get(name, name): SECONDS[name][1] for name in AGENT_TIMES})
 
 
 def shipped_config():
@@ -174,8 +177,7 @@ def save_agent_setting(config_client, api_v2_client):
     async def _save(api, team, name, value):
         if api == 'v2':
             return await config_client.patch('/config/agents', headers=KEYS[team], json={name: value})
-        settings = dict(dict.fromkeys(ABILITY_LISTS), sleep_min=30, sleep_max=60, watchdog=0, untrusted=90, implant_name='')
-        settings[name] = value
+        settings = dict(LEGACY_AGENT_SETTINGS, **{name: value})
         return await api_v2_client.put('/api/rest', headers=KEYS[team], json=dict(settings, index='agents'))
     return _save
 
@@ -184,6 +186,17 @@ def save_agent_setting(config_client, api_v2_client):
 def save_ability_list(save_agent_setting):
     async def _save(api, team, name, ability_ids):
         return await save_agent_setting(api, team, name, ability_ids if api == 'v2' else ', '.join(ability_ids))
+    return _save
+
+
+@pytest.fixture
+def save_agent_time(config_client, api_v2_client):
+    """Saves one setting that is a number of seconds, through the v2 or the legacy API -> the answer."""
+    async def _save(api, name, value):
+        if api == 'v2':
+            return await config_client.patch('/config/agents', headers=KEYS['red'], json={name: value})
+        settings = dict(LEGACY_AGENT_SETTINGS, **{LEGACY_NAMES.get(name, name): value})
+        return await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(settings, index='agents'))
     return _save
 
 
@@ -463,10 +476,11 @@ class TestAgentAbilityLists:
         await save_ability_list(api, team, name, ['no-such-ability'])
         assert BaseWorld.get_config(name, 'agents') == []
 
-    async def test_a_list_is_made_when_there_is_none(self, abilities, save_ability_list, api, team, name):
-        BaseWorld.get_config(name='agents').pop(name, None)
+    @pytest.mark.parametrize('stored', [None, '', 'often', 5, True], ids=repr)
+    async def test_a_list_is_made_when_there_is_none(self, abilities, save_ability_list, api, team, name, stored):
+        BaseWorld.get_config(name='agents')[name] = stored
         shared = abilities[BaseWorld.Access.APP]
-        await save_ability_list(api, team, name, shared)
+        assert (await save_ability_list(api, team, name, shared)).status == HTTPStatus.OK
         assert BaseWorld.get_config(name, 'agents') == shared
 
 
@@ -488,3 +502,19 @@ class TestAgentTexts:
         for value in (*filter(None, PLAIN_NAME[1]), '..', *('a%sb' % character for character in NOT_PLAIN)):
             resp = await save_agent_setting(api, 'red', name, value)
             assert (resp.status, BaseWorld.get_config(name='agents')) == (HTTPStatus.BAD_REQUEST, before), value
+
+
+@pytest.mark.parametrize('name', AGENT_TIMES)
+@pytest.mark.parametrize('api', ['v2', 'legacy'])
+class TestAgentTimes:
+
+    @pytest.mark.parametrize('value', ['', ' ', 'often', '-1', -1, ['5'], {'5': 5}], ids=repr)
+    async def test_a_time_that_the_server_cannot_use_is_refused(self, save_agent_time, api, name, value):
+        before = copy.deepcopy(BaseWorld.get_config(name='agents'))
+        assert 400 <= (await save_agent_time(api, name, value)).status < 500
+        assert BaseWorld.get_config(name='agents') == before
+
+    @pytest.mark.parametrize('value', [0, 7, '7'], ids=repr)
+    async def test_a_time_is_stored_as_the_number_that_the_server_uses(self, save_agent_time, api, name, value):
+        assert (await save_agent_time(api, name, value)).status == HTTPStatus.OK
+        assert BaseWorld.get_config(name, 'agents') == BaseWorld.get_seconds(name, 'agents') == int(value)

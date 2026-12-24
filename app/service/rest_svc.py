@@ -762,7 +762,7 @@ class RestService(RestServiceInterface, BaseService):
         :type access: dict
         """
         requested = [ability_id.strip() for ability_id in abilities_str.split(',') if ability_id.strip()]
-        abilities = select_ability_ids(requested, self.get_config(name='agents', prop=prop_name) or [],
+        abilities = select_ability_ids(requested, self.get_ids(prop_name, name='agents'),
                                        await self.get_service('data_svc').locate('abilities'), access)
         for ability_id in set(requested).difference(abilities):
             self.log.debug('Could not find ability with id "{}" for property "{}"'.format(ability_id, prop_name))
