@@ -376,6 +376,8 @@ class Agent(FirstClassObjectInterface, BaseObject):
         checks in meanwhile."""
         for ability in await self._get_configured_abilities(data_svc, prop):
             try:
+                if ability.privilege and ability.privilege not in self.Privileges.__members__:
+                    raise ValueError('Caldera does not know the rights %s' % ability.privilege)
                 if not await self.task([ability], obfuscator='plain-text', deadman=deadman):
                     self.log.debug('Paw %s: nothing to run in ability %s of %s', self.paw, ability.ability_id, prop)
             except Exception as e:
