@@ -134,6 +134,8 @@ async def wait_until(condition):
 
 def rewind(operation, minutes):
     operation.start = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    for agent in operation.agents:
+        agent.created -= timedelta(minutes=minutes)  # a command from before that would be one of a deleted agent
     for link in operation.chain:
         if link.collect:
             link.collect -= timedelta(minutes=minutes)

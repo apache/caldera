@@ -393,6 +393,10 @@ class DataService(DataServiceInterface, BaseService):
             if object_name == 'operations':
                 for operation in removed:  # All of them before anything waits: each may still run, see Operation.close().
                     operation.is_deleted = True
+            elif object_name == 'agents':
+                for operation in self.ram['operations']:
+                    if not operation.finish:
+                        operation.discard_cleanup({agent.paw for agent in removed})
             for obj in removed:
                 await self._keep_access_of_facts(object_name, obj)
         except Exception as e:

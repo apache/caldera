@@ -40,6 +40,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.planners
+from app.api.v2.schemas.config_schemas import AgentConfigUpdateSchema
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_obfuscator import Obfuscator
@@ -135,17 +136,19 @@ class Clock:
 
 class AgentProgram:
     """Calls every 30 seconds, also while it runs a command, and sends each answer once, as sandcat does. Of several commands it
-    starts one after the other, with the pause that the server asks for. It keeps its name when the server does not know it any more."""
+    starts one after the other, with the pause that the server asks for. It keeps its name when the server does not know it any more,
+    and keeps the commands that it has to run when it is told to end (deadman)."""
 
     def __init__(self, paw):
         self.paw, self.commands, self.loses, self.seconds, self.on = paw, [], (), 1, True
         self.pause, self.waiting = 30, None  # a list in `waiting` keeps each answer for the next call, as some programs do
         self.group, self.done = 'red', []  # `done` has, for each command that is done, the commands that were started before that
+        self.kept = []
 
     async def call(self, **kwargs):
         return await BaseService.get_service('contact_svc').handle_heartbeat(
             paw=self.paw, platform='linux', executors=['sh'], group=self.group, host='host-%s' % self.paw, username='user',
-            privilege='User', contact='HTTP', server='http://127.0.0.1:8888', **kwargs)
+            privilege='User', contact='HTTP', server='http://127.0.0.1:8888', deadman_enabled=True, **kwargs)
 
     async def answer(self, instruction):
         await self.call(results=[dict(id=instruction.id, output=BaseWorld.encode_string('done'), stderr='', exit_code='0',
@@ -157,6 +160,9 @@ class AgentProgram:
                 await self.answer(self.waiting.pop())
             for instruction in (await self.call())[1]:
                 command = BaseWorld.decode_bytes(instruction.command)
+                if instruction.deadman:
+                    self.kept.append(command)
+                    continue
                 self.commands.append(command)
                 asyncio.ensure_future(self.run(command, instruction))
                 await asyncio.sleep(instruction.sleep)
@@ -1175,6 +1181,101 @@ class TestDeletedAgent:
         await user.clock.pass_time(4 * HOUR)
         assert other.commands == ['run %d' % i for i in range(STEPS)]
         assert [link['command'] for link in await user.links(operation) if link['paw'] == 'gone'] == ['run 0']
+
+
+class TestCleanupOfADeletedAgent:
+    """Only an operation cleans up, and only with its agents. An agent that was deleted cleans up nothing that it did before, whenever
+    it calls again. The commands of the settings for new agents do not depend on an operation: it gets them like any new agent."""
+
+    @staticmethod
+    async def set_abilities_of_new_agents():
+        """Give each list of abilities in the settings of agents one ability. -> The commands"""
+        names = [name for name in AgentConfigUpdateSchema().fields if name.endswith('_abilities')]
+        assert {'bootstrap_abilities', 'deadman_abilities'} <= set(names)
+        for name in names:
+            await BaseService.get_service('data_svc').store(Ability(
+                ability_id=name, name=name, tactic='other', description='', executors=[Executor(name='sh', platform='linux', command=name)]))
+            BaseWorld.set_config('agents', name, [name])
+        return names
+
+    @pytest.mark.parametrize('way', ['v2', 'legacy'])
+    @pytest.mark.parametrize('back', ['at once', 'in another group', 'after a restart', 'after the end', 'never'])
+    @pytest.mark.parametrize('moment', ['while a command runs', 'after its answers', 'with its cleanup planned'])
+    async def test_deleted_agent_cleans_up_only_what_it_did_after_that(self, user, deploy, moment, back, way):
+        await change_steps(cleanup=['undo %s'])
+        of_new_agents = await self.set_abilities_of_new_agents()
+        agent = await deploy(seconds=10)
+        operation = await user.start(auto_close=False)
+        links = (await user.find(operation)).chain
+        await user.wait_until(lambda: 'run 0' in agent.commands)
+        if moment != 'while a command runs':
+            await user.wait_until(lambda: sum(bool(link.finish) for link in links) == STEPS)
+        if moment == 'with its cleanup planned':
+            await user.stop(operation)
+            await user.wait_until(lambda: any(link.cleanup for link in links))
+            assert not any(link.collect for link in links if link.cleanup)
+        await delete_agent(user, 'one', way)
+        agent.commands, agent.kept = [], []
+        if back in ('after the end', 'never'):
+            agent.on = False
+        elif back == 'in another group':
+            agent.group = 'another group'
+        elif back == 'after a restart':
+            await user.restart_the_server()
+        if moment != 'with its cleanup planned':
+            await user.clock.pass_time(10 * MINUTE)
+            await user.stop(operation)
+        await user.wait_for_end(operation, 2 * MINUTE)
+        if back == 'after the end':
+            agent.on = True
+            asyncio.ensure_future(agent.work())
+        await user.clock.pass_time(5 * MINUTE)
+        steps = {'run %d' % i for i in range(1, STEPS)} if moment == 'while a command runs' and agent.on and back != 'after the end' else set()
+        assert set(agent.commands) - set(of_new_agents) == steps | {step.replace('run ', 'undo a') for step in steps}
+        assert [command for command in agent.commands if command in of_new_agents] + agent.kept == (of_new_agents if agent.on else [])
+
+    @pytest.mark.parametrize('way', ['v2', 'legacy'])
+    async def test_cleanup_that_was_given_is_answered_and_other_agents_clean_up(self, user, deploy, way):
+        await change_steps(cleanup=['undo %s'])
+        await deploy(seconds=20)
+        other = await deploy('two')
+        operation = await user.start(auto_close=False)
+        links = (await user.find(operation)).chain
+        await user.wait_until(lambda: sum(bool(link.finish) for link in links) == 2 * STEPS)
+        other.task.cancel()
+        await user.stop(operation)
+        await user.wait_until(lambda: any(link.cleanup and link.collect for link in links))
+        assert {link.paw for link in links if link.cleanup and link.collect} == {'one'} and not any(link.finish for link in links if link.cleanup)
+        await delete_agent(user, 'one', way)
+        asyncio.ensure_future(other.work())
+        await user.wait_for_end(operation, 5 * MINUTE)
+        cleanup = [link for link in links if link.cleanup]
+        assert len(cleanup) == 2 * STEPS and all(link.finish and link.status == 0 for link in cleanup)
+
+    @pytest.mark.parametrize('way', ['v2', 'legacy'])
+    async def test_operation_that_has_ended_stays_as_it_is(self, user, deploy, way):
+        await change_steps(cleanup=['undo %s'])
+        agent = await deploy()
+        operation = await user.start(auto_close=False)
+        await user.wait_until(lambda: len(agent.done) == STEPS)
+        agent.on = False
+        await user.stop(operation)
+        await user.wait_for_end(operation, HOUR)
+        before = await user.links(operation)
+        assert any(link['cleanup'] and not link['collect'] for link in before)
+        await delete_agent(user, 'one', way)
+        assert await user.links(operation) == before
+
+    async def test_agent_that_is_told_to_stop_still_cleans_up(self, user, deploy):
+        """It is still there, so the operation gives it its cleanup, together with the word to stop, and has its answer."""
+        await change_steps(cleanup=['undo %s'])
+        agent = await deploy()
+        operation = await user.start(auto_close=False)
+        await user.wait_until(lambda: len(agent.done) == STEPS)
+        await user.ask('POST', 'agents/kill/one')
+        await user.stop(operation)
+        await user.wait_for_end(operation, 5 * MINUTE)
+        assert sorted(agent.commands[STEPS:]) == ['undo a%d' % i for i in range(STEPS)]
 
 
 class TestLateAnswer:

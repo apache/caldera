@@ -343,6 +343,10 @@ class Link(BaseObject):
         else:
             self.fail_reason = None
 
+    def was_collected_before(self, agent) -> bool:
+        """True if a deleted agent had collected this link: an agent that calls again after that is a new one with the same paw."""
+        return bool(self.collect) and self.collect < agent.created
+
     def set_agent_lost(self) -> bool:
         """Record that the agent stopped answering. Returns False if its result arrived before."""
         if self.finish or self.is_finished():

@@ -317,11 +317,21 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def is_agent_on_server(self, paw: str) -> bool:
         """False if the agent was deleted and has not called since. The operation may still have it in its list."""
+        return bool(await self.get_agent_on_server(paw))
+
+    async def get_agent_on_server(self, paw: str) -> Agent | None:
+        """The agent as the server has it now. If it was deleted and has called since, that is a new one."""
         match = dict(paw=paw)
         for agent in self.agents:
             if agent.paw == paw:
                 match['access'] = agent.access  # A program of the other team can call itself the same.
-        return bool(await BaseService.get_service('data_svc').locate('agents', match=match))
+        return next(iter(await BaseService.get_service('data_svc').locate('agents', match=match)), None)
+
+    def discard_cleanup(self, paws: set) -> None:
+        """Drop the planned cleanup of agents that are deleted, so that nobody gets it or waits for it."""
+        for link in self.chain:
+            if link.cleanup and link.paw in paws and not link.collect:
+                link.status = link.states['DISCARD']
 
     def limit_reached(self) -> str:
         """Tell which limit of the objective is reached; empty if none is. Limits that cannot be read allow no new steps."""

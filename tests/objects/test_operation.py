@@ -1042,10 +1042,16 @@ class TestTheEndAfterARestart:
     @pytest.mark.parametrize('state', ['running', *Operation.get_finished_states(), 'objective'])
     async def test_an_agent_that_a_user_has_deleted(self, operation, planning_svc, data_svc, state, left, gone):
         """An operation that has ended gives up after a while, as it does without a restart. One that runs waits until a user ends it.
-        Neither gives a command twice if the agent comes back, as a new one that the operation does not have in its list."""
+        Neither gives a command twice if the agent comes back, as a new one that the operation does not have in its list. That one
+        cleans up only what it did itself, so nothing if the operation has ended."""
         def user():
             if state == 'running' and not operation.finish:
                 operation.state = 'cleanup'
+
+        def come_back():
+            new = copy(agent)
+            new.created = datetime.now(timezone.utc)
+            data_svc.ram['agents'].append(new)
 
         agent = operation.agents[0]
         operation.chain[1].collect = datetime.now(timezone.utc) if left == 'fetched' else None
@@ -1058,16 +1064,14 @@ class TestTheEndAfterARestart:
         else:
             await data_svc.remove('agents', dict(paw=agent.paw))
         if gone == 'comes back':
-            asyncio.get_running_loop().call_later(100, data_svc.ram['agents'].append, copy(agent))
+            asyncio.get_running_loop().call_later(100, come_back)
         elif gone == 'came back and was lost':
             (await data_svc.store(copy(agent))).trusted = False
         got = await self._run(operation, planning_svc, user) + ['do 1'] * (left == 'fetched')
         assert operation.finish
         assert max(Counter(got).values(), default=0) <= 1, got
-        if gone == 'comes back' and left == 'open' and state in Operation.get_finished_states():
-            assert not got  # It had nothing to wait for, so it planned its cleanup at once, and none for an agent that was not there.
-        elif gone == 'comes back':
-            assert {'undo 0', 'undo 1'} <= set(got) <= {'undo 0', 'undo 1', 'do 1'}
+        if gone == 'comes back':
+            assert sorted(got) == (['do 1'] if left == 'fetched' else [] if state in Operation.get_finished_states() else ['do 1', 'undo 1'])
 
     async def test_a_user_ends_an_operation_that_waits(self, operation, planning_svc):
         """The user looks at it after a kill, and does not want it to go on."""
