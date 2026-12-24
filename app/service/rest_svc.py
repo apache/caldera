@@ -33,7 +33,7 @@ from aiohttp import web
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
-from app.objects.c_ability import Ability, AbilitySchema
+from app.objects.c_ability import Ability, AbilitySchema, MANUAL_COMMAND
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
 from app.objects.c_schedule import Schedule
@@ -505,7 +505,7 @@ class RestService(RestServiceInterface, BaseService):
 
         executor = Executor(name=data['executor'], platform=agent.platform, command=data['command'])
         ability = Ability(ability_id=ability_id, tactic='auto-generated', technique_id='auto-generated',
-                          technique_name='auto-generated', name='Manual Command', description='Manual command ability',
+                          technique_name='auto-generated', name=MANUAL_COMMAND, description='Manual command ability',
                           executors=[executor])
         link = Link.load(dict(command=encoded_command, paw=agent.paw, cleanup=0, ability=ability, score=0, jitter=2,
                               executor=executor, status=operation.link_status()))

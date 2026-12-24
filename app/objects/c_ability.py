@@ -27,6 +27,8 @@ from app.objects.secondclass.c_requirement import RequirementSchema
 from app.utility.base_object import BaseObject
 from app.utility.base_world import AccessSchema
 
+MANUAL_COMMAND = 'Manual Command'  # The name of the ability that a command without one gets.
+
 
 class AbilitySchema(ma.Schema):
 

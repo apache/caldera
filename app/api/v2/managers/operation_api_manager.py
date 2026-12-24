@@ -29,13 +29,11 @@ from app.objects.c_objective import LimitsSchema
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import PlannerSchema
 from app.objects.c_source import SourceSchema
-from app.objects.c_ability import AbilitySchema
+from app.objects.c_ability import AbilitySchema, MANUAL_COMMAND
 from app.objects.c_agent import Agent
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
-
-MANUAL_COMMAND = 'Manual Command'  # The name of the ability that a command without one gets.
 
 
 class OperationApiManager(BaseApiManager):

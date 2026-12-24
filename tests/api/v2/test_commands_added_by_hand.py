@@ -264,3 +264,11 @@ class TestCommandsAddedByHand:
             del operation.chain[count:]
         assert different == {}
         assert tried >= 407
+
+    async def test_what_the_old_api_added_can_be_added_again(self, api_v2_client, api_cookies):
+        operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))
+        operation.state, command = 'running', "tmux ls -F '#{session_name}'"
+        answer = await BaseService.get_service('rest_svc').add_manual_command({}, dict(operation='123', agent='123', executor='sh', command=command))
+        shown, = [link for link in operation.display['chain'] if link['id'] == answer['link']]
+        again = await api_v2_client.post(URL, cookies=api_cookies, json=shown)
+        assert (again.status, describe(operation.chain[-1])['command']) == (HTTPStatus.OK, describe(operation.chain[-2])['command'])
