@@ -432,6 +432,7 @@ async def api_v2_client(aiohttp_client, contact_svc):
 
         _ = await RestApi(services).enable()
         await app_svc.register_contacts()
+        await asyncio.sleep(0)  # they add their routes before the web server starts, as in the running server
         await auth_svc.apply(app_svc.application, auth_svc.get_config('users'))
         await auth_svc.set_login_handlers(services)
 

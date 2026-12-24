@@ -541,4 +541,4 @@ class TestAgentCalls:
             if len(server.services['data_svc'].ram['agents']) > agents:
                 reached.add(path)
         assert problems == {}
-        assert len(routes) >= 145 and len(reached) >= 2
+        assert len(routes) >= 139 and len(reached) >= 2

@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""The endpoints guarded by check_authorization (/api/rest, /api/{index}, the campaign and advanced pages) and the
+"""The endpoints guarded by check_authorization (/api/rest and /api/{index}) and the
 payload upload need a valid API key or a signed-in session. Without one, the login handler's login redirect is
 the response; a login handler that returns from the redirect instead of raising leaves the request refused."""
 
@@ -38,8 +38,6 @@ UPLOAD_NAME = 'legacy-endpoint-login-test-upload.bin'
 GUARDED_REQUESTS = [
     ('POST', '/api/rest', dict(json=dict(index='agents'))),
     ('GET', '/api/agents', dict()),
-    ('GET', '/advanced/sources', dict()),
-    ('GET', '/campaign/agents', dict()),
 ]
 GUARD_CODE = check_authorization(lambda self, request: None).__code__
 REFUSED_STATUSES = (HTTPStatus.FOUND, HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)

@@ -113,7 +113,7 @@ async def test_no_file_ends_the_server(api_v2_client, unreadable_files):
                 if response.status not in (404, 500):
                     problems.append((method, path, response.status))
     assert problems == []
-    assert len({path for _, path, _ in requests}) >= 60
+    assert len({path for _, path, _ in requests}) >= 59
     assert len(readers) >= 7, readers
 
 

@@ -122,7 +122,7 @@ async def server(own_modules, own_services, api_v2_client, plugin_names, copy_of
     monkeypatch.setattr('plugins.ssl.hook.get_server_certificate', MagicMock())  # it asks a fixed port of this computer
     monkeypatch.chdir(copy_of_caldera)
     app_svc, data_svc, tasks = BaseService.get_service('app_svc'), BaseService.get_service('data_svc'), asyncio.all_tasks()
-    await asyncio.sleep(0.01)  # core's page packs
+    await asyncio.sleep(0.01)  # core's contacts start
     app_svc.application.router.freeze()  # as in the running server
     monkeypatch.setitem(BaseWorld._app_configuration, 'main', change_settings(dict(BaseWorld.get_config(), plugins=plugin_names)))
     await app_svc.load_plugins(plugin_names)

@@ -336,7 +336,7 @@ def open_ports():
 async def app_svc(api_v2_client, plugin_on_disk, monkeypatch):
     app_svc, services = BaseService.get_service('app_svc'), dict(BaseService.get_services())
     app_svc.plugin_routes.drain_timeout = 0.1
-    await asyncio.sleep(0.01)  # core's page packs
+    await asyncio.sleep(0.01)  # core's contacts start
     tunnels = [task for task in asyncio.all_tasks() if task.get_coro().__qualname__ == 'Tunnel.start']
     if tunnels:
         await asyncio.wait(tunnels, timeout=30)  # making its key can take a second, and then its port opens in the middle of a test

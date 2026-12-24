@@ -91,7 +91,7 @@ class DemoPlugin:
 async def app_svc(api_v2_client):
     app_svc = BaseService.get_service('app_svc')
     app_svc.plugin_routes.drain_timeout = 0.2
-    # As in the running server. Here core's page packs come later than there and leave the router open.
+    # As in the running server, when core's contacts have started.
     await asyncio.sleep(0.01)
     app_svc.application.router.freeze()
     with pytest.raises(RuntimeError):

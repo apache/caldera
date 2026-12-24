@@ -333,7 +333,7 @@ class TestConfigApi:
         monkeypatch.setitem(BaseWorld._app_configuration, 'main', {**BaseWorld.get_config(), **markers})
         paths = {route.resource.canonical for route in api_v2_client.app.router.routes()
                  if route.method == 'GET' and '{' not in route.resource.canonical} - {'/logout'}
-        assert {'/api/v2/deploy_commands', '/advanced/configurations'} <= paths
+        assert {'/api/v2/deploy_commands', '/file/download_exfil'} <= paths
 
         answers = {path: await api_v2_client.get(path, headers=KEYS[team], allow_redirects=False) for path in paths}
         answers['settings'] = await config_client.get('/config/main', headers=KEYS[team])

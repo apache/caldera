@@ -28,7 +28,7 @@ IP_ADDRESS = re.compile(r'[0-9.]+|[0-9a-f.]*:[0-9a-f.:]*', FLAGS)
 PLAIN_NAME = re.compile(r'[a-z0-9_][a-z0-9_.-]{0,127}', FLAGS)
 WEB_PATH = re.compile(r'(/[a-z0-9_~-][a-z0-9_.~-]*)+', FLAGS)
 # the first parts of the web paths that the server answers, then those of the pages of the web interface
-SERVER_PATHS = ('advanced', 'api', 'assets', 'beacon', 'campaign', 'enter', 'file', 'gui', 'logout', 'plugin', 'static',
+SERVER_PATHS = ('api', 'assets', 'beacon', 'enter', 'file', 'gui', 'logout', 'plugin', 'static',
                 'abilities', 'adversaries', 'agents', 'contacts', 'docs', 'exfilledfiles', 'factsources', 'login', 'objectives',
                 'obfuscators', 'operations', 'payloads', 'planners', 'plugins', 'schedules', 'settings')
 
