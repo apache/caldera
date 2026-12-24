@@ -400,6 +400,12 @@ class LegacyApi:
             return None
         return shown if kind == 'agents' else dict(shown, id=shown[key])
 
+    def dump(self, kind):
+        """Get everything that a file of the test object can have, also what the API does not show."""
+        object_class = FILES[kind][0]
+        schema = object_class.load_schema or object_class.schema
+        return next(data for data in map(schema.dump, self.data_svc.ram[kind]) if data['name'] != 'default')
+
     async def get_state(self):
         """Everything that a refused request must leave alone: the files, and what the API answers for each kind."""
         files = {str(path): path.read_bytes() for path in sorted(pathlib.Path('data').rglob('*')) if path.is_file()}
@@ -524,11 +530,13 @@ class TestLegacyApiRoundTrip:
             field, value = CHANGES.get(kind, ('name', 'new name'))
             sent = {**await legacy_api.show(kind), field: value}
             path = pathlib.Path(await manager._get_existing_object_file_path(sent['id'], kind))
+            expected = {**legacy_api.dump(kind), field: value}
             path.unlink()
             assert (await legacy_api.send('PUT', kind, sent))[0] == 200, kind
             assert str(path) == await manager._get_existing_object_file_path(sent['id'], kind) and path.exists()
             assert _covers(await legacy_api.show(kind), sent), kind
             assert await legacy_api.get_lost_objects() == [] and not legacy_api.older_in_memory, kind
+            assert _covers(legacy_api.dump(kind), expected), kind
 
     @BOTH_FORMS
     async def test_refused_request_changes_nothing(self, legacy_api):
