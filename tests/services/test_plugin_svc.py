@@ -337,6 +337,9 @@ async def app_svc(api_v2_client, plugin_on_disk, monkeypatch):
     app_svc, services = BaseService.get_service('app_svc'), dict(BaseService.get_services())
     app_svc.plugin_routes.drain_timeout = 0.1
     await asyncio.sleep(0.01)  # core's page packs
+    tunnels = [task for task in asyncio.all_tasks() if task.get_coro().__qualname__ == 'Tunnel.start']
+    if tunnels:
+        await asyncio.wait(tunnels, timeout=30)  # making its key can take a second, and then its port opens in the middle of a test
     app_svc.application.router.freeze()  # as in the running server
     for section, values in list(BaseWorld._app_configuration.items()):
         monkeypatch.setitem(BaseWorld._app_configuration, section, copy.deepcopy(values))
