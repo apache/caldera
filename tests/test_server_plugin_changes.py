@@ -92,7 +92,7 @@ FILES = {
                                                  'platforms: {linux: {sh: {command: whoami}}}}\n' % ABILITY,
     'data/adversaries/demo.yml': '{id: demo, name: demo, description: x, atomic_ordering: [%s]}' % ABILITY,
     'data/objectives/demo.yml': '{id: demo, name: demo, description: x, goals: []}',
-    'data/planners/demo.yml': '{id: demo, name: demo, description: x, module: plugins.demo.hook}',
+    'data/planners/another-name.yml': '{id: demo, name: demo, description: x, module: plugins.demo.hook}',  # a file need not be named after the id
     'data/sources/demo.yml': '{id: demo, name: demo, facts: [{trait: a.b, value: c}]}',
     'data/payloads/demo.yml': '''
 id: demo
