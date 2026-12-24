@@ -200,7 +200,7 @@ class AppService(AppServiceInterface, BaseService):
                             continue
 
                     now = datetime.now()
-                    cron = croniter.croniter(s.schedule, now)
+                    cron = croniter.croniter(s.cron, now)
                     diff = now - cron.get_prev(datetime)
                     due = now.astimezone(timezone.utc) - diff  # in UTC, because an hour of local time comes twice in autumn
                     if interval > diff.total_seconds() > 0 and s.last_run != due:

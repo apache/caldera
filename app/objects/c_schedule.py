@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 import uuid
 
 import marshmallow as ma
@@ -55,6 +56,14 @@ class Schedule(FirstClassObjectInterface, BaseObject):
     @property
     def unique(self):
         return self.hash('%s' % self.id)
+
+    @property
+    def cron(self):
+        """The schedule in the form that croniter reads as cron does: 5-5 is the value 5, and days of the week with a step (5/2) go on
+        to Sunday (7). From version 7 on, croniter takes 5-5 for the whole field and 5/2 only to Saturday."""
+        fields = self.schedule.split()
+        fields[4:5] = [re.sub(r'(?i)(?<![\w-])(\d|[a-z]{3})/', r'\1-7/', days) for days in fields[4:5]]
+        return re.sub(r'(?i)(?<![\w-])(\w+)-\1(/\d+)?(?![\w-])', r'\1', ' '.join(fields))
 
     def __init__(self, schedule, task, id=''):
         super().__init__()
