@@ -23,7 +23,7 @@ import os
 import re
 import uuid
 from collections import defaultdict
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import datetime, timezone
 from enum import Enum
 from importlib import import_module
@@ -137,6 +137,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     stopped_because = ''  # The limit or the error that ended the operation. Class default, for restored operations.
     is_closing = False  # True once close() waits for no command any more. Class default, for restored operations.
     is_deleted = False  # True once the operation is removed from the data service. Class default, for restored operations.
+    given_at_start = None  # which facts the copy of the fact source had at the start, once it has got newer ones
 
     @property
     def unique(self):
@@ -304,6 +305,21 @@ class Operation(FirstClassObjectInterface, BaseObject):
             seeded_relationships = await self._without_other_team(seeded_relationships, self.source.id)
         learned_relationships = await knowledge_svc_handle.get_relationships(criteria=dict(origin=self.id))
         return seeded_relationships + await self._without_other_team(learned_relationships, self.id)
+
+    def keep_values_of(self, source):
+        """The stored fact source goes away, so from now on the operation uses its own copy: that gets the facts that the operation could
+        use until now. A fact that the copy has already stays, with what was learned about it."""
+        def content(facts):
+            return [(fact.trait, fact.value, fact.score) for fact in facts]
+
+        if content(source.facts) != content(self.source.facts):
+            if self.given_at_start is None:
+                self.given_at_start = [fact.unique for fact in self.source.facts]
+            own = {(fact.trait, fact.value): fact for fact in self.source.facts}
+            self.source = copy(self.source)  # others may hold the same object
+            self.source.facts = [deepcopy(own.get((fact.trait, fact.value), fact)) for fact in source.facts]
+            for fact, newest in zip(self.source.facts, source.facts):
+                fact.score = newest.score
 
     def ran_ability_id(self, ability_id):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]
@@ -636,7 +652,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         # An older version did not record what a clean-up link cleans
         unclear = set(cleanup.paw for cleanup in cleanup_links if not cleanup.cleans)
         places = self._place_links(links, steps, recorded)
-        given = set(fact.unique for fact in self.source.facts) if self.source else set()
+        given = self.given_at_start
+        if given is None:
+            given = set(fact.unique for fact in self.source.facts) if self.source else set()
         other_runs = []
         for link in links:
             run = dict(self._describe_run(link, places, given),
@@ -1025,7 +1043,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 for item in (*self.source.facts, *self.source.relationships):
                     item.access = self.access
             for f in self.source.facts:
-                f.origin_type = OriginType.SEEDED
+                if self.given_at_start is None or f.unique in self.given_at_start:
+                    f.origin_type = OriginType.SEEDED
                 f.source = self.source.id
                 await knowledge_svc_handle.add_fact(f)
             for r in self.source.relationships:

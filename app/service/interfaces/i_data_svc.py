@@ -67,12 +67,13 @@ class DataServiceInterface(ObjectServiceInterface):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def remove_plugin_data(self, plugin):
+    def remove_plugin_data(self, plugin, undo=False):
         """
         Take the objects and the payload settings that came from the data files of one plugin away. Does not wait, so
         no other task runs before it is done.
 
         :param plugin:
+        :param undo: the plugin did not start: an operation does not keep the values that its fact sources have just brought
         :return: None
         """
         raise NotImplementedError

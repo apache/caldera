@@ -16,7 +16,7 @@
 # under the License.
 
 """After a restart, what belongs to a team (RED or BLUE) has a fact source of that team or a shared one, whatever it was
-saved with. Everything else is as it was saved.
+saved with. Everything else is as it was saved. When the fact source goes away, its values stay as they were just before that.
 
 What can have a fact source is found in the schemas of the stored objects, so a new kind is tested without a change here.
 """
@@ -34,6 +34,7 @@ import pytest
 
 import app.objects
 from app.objects.c_operation import Operation
+from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source, SourceSchema
 from app.objects.interfaces.i_object import FirstClassObjectInterface
@@ -243,3 +244,143 @@ class TestGoingOn:
             assert operation.source.name == 'not available'
             assert await operation.all_facts() == []
             assert await self._learn(operation, source.name) == [source.name]
+
+
+async def _remove_plugin_data(data_svc, source):
+    source.plugin = 'demo'
+    await data_svc.remove_plugin_data(Plugin(name=source.plugin))
+
+
+async def _remove_data_of_other_plugins(data_svc, source):
+    source.plugin = 'demo'
+    await data_svc.remove_data_of_other_plugins(['another'])
+
+
+# Each method that takes objects out of the store -> how it takes a fact source out
+WAYS_TO_GO = {
+    'remove': lambda data_svc, source: data_svc.remove('sources', dict(id=source.id)),
+    'remove_plugin_data': _remove_plugin_data,
+    'remove_data_of_other_plugins': _remove_data_of_other_plugins,
+}
+
+
+async def _change_facts(data_svc, source, facts):
+    """As a client does it: the changed fact source is loaded and stored."""
+    await data_svc.store(Source.load(dict(id=source.id, name=source.name, facts=facts)))
+
+
+# What a user changes while the operation runs. The fact source has two facts, `kept` and `changed`
+CHANGES = {
+    'nothing': lambda data_svc, source: data_svc.locate('sources'),
+    'the value of a fact': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept'), dict(trait='host', value='new')]),
+    'the score of a fact': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept'),
+                                                                                     dict(trait='host', value='changed', score=7)]),
+    'a fact is off': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept'), dict(trait='host', value='changed', score=0)]),
+    'a fact is gone': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept')]),
+    'every fact is gone': lambda data_svc, source: _change_facts(data_svc, source, []),
+}
+
+
+def _with_two_facts(access):
+    source = _source(access)
+    source.facts = [Fact(trait='host', value=value, source=source.id) for value in ('kept', 'changed')]
+    return source
+
+
+async def _values(operation):
+    """The facts that it uses."""
+    return [(fact.trait, fact.value, fact.score) for fact in await operation.all_facts()]
+
+
+class TestFactSourceThatGoesAway:
+    """Somebody deletes it, or its plugin is off. The values that an operation uses are then the same as before, whatever the user has
+    changed since the operation started, and so are those of an operation that a schedule starts."""
+
+    @staticmethod
+    async def _delete_what_is_left(data_svc, source):
+        """What the API does after it: the facts that are stored for the fact source go too."""
+        await data_svc.get_service('knowledge_svc').delete_fact(dict(source=source.id))
+
+    def test_the_ways_to_go_are_known(self):
+        assert {name for name in vars(DataService) if name.startswith('remove')} == set(WAYS_TO_GO)
+        assert {cls for cls, _ in _kinds()} == {Operation, Schedule}, 'What else holds a fact source has to keep its values too'
+
+    @pytest.mark.parametrize('form', ('stored', 'copy'))
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_an_operation(self, start, way, form):
+        wrong = {}
+        for (name, change), team, owner in product(CHANGES.items(), TEAMS, Access):
+            if owner in TEAMS and owner != team:
+                continue  # see test_the_other_team
+            data_svc, source = start(), _with_two_facts(owner)
+            await data_svc.store(source)
+            operation = await data_svc.store(_saved(Operation, ('source',), source, form, (team,)))
+            await operation._init_source()
+            await change(data_svc, source)
+            values = [await _values(operation)]
+            await WAYS_TO_GO[way](data_svc, source)
+            assert data_svc.ram['sources'] == []
+            if way == 'remove':
+                await self._delete_what_is_left(data_svc, source)
+            values.append(await _values(operation))
+            for _ in range(2):
+                data_svc = await _restart(data_svc, start)
+                [operation] = await data_svc.locate('operations')
+                await operation._init_source()
+                values.append(await _values(operation))
+            if values != values[:1] * 4:
+                wrong[name, team.name, owner.name] = values
+        assert wrong == {}
+
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_an_operation_of_a_schedule(self, start, stop_scheduler, monkeypatch, way):
+        monkeypatch.setattr(Operation, 'run', mock.AsyncMock())
+        monkeypatch.setattr('app.service.app_svc.asyncio.sleep', mock.AsyncMock(side_effect=stop_scheduler))
+
+        async def values():
+            """Those of an operation that the schedule starts now."""
+            [schedule] = await data_svc.locate('schedules')
+            schedule.schedule, schedule.last_run = '* * * * *', None
+            with pytest.raises(stop_scheduler):
+                await AppService(None).run_scheduler()
+            [operation] = await data_svc.locate('operations')
+            await operation._init_source()
+            data_svc.ram['operations'].clear()
+            found = await _values(operation)
+            await self._delete_what_is_left(data_svc, source)
+            return found
+
+        wrong = {}
+        for (name, change), team, owner, owners in product(CHANGES.items(), TEAMS, Access, range(2)):
+            data_svc, source = start(), _with_two_facts(owner)
+            await data_svc.store(source)
+            await data_svc.store(_saved(Schedule, ('task', 'source'), source, 'copy', ((team, Access.APP), (Access.APP, team))[owners]))
+            await change(data_svc, source)
+            before = await values()
+            await WAYS_TO_GO[way](data_svc, source)
+            after = await values()
+            if owner in (team, Access.APP):
+                if after != before:
+                    wrong[name, team.name, owner.name, owners] = before, after
+            elif 'new' in str(after):
+                wrong[name, team.name, owner.name, owners] = after
+        assert wrong == {}
+
+    @pytest.mark.parametrize('team, other', [TEAMS, TEAMS[::-1]], ids=lambda access: access.name)
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_the_other_team(self, start, way, team, other):
+        """It gets nothing of what is changed, also when it holds a copy of its own with the same id."""
+        for name, change in CHANGES.items():
+            data_svc, source = start(), _with_two_facts(other)
+            await data_svc.store(source)
+            copy_of_it = _saved(Operation, ('source',), source, 'copy', (team,))
+            theirs = await data_svc.store(_saved(Operation, ('source',), source, 'stored', (other,)))
+            await theirs._init_source()
+            holder = await data_svc.store(_saved(Operation, ('source',), source, 'stored', (team,)))
+            await data_svc.store(copy_of_it)
+            await change(data_svc, source)
+            own = _shown(copy_of_it)
+            assert await _values(holder) == await _values(copy_of_it) == [], name
+            await WAYS_TO_GO[way](data_svc, source)
+            assert await _values(holder) == [], name
+            assert _shown(copy_of_it) == own, name

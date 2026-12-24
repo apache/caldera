@@ -316,9 +316,9 @@ class DataService(DataServiceInterface, BaseService):
             adversary.verify(log=self.log, abilities=self.ram['abilities'], objectives=self.ram['objectives'])
         return taken
 
-    async def remove_plugin_data(self, plugin: Plugin) -> None:
+    async def remove_plugin_data(self, plugin: Plugin, undo: bool = False) -> None:
         for ram_key in self.schema:
-            await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name])
+            await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name], undo)
         sections = self._plugin_payloads.pop(plugin.name, None)
         if sections:
             self._remove_payload_entries(self.get_config(name='payloads'), sections)
@@ -360,10 +360,12 @@ class DataService(DataServiceInterface, BaseService):
             self._remove_payload_entries(config, sections)
         return config
 
-    async def _remove_objects(self, ram_key, removed):
+    async def _remove_objects(self, ram_key, removed, undo=False):
         ids = set(map(id, removed))
         self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if id(obj) not in ids]
         for obj in removed:
+            if ram_key == 'sources' and not undo:
+                self._keep_values_of_source(obj)
             await self._keep_access_of_facts(ram_key, obj)
 
     @staticmethod
@@ -449,6 +451,8 @@ class DataService(DataServiceInterface, BaseService):
                     if not operation.finish:
                         operation.discard_cleanup({agent.paw for agent in removed})
             for obj in removed:
+                if object_name == 'sources':
+                    self._keep_values_of_source(obj)
                 await self._keep_access_of_facts(object_name, obj)
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
@@ -464,6 +468,17 @@ class DataService(DataServiceInterface, BaseService):
             await self._record_access_of_facts({removed.id, *([removed.source.id] if removed.source else [])}, removed.access)
         elif object_name == 'sources':
             await self._record_access_of_facts({removed.id}, removed.access)
+
+    def _keep_values_of_source(self, removed):
+        """The operations of its team go on with the values that they could use until now, and so do those that a schedule starts."""
+        for operation in list(self.ram['operations']):
+            if operation.source and operation.source.id == removed.id and not removed.belongs_to_other_team(operation.access):
+                operation.keep_values_of(removed)
+        for schedule in self.ram['schedules']:
+            task = schedule.task
+            if task and task.source and task.source.id == removed.id and \
+                    removed.access in (self.Access.APP, schedule.access if task.access == self.Access.APP else task.access):
+                task.source = copy.deepcopy(removed)  # as run_scheduler() does it as long as the fact source is stored
 
     async def _record_access_of_facts(self, source_ids, access):
         """Record the access on the facts and relationships of these sources, except of those that still belong to an

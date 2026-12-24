@@ -1902,8 +1902,10 @@ class TestWhatIsNotOfThePlugin:
                     for kind, objects in core_objects().items() if kind != 'plugins'}
             files = {str(path): path.read_bytes() for path in data.rglob('*') if path.is_file()}
             settings = {name: value for name, value in BaseWorld.get_config().items() if name not in ('plugins', 'demo.steps')}
-            return {**contents(kept), **contents(learned, 'learned'), **contents(settings, 'main'),
-                    **contents(BaseWorld.get_config(name='agents'), 'agents'), **files}
+            found = {**contents(kept), **contents(learned, 'learned'), **contents(settings, 'main'),
+                     **contents(BaseWorld.get_config(name='agents'), 'agents'), **files}
+            # A schedule gets a new copy of a fact source that goes away: the same values, made at another time
+            return {place: value for place, value in found.items() if not re.search(r'\.task\.source\b.*\._created$', place)}
 
         async def fails():
             BaseWorld.set_config('main', 'demo.steps', 12)
@@ -1926,6 +1928,24 @@ class TestWhatIsNotOfThePlugin:
             await change()
             after = mine()
             assert {place: (before.get(place), after.get(place)) for place in {**before, **after} if before.get(place) != after.get(place)} == {}, name
+
+    async def test_a_start_that_fails_changes_no_value_of_an_operation(self, plugin_svc, demo):
+        """The operation has other values than the files of the plugin: a user has changed the fact source while the plugin was on."""
+        ram, parts, used = BaseService.get_service('data_svc').ram, sys.modules['plugins.demo.app.parts'], operation()
+        used.source = copy.deepcopy(what_the_plugin_stores(ram)['sources'])
+        await plugin_svc.switch(demo, False)
+        used.source.facts = [Fact(trait='a.b', value='newer')]
+        used.store(ram)
+        before = contents(used)
+        for number in range(1, len(parts.ENABLE + parts.EXPAND) + 1):
+            BaseWorld.set_config('main', 'demo.steps', number)
+            with pytest.raises(PluginChangeFailed):
+                await plugin_svc.switch(demo, True)
+            assert contents(used) == before, number
+        BaseWorld.set_config('main', 'demo.steps', 0)
+        await plugin_svc.switch(demo, True)
+        await plugin_svc.switch(demo, False)
+        assert contents(used) != before  # it has used those of the files
 
 
 class TestEveryWayToUseIt:

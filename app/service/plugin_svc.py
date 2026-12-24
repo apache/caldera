@@ -259,19 +259,22 @@ class PluginService(PluginServiceInterface, BaseService):
             self.log.error('Error starting plugin=%s, %s' % (plugin.name, reason), extra=dict(markup=False))
             for table, old in zip(shared, before):
                 table.update(old)
-            plugin.leftovers = await self._stop(plugin)
+            plugin.leftovers = await self._stop(plugin, undo=True)
             for table, old in zip(shared, before):
                 for key in [k for k, value in table.items() if k not in old and plugin_of(value) is None]:
                     del table[key]
             plugin.error = reason
             raise PluginChangeFailed('The plugin could not be started', reasons=[reason, *plugin.leftovers, *broken_files])
 
-    async def _stop(self, plugin):
-        """Take the plugin away. Returns what is left behind; only a restart removes that."""
+    async def _stop(self, plugin, undo=False):
+        """Take the plugin away. Returns what is left behind; only a restart removes that.
+
+        :param undo: the plugin did not start, so no operation goes on with values that this start has brought
+        """
         app_svc, leftovers, started = self.get_service('app_svc'), [], plugin.enabled or plugin.started
         application = app_svc.plugin_routes.application(plugin.name) or web.Application()
         # No other task runs from the check "in use" until swap() has taken the pages away and starts to wait
-        await self._detach(plugin)
+        await self._detach(plugin, undo)
         plugin.enabled, plugin.started, plugin.error = False, False, None
         left = await app_svc.plugin_routes.swap(plugin.name)
         if left:
@@ -287,7 +290,7 @@ class PluginService(PluginServiceInterface, BaseService):
         left = await self._end_tasks(plugin)
         if left:
             leftovers.append('%d of its background tasks did not end' % left)
-        await self._detach(plugin)  # what its last requests and tasks have added
+        await self._detach(plugin, undo)  # what its last requests and tasks have added
         leftovers += ['core still holds its code in %s' % place for place in self._places_with_its_code(plugin)]
         for leftover in leftovers:
             self.log.warning('Left behind by plugin=%s: %s' % (plugin.name, leftover), extra=dict(markup=False))
@@ -297,10 +300,10 @@ class PluginService(PluginServiceInterface, BaseService):
         run = functools.partial(self.get_service('app_svc').run_plugin_hook, hook, application)
         await run_with_limit(run, self.HOOK_LIMIT, self.GRACE)
 
-    async def _detach(self, plugin):
+    async def _detach(self, plugin, undo=False):
         """Take away what core holds of the plugin, apart from its pages and services. Does not wait."""
         data_svc, file_svc = self.get_service('data_svc'), self.get_service('file_svc')
-        await data_svc.remove_plugin_data(plugin)
+        await data_svc.remove_plugin_data(plugin, undo)
         lists = [data_svc.ram['obfuscators'], data_svc.ram['data_encoders'], self.get_service('event_svc').global_listeners]
         lists += [c.handler.handles for c in self.get_service('contact_svc').contacts if hasattr(getattr(c, 'handler', None), 'handles')]
         for entries in lists:

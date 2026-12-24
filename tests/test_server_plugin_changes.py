@@ -319,12 +319,18 @@ LEFT_OUT = ('-P', '.')  # a start with other plugins only
 
 
 def _of_users():
-    """What users have in the store: {(kind, id): what a client sees of it, and its team}. The state of an operation goes on by itself."""
+    """What users have in the store: {(kind, id): what a client sees of it, and its team}. An operation, also that of a schedule, takes
+    its facts from its own copy of the fact source only when no other is stored, so here are those that it takes. The state of an operation
+    goes on by itself."""
     ram = BaseService.get_service('data_svc').ram
     found = {(kind, obj.display.get('id', obj.unique)): dict(obj.display, team=obj.access.name) for kind, objects in ram.items() for obj in objects
              if kind in MADE_BY_USERS or str(obj.display.get('name', '')).startswith(MINE)}
     for display in found.values():
         display.pop('state', None)
+        own = display.get('task', display)
+        if isinstance(own.get('source'), dict):
+            stored = [source.display for source in ram['sources'] if source.id == own['source']['id']]
+            own['source'] = [(fact['trait'], fact['value'], fact['score']) for fact in (stored or [own['source']])[0]['facts']]
     return found
 
 
@@ -383,6 +389,7 @@ async def _use_the_plugin(session):
         own_id = dict(id='mine') if path in FROM_FILES else {}
         async with session.post('/api/v2/' + path, json=dict(body, name=MINE + ' of ' + path, **own_id)) as answer:
             assert answer.status == 200, (path, await answer.text())
+    await _change_the_values(session)
     fact = dict(trait='learned', value=MINE)
     for path, body in [('facts', fact), ('relationships', dict(source=fact, edge='has', target=dict(trait='a.b', value='d')))]:
         async with session.post('/api/v2/' + path, json=body) as answer:
@@ -393,6 +400,12 @@ async def _use_the_plugin(session):
     await _do_a_step()
     assert {kind for kind, _ in _of_users()} >= {*FROM_FILES, *MADE_BY_USERS} - {'planners'}
     return _of_users(), await _beside_the_store()
+
+
+async def _change_the_values(session):
+    """A user changes the fact source of the plugin while the operation runs."""
+    async with session.patch('/api/v2/sources/demo', json=dict(id='demo', facts=[dict(trait='a.b', value='new')])) as answer:
+        assert answer.status == 200, await answer.text()
 
 
 async def _do_a_step():
@@ -498,7 +511,7 @@ class TestWhatUsersHave:
         assert changed == {('main', name) for name in ('plugins', 'users', 'objects.planners.default', *HASHED_OPTIONS)} | {
             ('agents', 'sleep_max'), ('agents', 'bootstrap_abilities')}
         assert all(mine[1].values()) and all(payload_settings.values())
-        assert mine[1]['operations'][0]['commands'] == ['echo %s %s' % (value, MINE) for value in ('c', 'd')]  # given and learned
+        assert mine[1]['operations'][0]['commands'] == ['echo %s %s' % (value, MINE) for value in ('d', 'new')]  # learned, and given since the operation started
         _turn_off(installation, how, killed, with_notes)
         seen = installation.run(_look_at_both)
         saved = yaml.safe_load((installation.folder / 'conf/payloads.yml').read_text())
@@ -578,16 +591,18 @@ def test_an_operation_uses_the_values_it_was_given_while_the_server_runs(install
         data_svc = BaseService.get_service('data_svc')
         operation, = data_svc.ram['operations']
         operation.agents.append(await data_svc.store(Agent(paw=MINE, platform='linux', executors=['sh'])))
+        await _change_the_values(session)
         found = {'before': await _use_of_values(operation)}
-        for method, path, body, _ in _changes():
+        for method, path, body, _ in [*_changes(), ('DELETE', '/api/v2/sources/demo', None, None)]:
             async with session.request(method, path, json=body) as answer:
-                assert answer.status == 200, await answer.text()
+                assert answer.status in (200, 204), await answer.text()
             found[method, path, str(body)] = await _use_of_values(operation)
+        assert await data_svc.locate('sources', dict(id='demo')) == []
         return found
     with mock.patch.object(Operation, 'minutes_used', 0):
         found = installation.run(change)
     before = found.pop('before')
-    assert (before['facts'], before['commands']) == ([('a.b', 'c', 1)], ['echo c'])
+    assert (before['facts'], before['commands']) == ([('a.b', 'new', 1)], ['echo new'])
     assert {change: _different(before, after) for change, after in found.items()} == dict.fromkeys(found, {})
 
 
