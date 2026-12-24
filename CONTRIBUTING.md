@@ -87,10 +87,7 @@ While you work, run the test file for the code you are changing in the same way.
 
 To start the server, follow [Installation](README.md#installation) in the README. Running the server can change `conf/default.yml`, `conf/agents.yml` and `conf/payloads.yml`; leave these files out of your commits, unless your change is about them.
 
-To work on the web interface, use [User Interface Development](README.md#user-interface-development) in the README, and start the server from the top folder of the clone. Before each start with `--uidev`, remove the folder `plugins/magma/dist` if it is there, whether it is the empty one from step 5 or holds an earlier build. `--uidev` works only without it; the server then builds the folder again:
-```
-rm -r plugins/magma/dist
-```
+To work on the web interface, use [User Interface Development](README.md#user-interface-development) in the README, and start the server from the top folder of the clone.
 
 # Developing
 We use the basic feature branch GIT flow. Fork this repository and create a feature branch off of master and when ready, submit a pull request. Make branch names and commits descriptive. A pull request should solve one problem, not many.
