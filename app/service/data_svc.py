@@ -60,6 +60,7 @@ COMMANDS_GIVEN = 'data/commands_given_store'  # an empty file, there while agent
 SERVED_AGENTS = 'data/served_agents_store'  # which agents got commands of their own that the saved state does not know of
 DATA_FILE_GLOBS = (
     'data/abilities/*',
+    'data/abilities/.upload-*',  # left when the server ends while it stores the abilities of a file
     'data/adversaries/*',
     'data/facts/*',
     'data/objectives/*',
