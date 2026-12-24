@@ -166,7 +166,8 @@ class OperationApiManager(BaseApiManager):
 
     async def create_potential_link(self, operation_id: str, data: dict, access: BaseWorld.Access):
         """Add a command by hand. With an ability it is a step that a planner could give too, so it is refused for the same
-        reasons; only values and conditions are left to the user. Without one it is a command that the user typed."""
+        reasons; only conditions and the choice of the values are left to the user: values stand in the command, or in the facts
+        of `used`, as in a step that a planner gave. Without an ability it is a command that the user typed."""
         self.validate_link_data(data)
         planning_svc = self.services['planning_svc']
         is_step = self._is_step(data.get('ability'))
@@ -191,6 +192,8 @@ class OperationApiManager(BaseApiManager):
                               cleanup=data.get('cleanup', 0), pin=data.get('pin', 0),
                               host=agent.host, deadman=data.get('deadman', False), used=data.get('used', []),
                               relationships=data.get('relationships', [])))
+        if is_step:
+            link.command = self._encode_string(await planning_svc.fill_in_facts(link.raw_command, link.used, executor.name))
         link.apply_id(agent.host)
         link.plaintext_command = link.command
         if is_step:
@@ -332,7 +335,7 @@ class OperationApiManager(BaseApiManager):
         planning_svc = self.services['planning_svc']
         unset = set(planning_svc.re_variable.findall(planning_svc.decode_bytes(encoded_command)))
         if unset:
-            raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command.")
+            raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command, or add the facts to 'used'.")
 
     async def get_agent(self, operation: Operation, data: dict):
         paw = data['paw']

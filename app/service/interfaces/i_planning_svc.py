@@ -71,6 +71,17 @@ class PlanningServiceInterface(abc.ABC):
         """
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def fill_in_facts(self, command, facts, executor):
+        """
+        Put the values of facts into a command in place of their variables, escaped for the executor.
+        :param command:
+        :param facts: the first one of a trait counts
+        :param executor: name of the executor
+        :return: the command; a variable without a fact stays in it
+        """
+        raise NotImplementedError
+
     @staticmethod
     @abc.abstractmethod
     def explain_incapable(agent, ability):

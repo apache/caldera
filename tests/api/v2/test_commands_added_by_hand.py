@@ -29,12 +29,14 @@ import pytest
 from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.c_agent import Agent
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.utility.base_object import AppConfigGlobalVariableIdentifier
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import CONTACT_SECRETS
 
+LINKS = '/api/v2/operations/123/links'
 URL = '/api/v2/operations/123/potential-links'
 MISSING = "'command' is a required field for link executor."
 VALUES = dict(command='cat #{paw}', code='package main', language='go', build_target='built.exe')
@@ -79,6 +81,8 @@ NAMED = dict(module='no.such.module', privilege='Elevated', access=BaseWorld.Acc
 FILLED_IN = (None, '', 'auto-generated', 'Manual Command', 'Manual command ability')
 # The two ways differ here, and why.
 DIFFERENT_ON_PURPOSE = {'timeout=0': 'By hand it means that no time is given. The agent gets the default one.'}
+# Values for the variables of give_values(). Only the tests that store them have any. A shell reads some of the signs, so they are escaped.
+KNOWN = (('some.value', 'alice', 2), ('some.value', 'it\'s "$HOME" \\1 & more', 1), ('other.value', 42, 1))
 
 
 def give_values(name, field):
@@ -98,7 +102,8 @@ def give_values(name, field):
         settings = ['#{%s}' % name for name in BaseWorld.get_config() if name.startswith('app.') and name not in CONTACT_SECRETS]
         assert settings
         values = [NAMED[name]] if name in NAMED else []
-        values += ['own', '', ' ', 'two words', *map(' '.join, (of_link, of_agent, settings)), '#{no.value}', '#{no.value} #{paw}', *Executor.RESERVED.values()]
+        values += ['own', '', ' ', 'two words', *map(' '.join, (of_link, of_agent, settings)), '#{some.value}', '#{some.value} #{paw}',
+                   '#{some.value[filters(max=1)]} #{other.value} #{some.value}', *Executor.RESERVED.values()]
     yield from values
     if field.allow_none:
         yield None
@@ -224,7 +229,7 @@ class TestCommandsAddedByHand:
                 different[kind] = (resp.status, by_hand, by_planner)
         assert {kind: found for kind, found in different.items() if kind not in DIFFERENT_ON_PURPOSE} == {}
         assert set(different) == set(DIFFERENT_ON_PURPOSE)
-        assert given[1] >= 407 and given[0] >= 121  # 3 more as long as the platform of an executor may be null.
+        assert given[1] >= 407 and given[0] >= 124  # 3 more as long as the platform of an executor may be null.
 
     @pytest.mark.parametrize('of_ability, of_executor, reason', [
         (dict(), dict(platform='windows'), 'Needs windows'),
@@ -236,13 +241,31 @@ class TestCommandsAddedByHand:
         assert (status, links) == (HTTPStatus.BAD_REQUEST, [])
         assert reason in answer['error']
 
+    @pytest.mark.parametrize('used, status, command, reason', [
+        ([('host.user.name', 'alice'), ('host.file.path', '/tmp/a b')], HTTPStatus.OK, 'cat alice /tmp/a\\ b 123', None),
+        ([('host.user.name', 'alice')], HTTPStatus.BAD_REQUEST, None, 'No value for host.file.path[filters(max=1)].'),
+        ([('host.user.name', '#{one.value}'), ('host.file.path', '/tmp/a b')], HTTPStatus.OK, 'cat \\#\\{one.value\\} /tmp/a\\ b 123', None)])
+    async def test_the_values_of_a_shown_step_go_into_its_command(self, api_v2_client, api_cookies, test_agent, used, status, command, reason):
+        """The button "Re-run Link" sends a step with the variables in its command and the facts that filled them."""
+        template = 'cat #{host.user.name} #{host.file.path[filters(max=1)]} #{paw}'
+        body = dict(command=template, cleanup=['rm #{host.file.path}'])
+        found, answer, links = await self._add(api_v2_client, api_cookies, body, used=[dict(trait=trait, value=value) for trait, value in used])
+        assert (found, answer.get('command'), len(links)) == (status, command, int(status == HTTPStatus.OK))
+        assert reason is None or reason in answer['error']
+        if links:
+            assert (answer['plaintext_command'], answer['executor']['command']) == (command, template)
+            operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))
+            operation.chain = links
+            assert [link.raw_command for link in await BaseService.get_service('planning_svc').get_cleanup_links(operation, test_agent)] == ['rm /tmp/a\\ b']
+
     @pytest.mark.parametrize('platform', ['linux', 'Linux'])
     async def test_a_command_without_an_ability_runs_as_it_was_typed(self, api_v2_client, api_cookies, test_agent, platform):
         """tmux has variables that look like those of Caldera. The platform is that of the agent, whatever the request says and
         however the agent writes it."""
         test_agent.platform = platform
         body = dict(command="tmux ls -F '#{session_name}'", platform='windows')
-        status, answer, _ = await self._add(api_v2_client, api_cookies, body, of_ability=None)
+        used = [dict(trait='session_name', value='a fact with the same name')]
+        status, answer, _ = await self._add(api_v2_client, api_cookies, body, of_ability=None, used=used)
         assert (status, answer['command'], answer['executor']['platform']) == (HTTPStatus.OK, body['command'], 'linux')
 
     async def test_what_was_added_can_be_added_again(self, api_v2_client, api_cookies, register, known_words):
@@ -264,6 +287,42 @@ class TestCommandsAddedByHand:
             del operation.chain[count:]
         assert different == {}
         assert tried >= 407
+
+    @pytest.mark.parametrize('shown_by, cleanup', [(LINKS, False), (URL, False), pytest.param(LINKS, True, marks=pytest.mark.xfail(
+        strict=True, raises=AssertionError, reason='A clean-up command that is sent as it is shown runs its step again, not the clean-up.'))])
+    async def test_what_a_planner_gives_can_be_added_as_it_is_shown(self, api_v2_client, api_cookies, test_agent, register, known_words, shown_by, cleanup):
+        """A step that a planner gave, to run it once more, and a step that the server offers. The agent gets the same command: the
+        facts that the planner took are in the link, and their values go into the command again."""
+        register('fill')
+        data_svc, planning_svc = BaseService.get_service('data_svc'), BaseService.get_service('planning_svc')
+        operation, = await data_svc.locate('operations', dict(id='123'))
+        operation.state = 'running'
+        for trait, value, score in KNOWN:
+            await BaseService.get_service('knowledge_svc').add_fact(Fact(trait, value, score=score, source=operation.id))
+        abilities = []
+        for number, (_, ability) in enumerate(make_abilities()):
+            try:
+                abilities.append(AbilitySchema().load(dict(copy.deepcopy(ability), ability_id='made %d' % number)))
+            except (AttributeError, ValueError, ma.ValidationError):
+                continue  # Neither a file nor a request can make such an ability.
+            abilities[-1].access = operation.access
+            await data_svc.store(abilities[-1])
+        if shown_by == LINKS:
+            operation.chain = await planning_svc.generate_and_trim_links(test_agent, operation, abilities)
+        if cleanup:
+            operation.chain = list(await planning_svc.get_cleanup_links(operation, test_agent))
+        shown = await (await api_v2_client.get(shown_by, cookies=api_cookies)).json()
+        given = {link.id: link for link in (operation.chain if shown_by == LINKS else operation.potential_links)}
+        assert set(given) == {link['id'] for link in shown}
+        different, parts = {}, ('command', 'plaintext_command', 'ability')  # The plugin of the test adds its file each time.
+        for link in shown:
+            resp = await api_v2_client.post(URL, cookies=api_cookies, json=link)
+            added, link = (operation.chain.pop() if resp.ok else None), given[link['id']]
+            if not added or [describe(added)[part] for part in parts] != [describe(link)[part] for part in parts] or added.used != link.used:
+                different[link.ability.ability_id] = resp.status, (await resp.json()).get('error'), link.raw_command, added and added.raw_command
+        assert given
+        assert different == {}
+        assert cleanup or len(given) >= 448 and len([link for link in given.values() if link.used]) >= 20
 
     async def test_what_the_old_api_added_can_be_added_again(self, api_v2_client, api_cookies):
         operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))

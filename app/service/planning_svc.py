@@ -494,8 +494,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
 
             for cleanup in link.executor.cleanup:
                 decoded_cmd = agent.replace(self.encode_string(cleanup), file_svc=self.get_service('file_svc'))
-                variant, _, _ = await self._build_single_test_variant(decoded_cmd, link.used, link.executor.name)
-                cleanup_command = self.encode_string(variant)
+                cleanup_command = self.encode_string(await self.fill_in_facts(decoded_cmd, link.used, link.executor.name))
                 if cleanup_command in cleanup_commands:
                     cleaner = cleanup_commands[cleanup_command]
                     if link.id not in cleaner.cleans:
@@ -510,6 +509,21 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                     cleanup_commands[cleanup_command] = lnk
                     links.append(lnk)
         return links
+
+    async def fill_in_facts(self, command: str, facts: list[Fact], executor: str) -> str:
+        """Put the values of facts into a command in place of their variables
+
+        :param command: Command, not encoded
+        :type command: string
+        :param facts: Facts; the first one of a trait counts
+        :type facts: list(Fact)
+        :param executor: Name of the executor, for which the values are escaped
+        :type executor: string
+        :return: The command. A variable without a fact stays in it
+        :rtype: string
+        """
+        filled, _, _ = await self._build_single_test_variant(command, facts, executor)
+        return filled
 
     async def call_ability_plugin_hooks(self, ability: Ability, executor: Executor) -> str:
         """Calls any plugin hooks (at runtime) that exist for the ability and executor.

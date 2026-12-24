@@ -189,6 +189,9 @@ def fake_planning_svc(event_loop, make_test_link, test_agent):
         def explain_incapable(self, agent, ability):
             pass
 
+        async def fill_in_facts(self, command, facts, executor):
+            return command
+
         def sort_links(self, links):
             pass
 
