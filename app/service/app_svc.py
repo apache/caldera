@@ -41,6 +41,7 @@ from app.objects.c_agent import Agent
 from app.objects.c_plugin import Plugin
 from app.service.data_svc import COMMANDS_GIVEN, SERVED_AGENTS
 from app.service.interfaces.i_app_svc import AppServiceInterface
+from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.config_util import write_config_file
 from app.utility.plugin_routes import PluginRoutes
@@ -205,7 +206,7 @@ class AppService(AppServiceInterface, BaseService):
                         await self._services.get('data_svc').store(sop)
                         await self.save_state()
                         # Force the task onto the actively running asyncio loop instead of waiting for the next scheduler loop to run it
-                        asyncio.get_running_loop().create_task(sop.run(self.get_services()))
+                        run_in_background(sop.run(self.get_services()), 'The scheduled operation %s' % sop.name)
                 except Exception as e:
                     # one schedule that cannot be run (its time or its task) must not stop the scheduler
                     self.log.error(f"The schedule {getattr(s, 'id', s)} could not be run and was skipped: {e!r}",
@@ -225,7 +226,7 @@ class AppService(AppServiceInterface, BaseService):
         for op in await data_svc.locate('operations', match=dict(finish=None)):
             if op.id in restored_ids:
                 # Force the task onto the actively running asyncio loop
-                asyncio.get_running_loop().create_task(op.run(self.get_services()))
+                run_in_background(op.run(self.get_services()), 'The resumed operation %s' % op.name)
 
     async def keep_state(self):
         """Call it once, when the saved state is loaded and before anything runs. From here on, save_state saves.
@@ -384,7 +385,7 @@ class AppService(AppServiceInterface, BaseService):
             if not os.path.isdir('plugins/%s' % plug) or not os.path.isfile('plugins/%s/hook.py' % plug):
                 self.log.error('Problem locating the "%s" plugin. Ensure code base was cloned recursively.' % plug)
                 exit(0)
-            asyncio.get_event_loop().create_task(load(plug))
+            run_in_background(load(plug), 'The start of the %s plugin' % plug)
 
         self._plugin_templates = list(self.get_config('plugins'))
         aiohttp_jinja2.setup(self._application, loader=self._template_loader())

@@ -22,6 +22,7 @@ What core takes from the hook file of a plugin is found in the code of c_plugin.
 
 import ast
 import asyncio
+import gc
 import logging
 import sys
 from pathlib import Path
@@ -124,3 +125,22 @@ class TestPluginStart:
         started = await start()
         errors = ' '.join(record.getMessage() for record in caplog.records if record.levelno == logging.ERROR)
         assert [name for name in PLUGINS if name not in started and 'plugin=%s,' % name not in errors] == []
+
+    @pytest.mark.usefixtures('start')
+    async def test_a_start_that_waits_is_not_lost(self, monkeypatch):
+        async def enable(services):
+            asked.set()
+            try:
+                await asyncio.get_running_loop().create_future()  # like an answer that only this task waits for
+            except GeneratorExit:
+                lost.append(True)
+                raise
+
+        asked, lost, before = asyncio.Event(), [], asyncio.all_tasks()
+        monkeypatch.setitem(sys.modules, 'plugins.good.hook', _hook(enable=enable))
+        await AppService(web.Application()).load_plugins(['good'])
+        await asyncio.wait_for(asked.wait(), 5)
+        gc.collect()
+        assert not lost
+        for task in asyncio.all_tasks() - before:
+            task.cancel()
