@@ -23,6 +23,7 @@ from http import HTTPStatus
 from unittest import mock
 
 import pytest
+from aiohttp import web
 
 from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY
 from app.utility.base_service import BaseService
@@ -33,6 +34,7 @@ READS = ('GET', 'HEAD', 'OPTIONS')
 ANY_METHOD = ('POST', 'PUT', 'DELETE')  # those that a route for every method knows
 OTHER_PAGE = 'http://other.example'
 # Everybody may use these, so there is nothing that a login could add. The last one is the setting for an agent's address.
+# /file/upload is for the files of agents; the payloads that it takes too have a test of their own.
 OPEN = {('POST', '/enter'), ('POST', '/logout'), ('POST', '/beacon'), ('POST', '/file/upload'),
         *((method, path) for method in ANY_METHOD for path in ('/file/download', 'app.contact.html'))}
 CHANGES = [('POST', '/api/rest', dict(index='agents')), ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
@@ -113,6 +115,17 @@ class TestWhereAChangeComesFrom:
         login = await log_in(Origin=scheme + '://caldera.example', **behind)
         assert await self._statuses(ask, (method, path, body), login, dict(Origin=scheme + '://caldera.example', **behind),
                                     dict(Origin=OTHER_PAGE, **behind)) == [HTTPStatus.OK, HTTPStatus.FORBIDDEN]
+
+
+async def test_a_payload_is_taken_from_own_pages_only(ask, log_in, own_page, monkeypatch):
+    """The route for the files of agents takes payloads as well, and that part of it needs a login."""
+    save = mock.AsyncMock(side_effect=lambda *_: web.Response())
+    monkeypatch.setattr(BaseService.get_service('file_svc'), 'save_multipart_file_upload', save)
+    login = await log_in()
+    statuses = [(await ask('POST', '/file/upload', caller, headers=dict(Directory='payloads', Origin=origin))).status
+                for caller, origin in ((login, OTHER_PAGE), (None, own_page), (login, own_page))]
+    assert statuses[0] == HTTPStatus.FORBIDDEN and statuses[1] != HTTPStatus.OK and statuses[2] == HTTPStatus.OK
+    assert save.await_count == 1
 
 
 async def test_the_refusal_says_what_to_do(ask, log_in):
