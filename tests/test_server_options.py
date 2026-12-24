@@ -298,6 +298,13 @@ class TestInterfaceDevelopment:
         installation.run('--uidev', 'localhost')
         assert statuses == {'http://localhost:3000': 200, 'http://localhost:30001': 403}
 
+    def test_the_interface_is_built_at_each_start_with_build(self, installation):
+        installation.use_shipped_settings()
+        installation.add_interface()
+        for _ in range(2):
+            installation.run('--build')
+            assert installation.npm == [['npm', 'install'], ['npm', 'run', 'build']]
+
     def test_the_server_runs_without_npm(self, installation, monkeypatch):
         installation.use_shipped_settings()
         installation.add_interface()
