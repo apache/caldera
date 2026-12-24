@@ -18,7 +18,6 @@
 import asyncio
 import logging
 import re
-import socket
 
 from pathlib import Path
 from unittest import mock
@@ -33,8 +32,8 @@ from rich.text import Text
 from app.contacts.tunnels.tunnel_ssh import Contacts, SSHServerTunnel
 from app.contacts.tunnels.tunnel_ssh import Tunnel as SshTunnel
 from app.utility.base_world import BaseWorld
+from tests.contacts.contact_settings import AGENTS_AT_ONCE, free_port
 
-AGENTS_AT_ONCE = 40  # well above the number of logins at which an SSH server usually starts to turn clients away
 USER = 'sandcat'
 PASSWORD = 's4ndc4t!'
 CONFIGURED_PASSWORDS = {'text': PASSWORD, 'empty': '', 'missing': None, 'number': 1234}
@@ -84,15 +83,12 @@ class TestContactSsh:
                 print(await resp.text())
 
     async def test_agents_that_sign_in_at_the_same_moment_are_all_let_in(self, ssh_contact, monkeypatch):
-        with socket.socket() as free:
-            free.bind(('127.0.0.1', 0))
-            port = free.getsockname()[1]
+        port = free_port()
         monkeypatch.setitem(BaseWorld._app_configuration['main'], 'app.contact.tunnel.ssh.socket', f'127.0.0.1:{port}')
         await ssh_contact.start()
 
         async def sign_in():
-            async with asyncssh.connect('127.0.0.1', port=port, known_hosts=None, username='sandcat',
-                                        password='s4ndc4t!', config=None):
+            async with asyncssh.connect('127.0.0.1', port=port, known_hosts=None, username=USER, password=PASSWORD, config=None):
                 return 'let in'
 
         outcomes = await asyncio.gather(*(sign_in() for _ in range(AGENTS_AT_ONCE)), return_exceptions=True)

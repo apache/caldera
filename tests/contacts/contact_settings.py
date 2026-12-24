@@ -27,6 +27,7 @@ import yaml
 
 CONTACT_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'app', 'contacts')
 SHIPPED_SETTINGS = os.path.join(os.path.dirname(__file__), '..', '..', 'conf', 'default.yml')
+AGENTS_AT_ONCE = 40  # well above the number of logins at which an SSH server usually starts to turn clients away
 HOST_PORT = re.compile(r'^[\w.\-]+:\d+$')
 
 

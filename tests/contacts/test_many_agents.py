@@ -21,6 +21,7 @@ import asyncio
 import importlib
 import json
 import os
+import socket
 from base64 import b64decode, b64encode
 from unittest import mock
 
@@ -37,9 +38,8 @@ import websockets
 from aiohttp import web
 
 from app.utility.base_world import BaseWorld
-from tests.contacts.contact_settings import CONTACTS, TUNNELS, LocalSettings, free_port
+from tests.contacts.contact_settings import AGENTS_AT_ONCE, CONTACTS, TUNNELS, LocalSettings, free_port
 
-AGENTS_AT_ONCE = 40
 ANSWER_LIMIT = 60  # seconds for all agents together; an agent without an answer waits until then
 START_LIMIT = 5  # seconds for a contact to listen
 AGENT_SETTINGS = os.path.join(os.path.dirname(__file__), '..', '..', 'conf', 'agents.yml')
@@ -169,6 +169,7 @@ class TestManyAgentsAtTheSameMoment:
         opened = []
         for opener in ('create_server', 'create_datagram_endpoint'):
             self._note_what_opens(monkeypatch, opener, opened)
+        listening = self._note_what_listens(monkeypatch)
         site = web.Application()
         site.router.add_get('/{paw}', self._answer)
         aiohttp_jinja2.setup(site, loader=jinja2.DictLoader({'weather.html': '{{ instructions }}'}))
@@ -187,7 +188,7 @@ class TestManyAgentsAtTheSameMoment:
                 await asyncio.sleep(0.01)
             failed = [task.exception() for task in starting if task.done() and not task.cancelled() and task.exception()]
             assert not failed, '%s did not start: %s' % (name, failed)
-            if not opened and len(site.router.routes()) == pages:
+            if not listening and len(site.router.routes()) == pages:
                 assert not settings.read & settings.places, '%s did not start' % name
                 assert name not in AGENTS, '%s opened nothing' % name
                 return
@@ -224,6 +225,23 @@ class TestManyAgentsAtTheSameMoment:
         contact = importlib.import_module('app.contacts.%s' % name).Contact(services)
         await contact_svc.register_contact(contact)
         return contact
+
+    @staticmethod
+    def _note_what_listens(monkeypatch):
+        """Returns a list that gets each socket on which somebody can reach this process, also one of a thread."""
+        noted = []
+
+        def note(method, is_open):
+            original = getattr(socket.socket, method)
+
+            def noting(self, *args):
+                original(self, *args)
+                if is_open(self):
+                    noted.append(self)
+            monkeypatch.setattr(socket.socket, method, noting)
+        note('listen', lambda _: True)
+        note('bind', lambda own: own.type == socket.SOCK_DGRAM)
+        return noted
 
     @staticmethod
     def _note_what_opens(monkeypatch, opener, opened):
