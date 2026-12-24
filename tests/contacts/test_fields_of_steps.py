@@ -17,8 +17,9 @@
 """What core says about a step reaches the agent, or the result of the step, whichever contact the agent uses.
 
 The contacts are found in app/contacts and the fields in the schema of an instruction. Each field is changed by itself, and then
-something has to change in what the contact sends to the agent, in its pause or in the result. Only the outside is replaced: the
-agent, and the web pages of others that some contacts write to."""
+something has to change in what the contact sends to the agent, in its pause or in the result. The planned step is made here, and
+core's own code turns it into the instruction for the agent. Replaced are the outside, that is the agent and the web pages of others
+that some contacts write to, and the search for the steps of an agent."""
 import asyncio
 import importlib
 import json
@@ -36,8 +37,11 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from app.contacts.contact_tcp import FETCH
 from app.contacts.utility.c_tcp_session import TCPSession
+from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
-from app.objects.secondclass.c_instruction import Instruction, InstructionSchema
+from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_instruction import InstructionSchema
+from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService
@@ -59,10 +63,8 @@ VALUES = {  # two different ones for each type of a field; a text is a name of a
 }
 BEACON = dict(paw='agent1', platform='linux')
 
-GIVES_NO_STEPS = {
-    'udp': 'an agent that uses it only reports',
-    'websocket': 'it carries what a user types in the terminal window',
-}
+GIVES_NO_STEPS = {'websocket': 'it carries what a user types in the terminal window'}
+LOSES_STEPS = {'udp': 'it answers every report in the same way, so a step for its agent counts as given but never arrives, and never ends'}
 KEPT_BACK = {
     ('tcp', 'deadman'): 'only an agent that says it can do so gets such a step, and a terminal agent does not',
     ('tcp', 'executor'): 'a terminal agent runs every step in its first shell',
@@ -172,29 +174,45 @@ def services(tmp_path, monkeypatch):
     return BaseService.get_services()
 
 
+def _planned(fields):
+    """A step of an operation from which core makes an instruction with these fields"""
+    executor = Executor(name=fields['executor'], platform=BEACON['platform'], timeout=fields['timeout'], payloads=fields['payloads'], uploads=fields['uploads'])
+    return Link(id=fields['id'], paw=BEACON['paw'], command=fields['command'], jitter=fields['sleep'], deadman=fields['deadman'], executor=executor,
+                ability=Ability(delete_payload=fields['delete_payload']))
+
+
 async def _seen(contact_name, services, fields):
-    """All that comes out of a contact when an agent asks for its steps and there is one with these fields"""
+    """An agent asks for its steps, and there is one with these fields -> whether core counts it as given, and all that comes out of the contact"""
     contact = importlib.import_module('app.contacts.contact_' + contact_name).Contact(services)
-    agent, sent = Agent(paw=BEACON['paw'], platform=BEACON['platform'], sleep_min=1, sleep_max=1), []
+    agent, step, sent = Agent(paw=BEACON['paw'], platform=BEACON['platform'], sleep_min=1, sleep_max=1), _planned(fields), []
 
     async def heartbeat(results=(), **_):
         sent.extend(results)
-        return agent, [] if results else [Instruction(**fields)]
+        return agent, [] if results else [services['contact_svc']._convert_link_to_instruction(step)]
 
     with mock.patch.object(services['contact_svc'], 'handle_heartbeat', heartbeat):
         await ASK[contact_name](contact, services, sent)
-    return UUID.sub('', repr(sent))
+    return bool(step.collect), UUID.sub('', repr(sent))
 
 
 def _values(number):
     return {name: next(values for kind, values in VALUES.items() if isinstance(field, kind))[number] for name, field in InstructionSchema().fields.items()}
 
 
+def _known(reason):
+    return [pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)] if reason else []
+
+
 def _pairs():
     for contact in CONTACTS:
-        for field in FIELDS if contact not in GIVES_NO_STEPS else ():
-            reason = KEPT_BACK.get((contact, field))
-            yield pytest.param(contact, field, marks=[pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)] if reason else [])
+        for field in FIELDS if contact not in {**GIVES_NO_STEPS, **LOSES_STEPS} else ():
+            yield pytest.param(contact, field, marks=_known(KEPT_BACK.get((contact, field))))
+
+
+@pytest.mark.parametrize('contact', [pytest.param(contact, marks=_known(LOSES_STEPS.get(contact))) for contact in CONTACTS])
+async def test_step_that_counts_as_given_arrives(services, contact):
+    given, first = await _seen(contact, services, _values(0))
+    assert not given or first != (await _seen(contact, services, _values(1)))[1], 'the %s contact sends the same, whatever the step is' % contact
 
 
 @pytest.mark.parametrize('contact, field', _pairs())
@@ -206,12 +224,13 @@ async def test_each_field_of_a_step_makes_a_difference(services, contact, field)
 
 
 @pytest.mark.parametrize('contact', GIVES_NO_STEPS)
-async def test_contact_without_steps_still_has_none(services, contact):
-    assert await _seen(contact, services, _values(0)) == await _seen(contact, services, _values(1))
+async def test_contact_without_steps_still_takes_none(services, contact):
+    given, _ = await _seen(contact, services, _values(0))
+    assert not given
 
 
 def test_tables_match_core():
     assert sorted(ASK) == CONTACTS and len(CONTACTS) >= FEWEST['contacts']
     assert len(FIELDS) >= FEWEST['fields']
-    assert {contact for contact, _ in KEPT_BACK} | set(GIVES_NO_STEPS) <= set(CONTACTS)
+    assert {contact for contact, _ in KEPT_BACK} | {*GIVES_NO_STEPS, *LOSES_STEPS} <= set(CONTACTS)
     assert {field for _, field in KEPT_BACK} <= set(FIELDS)

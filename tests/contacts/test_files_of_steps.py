@@ -175,6 +175,12 @@ class _Server:
         return link.status, kept['stdout'].strip(), kept['stderr'].strip()
 
 
+class _SlowAgent(_Agent):
+    async def fetch(self, name):
+        await asyncio.sleep(0.3)
+        return await super().fetch(name)
+
+
 @pytest.fixture
 async def server(tmp_path, monkeypatch):
     conf = Path(__file__).resolve().parents[2] / 'conf'
@@ -257,12 +263,7 @@ async def test_file_is_deleted_in_the_folder_that_it_was_fetched_to(server):
 
 async def test_typed_command_waits_until_the_step_with_its_files_is_done(server):
     """What a user types while a file is on its way can change the folder, and the step would not find its file"""
-    class Slow(_Agent):
-        async def fetch(self, name):
-            await asyncio.sleep(0.3)
-            return await super().fetch(name)
-
-    agent = await server.agent(Slow)
+    agent = await server.agent(_SlowAgent)
     (agent.folder / 'other').mkdir()
     links = await server.plan(agent, (_content(['note.txt']), ['note.txt']))
     await server.until(lambda: '%s note.txt' % FETCH in agent.lines)
@@ -271,6 +272,19 @@ async def test_typed_command_waits_until_the_step_with_its_files_is_done(server)
     await server.until(lambda: links[0].finish)
     assert server.shown(links[0]) == (0, _expected(['note.txt']), '')
     assert agent.lines[-1] == 'cd other'
+
+
+async def test_step_goes_on_to_its_end_when_its_caller_stops_waiting(server):
+    """Else the next command gets an answer that belongs to the step, and a file of the step stays"""
+    agent = await server.agent(_SlowAgent)
+    [session] = server.contact.tcp_handler.sessions
+    step = Instruction(id='step', command=BaseWorld.encode_string('echo step'), executor='sh', payloads=['note.txt'])
+    caller = asyncio.ensure_future(server.contact.tcp_handler.send_step(session, step))
+    await server.until(lambda: '%s note.txt' % FETCH in agent.lines)
+    caller.cancel()
+    status, _, output, _ = await asyncio.wait_for(server.contact.tcp_handler.send(str(session.id), 'echo next'), LIMIT)
+    assert caller.cancelled() and (status, output.strip()) == (0, 'next')
+    assert 'echo step' in agent.lines and agent.files() == {}
 
 
 @pytest.mark.parametrize('at', [FETCH, 'echo', DELETE])
