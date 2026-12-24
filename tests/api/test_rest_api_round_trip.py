@@ -52,6 +52,7 @@ from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
+from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.stopped_clock import stopped_clock
@@ -228,6 +229,7 @@ def get_valid_requests(method):
 
 METHODS = ('PUT', 'POST', 'DELETE')
 FEWEST = dict(PUT=(11, 292), POST=(8, 40), DELETE=(4, 16))  # things that a request can be about, and requests, on the day this was written
+FEWEST_VALUES = dict(PUT=171, POST=16, DELETE=4)  # places for a value in the valid requests, on the day this was written
 
 
 def _covers(shown, sent):
@@ -280,6 +282,20 @@ class LegacyApi:
     def get_objects(self):
         with stopped_clock():
             return {kind: [obj.display for obj in objects] for kind, objects in self.data_svc.ram.items()}
+
+    def get_unknown_states(self):
+        """The objects of any kind, also inside others, whose state is none of those that they can have."""
+        objects, seen, found = [*itertools.chain(*self.data_svc.ram.values())], set(), []
+        while objects:
+            obj = objects.pop()
+            if id(obj) not in seen:
+                seen.add(id(obj))
+                for value in vars(obj).values():
+                    objects += [inner for inner in (value if isinstance(value, (list, set)) else [value]) if isinstance(inner, BaseObject)]
+                state = getattr(obj, 'status', getattr(obj, 'state', None))
+                if hasattr(obj, 'states') and state not in obj.states.values():
+                    found.append('%s has the state %r' % (type(obj).__name__, state))
+        return found
 
     @property
     def saved_kinds(self):
@@ -708,6 +724,27 @@ class TestLegacyApiRoundTrip:
         assert len(actions) >= FEWEST[method][0] and places >= FEWEST[method][1], 'Fewer than on the day this test was written: %d, %d' % (len(actions), places)
         assert not faults, '\n'.join(faults)
         assert legacy_api.older_in_memory == (self.SHOWS_OLDER_VALUES if method == 'PUT' else set())
+
+    @pytest.mark.parametrize('method', METHODS)
+    async def test_a_text_that_nobody_knows_is_refused_or_finds_nothing(self, legacy_api, method):
+        """Put it in the place of every value of a valid request for everything that a request can be about. It is never an error of
+        the server, a refused request changes nothing, and nothing gets a state that there is not."""
+        actions, faults, places = legacy_api.get_actions(method), [], 0
+        for action in actions:
+            valid = get_valid_requests(method)[action]
+            for path in _get_paths(valid):
+                places += 1
+                await legacy_api.reset()
+                await legacy_api.add_work()
+                before = await legacy_api.get_state(), legacy_api.get_objects()
+                status, answer = await legacy_api.send(method, action, _replace(valid, path, 'unknown text'))
+                unknown = legacy_api.get_unknown_states()  # not every such object can be shown
+                changed = status >= 400 and (unknown or (await legacy_api.get_state(), legacy_api.get_objects()) != before)
+                if (status >= 500 or changed or unknown) and action not in self.WRITES_BEFORE_IT_CHECKS:
+                    faults.append('%s %s %s: %s %.80s%s %s' % (method, action, '.'.join(map(str, path)), status, answer,
+                                                               ', and it changed something' if changed else '', unknown))
+        assert len(actions) >= FEWEST[method][0] and places >= FEWEST_VALUES[method], 'Fewer than on the day this was written: %d' % places
+        assert not faults, '\n'.join(faults)
 
     @pytest.mark.parametrize('kind', sorted(set(FILES) - {'planners'}))  # The old API takes one planner at a time.
     async def test_a_bulk_save_takes_only_a_list_of_objects(self, legacy_api, kind):
