@@ -773,6 +773,38 @@ class TestOperation:
         assert not lost_link.finish and lost_link.status == Link().states['UNTRUSTED']
         assert clock.now < 60
 
+    @pytest.mark.parametrize('next_state', ['RUNNING', 'RUN_ONE_LINK'])
+    @pytest.mark.parametrize('still_listed', [True, False])
+    async def test_apply_adds_no_link_of_agent_deleted_while_paused(self, still_listed, next_state, make_test_link, stored_agent,
+                                                                    data_svc, fire_event_mock, mocker):
+        op = Operation(name='test', agents=[stored_agent], state='paused')
+
+        async def delete_agent_and_go_on(_):
+            await data_svc.remove('agents', match=dict(paw=stored_agent.paw))
+            if not still_listed:
+                op.agents = []
+            op.state = op.states[next_state]
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent_and_go_on):
+            test_link = make_test_link(9876, stored_agent.paw)
+            assert await op.apply(test_link) is None
+            await op.wait_for_links_completion([None, test_link.id])
+        assert not op.chain
+        assert op.state == op.states[next_state], 'the one link to run was used up by a link that was not added'
+
+    @pytest.mark.parametrize('state, state_afterwards', [('RUNNING', 'RUNNING'), ('RUN_ONE_LINK', 'PAUSED')])
+    @pytest.mark.parametrize('trusted, listed', [(True, True), (False, True), (True, False)])
+    async def test_apply_adds_link_of_agent_on_the_server(self, trusted, listed, state, state_afterwards, make_test_link,
+                                                          stored_agent, data_svc, fire_event_mock):
+        """A user can add a link for an agent that is silent, or that is not part of the operation."""
+        stored_agent.trusted = trusted
+        op = Operation(name='test', agents=[stored_agent] if listed else [])
+        op.state = op.states[state]
+        test_link = make_test_link(9876, stored_agent.paw)
+        assert await op.apply(test_link) == test_link.id
+        assert op.chain == [test_link]
+        assert op.state == op.states[state_afterwards]
+
     async def test_wait_for_links_completion_ignorable_link(self, make_test_link, operation_agent):
         test_agent = operation_agent
         test_link = make_test_link(9876, test_agent.paw, Link().states['DISCARD'])

@@ -214,14 +214,19 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]
 
     async def apply(self, link):
-        while self.state != self.states['RUNNING']:
-            if self.state == self.states['RUN_ONE_LINK']:
-                self.add_link(link)
-                self.state = self.states['PAUSED']
-                return link.id
-            else:
-                await asyncio.sleep(15)
+        """
+        Add a link as soon as the state of the operation allows it.
+        :param link:
+        :return: id of the link, or None if its agent was deleted. The link is not added then.
+        """
+        while self.state not in (self.states['RUNNING'], self.states['RUN_ONE_LINK']):
+            await asyncio.sleep(15)
+        # checked after the wait, because the agent can be deleted while the operation is paused
+        if not await self._get_agent(link.paw):
+            return None
         self.add_link(link)
+        if self.state == self.states['RUN_ONE_LINK']:
+            self.state = self.states['PAUSED']
         return link.id
 
     async def close(self, services):
@@ -258,11 +263,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """
         Wait for started links to be completed. Waiting for a link also ends when its agent
         is no longer trusted, is no longer part of the operation, or was deleted and came back as a new agent.
+        An id that is not in the chain, because apply() did not add the link, is not waited for.
         :param link_ids:
         :return: None
         """
         for link_id in link_ids:
-            link = [link for link in self.chain if link.id == link_id][0]
+            link = next((link for link in self.chain if link.id == link_id), None)
+            if not link:
+                continue
             if link.can_ignore():
                 self.add_ignored_link(link.id)
             while not (link.finish or link.can_ignore()):

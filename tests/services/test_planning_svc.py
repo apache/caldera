@@ -10,6 +10,7 @@ from app.objects.c_agent import Agent
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_requirement import Requirement
+from app.planners.atomic import LogicalPlanner
 from app.utility.base_world import BaseWorld
 
 
@@ -221,6 +222,36 @@ class TestPlanningService:
                 mocker.patch.object(planning_svc, 'wait_for_links_and_monitor', side_effect=delete_agent):
             await planning_svc.exhaust_bucket(PlannerFake(operation), 'test', operation, agent if for_one_agent else None)
         assert operation.chain == links[:1]
+
+    @pytest.mark.parametrize('plan', [
+        lambda planning_svc, op, agent: planning_svc.exhaust_bucket(PlannerFake(op), 'test', op, agent),
+        lambda planning_svc, op, agent: planning_svc.exhaust_bucket(PlannerFake(op), 'test', op, batch=True),
+        lambda planning_svc, op, agent: planning_svc.execute_planner(LogicalPlanner(op, planning_svc), publish_transitions=False)
+    ], ids=['bucket_of_agent', 'batch', 'atomic_planner'])
+    async def test_nothing_is_added_when_agent_is_deleted_while_paused(self, plan, setup_planning_test, data_svc, planning_svc,
+                                                                       knowledge_svc, fire_event_mock, mocker):
+        """A planner whose link waits for a paused operation ends when the agent was deleted in the meantime."""
+        ability, agent, operation, _ = setup_planning_test
+        operation.adversary.atomic_ordering = [ability.ability_id]
+        await data_svc.store(agent)
+        operation.state = operation.states['PAUSED']
+
+        async def delete_agent_and_go_on(_):
+            assert operation.state == operation.states['PAUSED'], 'still waiting for a deleted agent'
+            await data_svc.remove('agents', match=dict(paw=agent.paw))
+            operation.state = operation.states['RUNNING']
+
+        apply, rounds = operation.apply, iter(range(10))
+
+        async def apply_with_a_limit(link):
+            assert next(rounds, None) is not None, 'plans one link after the other for a deleted agent'
+            return await apply(link)
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent_and_go_on) as mock_sleep, \
+                mocker.patch.object(operation, 'apply', apply_with_a_limit):
+            await plan(planning_svc, operation, agent)
+            assert mock_sleep.await_count == 1
+        assert not operation.chain
 
     async def test_add_ability_to_bucket(self, setup_planning_test, planning_svc):
         b1 = 'salvador'
