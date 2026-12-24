@@ -400,9 +400,10 @@ async def _do_a_step():
     operation, = await data_svc.locate('operations')
     agent = await data_svc.store(Agent(paw=MINE, group=MINE, platform='linux', executors=['sh']))
     link = Link(command='', paw=agent.paw, ability=copy.copy(ability), executor=next(ability.executors), status=0)
-    link.finish = link.decide
+    link.finish = BaseWorld.get_current_timestamp()
     for links in (agent.links, operation.chain):
         links.append(link)
+    operation.agents.append(agent)
 
 
 async def _beside_the_store():
@@ -514,6 +515,17 @@ class TestWhatUsersHave:
         assert _different(mine, of_users) == {}
         _turn_on(installation, how)
         assert _different(mine, installation.run(_look_at_both)[1][0]) == {}
+
+
+def test_an_own_payload_setting_with_the_name_of_one_of_the_plugin_stays(install, new_server):
+    """The user has given it another value. The plugin is off: when it is on, its own value takes that place."""
+    installation = install(chosen=False)
+    path, demo = installation.folder / 'conf/payloads.yml', yaml.safe_load(FILES['data/payloads/demo.yml'])
+    settings = {section: {name: dict(value, id=MINE) if isinstance(value, dict) else value + MINE for name, value in demo[section].items()}
+                for section in yaml.safe_load(path.read_text())}
+    path.write_text(yaml.safe_dump(settings))
+    assert installation.run()['payloads'] == new_server[True]['payloads']
+    assert yaml.safe_load(path.read_text()) == settings
 
 
 @pytest.mark.parametrize('change', [False, True])
