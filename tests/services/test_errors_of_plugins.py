@@ -102,18 +102,38 @@ def find_pieces(owner=plugin):
 PIECES = dict(find_pieces())
 
 
+def is_looked_up(node):
+    """True for something out of a table with a key that the function is given, and for getattr()."""
+    return isinstance(node, ast.Subscript) and not isinstance(node.slice, (ast.Constant, ast.Slice)) or \
+        isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'getattr'
+
+
+def find_names_of_things(function):
+    """The names that a function gives to each thing of a list, and to what it looks up."""
+    for node in ast.walk(function):
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            targets = [node.target]
+        elif isinstance(node, (ast.Assign, ast.NamedExpr)) and is_looked_up(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        else:
+            continue
+        yield from (part.id for target in targets for part in ast.walk(target) if isinstance(part, ast.Name))
+
+
 def find_places():
-    """The functions of core that load a module by its name, or call something that they look up in a table with a key they are
-    given. The methods of texts, lists and dictionaries in a table do not count."""
+    """The functions of core that load a module by its name, or call something out of a list or table, or by a name they are
+    given. The methods of texts, lists and dictionaries in a table do not count. Not found: a method of a thing out of a list,
+    because core does that with its own objects everywhere. The plugin has one of each that is known: LearningParser, Variables."""
     plain = {name for kind in (str, bytes, list, dict, set) for name in dir(kind)}
     for path in APP.rglob('*.py'):
         tree = ast.parse(path.read_text())
         for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            things = set(find_names_of_things(function))
             for call in [node for node in ast.walk(function) if isinstance(node, ast.Call)]:
                 name = getattr(call.func, 'attr', getattr(call.func, 'id', None))
-                table = call.func.value if isinstance(call.func, ast.Attribute) else call.func
-                if name in ('import_module', '__import__') or name not in plain and isinstance(table, ast.Subscript) and \
-                        not isinstance(table.slice, (ast.Constant, ast.Slice)):
+                called = call.func.value if isinstance(call.func, ast.Attribute) else call.func
+                if name in ('import_module', '__import__') or name not in plain and is_looked_up(called) or \
+                        isinstance(call.func, ast.Name) and name in things:
                     yield '%s:%s' % (path.relative_to(APP).as_posix(), function.name)
 
 
@@ -215,15 +235,22 @@ async def make_operation(services, fast_waits):
 
 
 @pytest.fixture
-def run(services):
-    """Runs an operation with an agent that does what the server says, until it ends. Returns the commands that the agent got."""
+def run(services, monkeypatch):
+    """Runs an operation with an agent that does what the server says, until it ends. Returns the commands that the agent got.
+    The end is saved: after a restart, the operation has the same state and the same reason."""
     async def _run(operation, seconds=10):
-        commands = []
+        commands, saved, save_state = [], [], services['app_svc'].save_state
+
+        async def _save_state():
+            saved.append((operation.state, operation.finish, operation.stopped_because))
+            await save_state()
+        monkeypatch.setattr(services['app_svc'], 'save_state', _save_state)
         running, agent = asyncio.ensure_future(operation.run(services)), asyncio.ensure_future(work(services, commands))
         until = asyncio.get_running_loop().time() + seconds
         while not running.done() and asyncio.get_running_loop().time() < until:
             await asyncio.sleep(0.005)
         agent.cancel()
+        assert not running.done() or saved[-1:] == [(operation.state, operation.finish, operation.stopped_because)]
         return commands
     return _run
 
@@ -522,7 +549,7 @@ class TestAnyPiece:
         places = set(find_places())
         assert places - called == set(NOT_WHILE_RUNNING)
         assert set(PIECES) - called == set()
-        assert len(places) >= 27 and len(PIECES) >= 19 and len(KINDS_WITH_HOOKS) >= 2 and all(kind.HOOKS for kind in KINDS_WITH_HOOKS)
+        assert len(places) >= 29 and len(PIECES) >= 19 and len(KINDS_WITH_HOOKS) >= 2 and all(kind.HOOKS for kind in KINDS_WITH_HOOKS)
 
     @pytest.mark.parametrize('error', ERRORS, ids=repr)
     @pytest.mark.parametrize('piece', PIECES)
