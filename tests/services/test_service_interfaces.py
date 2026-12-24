@@ -39,6 +39,7 @@ KNOWN = {
     'FileSvc.save_multipart_file_upload': 'the service can also be told not to encrypt',
     'LearningService.learn': 'the service can also be told the operation',
 }
+OTHER_EVENTS = {'EventService.fire_event', 'EventService.observe_event'}  # those of KNOWN that do not begin with the parameters of the interface
 COLLECTS = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 
 
@@ -75,6 +76,8 @@ class TestInterfaces:
         shapes = {name: [[(parameter.name, parameter.kind) for parameter in parameters(method)] for method in pair] for name, pair in methods.items()}
         assert {name: pair for name, pair in shapes.items() if pair[0] != pair[1] and name not in KNOWN} == {}
         assert {name for name in KNOWN if shapes[name][0] == shapes[name][1]} == set(), 'No longer needed: take it off the list'
+        # What a service has beyond its interface comes last, or a value given by its place reaches another parameter.
+        assert {name for name, (declared, own) in shapes.items() if own[:len(declared)] != declared} == OTHER_EVENTS
 
     def test_every_service_takes_every_call_that_its_interface_allows(self, methods):
         """Also the methods that are KNOWN to have more parameters: a caller has to be able to leave those out."""
