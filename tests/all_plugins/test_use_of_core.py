@@ -35,6 +35,7 @@ import marshmallow as ma
 import pytest
 import yaml
 
+from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from tests.all_plugins.plugin_files import PLUGINS, ROOT, check_enough, in_caldera, packages_missing, plugin_files, plugin_modules, plugin_of
 
@@ -72,8 +73,13 @@ def attributes_of(item: type) -> frozenset[str]:
     names = {name for name in dir(item) if '.interfaces.' not in next((p.__module__ for p in item.__mro__ if name in vars(p)), '')}
     for parent in item.__mro__:
         if in_caldera(parent.__module__):
-            names |= set(re.findall(r'self\.(\w+)(?:, self\.\w+)* =', Path(inspect.getfile(parent)).read_text(encoding='utf-8')))
+            names |= set_on_self(ast.parse(Path(inspect.getfile(parent)).read_text(encoding='utf-8')))
     return frozenset(names)
+
+
+def set_on_self(tree: ast.AST) -> set[str]:
+    """The attributes that the methods set: `self.a = self.b = 1`, `self.a, self.b = 1, 2`, `self.a: int = 1`, `for self.a in b`."""
+    return {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and variable_of(node.value) == 'self'}
 
 
 def asked_service(node: ast.AST) -> str | None:
@@ -170,6 +176,27 @@ def misfit(call: ast.Call, function: object, bound: bool) -> str:
     except TypeError as e:
         return str(e)
     return ''
+
+
+class TestAttributesOfCore:
+
+    def test_all_that_an_object_has_are_known(self):
+        """Else a plugin that reads one is called wrong."""
+        made, unknown = [], {}
+        for item in [item for item in core_objects().values() if issubclass(item, BaseObject)]:
+            try:
+                parameters = inspect.signature(item).parameters.values()
+                made.append(item(**{p.name: '' for p in parameters if p.default is p.empty and p.kind is p.POSITIONAL_OR_KEYWORD}))
+            except Exception:  # it takes other values
+                continue
+            unknown[item.__name__] = set(vars(made[-1])) - attributes_of(item)
+        assert len(made) >= 23
+        assert {name: names for name, names in unknown.items() if names} == {}
+
+    @pytest.mark.parametrize('code', ['self.a = self.b = 1', 'self.a, self.b, c = 1, 2, 3', '(self.a, [c, *self.b]) = d', 'self.a: int = 1; self.b += 1',
+                                      'for self.a, self.b in c: pass', 'with c as self.a, d as self.b: pass'])
+    def test_each_way_to_set_one_is_seen(self, code):
+        assert set_on_self(ast.parse(code)) == {'a', 'b'}
 
 
 class TestPluginsUseCore:

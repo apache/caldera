@@ -28,24 +28,33 @@ from app.api.v2 import make_app
 SOURCES = Path(__file__).parents[3] / 'plugins' / 'magma' / 'src'
 # $api.get("..."), $api.head("..."), $api.patch(`...${id}...`), also with the address on the next line: whatever is called on $api
 REQUEST = re.compile(r"""\$api\s*\.\s*(\w+)\(\s*(["'`])(/api/v2/.*?)\2""")
-ANY_REQUEST = re.compile(r'\$api\s*\.\s*\w+\(')
 OTHER_REQUEST = re.compile(r"""\$api\s*\.\s*\w+\(\s*(["'`])/(?!api/v2/)""")
+CLIENT = re.compile(r'\$api\b|\baxios\b')  # by these names a page sends a request. Each use that is none of those here is one that this test cannot read
+MADE = re.compile(r"""import axios from "axios"|const \$api = (?:axios\.create\(|inject\("\$api"\))|provide\("\$api", \$api\)""")
+GIVEN = re.compile(r'(\w+)\((?:[^()]*,)?\s*\$api(?=\s*[,)])')  # to a function, which has to call it $api too:
+TAKEN = re.compile(r'(\w+)(?: = (?:async )?)?\((?:[^()]*,)?\s*\$api\s*(?:,[^()]*)?\)\s*(?:=>|\{)')
 PLACEHOLDER = re.compile(r'\$\{(?:[^{}]|\{[^{}]*\})*\}')
 VALUE = '<value>'
 needs_pages = pytest.mark.skipif(not SOURCES.is_dir(), reason='The web pages (plugins/magma) are not there')
 
 
-def _find_requests() -> tuple[set[tuple[str, str]], list[str]]:
-    """The requests of all pages as (method, address), and those whose address this test cannot read."""
+def _page_files() -> dict[str, str]:
+    """The source files of the pages, without their tests -> what is in them."""
+    return {path.relative_to(SOURCES).as_posix(): path.read_text(encoding='utf-8') for path in sorted([*SOURCES.rglob('*.vue'), *SOURCES.rglob('*.js')])
+            if 'tests' not in path.relative_to(SOURCES).parts}
+
+
+def _find_requests(files: dict[str, str]) -> tuple[set[tuple[str, str]], list[tuple[str, str]]]:
+    """The requests of all pages as (method, address), and what this test cannot read, as (file, code)."""
     requests, unread = set(), []
-    for path in sorted([*SOURCES.rglob('*.vue'), *SOURCES.rglob('*.js')]):
-        if 'tests' in path.relative_to(SOURCES).parts:
-            continue
-        text = path.read_text(encoding='utf-8')
-        found = REQUEST.findall(text)
-        requests.update((method.upper(), PLACEHOLDER.sub(VALUE, address).split('?')[0]) for method, _, address in found)
-        if len(ANY_REQUEST.findall(text)) != len(found) + len(OTHER_REQUEST.findall(text)):
-            unread.append(path.name)
+    takes_it = {name for text in files.values() for name in TAKEN.findall(text)}
+    for name, text in files.items():
+        requests.update((method.upper(), PLACEHOLDER.sub(VALUE, address).split('?')[0]) for method, _, address in REQUEST.findall(text))
+        for known in (REQUEST, OTHER_REQUEST, MADE, TAKEN):
+            text = known.sub('', text)
+        unread += [(name, function) for function in GIVEN.findall(text) if function not in takes_it]
+        text = GIVEN.sub('', text)
+        unread += [(name, text[use.start():].split('\n')[0]) for use in CLIENT.finditer(text)]
     return requests, unread
 
 
@@ -63,7 +72,7 @@ def _has_route(router, method: str, address: str) -> bool:
 @needs_pages
 def test_the_pages_ask_only_for_routes_of_this_server():
     router = make_app(mock.MagicMock()).router
-    requests, unread = _find_requests()
+    requests, unread = _find_requests(_page_files())
     missing = [f'{method} {address}' for method, address in sorted(requests) if not _has_route(router, method, address.removeprefix('/api/v2'))]
     assert missing == []
     assert unread == []
@@ -71,10 +80,27 @@ def test_the_pages_ask_only_for_routes_of_this_server():
     assert len(requests) >= 57
 
 
+@pytest.mark.parametrize('code', [
+    '$api({ url: "/api/v2/x" })', '$api?.get("/api/v2/x")', '$api["get"]("/api/v2/x")', '$api.get(address)', '$api.get("x")', '$api.get?.("/api/v2/x")',
+    'const { get } = $api;', 'const client = $api;', 'const get = $api.get;', '$api\n  .request({ url: "/api/v2/x" })', 'axios.get("/api/v2/x")',
+    'const client = axios.create({});', 'load($api);\nfunction load(client) {}', 'load(1, $api);',
+])
+def test_a_use_that_it_cannot_read_is_told(code):
+    assert _find_requests({'page': code})[1] != []
+
+
+@pytest.mark.parametrize('code, requests', [
+    ('$api.get("/api/v2/x")', {('GET', '/api/v2/x')}), ('$api\n  .put(\n  `/api/v2/${x.y}?z=1`, z)', {('PUT', '/api/v2/<value>')}), ('$api.get("/plugin/x")', set()),
+    ('const $api = inject("$api");', set()), ('load(1, $api, 2);\nasync load(x, $api, y) {}', set()), ('load($api);\nconst load = async ($api) => $api.get("/plugin/x")', set()),
+])
+def test_a_use_that_it_can_read(code, requests):
+    assert _find_requests({'page': code}) == (requests, [])
+
+
 @needs_pages
 async def test_what_they_read_by_name_is_there(api_v2_client, api_cookies):
     """A route takes any word in the place of a parameter, such as `main` in /config/{name}. So each address without a value of the page is read."""
-    addresses = sorted((method, address) for method, address in _find_requests()[0] if method in ('GET', 'HEAD') and VALUE not in address)
+    addresses = sorted((method, address) for method, address in _find_requests(_page_files())[0] if method in ('GET', 'HEAD') and VALUE not in address)
     answers = {(method, address): (await api_v2_client.request(method, address, cookies=api_cookies)).status for method, address in addresses}
     assert {request: status for request, status in answers.items() if status != 200} == {}
     assert len(answers) >= 18

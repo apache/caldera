@@ -191,6 +191,7 @@ def strip_ability_yaml(path):
     return ABILITY_YAMLS.get(path, [])
 
 
+@pytest.mark.usefixtures('own_config', 'data_svc', 'file_svc')
 class TestDataService:
     mock_payload_config = dict()
 

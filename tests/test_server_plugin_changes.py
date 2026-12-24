@@ -320,18 +320,18 @@ LEFT_OUT = ('-P', '.')  # a start with other plugins only
 
 
 def _of_users():
-    """What users have in the store: {(kind, id): what a client sees of it, and its team}. An operation, also that of a schedule, takes its
+    """What users have in the store: {(kind, id): every field of it, and its team}. An operation, also that of a schedule, takes its
     facts from its own copy of the fact source only when no other is stored, so here are those that it takes. The state of an operation goes
     on by itself, and a fact source that is read again from its file has new relationships: they show when they were made and where they are
     in memory."""
     ram = BaseService.get_service('data_svc').ram
-    found = {(kind, obj.display.get('id', obj.unique)): dict(obj.display, team=obj.access.name) for kind, objects in ram.items() for obj in objects
-             if kind in MADE_BY_USERS or str(obj.display.get('name', '')).startswith(MINE)}
+    found = {(kind, obj.display.get('id', obj.unique)): dict(obj.clean(obj.schema.dump(obj)), team=obj.access.name) for kind, objects in ram.items()
+             for obj in objects if kind in MADE_BY_USERS or str(obj.display.get('name', '')).startswith(MINE)}
     for display in found.values():
         display.pop('state', None)
         own = display.get('task', display)
         if isinstance(own.get('source'), dict):
-            stored = [source.display for source in ram['sources'] if source.id == own['source']['id']]
+            stored = [source.schema.dump(source) for source in ram['sources'] if source.id == own['source']['id']]
             own['source'] = [(fact['trait'], fact['value'], fact['score']) for fact in (stored or [own['source']])[0]['facts']]
         for relationship in display.get('relationships', ()):
             del relationship['unique'], relationship['source']['created'], relationship['target']['created']
@@ -525,8 +525,10 @@ class TestWhatUsersHave:
         if with_notes or how != 'folder':
             self.check(seen, dict(new_server[False], plugin=[] if how in ('folder', 'left out') else new_server[False]['plugin']), mine)
             assert saved == payload_settings
-        else:  # nothing tells any more what is from the plugin, so it stays
-            self.check(seen, seen[0], mine)
+        else:  # nothing tells any more what is from the data files of the plugin, so it stays, apart from the planner, which names its code
+            on, off = new_server[True], new_server[False]
+            stays = {kind: (on if kind in {*FROM_FILES} - {'planners'} else off)['objects'][kind] for kind in on['objects']}
+            self.check(seen, dict(off, plugin=[], objects=stays, payloads=on['payloads']), mine)
             assert {section: {**saved[section], **entries} for section, entries in payload_settings.items()} == saved
         _turn_on(installation, how)
         self.check(installation.run(_look_at_both), new_server[True], mine)
