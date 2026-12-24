@@ -38,6 +38,7 @@ from app.utility.base_world import BaseWorld
 
 
 @pytest.mark.usefixtures(
+    "data_svc",
     "setup_rest_svc_test"
 )
 class TestRestSvc:
