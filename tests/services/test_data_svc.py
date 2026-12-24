@@ -425,6 +425,22 @@ class TestDataService:
         assert await data_svc.locate('agents', dict(paw=WILDCARD_STRING)) == []
         assert fact.access == BaseWorld.Access.APP
 
+    async def test_all_removed_operations_know_it_at_once(self, data_svc, knowledge_svc, fire_event_mock, monkeypatch):
+        """One call can remove several operations. Each may still run, also while the call waits or when it fails."""
+        operations = [await self._store_with_id(data_svc, 'operations', name, BaseWorld.Access.RED) for name in ('first', 'second')]
+        kept = await self._store_with_id(data_svc, 'operations', 'kept', BaseWorld.Access.RED)
+        seen = []
+
+        async def _fail(*_):
+            seen.append([operation.is_deleted for operation in operations])
+            raise RuntimeError('It cannot be recorded.')
+
+        monkeypatch.setattr(knowledge_svc, 'record_access', _fail)
+        await data_svc.remove('operations', dict(id=('first', 'second')))
+        assert seen == [[True, True]]
+        assert [operation.is_deleted for operation in operations] == [True, True] and not kept.is_deleted
+        assert await data_svc.locate('operations', dict(id=('first', 'second', 'kept'))) == [kept]
+
     @staticmethod
     async def _store_with_id(data_svc, kind, object_id, access, source=None):
         obj = {'agents': lambda: Agent(paw=object_id, sleep_min=1, sleep_max=2, watchdog=0),

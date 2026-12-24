@@ -390,9 +390,10 @@ class DataService(DataServiceInterface, BaseService):
         try:
             removed = [obj for obj in self.ram[object_name] if obj.match(match)]
             self.ram[object_name][:] = [obj for obj in self.ram[object_name] if not obj.match(match)]
+            if object_name == 'operations':
+                for operation in removed:  # All of them before anything waits: each may still run, see Operation.close().
+                    operation.is_deleted = True
             for obj in removed:
-                if object_name == 'operations':
-                    obj.is_deleted = True  # It may still run, see Operation.close().
                 await self._keep_access_of_facts(object_name, obj)
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
