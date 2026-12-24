@@ -56,6 +56,10 @@ class JsonHttpConflict(JsonHttpErrorResponse, web.HTTPConflict):
     """An HTTP 409 response with a json formatted body."""
 
 
+class JsonHttpRequestEntityTooLarge(JsonHttpErrorResponse, web.HTTPRequestEntityTooLarge):
+    """An HTTP 413 response with a json formatted body."""
+
+
 class JsonHttpInternalServerError(JsonHttpErrorResponse, web.HTTPInternalServerError):
     """An HTTP 500 response with a json formatted body."""
 

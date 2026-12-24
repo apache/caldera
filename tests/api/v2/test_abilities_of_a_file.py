@@ -38,7 +38,7 @@ import yaml
 from aiohttp import FormData
 
 from app.api.v2.managers.ability_api_manager import MAX_ABILITY_FILE_SIZE
-from app.objects.c_ability import Ability, AbilitySchema
+from app.objects.c_ability import AbilitySchema
 from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -282,19 +282,18 @@ class TestAbilitiesOfAFile:
             assert answer.status == status, await answer.text()
         assert everything() == (dict(teams={}), {})
 
-    @pytest.mark.parametrize('broken', ['app.api.v2.managers.ability_api_manager.os.replace', 'app.service.data_svc.Ability'])
-    async def test_an_error_in_the_middle_takes_everything_back(self, refused, monkeypatch, broken):
-        module, name = broken.rsplit('.', 1)
-        calls, works = [], getattr(os, name) if name == 'replace' else Ability
+    @pytest.mark.parametrize('owner, name, status', [
+        (os, 'replace', HTTPStatus.INTERNAL_SERVER_ERROR), (DataService, '_create_ability', HTTPStatus.BAD_REQUEST)], ids=['disk', 'loader'])
+    async def test_an_error_in_the_middle_takes_everything_back(self, refused, monkeypatch, owner, name, status):
+        calls, works = [], getattr(owner, name)
 
         def fails_once(*args, **kwargs):
             calls.append(args)
             if len(calls) == 3:
                 raise OSError('No space left on device')
             return works(*args, **kwargs)
-        monkeypatch.setattr(broken, fails_once)
-        await refused([ability(str(number)) for number in range(4)],
-                      status=HTTPStatus.INTERNAL_SERVER_ERROR if name == 'replace' else HTTPStatus.BAD_REQUEST)
+        monkeypatch.setattr(owner, name, fails_once)
+        await refused([ability(str(number)) for number in range(4)], status=status)
         assert len(calls) >= 3
 
     async def test_an_ability_with_the_name_of_the_route(self, api_v2_client, send):

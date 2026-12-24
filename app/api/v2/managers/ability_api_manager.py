@@ -25,12 +25,10 @@ import uuid
 import os
 import yaml
 
-from aiohttp import web
 from typing import Any, BinaryIO, List
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
-from app.api.v2.responses import JsonHttpBadRequest
-from app.api.v2.schemas.error_schemas import JsonHttpErrorSchema
+from app.api.v2.responses import JsonHttpBadRequest, JsonHttpRequestEntityTooLarge
 from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import RequirementSchema
@@ -144,7 +142,7 @@ class AbilityApiManager(BaseApiManager):
         cls._check_size(len(content))
         try:
             documents = cls._convert_to_json([document for document in yaml.safe_load_all(content) if document is not None])
-        except web.HTTPException:
+        except JsonHttpRequestEntityTooLarge:
             raise
         except Exception as e:  # yaml has no common error for a value that it cannot read
             raise JsonHttpBadRequest(f'The file cannot be read: {e}')
@@ -173,8 +171,8 @@ class AbilityApiManager(BaseApiManager):
     @staticmethod
     def _check_size(size: int):
         if size > MAX_ABILITY_FILE_SIZE:
-            raise web.HTTPRequestEntityTooLarge(MAX_ABILITY_FILE_SIZE, content_type='application/json', text=JsonHttpErrorSchema.serialize(
-                f'The file is too large. The limit is {MAX_ABILITY_FILE_SIZE} bytes, and each use of a part that is used again counts'))
+            raise JsonHttpRequestEntityTooLarge(f'The file is too large. The limit is {MAX_ABILITY_FILE_SIZE} bytes, and each use of '
+                                                'a part that is used again counts', max_size=MAX_ABILITY_FILE_SIZE)
 
     async def _check_entries(self, entries: list) -> List[dict]:
         """Takes the entries of a file, returns what the file of each ability gets. A refusal names the entry."""
@@ -211,10 +209,10 @@ class AbilityApiManager(BaseApiManager):
         """The data service knows both forms of a file. What it makes of an entry gets the checks of a request."""
         entry = {name: value for name, value in entry.items() if value is not None or name == 'platforms'}
         ability_id = entry.pop('id', None) or entry.pop('ability_id', '')
-        schema = ExecutorSchema(exclude=('cleanup', 'parsers'), unknown=ma.EXCLUDE)  # these two have another form in a file
+        schema = ExecutorSchema(exclude=('cleanup', 'parsers'), unknown=ma.EXCLUDE)  # these two have another form in a file, name and platform are keys
         for executors in entry.get('platforms', {}).values():
             for executor in executors.values():
-                errors = schema.validate({name: value for name, value in executor.items() if value is not None})
+                errors = schema.validate({name: value for name, value in executor.items() if value is not None}, partial=True)
                 if errors:
                     raise ma.ValidationError(errors)
         requirements = entry.pop('requirements', [])
