@@ -272,6 +272,22 @@ class TestLink:
         assert link.detection['note'] == str(Link.MAX_DETECTIONS + 4)
         assert Link.detections == ()
 
+    @pytest.mark.parametrize('added, decision, expected', [
+        (None, None, None),  # restored from an older version, or not in an operation
+        ('2026-01-01T10:00:00Z', None, '2026-01-01T10:00:00Z'),
+        ('2026-01-01T10:00:00Z', dict(state='approved', set_at='2026-01-01T11:00:00Z'), '2026-01-01T11:00:00Z'),
+        ('2026-01-01T12:00:00Z', dict(state='approved', set_at='2026-01-01T11:00:00Z'), '2026-01-01T12:00:00Z'),
+        ('2026-01-01T10:00:00Z', dict(state='discarded', set_at='2026-01-01T11:00:00Z'), '2026-01-01T10:00:00Z'),
+        (None, dict(state='approved', set_at='2026-01-01T11:00:00Z'), '2026-01-01T11:00:00Z'),
+    ])
+    def test_given_at_is_the_first_moment_an_agent_could_get_it(self, added, decision, expected):
+        link = Link()
+        if added:
+            link.added_at = added
+        if decision:
+            link.decision = decision
+        assert link.given_at == (Link.get_timestamp_from_string(expected) if expected else link.decide)
+
     @pytest.mark.parametrize('before, after, state', [
         (-1, -3, 'approved'),
         (-1, -2, 'discarded'),

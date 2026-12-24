@@ -164,6 +164,7 @@ class Link(BaseObject):
     fail_reason = None  # exit_code, timeout, parser or agent_lost
     cleans = ()  # on a clean-up link: ids of the links it was made for
     decision = None
+    added_at = None  # when it was put into the chain of an operation
     detections = ()  # oldest first, the last one counts
 
     @property
@@ -303,10 +304,12 @@ class Link(BaseObject):
 
     @property
     def given_at(self) -> datetime:
-        """When an agent could get the command first: when it was made or, if it waited for approval, when it was approved."""
+        """When an agent could get the command first: when the operation added it, which takes no commands while it is paused, or
+        when it was approved, if that was later. Without either (a link of an older version), when the command was made."""
+        moments = [self.added_at] if self.added_at else []
         if self.decision and self.decision['state'] == 'approved':
-            return self.get_timestamp_from_string(self.decision['set_at'])
-        return self.decide
+            moments.append(self.decision['set_at'])
+        return self.get_timestamp_from_string(max(moments)) if moments else self.decide
 
     def is_finished(self):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],

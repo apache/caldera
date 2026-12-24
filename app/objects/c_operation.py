@@ -242,6 +242,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.start = datetime.now(timezone.utc)
 
     def add_link(self, link):
+        link.added_at = self.get_current_timestamp()
         self.chain.append(link)
 
     def has_link(self, link_id):

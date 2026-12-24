@@ -518,6 +518,7 @@ class TestRunningCommand:
 
     LONGEST = 3 * MINUTE  # what a command may take
     LATEST = 45  # seconds after its timeout and the longest pause of the agent at which an answer still counts
+    PAUSED = 4 * MINUTE  # longer than the wait for a command with the usual timeout, shorter than a request may take
     WAYS = [*itertools.product(('set_state', 'stop_legacy'), FINISHED), ('time_is_up', None)]
 
     async def end(self, user, operation, way, state):
@@ -689,10 +690,11 @@ class TestRunningCommand:
         assert await user.wait_for_end(operation, HOUR) <= MINUTE
         assert 'added' not in agent.commands
 
-    @pytest.mark.parametrize('way', ['added', 'approved'])
+    @pytest.mark.parametrize('way', ['added', 'approved', 'added while paused'])
     async def test_command_given_during_the_wait_gets_its_whole_time(self, user, deploy, way):
-        """The operation ended by itself and waits for a long command. Just before that one ends, the user adds another command, or
-        approves one that was added long before. The agent gets it, and its clean-up only after its end."""
+        """The operation ended by itself and waits for a long command. Just before that one ends, the user adds another command,
+        approves one that was added long before, or lets a paused operation go on that did not take the command until then. The
+        agent gets it, and its clean-up only after its end."""
         await change_steps(cleanup=['undo %s'])
         agent = await deploy(seconds=20)
         operation = await user.start()
@@ -705,13 +707,23 @@ class TestRunningCommand:
             stored.autonomous = 0
             added = await self.add(user, operation)
             stored.autonomous = 1
-        await user.clock.pass_time(HOUR + 15)
+        if way == 'added while paused':
+            await user.clock.pass_time(HOUR - self.PAUSED - 5)
+            await user.set_state(operation, 'paused')
+            request = asyncio.ensure_future(self.add(user, operation))
+            await user.clock.pass_time(self.PAUSED + 10)
+            assert len(stored.chain) == STEPS + 1 and not request.done()
+            await user.set_state(operation, 'running')
+            await user.wait_until(request.done)
+        else:
+            await user.clock.pass_time(HOUR + 15)
         assert 'long' not in dict(agent.done) and not stored.finish
         if way == 'approved':
             assert added['status'] == Link().states['PAUSE']
             await user.ask('PATCH', 'operations/%s/links/%s' % (operation, added['id']), json=dict(status=Link().states['EXECUTE']))
-        else:
+        elif way == 'added':
             await self.add(user, operation)
+        assert 'added' not in agent.commands
         await user.wait_for_end(operation, 10 * MINUTE)
         done = dict(agent.done)
         assert not [command for command in done['added'] if command.startswith('undo')]
