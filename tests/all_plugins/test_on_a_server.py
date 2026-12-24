@@ -28,7 +28,7 @@ from app.service.auth_svc import COOKIE_SESSION
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import HASHED_OPTIONS, each_user
-from tests.all_plugins.ask_pages import RED, add_things, answers, ask, data_svc, is_refused, pages, plugin_of_page, usual_requests
+from tests.all_plugins.ask_pages import BLUE, RED, add_things, answers, ask, data_svc, is_refused, pages, plugin_of_page, usual_requests
 from tests.all_plugins.plugin_files import ROOT, check_enough, plugin_of
 
 CALLERS = [dict(), dict(KEY='wrong'), dict(Cookie='%s=made-up' % COOKIE_SESSION)]  # nobody who may use Caldera
@@ -96,28 +96,6 @@ class TestPluginsOnAServer:
         failed.update({page: found[0] for page, found in asked.items() if pages()[page] not in works})
         assert set(failed) == set(KNOWN) & set(pages()), failed
 
-    @pytest.mark.usefixtures('quiet')
-    async def test_no_page_shows_a_secret_setting(self, server, monkeypatch, plugin_names, shipped_secrets):
-        """Whatever a page answers, also when it refuses: asked about things that exist, and then about things that do not. The
-        secrets are those of core: its passwords, keys and tokens, and the passwords of its users."""
-        settings = BaseWorld.get_config()
-        used = {name: settings[name] for name in HASHED_OPTIONS}  # The login needs them, so they stay as they are.
-        used.update({'password of %s' % user: password for _, user, password in each_user(settings['users'])})
-        assert len(used) >= 4 and all(value.startswith('$argon2') for value in used.values())  # Else a page could have the same text.
-        marked = {name: 'setting-%d.' % number for number, name in enumerate(('app.contact.shown', *(name for name in shipped_secrets if name not in used)))}
-        assert len(marked) >= 8
-        users = {group: {user: 'password-of-%s.' % user for user in names} for group, names in settings['users'].items()}
-        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(settings, **marked, users=users))
-        secrets = {**used, **marked, 'users': 'password-of-'}
-        await add_things()
-        texts = [(page, text) for page in pages() for _, text in await answers(server, page)]
-        texts += [(page, (await ask(server, *page, fields, RED))[1]) for page in pages() for fields in usual_requests(page, 'unknown')]
-        check_enough('pages', map(plugin_of_page, {page for page, _ in texts}))
-        shown = {(*page, name) for page, text in texts for name, value in secrets.items() if value in text}
-        if 'debrief' in plugin_names:
-            assert ('GET', '/plugin/debrief/graph', 'app.contact.shown') in shown  # the settings that are not secret
-        assert {name for *_, name in shown} <= {'app.contact.shown'}, shown
-
     async def test_every_address_that_a_page_uses_exists(self, server, copy_of_caldera, plugin_names):
         """`this.$api.post('/plugin/a/b')` and `apiV2('POST', '/plugin/a/b')` say how. For any other address one way to ask is enough."""
         call = re.compile(r"""(?:\$api\.(\w+)\(\s*|apiV2\(\s*['"](\w+)['"],\s*)?['"`]/?((?:plugins?|api)/[^'"`\s]+)['"`]""")
@@ -152,6 +130,41 @@ class TestPluginsOnAServer:
                     lost.add((file, name))
         check_enough('named_files', (file.split('/')[1] for file in named))
         assert lost == {(file, name) for file, name in KNOWN_LOST_FILES if file.split('/')[1] in plugin_names}
+
+
+class TestSecretSettings:
+    """The secrets are those of core: its passwords, keys and tokens, and the passwords of its users."""
+
+    @pytest.fixture
+    def secrets(self):
+        """What no page may show, by the name of the setting. Filled when the settings are made."""
+        return {}
+
+    @pytest.fixture
+    def change_settings(self, shipped_secrets, secrets):
+        """Each secret gets a text that is nowhere else, before the plugins start: a plugin can read a setting then and show it later."""
+        def mark(settings):
+            used = {name: settings[name] for name in HASHED_OPTIONS}  # The login needs them, so they stay as they are.
+            used.update({'password of %s' % user: password for _, user, password in each_user(settings['users'])})
+            assert len(used) >= 4 and all(value.startswith('$argon2') for value in used.values())  # Else a page could have the same text.
+            marked = {name: 'setting-%d.' % number for number, name in enumerate(('app.contact.shown', *(name for name in shipped_secrets if name not in used)))}
+            assert len(marked) >= 8
+            secrets.update({**used, **marked, 'users': 'password-of-'})
+            return dict(settings, **marked, users={group: {user: 'password-of-%s.' % user for user in names} for group, names in settings['users'].items()})
+        return mark
+
+    @pytest.mark.usefixtures('quiet')
+    @pytest.mark.parametrize('team, key', [(BaseWorld.Access.RED, RED), (BaseWorld.Access.BLUE, BLUE)], ids=['red', 'blue'])
+    async def test_no_page_shows_one(self, server, plugin_names, secrets, team, key):
+        """Whatever a page answers a user of either team, also when it refuses: asked about things of that team, and then about things that do not exist."""
+        await add_things(team)
+        texts = [(page, text) for page in pages() for _, text in await answers(server, page, key)]
+        texts += [(page, (await ask(server, *page, fields, key))[1]) for page in pages() for fields in usual_requests(page, 'unknown')]
+        check_enough('pages', map(plugin_of_page, {page for page, _ in texts}))
+        shown = {(*page, name) for page, text in texts for name, value in secrets.items() if value in text}
+        if 'debrief' in plugin_names:
+            assert ('GET', '/plugin/debrief/graph', 'app.contact.shown') in shown  # the settings that are not secret
+        assert {name for *_, name in shown} <= {'app.contact.shown'}, shown
 
 
 class TestDataOfPlugins:

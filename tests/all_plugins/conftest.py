@@ -103,7 +103,13 @@ def own_services(monkeypatch):
 
 
 @pytest.fixture
-async def server(own_modules, own_services, api_v2_client, plugin_names, copy_of_caldera, monkeypatch):
+def change_settings():
+    """Returns the settings of the server as they are when its plugins start. A test class can have a fixture of its own."""
+    return lambda settings: settings
+
+
+@pytest.fixture
+async def server(own_modules, own_services, api_v2_client, plugin_names, copy_of_caldera, change_settings, monkeypatch):
     """Caldera with every plugin turned on, as server.py starts them. A program that a plugin runs does nothing and succeeds."""
     start_program = subprocess.Popen.__init__
 
@@ -118,7 +124,7 @@ async def server(own_modules, own_services, api_v2_client, plugin_names, copy_of
     app_svc, data_svc, tasks = BaseService.get_service('app_svc'), BaseService.get_service('data_svc'), asyncio.all_tasks()
     await asyncio.sleep(0.01)  # core's page packs
     app_svc.application.router.freeze()  # as in the running server
-    monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(BaseWorld.get_config(), plugins=plugin_names))
+    monkeypatch.setitem(BaseWorld._app_configuration, 'main', change_settings(dict(BaseWorld.get_config(), plugins=plugin_names)))
     await app_svc.load_plugins(plugin_names)
     starting = [task for task in asyncio.all_tasks() - tasks if task.get_coro().__qualname__.endswith('.load')]
     assert len(starting) == len(plugin_names)

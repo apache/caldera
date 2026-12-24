@@ -42,7 +42,7 @@ from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.all_plugins.plugin_files import plugin_of
 
-RED = dict(KEY='ADMIN123')  # of conf/default.yml
+RED, BLUE = dict(KEY='ADMIN123'), dict(KEY='BLUEADMIN123')  # of conf/default.yml
 OWN = 'x'  # the name and the id of one thing of every kind, see add_things()
 
 
@@ -61,16 +61,16 @@ def plugin_of_page(page: tuple[str, str]) -> str:
     return plugin_of(type(handler.__self__).__module__ if hasattr(handler, '__self__') else handler.__module__)
 
 
-async def add_things() -> None:
-    """One thing of every kind that a page can be asked about, all with the name and the id OWN, and every training finished."""
+async def add_things(access: BaseWorld.Access = BaseWorld.Access.RED) -> None:
+    """One thing of every kind that a page can be asked about, all of one team and with the name and the id OWN, and every training finished."""
     executor = Executor(name='sh', platform='linux', command='echo')
     ability = Ability(ability_id=OWN, name=OWN, description=OWN, tactic='discovery', technique_id='T1000', technique_name=OWN, executors=[executor])
     agent = Agent(paw=OWN, host=OWN, platform='linux', executors=['sh'], username=OWN)
     adversary = Adversary(adversary_id=OWN, name=OWN, description=OWN, atomic_ordering=[OWN])
     source = Source(id=OWN, name=OWN, facts=[Fact(trait='host.user.name', value=OWN, source=OWN)])
     for thing in (ability, agent, adversary, source):
-        thing.access = BaseWorld.Access.RED
-    operation = Operation(name=OWN, id=OWN, agents=[agent], adversary=adversary, source=source, access=BaseWorld.Access.RED,
+        thing.access = access
+    operation = Operation(name=OWN, id=OWN, agents=[agent], adversary=adversary, source=source, access=access,
                           planner=(await data_svc().locate('planners', match=dict(name='atomic')))[0])
     operation.objective = copy.copy(data_svc().ram['objectives'][0])
     operation.set_start_details()
@@ -178,13 +178,13 @@ async def is_refused(client, method: str, path: str, headers: dict) -> bool:
         return answer.status in (401, 403) or answer.status == 302 and answer.headers['Location'] == '/login'
 
 
-async def answers(client, page: tuple[str, str]) -> list[tuple[int, str]]:
+async def answers(client, page: tuple[str, str], headers: dict = RED) -> list[tuple[int, str]]:
     """What a page answers when it is asked about a thing that exists. When it accepts no usual request, the others are tried too."""
     example = examples().get(page)
     if example is not None:
-        return [await ask(client, *page, example, RED)]
+        return [await ask(client, *page, example, headers)]
     found = []
     for requests in (usual_requests, other_requests):
         if not any(status < 400 for status, _ in found):
-            found += [await ask(client, *page, fields, RED) for fields in requests(page, OWN)]
+            found += [await ask(client, *page, fields, headers) for fields in requests(page, OWN)]
     return found
