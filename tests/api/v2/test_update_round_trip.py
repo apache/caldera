@@ -53,6 +53,7 @@ from app.api.v2 import make_app, request_size_middleware
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.security import pass_option_middleware
 from app.objects.c_adversary import StepField
+from app.objects.c_operation import Operation
 from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
@@ -679,6 +680,11 @@ def _known_issue(case_id):
             not (error is NotStored and case_id.endswith(' left out'))]
 
 
+async def _keep_running(operation, services):
+    """In place of the planner, whose module is an example too. An operation that has ended takes no command."""
+    await asyncio.Event().wait()
+
+
 @pytest.fixture(scope='module')
 def seeded_server(tmp_path_factory, minutes_stand_still):
     services, config, folder = dict(BaseService._services), dict(BaseWorld._app_configuration), os.getcwd()
@@ -688,10 +694,11 @@ def seeded_server(tmp_path_factory, minutes_stand_still):
     os.chdir(tmp_path_factory.mktemp('round_trip'))
     api_server = Server(API)
     try:
-        api_server.run(api_server.start())
-        api_server.run(api_server.seed())
-        with stopped_clock():
-            yield api_server
+        with mock.patch.object(Operation, 'cede_control_to_planner', _keep_running):
+            api_server.run(api_server.start())
+            api_server.run(api_server.seed())
+            with stopped_clock():
+                yield api_server
     finally:
         api_server.run(api_server.stop())
         api_server.loop.close()

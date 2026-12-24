@@ -43,7 +43,9 @@ from app.utility.base_world import BaseWorld
 )
 class TestRestSvc:
 
-    def test_delete_operation(self, event_loop, rest_svc, data_svc):
+    def test_delete_operation(self, event_loop, rest_svc, data_svc, monkeypatch):
+        # It takes its objective and goes no further: its planner does not exist, so it would end during the test.
+        monkeypatch.setattr(Operation, 'run', lambda operation, services: operation._load_objective(services.get('data_svc')))
         # PART A: Create an operation
         expected_operation = {'name': 'My Test Operation',
                               'adversary': {'description': 'an empty adversary profile', 'name': 'ad-hoc',
@@ -92,7 +94,8 @@ class TestRestSvc:
         assert found_operation == expected_operation
 
         # PART B: Delete the operation (that was created in Part A) from the data service
-        delete_criteria = {'id': operation_id, 'finish': None, 'base_timeout': 180, 'link_timeout': 30,
+        # without its end, which it may have by now: its planner has no module, so it does not go on
+        delete_criteria = {'id': operation_id, 'base_timeout': 180, 'link_timeout': 30,
                            'name': 'My Test Operation', 'jitter': '2/8', 'state': 'finished', 'autonomous': True,
                            'last_ran': None, 'obfuscator': 'plain-text', 'auto_close': False, 'visibility': 50,
                            'chain': [], 'potential_links': []}
