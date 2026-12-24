@@ -25,6 +25,7 @@ import marshmallow as ma
 from aiohttp import web
 from aiohttp_jinja2 import render_template
 
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.service.auth_svc import check_authorization
 from app.utility.base_world import BaseWorld
@@ -162,6 +163,8 @@ class RestApi(BaseWorld):
         return await self.rest_svc.update_chain_data(data, access, await self.auth_svc.get_requester(request))
 
     async def _task_agent(self, data, access):
+        if 'facts' in data:
+            data['facts'] = Fact.schema.load(data['facts'], many=True)
         return [link.display for link in await self.rest_svc.task_agent_with_ability(**data, access=access)]
 
     async def upload_file(self, request):
