@@ -76,7 +76,10 @@ async def sign_in(web_client, directory):
         async with web_client.post('/enter', data=dict(username=name, password=password), allow_redirects=False) as answer:
             assert answer.status == 302
         async with web_client.get('/api/v2/agents', headers=dict(KEY='')) as answer:
-            return auth_svc.user_map[name].permissions if answer.status == 200 else None
+            if answer.status == 200:
+                return auth_svc.user_map[name].permissions
+        assert not list(web_client.session.cookie_jar)  # a refused login starts no session
+        return None
     return _sign_in
 
 
