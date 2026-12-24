@@ -306,7 +306,8 @@ class Link(BaseObject):
 
     def result_state(self, operation_ended: bool) -> str:
         """Tell in one word how far this link got. `finish`, not `status`, says that its result is there."""
-        results = {self.states['SUCCESS']: 'worked', self.states['ERROR']: 'failed', self.states['TIMEOUT']: 'timed_out'}
+        results = {self.states['SUCCESS']: 'worked', self.states['ERROR']: 'failed', self.states['TIMEOUT']: 'timed_out',
+                   self.states['UNTRUSTED']: 'agent_lost'}
         if self.finish or (operation_ended and self.status in results):
             return results.get(self.status, 'failed')
         if self.status == self.states['HIGH_VIZ']:
@@ -339,13 +340,20 @@ class Link(BaseObject):
         return True
 
     def change_status(self, status: int, requester: tuple[str | None, str | None]) -> None:
-        """Set the status somebody asks for, and record who approved or discarded the link."""
+        """Set the status somebody asks for, and record who approved or discarded the link. A status that says how the command
+        ended is its result, because its agent may never send another one."""
         if status != self.status:
             if status == self.states['DISCARD']:
                 self.decision = dict(state='discarded', **self._set_by(requester))
             elif self.status == self.states['PAUSE'] and status == self.states['EXECUTE']:
                 self.decision = dict(state='approved', **self._set_by(requester))
-        self.status = status
+        if status in [self.states[name] for name in ('SUCCESS', 'ERROR', 'TIMEOUT', 'UNTRUSTED')]:
+            self.set_result(status, self.exit_code)
+            self.finish = self.finish or self.get_current_timestamp()  # what an operation waits for
+        else:
+            self.status = status
+            if not self.collect:
+                self.finish = None
 
     def add_detection(self, mark: dict, requester: tuple[str | None, str | None]) -> None:
         self.detections = [*self.detections, dict(mark, **self._set_by(requester))][-self.MAX_DETECTIONS:]

@@ -16,8 +16,10 @@
 # under the License.
 
 import ast
+import itertools
 import json
 import pickle
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -287,6 +289,24 @@ class TestLink:
             assert link.decision == dict(state=state, set_by='red', set_by_type='api_key')
         else:
             assert link.decision is None
+
+    @pytest.mark.parametrize('collected', [None, datetime(2026, 1, 1)], ids=['queued', 'collected'])
+    def test_status_that_is_a_result_comes_with_a_finish_time(self, event_loop, fire_event_mock, collected):
+        """One that a user sets again keeps its first time. A command that waits for its agent again has none."""
+        states = Link().states
+        results = {states['SUCCESS']: 'worked', states['ERROR']: 'failed', states['TIMEOUT']: 'timed_out', states['UNTRUSTED']: 'agent_lost'}
+        for before, after in itertools.product(states.values(), repeat=2):
+            link = Link()
+            link.collect = collected
+            link.change_status(before, ('dana', 'account'))
+            first = link.finish = link.finish and '2026-01-01T00:00:00Z'
+            link.change_status(after, ('dana', 'account'))
+            assert link.status == after
+            assert bool(link.finish) == (after in results or bool(collected) and before in results), (before, after)
+            assert first is None or link.finish in (first, None)
+            if after in results:
+                assert link.result_state(operation_ended=False) == results[after]
+                assert link.fail_reason == ('timeout' if after == states['TIMEOUT'] else None)
 
     def test_outcome_in_a_link_body_is_ignored(self, ability, executor):
         test_executor = executor(name='psh', platform='windows')

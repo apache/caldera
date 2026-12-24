@@ -114,6 +114,7 @@ LEFT_OUT = {
 
 ALSO_CHANGED = {
     'Link.command': ('ability', 'executor.command'),
+    'Link.status': ('finish',),  # if the status is a result
 }
 
 KNOWN_ISSUES = {
