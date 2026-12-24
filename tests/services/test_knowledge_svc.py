@@ -24,6 +24,7 @@ from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
 from app.objects.secondclass.c_link import Link
+from app.utility.base_knowledge_svc import BaseKnowledgeService
 
 
 class TestKnowledgeService:
@@ -140,6 +141,17 @@ class TestKnowledgeService:
         await knowledge_svc.delete_fact(shown)
         await knowledge_svc.delete_relationship(dict(edge='shown'))
         assert fact not in await knowledge_svc.get_facts(dict(trait='shown'))
+
+    async def test_facts_by_their_own_ids(self, knowledge_svc, fire_event_mock):
+        """This is how the API changes and deletes many at once. No id is made into the text that the API would show."""
+        for number in range(200):
+            await knowledge_svc.add_fact(Fact(trait='many', value=number))
+        ids = tuple(fact._knowledge_id for fact in await knowledge_svc.get_facts(dict(trait='many')))
+        with mock.patch.object(BaseKnowledgeService, '_as_shown', wraps=BaseKnowledgeService._as_shown) as as_shown:
+            await knowledge_svc.update_fact(criteria=dict(_knowledge_id=ids[:150]), updates=dict(score=7))
+            await knowledge_svc.delete_fact(dict(_knowledge_id=ids[100:]))
+        assert not as_shown.called
+        assert [(fact.value, fact.score) for fact in await knowledge_svc.get_facts(dict(trait='many'))] == [(number, 7) for number in range(100)]
 
     async def test_retrieve_relationship(self, knowledge_svc):
         dummy = Fact(trait='ttest', value='tdemo', score=1, collected_by=['thin_air'], technique_id='T1234')

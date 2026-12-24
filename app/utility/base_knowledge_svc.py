@@ -16,6 +16,7 @@
 # under the License.
 
 import copy
+import operator
 import os
 import pickle
 import shutil
@@ -417,7 +418,8 @@ class BaseKnowledgeService(BaseService):
     def _criterion_holds(self, obj, k, v):
         held = getattr(obj, k)
         if type(v) is tuple:
-            return any(self._is_same_value(held, val) for val in v)
+            is_same = operator.eq if k == '_knowledge_id' else self._is_same_value  # these are never shown, and there can be thousands
+            return any(is_same(held, val) for val in v)
         if self._is_same_value(held, v):
             return True
         if isinstance(held, Fact):  # this is a match based on a fact object in a relationship
