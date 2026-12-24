@@ -308,7 +308,6 @@ class DataService(DataServiceInterface, BaseService):
         return taken
 
     async def remove_plugin_data(self, plugin: Plugin) -> None:
-        plugin.broken_files = ()
         for ram_key in self.schema:
             await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name])
         sections = self._plugin_payloads.pop(plugin.name, None)
@@ -318,6 +317,7 @@ class DataService(DataServiceInterface, BaseService):
             functions = self.get_service('file_svc').special_payloads
             if functions.get(name) is function:  # it can be a function of core, which tells nothing about the plugin
                 del functions[name]
+        plugin.broken_files = ()
 
     async def remove_data_of_other_plugins(self, names: Iterable[str]) -> None:
         names, any_removed = {name.lower() for name in names}, False
