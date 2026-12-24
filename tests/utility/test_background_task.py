@@ -17,21 +17,22 @@
 
 """A task that core starts is held until it ends, and an error in it is seen.
 
-The event loop itself refers to its tasks only weakly. So whoever starts one waits for it, or starts it with
-run_in_background. The places are found in the code of core.
+The event loop itself refers to its tasks only weakly. So whoever starts one waits for it, or starts it with run_in_background.
+The places are found in the code of core.
 
-The code is read, not run, so this is not seen: a wait that comes before the start; a wait or a cancel() that is skipped
-because of a condition or an error, also one in the task that was awaited before; a wait that ends because its own function is cancelled, for example by a time limit where
-that is called; a name that gets a second task while the first one runs; an error that the waiting function catches and drops,
-or does not ask for after asyncio.wait, which raises none; an error in a list of results of which only a part is read; a function
-that starts tasks and is looked up by its name as a text; a coroutine that nobody starts; threads; and the tasks that a library
-starts for us.
+The code is read, not run, so this is not seen: a wait that comes before the start; a wait or a cancel() that is skipped because
+of a condition or an error, also one in the task that was awaited before; a wait that ends because its own function is cancelled,
+for example by a time limit where that is called; a name that gets a second task while the first one runs; an error that the
+waiting function catches and drops, or does not ask for after asyncio.wait, which raises none; an error in a list of results of
+which only a part is read, or in a name that is read only before it gets its result; a function that starts tasks and is looked up
+by its name as a text; a coroutine that nobody starts; threads; and the tasks that a library starts for us.
 
 What is not understood counts as dropped, also where it does no harm. That is so for tasks of create_task that are put into a list
-with append(), are unpacked into several names or are cancelled as the `pending` of asyncio.wait; for a loop over such tasks with a
-condition or an early end in it; for asyncio.wait in the block of any `async with`; and for gather and as_completed with tasks from
-a dictionary, an attribute, another function or a list that another function gets too, unless they were just told to cancel().
-All of these but the last are accepted with run_in_background instead of create_task.
+with append(), are unpacked into several names or are cancelled as the `pending` of asyncio.wait; for a loop over such tasks with
+a condition or an early end in it; for asyncio.wait in the block of any `async with`; and for gather and as_completed with tasks
+from a dictionary, an attribute, another function or a list that is used in a way this test does not know, for example one that
+another function gets too, unless they were just told to cancel(). All of these but the last are accepted with run_in_background
+instead of create_task.
 """
 
 import ast
@@ -55,7 +56,7 @@ TYPE_CHECKS = {'isinstance', 'issubclass', 'cast'}
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
 CHOICES = (*LOOPS, ast.If, ast.IfExp, ast.BoolOp, ast.Match, ast.Break, ast.Continue, ast.Return, ast.Raise, ast.GeneratorExp, *FUNCTIONS)
 ASSIGNMENTS = (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)
-READERS = (ast.Starred, ast.For, ast.comprehension, ast.If)  # they do not change a list
+READERS = (ast.Starred, ast.For, ast.comprehension, ast.If, ast.UnaryOp)  # they do not change a list
 AT_THE_END = 'the server ends then, and run_tasks in server.py stops every task that is left'
 HANDED_ON = {  # tasks that somebody else holds: where they are started -> how many, and who that is
     'app/utility/background_task.py run_in_background': (1, 'nobody; this is the function that holds them'),
@@ -155,14 +156,19 @@ class _Source:
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.Starred)):
             return self._is_held(node.value if isinstance(node, ast.Starred) else node.elt, seen)
         if not isinstance(node, ast.Name) or node.id in seen:
-            return isinstance(node, ast.Name) or _name(getattr(node, 'func', None)) == 'run_in_background'
+            return isinstance(node, ast.Name) or self._is_started_held(node) or ast.unparse(node) in {'list()', 'set()'}
         places = [place for place in ast.walk(self._around(node)) if node.id in  # in ast.arg, or in ast.Global
                   (getattr(place, 'id', None), isinstance(place, ast.arg) and place.arg, *getattr(place, 'names', ()))]
         seen, given = (*seen, node.id), {place: self._follow(place)[0] for place in places if not isinstance(getattr(place, 'ctx', None), ast.Load)}
         if not given or not all(isinstance(user, ASSIGNMENTS) and self._is_held(user.value, seen) for user in given.values()):
             return False
-        is_one_task = all(isinstance(user.value, ast.Call) or isinstance(self.parents[place], ast.Tuple) for place, user in given.items())
+        is_one_task = all(self._is_started_held(one) for user in given.values() for one in
+                          (user.value.elts if isinstance(user.value, ast.Tuple) else [user.value]))
         return is_one_task or all(self._adds_only_held(place, seen) for place in places)
+
+    @staticmethod
+    def _is_started_held(node):
+        return isinstance(node, ast.Call) and _name(node.func) == 'run_in_background'
 
     def _adds_only_held(self, place, seen):
         """Whether nothing but tasks of run_in_background can get into a list where its name stands here"""
@@ -170,6 +176,8 @@ class _Source:
         if isinstance(user, ast.Attribute):
             call = self.parents[user]
             return isinstance(call, ast.Call) and call.func is user and all(self._is_held(one, seen) for one in call.args)
+        if isinstance(user, ast.Tuple) and isinstance(place.ctx, ast.Store):  # one of several names that get a value here
+            place, user = user, self.parents[user]
         return self._is_only_read(place) or isinstance(user, ASSIGNMENTS) and user.value is not place and len(getattr(user, 'targets', [0])) == 1
 
     def _is_only_read(self, place):
@@ -356,6 +364,12 @@ class TestEveryTask:
         (False, "global tasks; tasks = [run_in_background(work(), 'The work')]; await other(); await asyncio.gather(*tasks)"),
         (False, 'for one in asyncio.as_completed(fs=[work(), work()]): await one'),
         (False, "a, b = run_in_background(work(), 'The work'), work(); await asyncio.gather(a, b)"),
+        (False, 'tasks, done = [], []\n    for x in all: tasks.append(work(x)); done.append(x)\n    await asyncio.gather(*tasks)'),
+        (False, 'tasks, done = [], []\n    for x in all: tasks.append(work(x))\n    for one in asyncio.as_completed(tasks): await one'),
+        (False, "tasks, more = [run_in_background(work(), 'The work')], []; self.fill(tasks); await asyncio.gather(*tasks)"),
+        (False, "tasks, more = [run_in_background(work(), 'The work')], []; tasks[:] = [work()]; await asyncio.gather(*tasks)"),
+        (False, 'tasks = set()\n    for x in all: tasks.add(work(x))\n    await asyncio.gather(*tasks)'),
+        (False, 'tasks = list(works); await asyncio.gather(*tasks)'),
         (False, "loop = loop or run_in_background(work(), 'The work'); await asyncio.gather(loop)"),
         (False, "if self: loop = run_in_background(work(), 'The work')\n    await asyncio.gather(loop)"),
         (False, 'await asyncio.gather(self.task, return_exceptions=True)'),
@@ -409,6 +423,9 @@ class TestEveryTask:
         (True, "await asyncio.gather(*(run_in_background(work(x), 'The work') for x in all))"),
         (True, "tasks = [run_in_background(work(x), 'The work') for x in all]; log(len(tasks)); await asyncio.gather(*tasks)"),
         (True, "tasks = []\n    for x in all: tasks.append(run_in_background(work(x), 'The work'))\n    if tasks: await asyncio.gather(*tasks)"),
+        (True, "tasks, done = [], []\n    for x in all: tasks.append(run_in_background(work(x), 'The work'))\n    await asyncio.gather(*tasks)"),
+        (True, "tasks = set()\n    for x in all: tasks.add(run_in_background(work(x), 'The work'))\n    await asyncio.gather(*tasks)"),
+        (True, "tasks = [run_in_background(work(x), 'The work') for x in all]\n    if not tasks: return []\n    return await asyncio.gather(*tasks)"),
         (True, "tasks = []\n    for x in all: tasks = [*tasks, run_in_background(work(x), 'The work')]\n    await asyncio.gather(*tasks)"),
         (True, "task = run_in_background(work(), 'The work'); log(task); await asyncio.gather(task, run_in_background(work(), 'More work'))"),
         (True, "a, b = run_in_background(work(), 'The work'), run_in_background(work(), 'More work'); log(a); await asyncio.gather(a, b)"),
