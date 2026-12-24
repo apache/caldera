@@ -164,7 +164,7 @@ async def test_no_route_fails_because_a_body_is_no_text(client):
         if as_file:
             form = aiohttp.FormData()
             form.add_field('file', content, filename='file.json')
-            body = dict(data=form)
+            body = dict(data=form, headers=dict(Directory='payloads'))
         async with client.request(*route, **body, allow_redirects=False) as answer:
             return answer.status
 
@@ -176,5 +176,5 @@ async def test_no_route_fails_because_a_body_is_no_text(client):
             if await status(route, b'text', as_file) < 500:
                 took_text.add((route, as_file))
                 failed += [(route, as_file, name) for name, content in NO_TEXT.items() if await status(route, content, as_file) >= 500]
-    assert len(took_text) >= 53  # those found when the test was written; a lower number needs a reason
+    assert len(took_text) >= 54  # those found when the test was written; a lower number needs a reason
     assert failed == [], took_text
