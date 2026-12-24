@@ -234,6 +234,22 @@ class TestRestApiTeams:
         resp = await api_v2_client.get(f'/api/v2/operations/{operation.id}', headers=KEYS['red'])
         assert [link['status'] for link in (await resp.json())['chain']] == [link.status for link in sent.values()]
 
+    @pytest.mark.parametrize('before, state, status', [
+        *(('running', state, HTTPStatus.OK) for state in Operation.get_states()),
+        *(('running', state, HTTPStatus.BAD_REQUEST) for state in ('Paused', '', 0, True, ['paused'], {})),
+        *((ended, 'running', HTTPStatus.BAD_REQUEST) for ended in Operation.get_finished_states()),
+    ])
+    async def test_state_of_an_operation(self, api_v2_client, teams, before, state, status):
+        """An operation gets only a state that there is, and an ended one stays as it is, with all else that the request names."""
+        operation = teams['red']['operation']
+        operation.state, autonomous = before, operation.autonomous
+        resp = await api_v2_client.post('/api/rest', headers=KEYS['red'],
+                                        json=dict(index='operation', op_id=operation.id, state=state, autonomous=1))
+        assert resp.status == status
+        accepted = status == HTTPStatus.OK
+        assert (operation.state, operation.autonomous) == ((state, int(not autonomous)) if accepted else (before, autonomous))
+        assert bool(operation.finish) == (accepted and state == 'finished')
+
     async def test_exfiltrated_files_of_an_operation(self, api_v2_client, teams):
         for operation_id, status in ((teams['red']['operation'].id, HTTPStatus.OK), ('unknown', HTTPStatus.NOT_FOUND)):
             resp = await api_v2_client.post('/api/rest', headers=KEYS['red'], json=dict(index='exfil_files', operation_id=operation_id))

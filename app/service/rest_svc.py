@@ -522,16 +522,6 @@ class RestService(RestServiceInterface, BaseService):
         return await self.get_service('data_svc').locate('agents', match=match)
 
     async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, *, access=None):
-        async def validate(op):
-            try:
-                if not len(op):
-                    raise web.HTTPNotFound
-                elif await op[0].is_finished():
-                    raise web.HTTPBadRequest(body='This operation has already finished.')
-                elif state not in op[0].states.values():
-                    raise web.HTTPBadRequest(body='state must be one of {}'.format(op[0].states.values()))
-            except Exception as e:
-                self.log.error(repr(e))
         operation = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
         if not operation:
             raise web.HTTPNotFound(body='Operation not found')
@@ -539,8 +529,10 @@ class RestService(RestServiceInterface, BaseService):
             raise web.HTTPForbidden(body='Cannot modify operation due to insufficient permissions')
         if obfuscator:
             await self._check_obfuscator(obfuscator)
-        if state:
-            await validate(operation)
+        if state is not None:
+            if await operation[0].is_finished():
+                raise web.HTTPBadRequest(body='This operation has already finished.')
+            self._check_state(state)
             operation[0].state = state
             if state == operation[0].states['FINISHED']:
                 operation[0].finish = self.get_current_timestamp()
@@ -615,6 +607,7 @@ class RestService(RestServiceInterface, BaseService):
             await self._check_obfuscator(data['obfuscator'])
         if 'jitter' in data and not Operation.is_valid_jitter(data['jitter']):
             raise web.HTTPBadRequest(body='jitter must be two whole numbers of seconds, such as 2/8')
+        self._check_state(data.get('state', 'running'))
 
         return Operation(name=name, planner=planner[0], agents=agents, adversary=adversary,
                          group=group, jitter=data.pop('jitter', '2/8'), source=next(iter(sources), None),
@@ -622,6 +615,11 @@ class RestService(RestServiceInterface, BaseService):
                          obfuscator=data.pop('obfuscator', 'plain-text'),
                          auto_close=bool(int(data.pop('auto_close', 0))), visibility=int(data.pop('visibility', '50')),
                          use_learning_parsers=bool(int(data.pop('use_learning_parsers', 0))))
+
+    @staticmethod
+    def _check_state(state):
+        if state not in Operation.get_states():
+            raise web.HTTPBadRequest(body='state must be one of {}'.format(Operation.get_states()))
 
     async def _check_obfuscator(self, name):
         obfuscators = await self.get_service('data_svc').locate('obfuscators')
