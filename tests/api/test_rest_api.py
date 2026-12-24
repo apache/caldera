@@ -244,6 +244,18 @@ class TestRestApiTeams:
         assert resp.status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY)
         assert link.display == before
 
+    async def test_command_that_cannot_be_shown_is_refused(self, api_v2_client, teams):
+        """The legacy API takes the command of a link in base64."""
+        operation, link = teams['red']['operation'], teams['red']['link']
+        before = operation.display
+        for data in (dict(index='chain', link_id=link.id, status=-2, command='who am i'),
+                     *(dict(link.schema.dump(link), index='link', **{name: 'who am i'}) for name in ('command', 'plaintext_command'))):
+            resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=data)
+            assert (resp.status, await resp.json()) == (HTTPStatus.BAD_REQUEST, dict(command=['Not a text in base64.']))
+        assert operation.display == before
+        resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(index='chain', link_id=link.id, status=-3, command='aWQ='))
+        assert (resp.status, link.display['command']) == (HTTPStatus.OK, 'id')
+
     @pytest.mark.parametrize('before, state, status', [
         *(('running', state, HTTPStatus.OK) for state in Operation.get_states()),
         *(('running', state, HTTPStatus.BAD_REQUEST) for state in ('Paused', '', 0, True, ['paused'], {})),

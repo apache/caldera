@@ -352,10 +352,18 @@ class RestService(RestServiceInterface, BaseService):
                                                'Cannot modify link due to insufficient permissions')
         if not link.is_valid_status(data['status']):
             raise web.HTTPBadRequest(body='status must be one of {}'.format(list(link.states.values())))
-        link.change_status(data['status'], requester)
         if data.get('command'):
-            link.command = data.get('command')
+            self._check_command(data['command'])
+            link.command = data['command']
+        link.change_status(data['status'], requester)
         return ''
+
+    def _check_command(self, command):
+        """Raises ValidationError for a command that is not in base64. No operation that has it could be shown."""
+        try:
+            self.decode_bytes(command)
+        except (TypeError, ValueError):
+            raise ma.ValidationError(dict(command=['Not a text in base64.']))
 
     async def create_operation(self, access, data):
         operation = await self._build_operation_object(access, data)
@@ -435,6 +443,8 @@ class RestService(RestServiceInterface, BaseService):
         trusted in-process path), 403 when the caller's access is empty, the operation does not match it, or the link's paw does not name an existing
         agent that matches it (every agent with that paw must match, as for link owners in _get_authorized_link).
         """
+        self._check_command(link.command)
+        self._check_command(link.plaintext_command)
         operation = await self.get_service('app_svc').find_op_with_link(link.id)
         if not operation:
             raise web.HTTPNotFound(body='Operation not found')
