@@ -55,9 +55,11 @@ def planner_modules() -> list[str]:
 
 
 def planner_settings() -> dict[str, dict]:
-    """The planner files of core and of the plugins, by the module that they name."""
-    paths = [path for pattern in ('data/planners/*.yml', 'plugins/*/data/planners/*.yml') for path in ROOT.glob(pattern)]
-    return {settings['module']: settings for path in paths for settings in yaml.safe_load_all(path.read_text()) if settings}
+    """The planner files of core and of the plugins, by the module that they name. The folder of core also holds what the user of
+    this computer has saved, such as the planner of a plugin that is gone, so a file there counts only for a planner of core."""
+    paths = {path: module for pattern, module in (('data/planners/*.yml', 'app.'), ('plugins/*/data/planners/*.yml', '')) for path in ROOT.glob(pattern)}
+    return {settings['module']: settings for path, module in paths.items() for settings in yaml.safe_load_all(path.read_text())
+            if settings and settings['module'].startswith(module)}
 
 
 MODULES, SETTINGS = planner_modules(), planner_settings()
