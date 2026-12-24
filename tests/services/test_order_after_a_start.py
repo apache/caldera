@@ -368,8 +368,9 @@ class TestOrderOfSets:
         for module in pkgutil.walk_packages(app.objects.__path__, app.objects.__name__ + '.'):
             for cls in vars(importlib.import_module(module.name)).values():
                 if isinstance(cls, type) and cls.__module__ == module.name and isinstance(getattr(cls, 'schema', None), ma.Schema):
-                    names = {name for owner, name, kind in sources.known if kind == 'set' and getattr(owner, 'name', '') == cls.__name__}
-                    for name in names & {name for name, field in cls.schema.fields.items() if isinstance(field, ma.fields.List)}:
+                    sets = {name for owner, name, kind in sources.known if kind == 'set' and getattr(owner, 'name', '') == cls.__name__}
+                    lists = {field for field, value in cls.schema.fields.items() if isinstance(value, ma.fields.List)}
+                    for name in sets & lists:
                         obj = cls.__new__(cls)
                         setattr(obj, name, set(values))
                         found.append((cls.__name__, name, cls.schema.dump(obj)[name]))
