@@ -26,12 +26,13 @@ import pytest
 from app.api.v2 import make_app
 
 SOURCES = Path(__file__).parents[3] / 'plugins' / 'magma' / 'src'
-# $api.get("..."), $api.patch(`...${id}...`), also with the address on the next line
-REQUEST = re.compile(r"""\$api\s*\.\s*(get|post|put|patch|delete)\(\s*(["'`])(/api/v2/.*?)\2""")
-ANY_REQUEST = re.compile(r'\$api\s*\.\s*(?:get|post|put|patch|delete)\(')
-OTHER_REQUEST = re.compile(r"""\$api\s*\.\s*(?:get|post|put|patch|delete)\(\s*(["'`])/(?!api/v2/)""")
+# $api.get("..."), $api.head("..."), $api.patch(`...${id}...`), also with the address on the next line: whatever is called on $api
+REQUEST = re.compile(r"""\$api\s*\.\s*(\w+)\(\s*(["'`])(/api/v2/.*?)\2""")
+ANY_REQUEST = re.compile(r'\$api\s*\.\s*\w+\(')
+OTHER_REQUEST = re.compile(r"""\$api\s*\.\s*\w+\(\s*(["'`])/(?!api/v2/)""")
 PLACEHOLDER = re.compile(r'\$\{(?:[^{}]|\{[^{}]*\})*\}')
 VALUE = '<value>'
+needs_pages = pytest.mark.skipif(not SOURCES.is_dir(), reason='The web pages (plugins/magma) are not there')
 
 
 def _find_requests() -> tuple[set[tuple[str, str]], list[str]]:
@@ -59,7 +60,7 @@ def _has_route(router, method: str, address: str) -> bool:
     return False
 
 
-@pytest.mark.skipif(not SOURCES.is_dir(), reason='The web pages (plugins/magma) are not there')
+@needs_pages
 def test_the_pages_ask_only_for_routes_of_this_server():
     router = make_app(mock.MagicMock()).router
     requests, unread = _find_requests()
@@ -67,4 +68,13 @@ def test_the_pages_ask_only_for_routes_of_this_server():
     assert missing == []
     assert unread == []
     # As many as today. Lower it only with a reason.
-    assert len(requests) >= 55
+    assert len(requests) >= 57
+
+
+@needs_pages
+async def test_what_they_read_by_name_is_there(api_v2_client, api_cookies):
+    """A route takes any word in the place of a parameter, such as `main` in /config/{name}. So each address without a value of the page is read."""
+    addresses = sorted((method, address) for method, address in _find_requests()[0] if method in ('GET', 'HEAD') and VALUE not in address)
+    answers = {(method, address): (await api_v2_client.request(method, address, cookies=api_cookies)).status for method, address in addresses}
+    assert {request: status for request, status in answers.items() if status != 200} == {}
+    assert len(answers) >= 18
