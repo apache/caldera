@@ -24,6 +24,7 @@ of server.py and the settings in the file that the server names."""
 import asyncio
 import base64
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -215,6 +216,36 @@ class TestStartOptions:
             assert not built or with_option['page'] == 200
             seen.append(built)
         assert seen[0] is False and seen[2] is True
+
+
+def _get_own_encryptor(file_svc):
+    """The key follows from the settings, as in the server, but without the time that this takes there."""
+    settings = '%s %s' % (file_svc.get_config('crypt_salt'), file_svc.get_config('encryption_key'))
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.encode()).digest()))
+
+
+class TestAnotherOption:
+    ENCRYPTED = {('--insecure',), ('--environment', 'default')}  # with settings, and so with a key, of their own
+
+    @pytest.mark.parametrize('option', _options()[1:], ids=' '.join)
+    def test_the_option_can_be_left_out_at_the_next_start(self, installation, monkeypatch, capsys, caplog, option):
+        """If that start cannot read the saved data, it names an option that helps. The passwords and keys it shows are valid then."""
+        monkeypatch.setattr(FileSvc, '_get_encryptor', _get_own_encryptor)
+        installation.run(*option)
+        helped = False
+        try:
+            installation.run()
+        except SystemExit:
+            [advice] = [line for line in caplog.text.splitlines() if option[0] in line and ' before' in line]
+            [other] = set(re.findall(r'--\w+', advice)) - {name for names in self.ENCRYPTED for name in names}
+            installation.run(other)
+            helped = True
+        assert installation.answers['agent'][0] == 200
+        assert helped == (option in self.ENCRYPTED)
+        shown = capsys.readouterr().out.split()
+        secrets = [installation.settings[name] for name in ('api_key_red', 'api_key_blue')]
+        secrets += [value for users in installation.settings['users'].values() for value in users.values()]
+        assert len(secrets) >= 4 and all(any(verify_hash(secret, word) for word in shown) for secret in secrets)
 
 
 class TestInterfaceDevelopment:

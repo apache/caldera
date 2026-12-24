@@ -223,12 +223,14 @@ def run_tasks(services, run_vue_server=False):
             logging.info("Stopped before the saved state was loaded. The saved files stay as they are.")
     except FileDecryptionError:
         logging.error('Failed to decrypt saved Caldera state due to incorrect encryption key.\n'
+                      ' - If the server was used here with --insecure or another --environment before, start it with --fresh '
+                      'this time: that moves the old data to %s. Passwords and keys that it has shown stay valid.\n'
                       ' - If attempting to restore secure backup, verify that conf/local.yml exists with '
                       'correct encryption_key value, and that the server is being run without --insecure.\n'
                       ' - If attempting to restore insecure backup, verify that conf/default.yml exists '
                       'with correct encryption_key value, and that the server is being run with --insecure.\n'
                       ' - If correct encryption_key value cannot be recovered, rerun the server with --fresh '
-                      'to disregard stored server state.')
+                      'to disregard stored server state.', DATA_BACKUP_DIR)
         sys.exit(1)
     finally:
         # Cancel all pending tasks before shutdown to avoid resource leaks

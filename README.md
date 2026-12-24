@@ -168,7 +168,7 @@ python3 server.py --insecure --build
 
 The `--build` flag automatically installs any VueJS UI dependencies, bundles the UI into a dist directory and is served by the Caldera server. Use the `--build` flag again after you update Caldera, add a plugin or change the UI; without it, the server keeps showing the UI that was built last. Once started, log into http://localhost:8888 using the default credentials red/admin. Then go into Plugins -> Training and complete the capture-the-flag style training course to learn how to use Caldera.
 
-With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again.
+With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again. Data that was saved with `--insecure` cannot be read without it: the first start without it then ends, so start again with `--fresh`, which moves that data to `data/backup`. The passwords and keys that were shown stay valid.
 
 To update an installation, see [Update an installation](#update-an-installation).
 
