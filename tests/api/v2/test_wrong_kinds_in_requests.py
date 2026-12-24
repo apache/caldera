@@ -136,6 +136,7 @@ class Api:
 async def api(api_v2_client, api_cookies, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(Operation, 'run', AsyncMock())  # these tests are about the request, not about the work it starts
+    monkeypatch.setattr(Operation, 'minutes_used', 0)  # it changes by itself while a test runs
     config = {name: dict(values) for name, values in BaseWorld._app_configuration.items()}
     api = Api(api_v2_client, api_cookies)
     await api.seed()
