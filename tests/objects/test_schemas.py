@@ -45,9 +45,18 @@ def _find_hooks(schema):
                   if hasattr(method, '__marshmallow_hook__'))
 
 
+def _is_number_or_text(value):
+    """Whether an expression gives a number or text: a constant, int(...) and the like, or a choice with such a side."""
+    if isinstance(value, ast.IfExp):
+        return _is_number_or_text(value.body) or _is_number_or_text(value.orelse)
+    if isinstance(value, ast.Call):
+        return isinstance(value.func, ast.Name) and value.func.id in ('int', 'float', 'str', 'len', 'sum')
+    return isinstance(value, ast.JoinedStr) or isinstance(value, ast.Constant) and not isinstance(value.value, (bool, type(None)))
+
+
 def _non_boolean_writes(tree, names):
-    """Yield (line, name) where a number or text constant is stored in one of the named attributes, or is the default of an argument
-    with such a name."""
+    """Yield (line, name) where a number or text is stored in one of the named attributes, or is the default of an argument with such
+    a name."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             written = [(target.attr, node.value) for target in node.targets if isinstance(target, ast.Attribute)]
@@ -61,7 +70,7 @@ def _non_boolean_writes(tree, names):
         else:
             continue
         for name, value in written:
-            if name in names and isinstance(value, ast.Constant) and not isinstance(value.value, (bool, type(None))):
+            if name in names and _is_number_or_text(value):
                 yield value.lineno, name
 
 
