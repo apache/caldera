@@ -189,7 +189,6 @@ class ContactService(ContactServiceInterface, BaseService):
         if result.agent_reported_time:
             link.agent_reported_time = self.get_timestamp_from_string(result.agent_reported_time)
         if result.output or result.stderr:
-            link.output = True
             result.output = await self._postprocess_link_result(result.output, link)
             command_results = json.dumps(dict(
                 stdout=self.decode_bytes(result.output, strip_newlines=False),
@@ -197,6 +196,7 @@ class ContactService(ContactServiceInterface, BaseService):
                 exit_code=result.exit_code))
             encoded_command_results = self.encode_string(command_results)
             self.get_service('file_svc').write_result_file(result.id, encoded_command_results)
+            link.output = True  # Not before the file is there: the reports read it.
             operation = await self.get_service('app_svc').find_op_with_link(result.id)
             if not operation and not link.executor.parsers:
                 agent = await self.get_service('data_svc').locate('agents', dict(paw=link.paw))
@@ -229,8 +229,12 @@ class ContactService(ContactServiceInterface, BaseService):
         link.finish = finish
 
     async def _postprocess_link_result(self, result, link):
-        if link.ability.HOOKS and link.executor.name in link.ability.HOOKS:
-            return self.encode_string(await link.ability.HOOKS[link.executor.name].postprocess(b64decode(result)))
+        """Let the plugin for the executor, if there is one, read the output. If it cannot, the output stays as the agent sent it."""
+        try:
+            if link.executor.name in link.ability.HOOKS:
+                return self.encode_string(await link.ability.HOOKS[link.executor.name].postprocess(b64decode(result)))
+        except Exception as e:
+            self.log.error('The plugin for the executor %s could not read the output of link %s: %r', link.executor.name, link.id, e)
         return result
 
     async def _start_c2_channel(self, contact):

@@ -364,7 +364,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def close(self, services):
         if self.state not in self.get_finished_states() and not await self._is_objective_completed():
-            self.stopped_because = self.limit_reached()
+            self.stopped_because = self.stopped_because or self.limit_reached()
         for link in self.chain:
             if not link.collect and link.status in (link.states['EXECUTE'], link.states['PAUSE']):
                 self.allows_link(link)
@@ -608,8 +608,20 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return len(discarded)
 
     async def cede_control_to_planner(self, services):
-        planner = await self._get_planning_module(services)
-        await self._execute_planner(planner)
+        """Let the planner run, then close the operation. An error of the planner ends it like a limit does: it says why, waits
+        for a user if it does not close by itself, and cleans up."""
+        if self.state not in self.get_finished_states():
+            self.stopped_because = ''  # The planner tries again after a restart.
+        planner = None
+        try:
+            planner = await self._get_planning_module(services)
+            await self._execute_planner(planner)
+        except (Exception, asyncio.CancelledError) as e:
+            if asyncio.current_task().cancelling():
+                raise  # The operation is cancelled, not something that the planner waited for.
+            logging.error('Operation %s: the planner %s failed: %r', self.name, self.planner.name, e, exc_info=True)
+            if self.state not in self.get_finished_states():
+                self.stopped_because = 'The planner %s failed: %s' % (self.planner.name, self.describe_error(e))
         await self._note_steps_left_out(planner)
         while not await self.is_closeable():
             await asyncio.sleep(10)
@@ -629,17 +641,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def run(self, services):
         data_svc = services.get('data_svc')
-        start_error = await self.get_start_error(data_svc)
-        if start_error:
-            logging.error('Operation %s: %s', self.name, start_error)
-            self.stopped_because = start_error
-            self.state = self.states['FINISHED']
-            self.finish = self.get_current_timestamp()
-            await services.get('app_svc').save_state()
-            return
-        await self._init_source()
-        await self._load_objective(data_svc)
         try:
+            start_error = await self.get_start_error(data_svc)
+            if start_error:
+                logging.error('Operation %s: %s', self.name, start_error)
+                self.stopped_because = start_error
+                self.state = self.states['FINISHED']
+                self.finish = self.get_current_timestamp()
+                await services.get('app_svc').save_state()
+                return
+            await self._init_source()
+            await self._load_objective(data_svc)
             if self.steps_at_start is None and not self.chain:
                 self.steps_at_start = await self._describe_steps(data_svc)
             if await self._has_only_cleanup_left():
@@ -651,6 +663,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
             await self.write_event_logs_to_disk(services.get('file_svc'), data_svc, output=True)
         except Exception as e:
             logging.error(e, exc_info=True)
+            if not self.finish:  # Nothing goes on with this operation any more.
+                self.stopped_because = self.stopped_because or 'The operation failed: %s' % self.describe_error(e)
+                self.state = self.states['FINISHED']
+                self.finish = self.get_current_timestamp()
+                await services.get('app_svc').save_state()
 
     async def _describe_steps(self, data_svc):
         """The steps of the profile with the names of their abilities, which can be changed or deleted later."""
@@ -791,7 +808,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def _note_steps_left_out(self, planner):
         """Record why the planner ended, for each step and agent that has neither a command nor another reason."""
         code = 'stopped_early'
-        if getattr(planner, 'stopping_conditions', None) and getattr(planner, 'stopping_condition_met', False):
+        if self.stopped_because and self.state not in self.get_finished_states():
+            text = self.stopped_because
+        elif getattr(planner, 'stopping_conditions', None) and getattr(planner, 'stopping_condition_met', False):
             text = 'A stop condition of the planner was met'
         elif self.state in self.get_finished_states():
             text = 'The operation was ended'
@@ -1008,9 +1027,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     entry['all_abilities'].extend(matching_abilities)
         return abilities_by_agent
 
-    def _check_reason_skipped(self, agent, ability, op_facts, state, agent_executors, agent_ran, links=None):
+    def _find_note(self, agent, ability, step=None):
+        """The recorded reason why the step or, without one, a step with this ability gave the agent no command."""
+        if not self.step_notes:
+            return None
+        steps = [step] if step else [step for step in self.adversary.steps if step.ability_id == ability.ability_id]
+        notes = [self.step_notes.get(self._step_key(step.step_id, step.ability_id), {}).get(agent.paw) for step in steps]
+        return next(filter(None, notes), None)
+
+    def _check_reason_skipped(self, agent, ability, op_facts, state, agent_executors, agent_ran, links=None, step=None):
         if ability.ability_id in agent_ran:
             return
+        note = self._find_note(agent, ability, step)
 
         valid_executors = ability.find_executors(agent_executors, agent.platform)
 
@@ -1031,7 +1059,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         elif not agent.privileged_to_run(ability):
             return dict(reason='Ability privilege not fulfilled', reason_id=self.Reason.PRIVILEGE.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
-        elif not fact_dependency_fulfilled:
+        elif not fact_dependency_fulfilled and (not note or note['code'] in ('value_missing', 'value_blocked')):
             return dict(reason='Fact dependency not fulfilled', reason_id=self.Reason.FACT_DEPENDENCY.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
         elif not set(associated_links).isdisjoint(self.ignored_links):
@@ -1044,6 +1072,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
                         ability_id=ability.ability_id, ability_name=ability.name)
         elif state != 'finished':
             return dict(reason='Operation not completed', reason_id=self.Reason.OP_RUNNING.value,
+                        ability_id=ability.ability_id, ability_name=ability.name)
+        elif note and note['code'] != 'outside_limits':
+            return dict(reason=note['text'], reason_id=self.Reason.OTHER.value,
                         ability_id=ability.ability_id, ability_name=ability.name)
         elif self.stopped_because:
             return dict(reason=self.stopped_because, reason_id=self.Reason.OUTSIDE_LIMITS.value,
@@ -1063,7 +1094,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                  if variable.split('[')[0] in (op_traits - other) | given or variable.startswith(('app.', 'payload:')) or
                  '#{%s}' % variable in reserved]
         reason = self._check_reason_skipped(agent=agent, ability=ability, op_facts=known, state=self.state,
-                                            agent_executors=agent.executors, agent_ran=(), links=links)
+                                            agent_executors=agent.executors, agent_ran=(), links=links, step=step)
         missing = sorted(other.intersection(variable.split('[')[0] for variable in variables))
         if reason['reason_id'] == self.Reason.FACT_DEPENDENCY.value and missing:
             reason.update(reason='The step has no value for %s on %s' % (', '.join(missing), agent.platform),

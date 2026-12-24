@@ -33,6 +33,8 @@ import marshmallow_enum as ma_enum
 
 from app.utility.config_util import hash_config_creds, write_config_file
 
+MAX_ERROR_LENGTH = 1000  # characters of an error that a report shows
+
 
 class BaseWorld:
     """
@@ -114,6 +116,12 @@ class BaseWorld:
     @staticmethod
     def get_timestamp_from_string(datetime_str, date_format=TIME_FORMAT):
         return datetime.strptime(datetime_str, date_format)
+
+    @staticmethod
+    def describe_error(error: BaseException) -> str:
+        """The kind and the text of an error for a report. A long text, such as the output of a build, is cut; log the error itself."""
+        text = repr(error)
+        return text if len(text) <= MAX_ERROR_LENGTH else text[:MAX_ERROR_LENGTH] + '...'
 
     @staticmethod
     async def load_module(module_type, module_info):

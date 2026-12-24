@@ -61,4 +61,5 @@ class Obfuscator(FirstClassObjectInterface, BaseObject):
             mod = import_module(self.module)
             return mod.Obfuscation(agent)
         except Exception as e:
-            logging.error('Error importing obfuscator=%s, %s' % (self.name, e))
+            logging.error('Error importing obfuscator=%s, %r' % (self.name, e))
+            raise

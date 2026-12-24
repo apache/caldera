@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from app.objects.c_ability import Ability
+from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_link import Link
 from app.service.interfaces.i_planning_svc import PlanningServiceInterface
@@ -393,8 +395,10 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
             executor = await agent.get_preferred_executor(ability)
             if not executor:
                 continue
-            await self._call_ability_plugin_hooks(ability, executor)
-            if executor.command:
+            error = await self.call_ability_plugin_hooks(ability, executor)
+            if error:
+                self._note(notes, step, ability, agent, 'no_command', error)
+            elif executor.command:
                 link = Link.load(dict(command=self.encode_string(executor.test), paw=agent.paw, score=0,
                                       ability=ability, executor=executor, status=link_status,
                                       jitter=self.jitter(operation.jitter), step_id=step.step_id if step else None))
@@ -507,12 +511,23 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
                     links.append(lnk)
         return links
 
-    async def _call_ability_plugin_hooks(self, ability, executor):
-        """Calls any plugin hooks (at runtime) that exist for the ability and executor."""
-        if (hasattr(executor, 'HOOKS') and executor.HOOKS and
-                hasattr(executor, 'language') and executor.language and
-                executor.language in executor.HOOKS):
-            await executor.HOOKS[executor.language](ability, executor)
+    async def call_ability_plugin_hooks(self, ability: Ability, executor: Executor) -> str:
+        """Calls any plugin hooks (at runtime) that exist for the ability and executor.
+
+        :param ability: Ability that the executor belongs to
+        :type ability: Ability
+        :param executor: Executor whose command a plugin may make
+        :type executor: Executor
+        :return: Why the plugin made no command; empty if nothing went wrong
+        :rtype: string
+        """
+        try:
+            if executor.language and executor.language in executor.HOOKS:
+                await executor.HOOKS[executor.language](ability, executor)
+        except Exception as e:
+            self.log.error('The plugin for the language %s could not make a command for the ability %s: %r', executor.language, ability.ability_id, e)
+            return 'The plugin for the language %s could not make a command: %s' % (executor.language, self.describe_error(e))
+        return ''
 
     @staticmethod
     async def _apply_adjustments(operation, links):

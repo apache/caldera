@@ -60,6 +60,17 @@ class PlanningServiceInterface(abc.ABC):
         """
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def call_ability_plugin_hooks(self, ability, executor):
+        """
+        Let the plugin for the language of an executor, if there is one, make its command. The plugin changes the executor
+        that it is given and may raise any error: the step is then skipped, and the reports show the text of the error.
+        :param ability:
+        :param executor:
+        :return: why the plugin made no command; empty if nothing went wrong
+        """
+        raise NotImplementedError
+
     @staticmethod
     @abc.abstractmethod
     def sort_links(self, links):

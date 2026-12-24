@@ -89,7 +89,7 @@ class BasePlanningService(BaseService):
         """
         links[:] = await self.add_test_variants(links, agent, facts=await operation.all_facts(), rules=operation.rules, operation=operation,
                                                 trim_unset_variables=True, trim_missing_requirements=True, notes=notes)
-        links = await self.obfuscate_commands(agent, operation.obfuscator, links)
+        links = await self._obfuscate_links(agent, operation.obfuscator, links, notes)
         links = await self.remove_completed_links(operation, agent, links, notes)
         return links
 
@@ -113,7 +113,12 @@ class BasePlanningService(BaseService):
 
         for link in links:
             decoded_test = agent.replace(link.command, file_svc=self.get_service('file_svc'))
-            variables = set(x for x in re.findall(self.re_variable, decoded_test) if not self.is_global_variable(x))
+            try:
+                variables = set(x for x in re.findall(self.re_variable, decoded_test) if not self.is_global_variable(x))
+            except Exception as ex:
+                logging.error('The variables of the ability %s could not be checked: %r' % (link.ability.ability_id, ex))
+                self._note(notes, link, link.ability, agent, 'no_command', 'The variables could not be checked: %s' % self.describe_error(ex))
+                continue
 
             if not link.host:
                 link.host = agent.host  # Required to allow host specific parsers to work
@@ -142,7 +147,7 @@ class BasePlanningService(BaseService):
                     self._note(notes, link, link.ability, agent,
                                *self._explain_missing_values(link, agent, variables, relevant_facts, valid_facts))
             if trim_missing_requirements and combos:
-                missing = [await self._get_missing_requirement(link, combo, operation) for combo in combos]
+                missing = await self._get_missing_requirements(link, combos, operation)
                 combos = [combo for combo, module in zip(combos, missing) if module is None]
                 if not combos:
                     self._note(notes, link, link.ability, agent, 'condition_not_met',
@@ -242,6 +247,17 @@ class BasePlanningService(BaseService):
         blocked = sorted(set(trait for trait, valid in zip(traits, valid_facts) if not valid))
         return 'value_blocked', 'All values for %s are blocked by a rule' % ', '.join(blocked)
 
+    async def _get_missing_requirements(self, link, combos, operation):
+        """
+        Get for each of the combos the module of the first requirement that the link does not meet with these facts, or None.
+        If one cannot be checked, the link meets it with no combo: it is not for core to say that the condition does not matter.
+        """
+        try:
+            return [await self._get_missing_requirement(link, combo, operation) for combo in combos]
+        except Exception as ex:
+            logging.error('The conditions of the ability %s could not be checked: %r' % (link.ability.ability_id, ex))
+            return ['it could not be checked: %s' % self.describe_error(ex)] * len(combos)
+
     async def _get_missing_requirement(self, link, combo, operation):
         """
         Get the module of the first requirement that the link does not meet with these facts, or None
@@ -256,6 +272,19 @@ class BasePlanningService(BaseService):
     async def remove_links_above_visibility(links, operation):
         links[:] = [s_link for s_link in links if operation.visibility >= s_link.visibility.score]
         return links
+
+    async def _obfuscate_links(self, agent, obfuscator, links, notes=None):
+        """
+        Obfuscate the command of each link. One that cannot be obfuscated is left out, because it must not run in plain text.
+        """
+        obfuscated = []
+        for link in links:
+            try:
+                obfuscated += await self.obfuscate_commands(agent, obfuscator, [link])
+            except Exception as ex:
+                logging.error('The obfuscator %s could not change the command of the ability %s: %r' % (obfuscator, link.ability.ability_id, ex))
+                self._note(notes, link, link.ability, agent, 'no_command', 'The obfuscator %s could not change the command: %s' % (obfuscator, self.describe_error(ex)))
+        return obfuscated
 
     async def obfuscate_commands(self, agent, obfuscator, links):
         o = (await self.get_service('data_svc').locate('obfuscators', match=dict(name=obfuscator)))[0]

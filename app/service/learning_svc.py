@@ -62,7 +62,7 @@ class LearningService(LearningServiceInterface, BaseService):
                 for fact in parser.parse(decoded_blob):
                     found_facts.append(fact)
             except Exception as e:
-                self.log.error(e)
+                self.log.error('%s could not learn from the output of link %s: %r', type(parser).__module__, link.id, e)
         await update_scores(operation=None, increment=len(found_facts), used=facts, facts=link.facts)
         await self._store_results(link, found_facts, operation)
 

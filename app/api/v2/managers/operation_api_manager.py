@@ -172,7 +172,9 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpBadRequest(f'Agent {agent.paw} missing specified executor')
         executor = self.build_executor(data=data.pop('executor', {}), agent=agent)
         ability = self.build_ability(data=data.pop('ability', {}), executor=executor)
-        await self._call_ability_plugin_hooks(ability, executor)
+        if await self.services['planning_svc'].call_ability_plugin_hooks(ability, executor):
+            raise JsonHttpBadRequest(f"The plugin for the language '{executor.language}' could not make a command. "
+                                     'Check the code and the build target; the log of the server says more.')
         self._require_command(executor.command)
         encoded_command = self._encode_string(agent.replace(self._encode_string(executor.command),
                                               file_svc=self.services['file_svc']))
@@ -268,18 +270,6 @@ class OperationApiManager(BaseApiManager):
         if not source:
             raise JsonHttpBadRequest('Choose a fact source: there is none with the given id, and no default one named basic')
         return SourceSchema().dump(source[0])
-
-    async def _call_ability_plugin_hooks(self, ability, executor):
-        """Calls any plugin hooks (at runtime) that exist for the ability and executor."""
-        if (hasattr(executor, 'HOOKS') and executor.HOOKS and
-                hasattr(executor, 'language') and executor.language and
-                executor.language in executor.HOOKS):
-            try:
-                await executor.HOOKS[executor.language](ability, executor)
-            except Exception as e:
-                self.log.error('The plugin for the language %s could not make a command: %s', executor.language, repr(e))
-                raise JsonHttpBadRequest(f"The plugin for the language '{executor.language}' could not make a command. "
-                                         'Check the code and the build target; the log of the server says more.')
 
     async def validate_operation_state(self, data: dict, existing: Operation = None):
         if not existing:

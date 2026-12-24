@@ -183,6 +183,9 @@ def fake_planning_svc(event_loop, make_test_link, test_agent):
         def generate_and_trim_links(self, agent, operation, abilities, trim):
             pass
 
+        async def call_ability_plugin_hooks(self, ability, executor):
+            return ''
+
         def sort_links(self, links):
             pass
 

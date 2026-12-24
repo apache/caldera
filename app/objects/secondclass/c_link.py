@@ -286,8 +286,7 @@ class Link(BaseObject):
                     await self.create_relationships(relationships, operation)
                 await update_scores(operation, increment=len(relationships), used=self.used, facts=self.facts)
             except Exception as e:
-                logging.getLogger('link').debug('error in %s while parsing ability %s: %s'
-                                                % (parser.module, self.ability.ability_id, e))
+                logging.getLogger('link').warning('error in %s while parsing ability %s: %r', parser.module, self.ability.ability_id, e)
 
     def apply_id(self, host):
         self.id = str(uuid.uuid4())
