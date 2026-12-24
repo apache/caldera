@@ -773,6 +773,47 @@ class TestOperation:
         assert not lost_link.finish and lost_link.status == Link().states['UNTRUSTED']
         assert clock.now < 60
 
+    @pytest.mark.parametrize('group', ['stay', ''], ids=['group', 'no_group'])
+    async def test_deleted_agent_stays_listed_for_its_cleanup(self, group, agent, ability, executor, call_server, data_svc, planning_svc,
+                                                              monkeypatch):
+        """
+        The list of agents is made again when another agent joins. A deleted agent that has a link stays in it, so that its
+        cleanup is planned. Any other agent that is gone is dropped, and one that is on the server again is listed only once.
+        """
+        def make_agent(paw):
+            return agent(paw=paw, group='stay', platform='windows', executors=['psh'], sleep_min=1, sleep_max=1, watchdog=0)
+
+        async def delete(*paws):
+            for paw in paws:
+                await data_svc.remove('agents', match=dict(paw=paw))
+
+        monkeypatch.setattr(data_svc, 'ram', data_svc.ram | dict(agents=[], operations=[]))  # no agents of other tests
+        step = ability(ability_id='stay', name='stay', executors=[executor(name='psh', platform='windows', command='do', cleanup='undo')])
+        deleted = ['deleted', 'deleted_too', 'deleted_twice', 'without_link', 'without_trust', 'back', 'back_elsewhere']
+        agents = {paw: await data_svc.store(make_agent(paw)) for paw in ['here', 'moved_elsewhere', *deleted]}
+        op = await data_svc.store(Operation(name='test', agents=list(agents.values()), group=group, state='running'))
+        op.chain = [Link(command='', paw=paw, ability=step, executor=next(step.executors), id=paw) for paw in agents if paw != 'without_link']
+        next(link for link in op.chain if link.paw == 'deleted_too').finish = MOCK_LINK_FINISH_TIME
+        agents['without_trust'].trusted = False
+        agents['moved_elsewhere'].group = 'elsewhere'
+        await delete(*deleted)
+        await call_server(make_agent('joins'))
+        agents['back_elsewhere'].group = 'elsewhere'
+        for paw in ('deleted_twice', 'back', 'back_elsewhere'):
+            await call_server(agents[paw])
+        await delete('deleted_twice')
+        await call_server(make_agent('joins_later'))
+
+        on_the_server = await data_svc.locate('agents', match=dict(group=group) if group else None)
+        still_deleted = [member for member in op.agents if member not in on_the_server]
+        assert op.agents == on_the_server + still_deleted
+        # an operation without a group has the agents of every group, so there the agent that came back takes the place of the old one
+        assert {member.paw for member in still_deleted} == {'deleted', 'deleted_too', 'deleted_twice'} | ({'back_elsewhere'} if group else set())
+        assert len({member.paw for member in op.agents}) == len(op.agents)
+        for member in still_deleted:
+            assert [link.cleanup for link in await planning_svc.get_cleanup_links(op, member)] == [1]
+            assert not await planning_svc.generate_and_trim_links(member, op, [step], trim=False)
+
     @pytest.mark.parametrize('next_state', ['RUNNING', 'RUN_ONE_LINK'])
     @pytest.mark.parametrize('still_listed', [True, False])
     async def test_apply_adds_no_link_of_agent_deleted_while_paused(self, still_listed, next_state, make_test_link, stored_agent,
@@ -1188,15 +1229,16 @@ class TestOperation:
             with mock.patch('asyncio.sleep', side_effect=asyncio.TimeoutError), processor_time_limit(5):
                 assert await planning_svc.get_links(make_operation(), agent=operation_agent), 'no links, so every loop would end anyway'
 
+    @pytest.mark.parametrize('another_joins', [False, True])
     @pytest.mark.parametrize('slower_agent_first', [False, True])
     @pytest.mark.parametrize('calls_after', [0, 40, None])
     @pytest.mark.parametrize('tested_class, fewest_waits', [(Operation, 8), (PlanningService, 3)])
     async def test_every_wait_goes_on_for_an_agent_that_calls_again(
-            self, tested_class, fewest_waits, calls_after, slower_agent_first, agent, ability, executor, call_server, data_svc,
+            self, tested_class, fewest_waits, calls_after, slower_agent_first, another_joins, agent, ability, executor, call_server, data_svc,
             knowledge_svc, planning_svc):
         """
-        An agent is deleted while the operation waits. Whatever the agent can still finish after that is waited for, and
-        no wait goes on without a time limit.
+        An agent is deleted while the operation waits, and another agent can join before the deleted one calls again. Whatever
+        the deleted agent can still finish after that is waited for, and no wait goes on without a time limit.
 
         A method that waits is one that sleeps when nobody is deleted. All methods are tried, so a new one is checked
         without a change here.
@@ -1211,8 +1253,10 @@ class TestOperation:
 
         async def try_method(name, is_deleted):
             """Run one method, and return how long it took, the state of the operation then, and which commands were finished."""
-            agents = [await data_svc.store(agent(paw=paw, group='waits', platform='windows', executors=['psh'], sleep_min=1, sleep_max=1, watchdog=0))
-                      for paw in (['slower', 'deleted'] if slower_agent_first else ['deleted'])]
+            def make_agent(paw, platform='windows'):
+                return agent(paw=paw, group='waits', platform=platform, executors=['psh'], sleep_min=1, sleep_max=1, watchdog=0)
+
+            agents = [await data_svc.store(make_agent(paw)) for paw in (['slower', 'deleted'] if slower_agent_first else ['deleted'])]
             op = await data_svc.store(Operation(
                 name='test', agents=agents, group='waits', adversary=Adversary(adversary_id='waits', name='waits', atomic_ordering=['wait-next']),
                 planner=Planner(name='atomic', module='app.planners.atomic'), source=Source(name='test')))
@@ -1228,6 +1272,10 @@ class TestOperation:
 
             async def delete():
                 await data_svc.remove('agents', match=dict(paw='deleted'))
+                if another_joins:
+                    # no command fits its platform, so the operation does not take longer because of it
+                    await call_server(make_agent('joins', platform='linux'))
+                    assert 'joins' in [member.paw for member in op.agents]
 
             pretend_agents = [PretendAgent(member, call_server, delete if is_deleted and member.paw == 'deleted' else None, calls_after,
                                            command_takes=120 if member.paw == 'slower' else 20) for member in agents]

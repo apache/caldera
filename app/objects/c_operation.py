@@ -497,7 +497,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await services.get('rest_svc').persist_source(dict(access=[self.access]), data)
 
     async def update_operation_agents(self, services):
-        self.agents = await services.get('rest_svc').construct_agents_for_group(self.group)
+        """
+        Make the list of agents again from the agents on the server. A deleted agent stays listed while it can still do the cleanup of
+        its links in the chain. It has no trust, so no new link is planned for it.
+        """
+        agents = await services.get('rest_svc').construct_agents_for_group(self.group)
+        missing_paws = {link.paw for link in self.chain} - {agent.paw for agent in agents}
+        self.agents = agents + [agent for agent in self.agents
+                                if agent.paw in missing_paws and not agent.trusted and agent.can_do_cleanup()]
 
     async def _unfinished_links_for_agent(self, paw):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
