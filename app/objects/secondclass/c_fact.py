@@ -19,7 +19,6 @@ from datetime import datetime, timezone
 from enum import Enum
 
 import marshmallow as ma
-import marshmallow_enum as ma_enum
 
 from app.utility.base_object import BaseObject
 
@@ -52,7 +51,7 @@ class OriginType(Enum):
 WILDCARD_STRING = '[USER INPUT THIS UNBOUNDED FACT/RELATIONSHIP]'
 
 
-class OriginTypeField(ma_enum.EnumField):
+class OriginTypeField(ma.fields.Enum):
     """The name of an origin type. An empty text is what a fact without an origin type shows."""
 
     def __init__(self, **kwargs):

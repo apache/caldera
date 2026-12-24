@@ -16,7 +16,6 @@
 # under the License.
 
 import marshmallow as ma
-import marshmallow_enum as ma_enum
 
 from app.utility.base_object import BaseObject
 from app.utility.rule_set import RuleAction
@@ -24,7 +23,7 @@ from app.utility.rule_set import RuleAction
 
 class RuleSchema(ma.Schema):
 
-    action = ma_enum.EnumField(RuleAction, required=True)
+    action = ma.fields.Enum(RuleAction, required=True)
     trait = ma.fields.String(required=True)
     match = ma.fields.String()
 

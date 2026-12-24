@@ -28,9 +28,8 @@ websockets==17.4
 Sphinx==9.0.4
 sphinx_rtd_theme==3.1.1
 myst-parser==5.2.1
-marshmallow==3.26.2
+marshmallow==4.4.0
 dirhash==0.5.0
-marshmallow-enum==1.5.1
 reportlab==4.5.1  # training
 rich==13.7.0
 Markdown==3.11.4  # training

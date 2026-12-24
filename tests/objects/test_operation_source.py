@@ -34,7 +34,6 @@ from importlib import import_module
 from unittest.mock import AsyncMock
 
 import marshmallow as ma
-import marshmallow_enum as ma_enum
 import pytest
 import yaml
 
@@ -85,7 +84,7 @@ def _example(schema):
             return _example(field.schema)
         if isinstance(field, ma.fields.List):
             return [value(field.inner)]
-        if isinstance(field, ma_enum.EnumField):
+        if isinstance(field, ma.fields.Enum):
             return next(iter(field.enum)).name
         for kind, example in ((ma.fields.Boolean, True), (ma.fields.Integer, 1), (ma.fields.Dict, {}),
                               (ma.fields.DateTime, '2021-01-01T00:00:00Z')):

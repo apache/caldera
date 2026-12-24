@@ -15,13 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pickle
+
 import pytest
 
 from base64 import b64decode
 from datetime import timedelta
 
 from app.objects.c_ability import Ability
-from app.objects.c_agent import Agent
+from app.objects.c_agent import Agent, AgentFieldsSchema
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
 from app.utility.base_world import BaseWorld
@@ -221,6 +223,11 @@ class TestAgent:
         assert agent.status == 'pending kill'
         event_loop.run_until_complete(agent.heartbeat_modification())
         assert agent.status == 'dead'
+
+    @pytest.mark.parametrize('stored, shown', [(0, False), (False, False), (1, True), (True, True)])
+    def test_trust_that_an_older_version_saved_as_a_number_is_shown_as_true_or_false(self, stored, shown):
+        agent = pickle.loads(pickle.dumps(Agent(paw='123', trusted=stored)))
+        assert AgentFieldsSchema(only=('trusted',)).dump(agent)['trusted'] is shown
 
     def test_store_new_agent(self, data_svc):
         agent = Agent(paw='123', sleep_min=2, sleep_max=8, watchdog=0, executors=['cmd', 'test'], platform='windows')

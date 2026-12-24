@@ -106,7 +106,7 @@ class AppService(AppServiceInterface, BaseService):
                 silence_time = (datetime.now(timezone.utc) - last_seen).total_seconds()
                 if silence_time > (untrusted_timer + int(a.sleep_max)):
                     self.log.debug('Agent (%s) now untrusted. Last seen %s sec ago' % (a.paw, int(silence_time)))
-                    a.trusted = 0
+                    a.trusted = False
                     await self.update_operations_with_untrusted_agent(a)
                 else:
                     next_check = min(next_check, untrusted_timer - silence_time)

@@ -1,0 +1,105 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+import ast
+import importlib
+import inspect
+from pathlib import Path
+
+import marshmallow as ma
+import pytest
+
+
+APP_DIR = Path(__file__).resolve().parents[2] / 'app'
+WRONG_VALUES = ['BOGUS', 1, 1.5, True, [], {}, ['x'], {'x': 1}, object()]
+
+
+def _find_schemas():
+    """Return every marshmallow schema class defined under app/."""
+    schemas = set()
+    for path in sorted(APP_DIR.rglob('*.py')):
+        if 'Schema' not in path.read_text(encoding='utf-8'):
+            continue
+        module = importlib.import_module('.'.join(path.relative_to(APP_DIR.parent).with_suffix('').parts))
+        schemas.update(obj for obj in vars(module).values()
+                       if inspect.isclass(obj) and issubclass(obj, ma.Schema) and obj.__module__ == module.__name__)
+    return sorted(schemas, key=lambda schema: (schema.__module__, schema.__name__))
+
+
+def _find_hooks(schema):
+    """Return the names of the methods that marshmallow calls for a schema (@pre_load, @validates and so on)."""
+    return sorted(name for name, method in inspect.getmembers(schema, inspect.isfunction)
+                  if hasattr(method, '__marshmallow_hook__'))
+
+
+def _non_boolean_writes(tree, names):
+    """Yield (line, name) where a number or text constant is stored in one of the named attributes, or is the default of an argument
+    with such a name."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            written = [(target.attr, node.value) for target in node.targets if isinstance(target, ast.Attribute)]
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'update'
+                and len(node.args) == 2 and isinstance(node.args[0], ast.Constant)):
+            written = [(node.args[0].value, node.args[1])]
+        elif isinstance(node, ast.arguments):
+            positional = node.posonlyargs + node.args
+            written = [(argument.arg, default) for argument, default in
+                       [*zip(positional[len(positional) - len(node.defaults):], node.defaults), *zip(node.kwonlyargs, node.kw_defaults)]]
+        else:
+            continue
+        for name, value in written:
+            if name in names and isinstance(value, ast.Constant) and not isinstance(value.value, (bool, type(None))):
+                yield value.lineno, name
+
+
+SCHEMAS = _find_schemas()
+HOOKS = [(schema, name) for schema in SCHEMAS for name in _find_hooks(schema)]
+# fields that hold other fields or schemas run the hooks of those schemas and are left out
+PLAIN_FIELDS = [(schema, name) for schema in SCHEMAS for name, field in schema().fields.items()
+                if not isinstance(field, (ma.fields.Nested, ma.fields.List, ma.fields.Dict))]
+
+
+def _ids(value):
+    return value.__name__ if inspect.isclass(value) else value
+
+
+class TestSchemas:
+
+    def test_schemas_hooks_and_fields_are_found(self):
+        assert len(SCHEMAS) >= 73 and len(HOOKS) >= 60 and len(PLAIN_FIELDS) >= 331  # as many as on 23 Dec 2026
+
+    @pytest.mark.parametrize('schema, hook', HOOKS, ids=_ids)
+    def test_hook_accepts_extra_keyword_arguments(self, schema, hook):
+        parameters = inspect.signature(getattr(schema, hook)).parameters.values()
+        assert any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters), \
+            'marshmallow passes keyword arguments (data_key, partial, unknown) to this method: add **kwargs'
+
+    @pytest.mark.parametrize('schema, name', PLAIN_FIELDS, ids=_ids)
+    def test_wrong_value_raises_nothing_but_a_validation_error(self, schema, name):
+        field = schema().fields[name]
+        for value in WRONG_VALUES:
+            try:
+                field.deserialize(value)
+            except ma.ValidationError:
+                pass  # accepted values are fine here; any other exception would reach the client as a server error
+
+    def test_boolean_fields_are_only_set_to_booleans(self):
+        names = {name for schema in SCHEMAS for name, field in schema().fields.items()
+                 if isinstance(field, ma.fields.Boolean)}
+        assert names
+        found = [f'{path.relative_to(APP_DIR.parent)}:{line} {name}' for path in sorted(APP_DIR.rglob('*.py'))
+                 for line, name in _non_boolean_writes(ast.parse(path.read_text(encoding='utf-8')), names)]
+        assert not found, 'a marshmallow Boolean field shows the stored value unchanged'

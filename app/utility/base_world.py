@@ -29,7 +29,6 @@ from random import randint, choice
 from enum import Enum
 
 import marshmallow as ma
-import marshmallow_enum as ma_enum
 
 from app.utility.config_util import hash_config_creds, write_config_file
 
@@ -197,8 +196,8 @@ class BaseWorld:
 
 
 class AccessSchema(ma.Schema):
-    access = ma_enum.EnumField(BaseWorld.Access)
+    access = ma.fields.Enum(BaseWorld.Access)
 
 
 class PrivilegesSchema(ma.Schema):
-    privilege = ma_enum.EnumField(BaseWorld.Privileges)
+    privilege = ma.fields.Enum(BaseWorld.Privileges)

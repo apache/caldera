@@ -19,7 +19,9 @@ import pytest
 import yaml
 
 from datetime import datetime, timezone
-from app.utility.base_world import BaseWorld
+from marshmallow import ValidationError
+
+from app.utility.base_world import AccessSchema, BaseWorld, PrivilegesSchema
 
 
 class TestBaseWorld:
@@ -104,3 +106,17 @@ class TestBaseWorld:
 
     def test_is_not_uuid4_with_trailing_characters(self):
         assert not BaseWorld.is_uuid4('a3f1c2d4-5b6e-4f7a-8c9d-0e1f2a3b4c5d-extra')
+
+    @pytest.mark.parametrize('schema, field, enum', [(AccessSchema, 'access', BaseWorld.Access),
+                                                     (PrivilegesSchema, 'privilege', BaseWorld.Privileges)])
+    def test_enum_schemas_round_trip_by_name(self, schema, field, enum):
+        for member in enum:
+            assert schema().dump({field: member}) == {field: member.name}
+            assert schema().load({field: member.name}) == {field: member}
+
+    @pytest.mark.parametrize('schema, field', [(AccessSchema, 'access'), (PrivilegesSchema, 'privilege')])
+    @pytest.mark.parametrize('value', ['BOGUS', 1])
+    def test_enum_schemas_reject_unknown_values(self, schema, field, value):
+        with pytest.raises(ValidationError) as exc_info:
+            schema().load({field: value})
+        assert field in exc_info.value.messages

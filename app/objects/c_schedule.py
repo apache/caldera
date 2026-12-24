@@ -35,7 +35,7 @@ class ScheduleSchema(ma.Schema):
     task = ma.fields.Nested(OperationSchema(), required=True)
 
     @ma.validates('schedule')
-    def validate_schedule(self, value):
+    def validate_schedule(self, value, **_):
         if not croniter.is_valid(value):
             raise ma.ValidationError("Invalid cron syntax for schedule field.")
 

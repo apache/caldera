@@ -183,6 +183,13 @@ class TestSourcesApi:
         resp = await api_v2_client.post('/api/v2/sources', json=new_source_payload)
         assert resp.status == HTTPStatus.UNAUTHORIZED
 
+    async def test_create_source_with_invalid_rule_action(self, api_v2_client, api_cookies, new_source_payload):
+        new_source_payload['rules'] = [dict(action='BOGUS', trait='test_rule')]
+        resp = await api_v2_client.post('/api/v2/sources', cookies=api_cookies, json=new_source_payload)
+        assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert 'action' in (await resp.json())['json']['rules']['0']
+        assert not await BaseService.get_service('data_svc').locate('sources', {'id': new_source_payload['id']})
+
     async def test_create_duplicate_source(self, api_v2_client, api_cookies, test_source):
         payload = test_source.schema.dump(test_source)
         resp = await api_v2_client.post('/api/v2/sources', cookies=api_cookies, json=payload)

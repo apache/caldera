@@ -15,7 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from app.objects.secondclass.c_fact import Fact, OriginType
+import pytest
+from marshmallow import ValidationError
+
+from app.objects.secondclass.c_fact import Fact, FactSchema, OriginType
 
 
 class TestFact:
@@ -76,3 +79,16 @@ class TestFact:
         test_fact = Fact.load(Fact('test', 'test value').display)
         assert test_fact.origin_type is None
         assert test_fact.display['origin_type'] == ''
+
+    @pytest.mark.parametrize('origin_type', list(OriginType))
+    def test_fact_origin_type_round_trip_by_name(self, origin_type):
+        dumped = FactSchema().dump(Fact('test', 'test value', origin_type=origin_type))
+        assert dumped['origin_type'] == origin_type.name
+        loaded = FactSchema().load(dict(trait='test', value='test value', origin_type=origin_type.name))
+        assert loaded.origin_type == origin_type
+
+    @pytest.mark.parametrize('origin_type', ['BOGUS', 'seeded', 2])
+    def test_fact_invalid_origin_type_is_a_validation_error(self, origin_type):
+        with pytest.raises(ValidationError) as exc_info:
+            FactSchema().load(dict(trait='test', value='test value', origin_type=origin_type))
+        assert 'origin_type' in exc_info.value.messages

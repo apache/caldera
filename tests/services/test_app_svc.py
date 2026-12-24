@@ -23,7 +23,7 @@ import pickle
 import textwrap
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -33,7 +33,7 @@ from aiohttp import web
 from rich.logging import RichHandler
 
 from app.objects.c_adversary import Adversary
-from app.objects.c_agent import Agent
+from app.objects.c_agent import Agent, AgentSchema
 from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
@@ -836,3 +836,20 @@ class TestAStopLosesNothingElse:
             if missing or after.saved != name.startswith('exfil/') or not any(name.split('/')[-1] in text for text in after.errors):
                 problems[name] = dict(missing=missing, saved=after.saved, errors=after.errors)
         assert problems == {}
+
+
+class TestUntrustedAgentSniffer:
+    async def test_stale_agent_is_marked_untrusted_with_a_boolean(self, init_base_world, app_svc, data_svc):
+        agent = Agent(paw='stale-agent', sleep_min=1, sleep_max=1, watchdog=0)
+        agent.last_trusted_seen = datetime.now(timezone.utc) - timedelta(days=1)
+        await data_svc.store(agent)
+        # first sleep returns, the second one ends the endless sniffer loop
+        sleep = mock.AsyncMock(side_effect=[None, asyncio.CancelledError()])
+        try:
+            with mock.patch('app.service.app_svc.asyncio.sleep', new=sleep):
+                with pytest.raises(asyncio.CancelledError):
+                    await app_svc.start_sniffer_untrusted_agents()
+        finally:
+            await data_svc.remove('agents', dict(paw=agent.paw))
+        assert agent.trusted is False
+        assert AgentSchema().dump(agent)['trusted'] is False
