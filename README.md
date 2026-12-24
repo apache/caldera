@@ -127,11 +127,12 @@ To get the code of a released version with its plugins, add `--branch x.x.x` to 
 Concise steps, in the top directory of the unpacked archive or of the clone:
 ```Bash
 pip3 install -r requirements.txt
+pip3 install -r plugins/training/requirements.txt
 pip3 install lxml==6.2.1
 python3 tools/fetch_webfonts.py
 python3 server.py --insecure --build
 ```
-The debrief plugin, which is enabled by default, needs `lxml`. The `fetch_webfonts.py` step installs icon fonts. Both are explained below.
+The training and debrief plugins, which are enabled by default, need the packages in the second and third line. The `fetch_webfonts.py` step installs icon fonts. All are explained below.
 
 Full steps:
 First, install the PIP requirements:
@@ -144,7 +145,11 @@ LDAP login is optional. To use it, also install the LDAP requirements, which are
 pip3 install -r requirements-ldap.txt
 ```
 
-Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief below. The debrief plugin is enabled by default and does not load without `lxml`:
+Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief below. The training plugin is enabled by default and needs its requirements:
+```Bash
+pip3 install -r plugins/training/requirements.txt
+```
+The debrief plugin is enabled by default and does not load without `lxml`:
 ```Bash
 pip3 install lxml==6.2.1
 ```
