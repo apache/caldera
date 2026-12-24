@@ -118,14 +118,16 @@ class AppService(AppServiceInterface, BaseService):
         """A setting that is a number of seconds, for a job that must not end. Up to 5.3.0 the server also saved other values in
         its settings files: a number as text is taken as the number, and one that is none gives way to the shipped value."""
         lowest, shipped = SECONDS[prop]
+        value = None
         try:
-            seconds = int(self.get_config(prop, name))
+            value = self.get_config(prop, name)
+            seconds = int(value)
             float(seconds)  # the clock of the event loop needs one
-        except (OverflowError, TypeError, ValueError):
+        except (AttributeError, OverflowError, TypeError, ValueError):  # the first one: the settings file is there but holds none
             seconds = None
         if seconds is None or seconds < lowest:
             self.log.warning('The setting %s is not a number of seconds from %d on: %r. This job uses %d instead.' % (
-                prop, lowest, self.get_config(prop, name), shipped))
+                prop, lowest, value, shipped))
             return shipped
         return seconds
 
@@ -137,19 +139,26 @@ class AppService(AppServiceInterface, BaseService):
         on_server = {agent.paw: agent for agent in await data_svc.locate('agents')}
         found = {id(agent): (agent, agent.last_trusted_seen) for agent in on_server.values() if agent.trusted}
         for op in await data_svc.locate('operations', match=dict(finish=None)):
-            for agent in op.agents:
-                if agent.trusted and id(agent) not in found:
-                    current = on_server.get(agent.paw)
-                    if not current or current.access != agent.access:
-                        current = agent
-                    found[id(agent)] = (agent, max(agent.last_trusted_seen, current.last_trusted_seen))
+            try:
+                for agent in op.agents:
+                    if agent.trusted and id(agent) not in found:
+                        current = on_server.get(agent.paw)
+                        if not current or current.access != agent.access:
+                            current = agent
+                        found[id(agent)] = (agent, max(agent.last_trusted_seen, current.last_trusted_seen))
+            except Exception as e:  # must not keep the search from the other agents
+                self.log.debug('Nobody looks for silent agents that only operation %s holds: %r' % (op.id, e))
         return list(found.values())
 
     async def update_operations_with_untrusted_agent(self, untrusted_agent):
         all_operations = await self.get_service('data_svc').locate('operations')
         for op in all_operations:
-            if (not await op.is_finished()) and any(untrusted_agent.paw == agent.paw for agent in op.agents):
-                op.update_untrusted_agents(untrusted_agent)
+            try:
+                if (not await op.is_finished()) and any(untrusted_agent.paw == agent.paw for agent in op.agents):
+                    op.update_untrusted_agents(untrusted_agent)
+            except Exception as e:  # must not keep it from the other operations: they are told only once
+                self.log.error('The operation %s may go on with agent %s, which is not trusted any more: %r' % (
+                    op.id, untrusted_agent.paw, e), exc_info=True)
 
     async def find_link(self, unique):
         operations = await self.get_service('data_svc').locate('operations')

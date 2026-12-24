@@ -93,6 +93,15 @@ def _with_odd_values(item):
     return [{**copy.deepcopy(item), field: odd} for field in item for odd in ODD]
 
 
+def _set(setting, value):
+    """Changes a setting (its file and name) of the running server, or with the name None all that the file holds."""
+    file_name, prop = setting
+    if prop:
+        BaseWorld._app_configuration[file_name][prop] = value
+    else:
+        BaseWorld.apply_config(file_name, value)
+
+
 def _beacon(paw):
     """A beacon that has a value for each field of an agent that can be loaded."""
     values = {'String': 'example', 'Integer': 1, 'Boolean': True, 'Dict': {}, 'List': ['example']}
@@ -165,10 +174,18 @@ class Agents(Feed):
             if agent.paw != 'good':
                 agent.paw += TEXT  # an agent that is made through the API may have any paw
             count += 1
+        item = vars(Operation(name='example', agents=[agent]))  # the good agent, which comes last
+        for values in [*({**item, field: odd} for field in item for odd in ODD), {**item, 'name': 'good', 'untrusted_agents': set()}]:
+            operation = Operation(name='')
+            vars(operation).update(values)
+            self.services['data_svc'].ram['operations'].append(operation)
         return count - 1
 
     def served(self):
-        return ROUNDS * [agent.trusted for agent in self.services['data_svc'].ram['agents'] if agent.paw == 'good'].count(0)
+        """The good agent is not trusted any more, and the good operation knows it."""
+        ram = self.services['data_svc'].ram
+        return ROUNDS * ([agent.trusted for agent in ram['agents'] if agent.paw == 'good'] == [0] and
+                         [operation.untrusted_agents for operation in ram['operations'] if operation.name == 'good'] == [{'good'}])
 
 
 class Sessions(Feed):
@@ -342,7 +359,7 @@ def job_services(tmp_path, monkeypatch):
 @pytest.fixture
 def run_job(job_services):
     """Runs a job for some rounds without waiting between them -> (items that are not good, their feed, how it ended). A setting
-    (its file and name) with an odd value gets its own value back after these rounds, and as many follow."""
+    with an odd value gets its own value back after these rounds, and as many follow."""
     def _run_job(name, level, feed_class, setting=None, odd=None):
         async def sleep(seconds, *args):
             nonlocal rounds, pauses
@@ -352,7 +369,7 @@ def run_job(job_services):
                 for _ in range(TURNS if seconds else 0):
                     await real_sleep(0)
                 if setting and rounds == ROUNDS:
-                    BaseWorld.set_config(*setting, right)
+                    _set(setting, right)
                 elif rounds > (2 * ROUNDS if setting else ROUNDS):
                     raise asyncio.CancelledError
             await real_sleep(0)
@@ -376,7 +393,7 @@ def run_job(job_services):
             count = await feed.fill()
             if setting:
                 right = real_config(setting[1], setting[0])
-                BaseWorld._app_configuration[setting[0]][setting[1]] = odd
+                _set(setting, odd)
             with mock.patch('asyncio.sleep', sleep), mock.patch('time.sleep'), mock.patch.object(BaseWorld, 'get_config', staticmethod(get_config)), \
                     mock.patch.object(Operation, 'run', lambda operation, services: feed.run_operation(operation, services)), \
                     mock.patch.object(Traceback, 'from_exception', return_value=Text()):  # to draw them takes long
@@ -410,15 +427,17 @@ class TestSharedJobs:
         assert feed.served() >= ROUNDS
 
     def test_a_job_goes_on_whatever_a_setting_holds(self, run_job, monkeypatch):
-        """The count is that of today or higher."""
+        """Also when a settings file holds nothing. The count is that of today or higher."""
         monkeypatch.setitem(globals(), 'ODD', ODD[:1])  # the items are odd enough in the test above
         settings = [(name, setting) for name in JOBS for setting in sorted(run_job(name, 'CRITICAL', FEEDS[name])[1].settings)]
         assert len(settings) >= 17
+        files = {(name, (file_name, None)) for name, (file_name, _) in settings if file_name != 'main'}  # no server starts with an empty one
+        assert len(files) >= 4, files
         ended = {}
-        for (name, setting), odd in itertools.product(settings, ODD_SETTINGS):
+        for (name, setting), odd in [*itertools.product(settings, ODD_SETTINGS), *itertools.product(files, (None, {}))]:
             _, feed, end = run_job(name, 'CRITICAL', FEEDS[name], setting, odd)
             if end or feed.served() < ROUNDS:
-                ended['%s, %s = %.20r' % (name, setting[1], odd)] = end or 'it serves nobody any more'
+                ended['%s, %s = %.20r' % (name, setting, odd)] = end or 'it serves nobody any more'
         assert ended == {}
 
     @pytest.mark.parametrize('level', LEVELS)

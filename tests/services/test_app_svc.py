@@ -498,30 +498,34 @@ class TestJobsThatGoOn:
     @pytest.fixture
     def start(self, monkeypatch, tmp_path, caplog):
         """Starts a job with a setting, in a folder with one new ability, and stops it at its fifth pause -> (its pauses, the
-        ids of the abilities, the errors and warnings)"""
+        ids of the abilities, the errors and warnings). The setting is `later` from the third pause on, if that is given. It
+        is ... for a settings file that holds nothing."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(BaseService, '_services', {})
         app_svc, data_svc, abilities = AppService(None), DataService(), tmp_path / 'data' / 'abilities'
         abilities.mkdir(parents=True)
         (abilities / 'new.yml').write_text('- {id: new, name: new, executors: []}')
 
-        async def _start(job, value=30):
-            pauses = []
+        async def _start(job, value=30, later=None):
+            pauses, settings = [], None if value is ... else dict.fromkeys(SECONDS, value)
 
             async def sleep(seconds):
                 pauses.append(seconds)
+                if later and len(pauses) == 3:
+                    settings.update(dict.fromkeys(SECONDS, later))
                 if len(pauses) == 5:
                     raise _StopWatcher
-            monkeypatch.setattr(BaseWorld, '_app_configuration', dict.fromkeys(('main', 'agents'), dict.fromkeys(SECONDS, value)))
+            monkeypatch.setattr(BaseWorld, '_app_configuration', dict.fromkeys(('main', 'agents'), settings))
             with mock.patch('app.service.app_svc.asyncio.sleep', new=sleep), pytest.raises(_StopWatcher):
                 await getattr(app_svc, job)()
-            logged = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+            logged = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING and
+                      record.name != 'asyncio']  # which also logs what other tests leave behind
             return pauses, [ability.ability_id for ability in data_svc.ram['abilities']], logged
         return _start
 
     @pytest.mark.parametrize('value, silent, trusted', [
         ('120', 170, True), ('120', 190, False), (120, 170, True), (120, 190, False), (0, 50, True), (0, 70, False),
-        ('', 140, True), ('', 160, False), (None, 160, False), (-1, 140, True), (10 ** 400, 160, False)])
+        ('', 140, True), ('', 160, False), (None, 160, False), (-1, 140, True), (10 ** 400, 160, False), (..., 140, True), (..., 160, False)])
     async def test_an_agent_is_trusted_as_long_as_the_setting_says(self, start, value, silent, trusted):
         agent = Agent(paw='silent', sleep_max=60)
         agent.last_trusted_seen -= timedelta(seconds=silent)
@@ -540,6 +544,34 @@ class TestJobsThatGoOn:
         _, _, logged = await start('start_sniffer_untrusted_agents')
         assert [bool(agent.trusted) for agent in agents] == [True, False]
         assert logged and all('agent odd' in line and 'often' in line for line in logged)
+
+    async def test_every_running_operation_learns_that_an_agent_has_gone_silent(self, start):
+        """Also when one of them cannot be told."""
+        agent = Agent(paw='silent')
+        agent.last_trusted_seen -= timedelta(days=1)
+        ram = BaseService.get_service('data_svc').ram
+        ram['agents'].append(agent)
+        running, finished = Operation.States.RUNNING.value, Operation.States.FINISHED.value
+        operations = [Operation(id=name, name=name, agents=agents, state=state) for name, agents, state in (
+            ('odd', [agent], running), ('other', [Agent(paw='other')], running), ('ended', [agent], finished), ('good', [agent], running))]
+        operations[0].agents = None
+        ram['operations'] += operations
+        _, _, logged = await start('start_sniffer_untrusted_agents')
+        assert not agent.trusted
+        assert {operation.name: operation.untrusted_agents for operation in operations if operation.untrusted_agents} == {'good': {'silent'}}
+        assert ['operation odd' in line and 'agent silent' in line for line in logged] == [True]
+
+    async def test_the_next_search_comes_when_the_first_agent_can_be_too_silent(self, start):
+        for seconds in (10, 50, 0):
+            agent = Agent(paw='silent for %d' % seconds)
+            agent.last_trusted_seen -= timedelta(seconds=seconds)
+            BaseService.get_service('data_svc').ram['agents'].append(agent)
+        pauses, _, _ = await start('start_sniffer_untrusted_agents', 90)
+        assert pauses == pytest.approx([91, 15, 41, 15, 41], abs=5)
+
+    @pytest.mark.parametrize('job, pauses', [('start_sniffer_untrusted_agents', [31, 15, 31, 15, 6]), ('watch_ability_files', [30, 30, 30, 5, 5])])
+    async def test_a_setting_that_changes_counts_from_the_next_round_on(self, start, job, pauses):
+        assert (await start(job, 30, later=5))[0] == pauses
 
     @pytest.mark.parametrize('value, pause', [('30', 30), (30, 30), *((value, SECONDS['ability_refresh'][1]) for value in ('', 'often', None, 0, -1, 10 ** 400))])
     async def test_the_ability_files_are_read_as_often_as_the_setting_says(self, start, value, pause):
