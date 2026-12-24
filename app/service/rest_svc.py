@@ -346,11 +346,13 @@ class RestService(RestServiceInterface, BaseService):
 
     async def update_chain_data(self, data, access=None, requester=(None, None)):
         """Takes {'link_id', 'status', 'command'?}, the caller's access and who asks (name, type) -> sets them; 404 unknown,
-        403 not owner."""
-        self._check_required(data, 'link_id')
+        403 not owner, 400 for a status that no link has."""
+        self._check_required(data, 'link_id', 'status')
         link = await self._get_authorized_link(data.pop('link_id'), access,
                                                'Cannot modify link due to insufficient permissions')
-        link.change_status(data.get('status'), requester)
+        if not link.is_valid_status(data['status']):
+            raise web.HTTPBadRequest(body='status must be one of {}'.format(list(link.states.values())))
+        link.change_status(data['status'], requester)
         if data.get('command'):
             link.command = data.get('command')
         return ''

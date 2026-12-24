@@ -360,7 +360,7 @@ class Link(BaseObject):
         self.detections = [*self.detections, dict(mark, **self._set_by(requester))][-self.MAX_DETECTIONS:]
 
     def is_valid_status(self, status):
-        return status in self.states.values()
+        return type(status) is int and status in self.states.values()  # True and 0.0 are equal to a status, too
 
     def replace_origin_link_id(self):
         decoded_cmd = self.decode_bytes(self.command)

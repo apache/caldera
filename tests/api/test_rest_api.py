@@ -234,6 +234,16 @@ class TestRestApiTeams:
         resp = await api_v2_client.get(f'/api/v2/operations/{operation.id}', headers=KEYS['red'])
         assert [link['status'] for link in (await resp.json())['chain']] == [link.status for link in sent.values()]
 
+    @pytest.mark.parametrize('way', list(DECIDES))
+    @pytest.mark.parametrize('status', ['approved', '-2', 7, 0.0, True, [0], {}, None])
+    async def test_status_that_no_link_has_is_refused(self, api_v2_client, teams, way, status):
+        operation, link = teams['red']['operation'], teams['red']['link']
+        before = link.display
+        method, url, data = self.DECIDES[way](operation, link, status)
+        resp = await api_v2_client.request(method, url, headers=KEYS['red'], json=data)
+        assert resp.status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY)
+        assert link.display == before
+
     @pytest.mark.parametrize('before, state, status', [
         *(('running', state, HTTPStatus.OK) for state in Operation.get_states()),
         *(('running', state, HTTPStatus.BAD_REQUEST) for state in ('Paused', '', 0, True, ['paused'], {})),
