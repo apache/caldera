@@ -22,6 +22,7 @@ import re
 from http import HTTPStatus
 from unittest import mock
 
+import aiohttp
 import pytest
 from aiohttp import web
 
@@ -37,6 +38,9 @@ OTHER_PAGE = 'http://other.example'
 # /file/upload is for the files of agents; the payloads that it takes too have a test of their own.
 OPEN = {('POST', '/enter'), ('POST', '/logout'), ('POST', '/beacon'), ('POST', '/file/upload'),
         *((method, path) for method in ANY_METHOD for path in ('/file/download', 'app.contact.html'))}
+# The kinds of body that a page can send. Each call makes a new one.
+BODIES = dict(json=lambda: dict(json=dict(index='agents')), text=lambda: dict(data='{"index": "agents"}'), form=lambda: dict(data=dict(index='agents')),
+              files=lambda: dict(data=aiohttp.FormData(dict(index='agents'), default_to_multipart=True)))
 CHANGES = [('POST', '/api/rest', dict(index='agents')), ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
 
 
@@ -74,17 +78,20 @@ def own_page(api_v2_client):
 
 
 async def test_no_route_takes_a_change_from_another_page(api_v2_client, ask, log_in, monkeypatch):
-    """The answer is a refusal, or the same as without a login."""
+    """The answer is a refusal, or the same as without a login. A route that needs a login refuses every kind of body."""
     # Every body is accepted, so that a request comes as far as the check of its login
     monkeypatch.setattr(type(api_v2_client.app['_apispec_parser']), 'parse', mock.AsyncMock(return_value={}))
     login, requests, answers = await log_in(), set(_changing_requests(api_v2_client.app)), {}
+    is_open = {(method, BaseWorld.get_config().get(path, path)) for method, path in OPEN}
     for method, path in sorted(requests):
         for caller in (None, login):
-            resp = await ask(method, path, caller, json=dict(index='agents'), headers=dict(Origin=OTHER_PAGE))
+            resp = await ask(method, path, caller, **BODIES['json'](), headers=dict(Origin=OTHER_PAGE))
             answers.setdefault((method, path), []).append(resp.status)
+    others = {(method, path, kind): (await ask(method, path, login, **body(), headers=dict(Origin=OTHER_PAGE))).status
+              for method, path in sorted(requests - is_open) for kind, body in BODIES.items() if kind != 'json'}
 
     assert len(requests) >= 58
-    is_open = {(method, BaseWorld.get_config().get(path, path)) for method, path in OPEN}
+    assert {request: status for request, status in others.items() if status != HTTPStatus.FORBIDDEN} == {}
     not_refused = {request: statuses for request, statuses in answers.items() if statuses[1] != HTTPStatus.FORBIDDEN}
     assert {request: statuses for request, statuses in not_refused.items() if request not in is_open or statuses[0] != statuses[1]} == {}
     assert is_open <= set(not_refused)
@@ -126,6 +133,15 @@ async def test_a_payload_is_taken_from_own_pages_only(ask, log_in, own_page, mon
                 for caller, origin in ((login, OTHER_PAGE), (None, own_page), (login, own_page))]
     assert statuses[0] == HTTPStatus.FORBIDDEN and statuses[1] != HTTPStatus.OK and statuses[2] == HTTPStatus.OK
     assert save.await_count == 1
+
+
+async def test_the_plugin_switch_works_behind_a_proxy(ask, log_in):
+    """Its own rule about the page takes what the check of the login has found. No plugin has this name, so a good request gets 404."""
+    behind, page = dict(Host='127.0.0.1:8888'), 'http://caldera.example'
+    login = await log_in(Origin=page, **behind)
+    statuses = [(await ask('PATCH', '/api/v2/plugins/unknown', login, json=dict(enabled=True), headers=dict(Origin=origin, **behind))).status
+                for origin in (page, OTHER_PAGE)]
+    assert statuses == [HTTPStatus.NOT_FOUND, HTTPStatus.FORBIDDEN]
 
 
 async def test_the_refusal_says_what_to_do(ask, log_in):
