@@ -39,6 +39,7 @@ from app.objects.secondclass.c_fact import FactSchema, OriginType
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.objects.interfaces.i_object import FirstClassObjectInterface
+from app.utility.background_task import run_in_background
 from app.utility.base_object import BaseObject
 from app.utility.base_planning_svc import BasePlanningService
 from app.utility.base_service import BaseService
@@ -1212,17 +1213,16 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def _emit_state_change_event(self, from_state, to_state):
         event_svc = BaseService.get_service('event_svc')
 
-        task = asyncio.get_event_loop().create_task(
+        return run_in_background(
             event_svc.fire_event(
                 exchange=Operation.EVENT_EXCHANGE,
                 queue=Operation.EVENT_QUEUE_STATE_CHANGED,
                 op=self.id,
                 from_state=from_state,
                 to_state=to_state
-            )
+            ),
+            'The event about the state of operation %s' % self.id
         )
-
-        return task
 
     @staticmethod
     def _get_ability_metadata_for_event_log(ability):

@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import asyncio
 import logging
 import uuid
 from base64 import b64decode
@@ -30,6 +29,7 @@ from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_fact import Fact, FactSchema, OriginType
 from app.objects.secondclass.c_relationship import RelationshipSchema
 from app.objects.secondclass.c_visibility import Visibility, VisibilitySchema
+from app.utility.background_task import run_in_background
 from app.utility.base_object import BaseObject
 from app.utility.base_parser import PARSER_SIGNALS_FAILURE
 from app.utility.base_service import BaseService
@@ -387,17 +387,16 @@ class Link(BaseObject):
     def _emit_status_change_event(self, from_status, to_status):
         event_svc = BaseService.get_service('event_svc')
 
-        task = asyncio.get_event_loop().create_task(
+        return run_in_background(
             event_svc.fire_event(
                 exchange=Link.EVENT_EXCHANGE,
                 queue=Link.EVENT_QUEUE_STATUS_CHANGED,
                 link=self.id,
                 from_status=from_status,
                 to_status=to_status
-            )
+            ),
+            'The event about the status of link %s' % self.id
         )
-
-        return task
 
     async def _parse_link_result(self, result, parser, source_facts):
         blob = b64decode(result).decode('utf-8')

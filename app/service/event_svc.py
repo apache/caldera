@@ -24,6 +24,7 @@ import websockets
 from datetime import datetime, timezone
 
 from app.service.interfaces.i_event_svc import EventServiceInterface
+from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 
 
@@ -99,15 +100,15 @@ class EventService(EventServiceInterface, BaseService):
         callback_kwargs.update(dict(metadata=metadata))
         uri = '/'.join([self.ws_uri, exchange, queue])
         if self.global_listeners:
-            asyncio.get_event_loop().create_task(self.notify_global_event_listeners('/'.join([exchange, queue]),
-                                                                                    **callback_kwargs))
+            run_in_background(self.notify_global_event_listeners('/'.join([exchange, queue]), **callback_kwargs),
+                              'Telling the listeners about the event %s/%s' % (exchange, queue))
         if not any(contact.name == 'websocket' for contact in self.contact_svc.contacts):
             return  # the server is about to start: nobody can listen yet, and there is no port to send to
         d = json.dumps(callback_kwargs)
         # an event goes to this server itself, so it never passes through a proxy
         async with websockets.connect(uri, additional_headers={'Authorization': self._authorization},
                                       proxy=None, logger=self._connection_log) as websocket:
-            asyncio.get_event_loop().create_task(self.handle_exceptions(websocket.send(d)))
+            run_in_background(self.handle_exceptions(websocket.send(d)), 'Sending the event %s/%s' % (exchange, queue))
             await asyncio.sleep(0)  # yield control to event loop
 
 
