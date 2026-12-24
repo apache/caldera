@@ -30,8 +30,9 @@ from argon2 import PasswordHasher
 from rich.console import Console
 from rich.logging import RichHandler
 
-from app.utility.config_util import HASHED_OPTIONS, SECRET_OPTIONS
-from app.utility.config_util import hash_config_creds, verify_hash, ensure_local_config, make_secure_config, select_ability_ids
+from app.utility.config_util import AGENT_NAMES, HASHED_OPTIONS, SECRET_OPTIONS
+from app.utility.config_util import hash_config_creds, verify_hash, ensure_local_config, make_secure_config, select_ability_ids, \
+    warn_about_agent_names
 
 
 NON_SENSITIVE_CONF = {
@@ -177,3 +178,18 @@ class TestConfigUtil:
         assert select_ability_ids(['red'], ['blue', 'shared', 'none'], abilities, user) == ['red', 'blue']
         assert select_ability_ids(['blue', 'red', 'blue'], ['red', 'blue'], abilities, user) == ['blue', 'red']
         assert select_ability_ids(['blue', 'none'], ['red'], abilities, None) == ['blue']
+
+    @pytest.mark.parametrize('name', AGENT_NAMES)
+    def test_an_agent_name_that_is_not_plain_is_named_in_the_log(self, caplog, name):
+        plain = dict.fromkeys(AGENT_NAMES, 'splunkd')
+        for value in ('', 'my agent', '.', '-a', 'a' * 129, 'ä', 'a\nb', 'a/b', '$(a)', 386, 1.5, True, None, [], ['splunkd'], {}):
+            config = {**plain, name: value}
+            caplog.clear()
+            warn_about_agent_names(config)
+            assert [[other in line for other in AGENT_NAMES] for line in caplog.messages] == [[other == name for other in AGENT_NAMES]], value
+            assert config == {**plain, name: value}
+
+    def test_every_other_file_for_agents_gives_no_warning(self, caplog):
+        for config in (dict.fromkeys(AGENT_NAMES, 'a-B_1.c'), dict(sleep_min='a b'), {}, None, [*AGENT_NAMES], ' '.join(AGENT_NAMES), 5):
+            warn_about_agent_names(config)
+        assert caplog.messages == []

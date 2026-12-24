@@ -55,7 +55,7 @@ from app.service.plugin_svc import PluginService
 from app.service.rest_svc import RestService
 from app.utility.base_object import AppConfigGlobalVariableIdentifier
 from app.utility.base_world import BaseWorld
-from app.utility.config_util import ensure_local_config
+from app.utility.config_util import ensure_local_config, warn_about_agent_names
 
 
 MAGMA_PATH = "./plugins/magma"
@@ -378,6 +378,7 @@ if __name__ == "__main__":
     logging.info("Using main config from %s" % main_config_path)
     BaseWorld.apply_config("agents", BaseWorld.strip_yml("conf/agents.yml")[0])
     BaseWorld.apply_config("payloads", BaseWorld.strip_yml("conf/payloads.yml")[0])
+    warn_about_agent_names(BaseWorld.get_config(name="agents"))
 
     data_svc = DataService()
     knowledge_svc = KnowledgeService()

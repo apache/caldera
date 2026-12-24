@@ -53,6 +53,7 @@ To modify these values, stop Caldera, edit the {{ config_path }} file and start 
 LOCAL_CONF_PATH = 'conf/local.yml'
 PLAIN_NAME = re.compile(r'[a-z0-9_][a-z0-9_.-]{0,127}', re.ASCII | re.IGNORECASE)  # of a setting that may be a part of a command
 PLAIN_NAME_RULE = 'a name of letters, digits, ".", "_" and "-", without "." or "-" at its start'
+AGENT_NAMES = ('implant_name', 'architecture')  # the settings of new agents that become a part of commands
 SECRET_OPTIONS = ('api_key_blue', 'api_key_red', 'app.contact.ftp.pword', 'app.contact.tunnel.ssh.user_password',
                   'crypt_salt', 'encryption_key')
 HASHED_OPTIONS = ('api_key_blue', 'api_key_red')
@@ -124,6 +125,17 @@ def each_user(users: Optional[dict]) -> Iterator[Tuple[str, str, Any]]:
 
 def is_plain_name(value: Any) -> bool:
     return isinstance(value, str) and PLAIN_NAME.fullmatch(value) is not None
+
+
+def warn_about_agent_names(config: Any) -> None:
+    """
+    Takes what the configuration file for agents holds and names each setting in the log that is not a plain name. The
+    setting stays as it is.
+    """
+    for name in AGENT_NAMES:
+        if isinstance(config, dict) and name in config and not is_plain_name(config[name]):
+            logging.warning('The setting %s in the configuration file for agents is not %s. The server uses it as it is. To change it, '
+                            'stop Caldera, edit the file, put the name in quotes and start Caldera again.', name, PLAIN_NAME_RULE)
 
 
 def _is_plain_credential(setting, val):

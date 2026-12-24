@@ -37,6 +37,7 @@ from pathlib import Path
 from unittest import mock
 
 import aiohttp
+import marshmallow as ma
 import pytest
 import yaml
 from aiohttp import web
@@ -44,6 +45,7 @@ from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 
 import server
+from app.api.v2.schemas.config_schemas import AgentConfigUpdateSchema
 from app.contacts.contact_http import Contact
 from app.service.app_svc import AppService
 from app.service.event_svc import EventService
@@ -329,3 +331,18 @@ class TestChangedSettings:
         assert len(expected) >= 25 and expected.keys() | FIXED == yaml.safe_load(Path('conf/default.yml').read_text()).keys()
         for settings in (installation.settings, yaml.safe_load(path.read_text())):
             assert [name for name in expected if not _is(settings.get(name), expected[name])] == []
+
+    def test_a_name_for_agents_that_is_not_plain_is_named_at_the_start(self, installation, caplog):
+        """And it stays as it is, also in the file that the server writes when it stops. The names are the texts that the API takes."""
+        installation.use_shipped_settings()
+        path = Path('conf/agents.yml')
+        shipped = yaml.safe_load(path.read_text())
+        names = [name for name, field in AgentConfigUpdateSchema().fields.items() if isinstance(field, ma.fields.String)]
+        assert len(names) >= 2
+        for changed in ({}, *({name: 'my agent'} for name in names), dict.fromkeys(names, 386)):
+            path.write_text(yaml.safe_dump({**shipped, **changed}))
+            caplog.clear()
+            installation.run()
+            warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+            assert sorted(name for name in shipped for line in warnings if name in line) == sorted(changed)
+            assert yaml.safe_load(path.read_text()) == BaseWorld.get_config(name='agents') == {**shipped, **changed}
