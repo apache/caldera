@@ -20,7 +20,7 @@
 Checked are imports, services, settings, calls and fields. A call or a field is checked when the code tells what it is used on: a
 service, a class, a module, the plugin's own object, or a variable that has the name of an object of core (`operation`, `op`), also
 one of several (`agents[0]`, `for f in operation.all_facts()`). A call on anything else, such as the result of another call, is not
-checked.
+checked, and neither is a field that is read with a value for the case that it does not exist: `getattr(agent, 'host_ip_addrs', [])`.
 """
 
 import ast
