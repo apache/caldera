@@ -95,7 +95,7 @@ class DefaultLoginHandler(LoginHandlerInterface):
             return False
 
         server = ldap3.Server(self._ldap_config.get('server'))
-        dn = self._ldap_config.get('dn')
+        dn = self._ldap_config.get('dn') or ''
         user_attr = self._ldap_config.get('user_attr') or 'uid'
         user_format_string = self._ldap_config.get("user_format") or "{user_attr}={user},{dn}"
         # Only a path such as cn={user},{dn} has characters to escape, not another form such as DOMAIN\{user} or {user}@domain
@@ -119,6 +119,10 @@ class DefaultLoginHandler(LoginHandlerInterface):
         return False
 
     async def _ldap_get_group(self, connection, dn, username, user_attr):
+        """
+        Get the group of a user whose password was right.
+        :return: 'red' if the directory says so, else 'blue': also for a user in no group or one that the search does not find
+        """
         from ldap3.core.exceptions import LDAPAttributeError
         from ldap3.utils.conv import escape_filter_chars
 
@@ -131,6 +135,9 @@ class DefaultLoginHandler(LoginHandlerInterface):
             self.log.error('Invalid group_attr in config: %s', group_attr)
             return 'blue'
 
+        if not connection.entries:
+            self.log.warning('LDAP: the search for the group of %r found nobody, so the group is blue. Check the settings dn and user_attr.', username)
+            return 'blue'
         groups_result = connection.entries[0][group_attr].value
         if ((isinstance(groups_result, list) and red_group_name in groups_result)
                 or red_group_name == groups_result):
