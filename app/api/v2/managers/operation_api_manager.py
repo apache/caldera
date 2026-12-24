@@ -150,15 +150,15 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpForbidden(f'Cannot update link {link_id} due to insufficient permissions.')
         if link.is_finished() or link.can_ignore():
             raise JsonHttpForbidden(f'Cannot update a finished link: {link_id}')
+        link_status = link_data.get('status')
+        if link_status is not None and not link.is_valid_status(link_status):
+            raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
         if link_data.get('command'):
             command_str = link_data.get('command')
             link.executor.command = command_str
             link.ability = self.build_ability(link_data.get('ability', {}), link.executor)
             link.command = self._encode_string(command_str)
-        if link_data.get('status') is not None:  # 0 is a status: success
-            link_status = link_data['status']
-            if not link.is_valid_status(link_status):
-                raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
+        if link_status is not None:  # 0 is a status: success
             link.change_status(link_status, requester)
             if link.can_ignore():
                 operation.add_ignored_link(link.id)

@@ -411,6 +411,12 @@ class TestOperationsApi:
         assert resp.status == code
         assert link.status == (status if code == HTTPStatus.OK else before)
 
+    async def test_refused_status_leaves_the_command_of_the_link(self, api_v2_client, api_cookies, active_link):
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        before = link.display
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=dict(status=7, command='ls'))
+        assert (resp.status, link.display) == (HTTPStatus.BAD_REQUEST, before)
+
     async def test_unauthorized_update_operation_link(self, api_v2_client):
         payload = dict(command='ls')
         resp = await api_v2_client.patch('/api/v2/operations/123/links/456', json=payload)
