@@ -283,9 +283,11 @@ class Agent(FirstClassObjectInterface, BaseObject):
         return decoded_cmd
 
     def privileged_to_run(self, ability):
-        if not ability.privilege or self.Privileges[self.privilege].value >= self.Privileges[ability.privilege].value:
+        """Rights that Caldera does not know are none that an agent has."""
+        if not ability.privilege:
             return True
-        return False
+        known = self.Privileges.__members__
+        return ability.privilege in known and known.get(self.privilege, self.Privileges.User).value >= known[ability.privilege].value
 
     async def bootstrap(self, data_svc):
         await self._task_configured_abilities(data_svc, 'bootstrap_abilities')

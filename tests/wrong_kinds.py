@@ -45,9 +45,11 @@ STORED = 'stored'  # the id of the objects that the tests of the API have
 
 # Valid values that a field does not tell. If one is no longer valid, the example of its schema is refused, which the tests see.
 EXAMPLES = {
+    ('AbilitySchema', 'privilege'): 'User',
     ('ConfigUpdateSchema', 'prop'): 'ability_refresh',
     ('ConfigUpdateSchema', 'value'): '60',
     ('ExecutorSchema', 'name'): 'sh',
+    ('ExecutorSchema', 'platform'): 'linux',
     ('LinkSchema', 'paw'): STORED,
     ('OperationSchema', 'adversary'): dict(adversary_id=STORED),  # The other parts of an object inside another one are made too.
     ('OperationSchema', 'jitter'): '2/8',

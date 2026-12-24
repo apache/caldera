@@ -186,6 +186,9 @@ def fake_planning_svc(event_loop, make_test_link, test_agent):
         async def call_ability_plugin_hooks(self, ability, executor):
             return ''
 
+        def explain_incapable(self, agent, ability):
+            pass
+
         def sort_links(self, links):
             pass
 

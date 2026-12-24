@@ -390,7 +390,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         links = []
         for ability, step in map(self._split_entry, abilities):
             if not await agent.capabilities([ability]):
-                self._note(notes, step, ability, agent, *self._explain_incapable(agent, ability))
+                self._note(notes, step, ability, agent, *self.explain_incapable(agent, ability))
                 continue
             executor = await agent.get_preferred_executor(ability)
             if not executor:
@@ -414,7 +414,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         return entry if isinstance(entry, tuple) else (entry, None)
 
     @staticmethod
-    def _explain_incapable(agent, ability):
+    def explain_incapable(agent, ability):
         """Tell why an agent cannot run an ability
 
         :param agent: Agent that cannot run the ability
@@ -427,7 +427,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         if ability.find_executors(agent.executors, agent.platform):
             return 'no_rights', 'Needs %s rights' % ability.privilege
         executors = [executor for executor in ability.executors if executor.platform == agent.platform]
-        needed = sorted(set(executor.name for executor in executors)) or \
+        needed = sorted(set(str(executor.name) for executor in executors)) or \
             sorted(set(executor.platform for executor in ability.executors))
         return 'wrong_platform', 'Needs %s' % (' or '.join(needed) or 'an executor')
 

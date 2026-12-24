@@ -15,15 +15,25 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import itertools
+import re
 from base64 import b64decode
+from collections import Counter
 from http import HTTPStatus
+from pathlib import Path
 
+import marshmallow as ma
 import pytest
 
-from app.objects.c_ability import Ability
+from app.objects.c_ability import Ability, AbilitySchema
+from app.objects.c_agent import Agent
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
+from app.objects.secondclass.c_link import Link
+from app.utility.base_object import AppConfigGlobalVariableIdentifier
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
+from app.utility.config_util import CONTACT_SECRETS
 
 URL = '/api/v2/operations/123/potential-links'
 MISSING = "'command' is a required field for link executor."
@@ -62,6 +72,68 @@ def make_executors():
     yield dict(VALUES, command='')
 
 
+# How an executor gives its command: by itself, or with code for which a plugin makes one.
+WAYS = (dict(command='run it'), dict(code='package main', language='go'), dict(VALUES))
+# Fields that need a value of their own: what they name is looked up.
+NAMED = dict(module='no.such.module', privilege='Elevated', access=BaseWorld.Access.RED.name)
+FILLED_IN = (None, '', 'auto-generated', 'Manual Command', 'Manual command ability')
+# The two ways differ here, and why.
+DIFFERENT_ON_PURPOSE = {'timeout=0': 'By hand it means that no time is given. The agent gets the default one.'}
+
+
+def give_values(name, field):
+    """Values of each kind that a field allows. A text can also be empty, unknown to Caldera or a variable."""
+    if isinstance(field, ma.fields.Nested):
+        values = [{part: next(give_values(part, inner)) for part, inner in field.schema.fields.items()}]
+    elif isinstance(field, ma.fields.List):
+        values = [[next(give_values(name, field.inner))], []]
+    elif isinstance(field, ma.fields.Dict):
+        values = [{'own': 'own'}, {}]
+    elif isinstance(field, ma.fields.Boolean):
+        values = [True, False]
+    elif isinstance(field, ma.fields.Integer):
+        values = [7, 0]
+    else:
+        of_link, of_agent = [[word for word in kind.RESERVED.values() if isinstance(word, str)] for kind in (Link, Agent)]
+        settings = ['#{%s}' % name for name in BaseWorld.get_config() if name.startswith('app.') and name not in CONTACT_SECRETS]
+        assert settings
+        values = [NAMED[name]] if name in NAMED else []
+        values += ['own', '', ' ', 'two words', *map(' '.join, (of_link, of_agent, settings)), '#{no.value}', '#{no.value} #{paw}', *Executor.RESERVED.values()]
+    yield from values
+    if field.allow_none:
+        yield None
+
+
+def make_abilities():
+    """An ability for each value of each field of it and of its executor, in each way to give a command. Before it, which value that is."""
+    for way in WAYS:
+        executor, ability = dict(name='sh', platform='linux', **way), dict(ability_id='made', name='made')
+        for name, field in ExecutorSchema().fields.items():
+            for value in give_values(name, field):
+                yield f'{name}={value}', dict(ability, executors=[{**executor, name: value}])
+        for name, field in AbilitySchema().fields.items():
+            if name not in ('ability_id', 'executors'):
+                for value in give_values(name, field):
+                    yield f'{name}={value}', {**ability, 'executors': [dict(executor)], name: value}
+
+
+def describe(link):
+    """What an agent gets, and what is kept of the ability. By hand, empty fields of the ability are filled in. Each link has its own id."""
+    shown = link.display
+    command, plaintext_command = [b64decode(text).decode().replace(link.id, 'id of the link') for text in (link.command, link.plaintext_command)]
+    return dict(command=command, plaintext_command=plaintext_command, executor=shown['executor'],
+                ability={name: value for name, value in shown['ability'].items() if name != 'executors' and value not in FILLED_IN})
+
+
+@pytest.fixture
+def known_words(api_v2_client, monkeypatch):
+    """Give the planning service of the test the classes that server.py names: they know the words that core fills in itself."""
+    source = (Path(__file__).parents[3] / 'server.py').read_text()
+    owners = {owner.__name__: owner for owner in (Agent, AppConfigGlobalVariableIdentifier, Executor, Link)}
+    names = re.findall(r'\w+', re.search(r'global_variable_owners=\[(.*?)\]', source, re.DOTALL)[1])
+    monkeypatch.setattr(BaseService.get_service('planning_svc'), '_global_variable_owners', [owners[name] for name in names])
+
+
 @pytest.fixture
 def register(monkeypatch):
     def set_hook(name, language='go'):
@@ -73,12 +145,14 @@ def register(monkeypatch):
 class TestCommandsAddedByHand:
 
     @staticmethod
-    async def _add(client, cookies, executor, **more):
+    async def _add(client, cookies, executor, of_ability=(), **more):
         """Get the answer and the new links of the operation."""
         operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))
         operation.state = 'running'  # Else the request waits until somebody continues the operation.
         count = len(operation.chain)
-        body = dict(paw='123', ability=dict(ability_id='made', name='made'), executor=dict(name='sh', platform='linux', **executor), **more)
+        body = dict(paw='123', executor={**dict(name='sh', platform='linux'), **executor}, **more)
+        if of_ability is not None:
+            body['ability'] = dict(dict(ability_id='made', name='made'), **dict(of_ability))
         resp = await client.post(URL, cookies=cookies, json=body)
         return resp.status, await resp.json(), operation.chain[count:]
 
@@ -128,3 +202,45 @@ class TestCommandsAddedByHand:
             if (status, added) != expected or (not planned and answer != dict(error=MISSING)):
                 different[str(executor)] = (status, answer.get('error'), added, planned)
         assert not different
+
+    async def test_any_ability_by_hand_and_by_a_planner(self, api_v2_client, api_cookies, test_agent, register, known_words):
+        """Whatever an ability says, both ways give the agent the same command, or both refuse it."""
+        register('fill')
+        operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))
+        operation.state = 'running'
+        count, different, given = len(operation.chain), {}, Counter()
+        for kind, ability in make_abilities():
+            try:
+                loaded = [AbilitySchema().load(copy.deepcopy(ability))]
+            except (AttributeError, ValueError, ma.ValidationError):
+                loaded = []  # Neither a file nor a request can make such an ability.
+            planned = await BaseService.get_service('planning_svc').generate_and_trim_links(test_agent, operation, loaded)
+            resp = await api_v2_client.post(URL, cookies=api_cookies, json=dict(paw='123', ability=ability, executor=ability['executors'][0]))
+            added = operation.chain[count:]
+            del operation.chain[count:]
+            by_planner, by_hand = [describe(link) for link in planned], [describe(link) for link in added]
+            given[len(planned)] += 1
+            if by_hand != by_planner or resp.ok != bool(planned) or loaded and not (planned or resp.status == HTTPStatus.BAD_REQUEST):
+                different[kind] = (resp.status, by_hand, by_planner)
+        assert {kind: found for kind, found in different.items() if kind not in DIFFERENT_ON_PURPOSE} == {}
+        assert set(different) == set(DIFFERENT_ON_PURPOSE)
+        assert given[1] >= 407 and given[0] >= 121  # 124 until an ability with null as its tactic was refused by the name of the field
+
+    @pytest.mark.parametrize('of_ability, of_executor, reason', [
+        (dict(), dict(platform='windows'), 'Needs windows'),
+        (dict(privilege='Elevated'), dict(), 'Needs Elevated rights'),
+        (dict(privilege='unheard of'), dict(), 'Needs unheard of rights'),
+        (dict(), dict(command='cat #{one.value} #{other.value}'), 'No value for one.value, other.value.')])
+    async def test_a_step_that_no_planner_gives_is_refused_and_the_answer_says_why(self, api_v2_client, api_cookies, of_ability, of_executor, reason):
+        status, answer, links = await self._add(api_v2_client, api_cookies, dict(dict(command='id'), **of_executor), of_ability=of_ability)
+        assert (status, links) == (HTTPStatus.BAD_REQUEST, [])
+        assert reason in answer['error']
+
+    @pytest.mark.parametrize('platform', ['linux', 'Linux'])
+    async def test_a_command_without_an_ability_runs_as_it_was_typed(self, api_v2_client, api_cookies, test_agent, platform):
+        """tmux has variables that look like those of Caldera. The platform is that of the agent, whatever the request says and
+        however the agent writes it."""
+        test_agent.platform = platform
+        body = dict(command="tmux ls -F '#{session_name}'", platform='windows')
+        status, answer, _ = await self._add(api_v2_client, api_cookies, body, of_ability=None)
+        assert (status, answer['command'], answer['executor']['platform']) == (HTTPStatus.OK, body['command'], 'linux')

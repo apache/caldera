@@ -73,6 +73,17 @@ class PlanningServiceInterface(abc.ABC):
 
     @staticmethod
     @abc.abstractmethod
+    def explain_incapable(agent, ability):
+        """
+        Tell why an agent cannot run an ability: it has other executors, or not the rights.
+        :param agent:
+        :param ability:
+        :return: code and text for the notes
+        """
+        raise NotImplementedError
+
+    @staticmethod
+    @abc.abstractmethod
     def sort_links(self, links):
         """
         Sort links by their score then by the order they are defined in an adversary profile

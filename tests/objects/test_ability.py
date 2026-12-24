@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
+
 from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
 
@@ -68,6 +70,13 @@ class TestAbility:
             Ability(ability_id='123')
         ))
         assert agent.privileged_to_run(ability)
+
+    @pytest.mark.parametrize('of_agent, needed, can_run', [
+        ('User', 'unheard of', False), ('Elevated', 'unheard of', False), ('unheard of', 'unheard of', False),
+        ('unheard of', 'Elevated', False), ('unheard of', 'User', True), ('unheard of', None, True)])
+    def test_rights_that_caldera_does_not_know(self, of_agent, needed, can_run):
+        """No agent has them, and an agent that names them has those of a user."""
+        assert Agent(privilege=of_agent).privileged_to_run(Ability(privilege=needed)) is can_run
 
     def test_executor_store(self, ability, executor):
         test_executor = executor()

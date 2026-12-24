@@ -165,25 +165,37 @@ class OperationApiManager(BaseApiManager):
         return link.display
 
     async def create_potential_link(self, operation_id: str, data: dict, access: BaseWorld.Access):
+        """Add a command by hand. With an ability it is a step that a planner could give too, so it is refused for the same
+        reasons; only values and conditions are left to the user. Without one it is a command that the user typed."""
         self.validate_link_data(data)
+        planning_svc = self.services['planning_svc']
+        is_step = bool(data.get('ability'))
         operation = await self.get_operation_object(operation_id, access)
         agent = await self.get_agent(operation, data)
         if data['executor']['name'] not in agent.executors:
             raise JsonHttpBadRequest(f'Agent {agent.paw} missing specified executor')
+        if not is_step:
+            data['executor']['platform'] = agent.platform
         executor = self.build_executor(data=data.pop('executor', {}), agent=agent)
         ability = self.build_ability(data=data.pop('ability', {}), executor=executor)
-        if await self.services['planning_svc'].call_ability_plugin_hooks(ability, executor):
+        if is_step and not await agent.capabilities([ability]):
+            _, reason = planning_svc.explain_incapable(agent, ability)
+            raise JsonHttpBadRequest(f'Agent {agent.paw} cannot run this step: {reason}')
+        if await planning_svc.call_ability_plugin_hooks(ability, executor):
             raise JsonHttpBadRequest(f"The plugin for the language '{executor.language}' could not make a command. "
                                      'Check the code and the build target; the log of the server says more.')
         self._require_command(executor.command)
-        encoded_command = self._encode_string(agent.replace(self._encode_string(executor.command),
-                                              file_svc=self.services['file_svc']))
-        link = Link.load(dict(command=encoded_command, plaintext_command=encoded_command, paw=agent.paw, ability=ability, executor=executor,
+        encoded_command = self._encode_string(agent.replace(self._encode_string(executor.test), file_svc=self.services['file_svc']))
+        link = Link.load(dict(command=encoded_command, paw=agent.paw, ability=ability, executor=executor,
                               status=operation.link_status(), score=data.get('score', 0), jitter=data.get('jitter', 0),
                               cleanup=data.get('cleanup', 0), pin=data.get('pin', 0),
                               host=agent.host, deadman=data.get('deadman', False), used=data.get('used', []),
                               relationships=data.get('relationships', [])))
         link.apply_id(agent.host)
+        link.plaintext_command = link.command
+        unset = set(planning_svc.re_variable.findall(planning_svc.decode_bytes(link.command))) if is_step else ()
+        if unset:
+            raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command.")
         refusal = operation.get_refusal(link)
         if refusal:
             raise JsonHttpForbidden(refusal)
@@ -390,7 +402,8 @@ class OperationApiManager(BaseApiManager):
     def build_executor(self, data: dict, agent: Agent):
         if not data.get('timeout'):
             data['timeout'] = 60
-        data['platform'] = agent.platform
+        if data.get('platform') is None:
+            data['platform'] = agent.platform
         executor = ExecutorSchema().load(data)
         return executor
 
