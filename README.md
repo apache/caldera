@@ -79,6 +79,7 @@ cd caldera
 pip3 install -r requirements.txt
 pip3 install -r plugins/debrief/requirements.txt  # the debrief plugin, enabled by default
 pip3 install -r plugins/training/requirements.txt  # the training plugin, enabled by default
+pip3 install -r plugins/fieldmanual/requirements.txt  # the documentation, enabled by default
 python3 server.py --insecure --build
 ```
 
@@ -118,6 +119,11 @@ This installs `svglib`, which draws the graphs in debrief's PDF reports and is l
 The training plugin is also enabled by default and needs its requirements too:
 ```Bash
 pip3 install -r plugins/training/requirements.txt
+```
+
+The fieldmanual plugin is also enabled by default. It builds the documentation that Caldera serves, and needs its requirements for that:
+```Bash
+pip3 install -r plugins/fieldmanual/requirements.txt
 ```
 
 These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
