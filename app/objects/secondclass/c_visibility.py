@@ -17,13 +17,14 @@
 
 import marshmallow as ma
 
+from app.objects.c_source import AdjustmentSchema
 from app.utility.base_object import BaseObject
 
 
 class VisibilitySchema(ma.Schema):
 
     score = ma.fields.Integer()
-    adjustments = ma.fields.List(ma.fields.Integer())
+    adjustments = ma.fields.List(ma.fields.Pluck(AdjustmentSchema, 'offset'))
 
     @ma.post_load
     def build_visibility(self, data, **_):
