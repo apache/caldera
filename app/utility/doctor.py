@@ -23,6 +23,7 @@ which need them, and missing dependencies are reported rather than raised.
 
 import argparse
 import json
+import operator
 import os
 import platform
 import re
@@ -36,6 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL_CORE = 'Install core dependencies with: python3 -m pip install -r requirements.txt'
+COMPARISONS = {'>=': operator.ge, '<=': operator.le, '>': operator.gt, '<': operator.lt, '=': operator.eq}
 
 
 @dataclass(frozen=True)
@@ -133,44 +135,43 @@ def load_config(root, environment):
     return config, checks
 
 
+def parse_version(value):
+    """Return a numeric version as three integers, or None for other syntax."""
+    match = re.fullmatch(r'(\d+)\.(\d+)(?:\.(\d+))?', value)
+    return tuple(int(part or 0) for part in match.groups()) if match else None
+
+
+def meets_comparator(installed, comparator):
+    """Evaluate one comparator such as >=22.12.0 or ^20.19.0; return None for unsupported syntax."""
+    match = re.fullmatch(r'(\^|>=|<=|>|<|=)?(\d+\.\d+(?:\.\d+)?)', comparator)
+    if not match:
+        return None
+    symbol, target = match.groups()
+    bound = parse_version(target)
+    if symbol != '^':
+        return COMPARISONS[symbol or '='](installed, bound)
+    if target.count('.') != 2:
+        return None
+    # A caret range allows changes to the right of the first number which is not zero.
+    index = next((i for i, part in enumerate(bound) if part), 2)
+    upper = bound[:index] + (bound[index] + 1,) + (0,) * (2 - index)
+    return bound <= installed < upper
+
+
 def version_satisfies(version, constraints):
     """Evaluate numeric runtime ranges; return None for unsupported syntax.
 
     Supports comparator conjunctions, || alternatives and npm caret ranges.
     Wildcards, prereleases and other npm syntax are deliberately unchecked.
     """
-    def numeric(value):
-        if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', value):
-            raise ValueError
-        return tuple(int(p) for p in value.split('.')) + ((0,) if value.count('.') == 1 else ())
-
-    try:
-        installed = numeric(version)
-        alternatives = []
-        for alternative in constraints.split('||'):
-            matches = []
-            for token in alternative.split():
-                match = re.fullmatch(r'(\^|>=|<=|>|<|=)?(\d+\.\d+(?:\.\d+)?)', token)
-                if not match:
-                    return None
-                operator, target = match.groups()
-                bound = numeric(target)
-                if operator == '^':
-                    if target.count('.') != 2:
-                        return None
-                    index = next((i for i, part in enumerate(bound) if part), 2)
-                    upper = bound[:index] + (bound[index] + 1,) + (0,) * (2 - index)
-                    matches.append(bound <= installed < upper)
-                else:
-                    matches.append({'>=': installed >= bound, '>': installed > bound,
-                                    '<=': installed <= bound, '<': installed < bound,
-                                    '=': installed == bound, None: installed == bound}[operator])
-            if not matches:
-                return None
-            alternatives.append(all(matches))
-        return any(alternatives)
-    except (ValueError, AttributeError, TypeError):
+    installed = parse_version(version)
+    if installed is None or constraints is None:
         return None
+    alternatives = [[meets_comparator(installed, comparator) for comparator in alternative.split()]
+                    for alternative in constraints.split('||')]
+    if any(not outcomes or None in outcomes for outcomes in alternatives):
+        return None
+    return any(all(outcomes) for outcomes in alternatives)
 
 
 def node_constraints(root):
