@@ -127,12 +127,13 @@ async def test_a_team_gets_what_it_can_use(ask):
     shown = set()
     for team in KEYS:
         for route in ROUTES:
-            for owner in OWNERS:
-                status, answer = await ask(team, route, owner)
-                assert status < 500, (team, route, owner)
-                if 'text of %s' % owner.name in answer:
-                    assert owner in (team, Access.APP), (team, route, owner)
-                    shown.add((route, team, owner))
+            for asked in OWNERS:
+                status, answer = await ask(team, route, asked)
+                assert status < 500, (team, route, asked)
+                for owner in OWNERS:
+                    if 'text of %s' % owner.name in answer:
+                        assert owner in (team, Access.APP), (team, route, asked, owner)
+                        shown.add((route, team, owner))
     # these show what belongs to the own team and to everyone
     assert len({route for route, _, _ in shown}) >= 26 and len(ROUTES) >= 39
     assert len(shown) == len({route for route, _, _ in shown}) * 4
