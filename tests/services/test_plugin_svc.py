@@ -237,8 +237,12 @@ FILES = {
     'data/sources/demo.yml': 'id: demo-source\nname: Demo source\nfacts: [{trait: a.b, value: c}]\n',
     'data/planners/demo.yml': 'id: demo-planner\nname: Demo planner\ndescription: x\nmodule: plugins.demo.app.parts\n',
     'data/objectives/demo.yml': 'id: demo-objective\nname: Demo objective\ndescription: x\ngoals: []\n',
+    # The function that gives a payload can also be one of core, where nothing in it tells that the plugin has added it
     'data/payloads/demo.yml': 'standard_payloads: {demo.txt: {id: b0000000-0000-4000-8000-000000000001}, mine: {id: b0000000-0000-4000-8000-000000000003}}\n'
-                              'special_payloads: {demo.sh: {id: b0000000-0000-4000-8000-000000000002, service: demo_svc, function: payload}}\n',
+                              'special_payloads:\n'
+                              '  demo.sh: {id: b0000000-0000-4000-8000-000000000002, service: demo_svc, function: payload}\n'
+                              '  core.sh: {id: b0000000-0000-4000-8000-000000000005, service: file_svc, function: find_file_path}\n'
+                              'extensions: {.demo: plugins.demo.app.parts.payload, .core: app.service.file_svc.FileSvc}\n',
     'data/payloads/demo.txt': 'text',
     'payloads/built': 'program',
     'payloads/deep/secret.exe.xored': 'program',
@@ -696,6 +700,12 @@ async def add_waiting_page(services):
         await plugin_svc.switch(demo, True)
         assert [a.name for a in ram['abilities'] if a.ability_id == ABILITY] == ['My own copy']
         assert [f.value for s in ram['sources'] if s.id == 'mine' for f in s.facts] == ['memory']
+
+    async def test_payload_function_that_somebody_else_has_replaced_stays(self, plugin_svc, demo):
+        functions = BaseService.get_service('file_svc').special_payloads
+        functions['core.sh'] = replacement = functools.partial(print)
+        await plugin_svc.switch(demo, False)
+        assert functions == {'core.sh': replacement}
 
     async def test_what_is_already_so_changes_nothing(self, plugin_svc, demo, shape, settings):
         before, others = shape(), (sys.modules['plugins.demo.app.parts'], settings.stat().st_mtime_ns)
@@ -1199,7 +1209,7 @@ class TestInUse:
         # Core's own list can also give an id to a file of the plugin
         monkeypatch.setitem(BaseWorld.get_config(name='payloads')['standard_payloads'], 'built', dict(id='b0000000-0000-4000-8000-000000000004'))
         files = [file_svc.remove_xored_extension(f) for _, _, found in itertools.chain(*map(os.walk, ('plugins', 'data'))) for f in found]
-        ids = [entry['id'] for section in BaseWorld.get_config(name='payloads').values() for entry in (section or {}).values()]
+        ids = [entry['id'] for section in BaseWorld.get_config(name='payloads').values() for entry in (section or {}).values() if isinstance(entry, dict)]
         names = {*files, *ids, *file_svc.special_payloads, *('any' + name for name in file_svc.special_payloads if name[0] == '.')}
         names |= {'%s:%s' % (packer, name) for packer in file_svc.packers for name in ('mine', 'built')}
 
@@ -2152,6 +2162,10 @@ class TestFilesThatCannotBeRead:
         assert len(folders) >= 8
         assert folders == {re.match(r'(data|app)/(\w+)', path).group(2) for path in READ_BY_CORE}
 
+    @staticmethod
+    def damage(file):
+        file.write_text("raise ValueError('no')\n" if file.suffix == '.py' else '{')
+
     async def test_all_of_them_are_read(self, add_plugin):
         await add_plugin(**{**FILES, **READ_BY_CORE})
         assert {'abilities', 'adversaries', 'objectives', 'planners', 'sources', 'data_encoders'} <= set(what_the_plugin_stores(core_objects()))
@@ -2162,12 +2176,29 @@ class TestFilesThatCannotBeRead:
     @pytest.mark.parametrize('path', READ_BY_CORE)
     async def test_the_answer_names_the_file(self, plugin_svc, add_plugin, tmp_path, path):
         demo = await add_plugin(**{**FILES, **READ_BY_CORE})
-        (tmp_path / 'plugins/demo' / path).write_text("raise ValueError('no')\n" if path.endswith('.py') else '{')
+        self.damage(tmp_path / 'plugins/demo' / path)
         try:
             answer = await plugin_svc.reload(demo)
         except (PluginChangeRefused, PluginChangeFailed) as e:
             answer = e.details
         assert os.path.basename(path) in str(answer['reasons'])
+
+    @pytest.mark.parametrize('path', READ_BY_CORE)
+    async def test_nothing_of_it_stays_when_the_plugin_goes(self, plugin_svc, add_plugin, shape, tmp_path, path):
+        """Such as an objective that no operation can use, because its file cannot be read. With the file repaired all is there again."""
+        demo, file = await add_plugin(on=False, **{**FILES, **READ_BY_CORE}), tmp_path / 'plugins/demo' / path
+        off, text = shape(), file.read_text()
+        await plugin_svc.switch(demo, True)
+        on = shape()
+        await plugin_svc.switch(demo, False)
+        self.damage(file)
+        await plugin_svc.switch(demo, True)
+        assert changes(on, shape()) != {}
+        await plugin_svc.switch(demo, False)
+        assert changes(off, shape()) == {}
+        file.write_text(text)
+        assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        assert changes(on, shape()) == {}
 
 
 class TestWhatCoreShows:

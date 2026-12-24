@@ -120,6 +120,7 @@ class DataService(DataServiceInterface, BaseService):
                            schedules=[], plugins=[], obfuscators=[], objectives=[], data_encoders=[])
         self.ram = copy.deepcopy(self.schema)
         self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
+        self._plugin_payload_functions = {}  # and to the functions of the file service that give a payload
         self._owners = None  # the access of the objects of a team, by the path of their file in data/
         self._loading = False  # while the server loads all files, the owner store waits for the last of them
         self._owners_to_save = False
@@ -304,6 +305,10 @@ class DataService(DataServiceInterface, BaseService):
         sections = self._plugin_payloads.pop(plugin.name, None)
         if sections:
             self._remove_payload_entries(self.get_config(name='payloads'), sections)
+        for name, function in self._plugin_payload_functions.pop(plugin.name, {}).items():
+            functions = self.get_service('file_svc').special_payloads
+            if functions.get(name) is function:  # it can be a function of core, which tells nothing about the plugin
+                del functions[name]
 
     async def remove_data_of_other_plugins(self, names: Iterable[str]) -> None:
         names, any_removed = {name.lower() for name in names}, False
@@ -691,7 +696,7 @@ class DataService(DataServiceInterface, BaseService):
             except Exception as e:
                 self.log.error('Objective file %s cannot be read, operations that use it will not start: %s', filename, e)
                 for objective_id in self._get_objective_ids(filename):
-                    await self._block_objective(objective_id, self._get_owner(filename, plugin.access))
+                    await self._block_objective(objective_id, self._get_owner(filename, plugin.access), self._get_plugin_name(filename))
 
     def _get_objective_ids(self, filename):
         """Get the ids in an objective file that cannot be loaded; the name of the file if it has none."""
@@ -701,12 +706,12 @@ class DataService(DataServiceInterface, BaseService):
         except Exception:
             return [file_id]
 
-    async def _block_objective(self, objective_id, access):
+    async def _block_objective(self, objective_id, access, plugin):
         """Keep an objective whose file cannot be read from being used, so that no operation runs without its limits."""
         if not await self.locate('objectives', match=dict(id=objective_id)):
             objective = Objective(id=objective_id, description='The file of this objective cannot be read.',
                                   name='default' if objective_id == DEFAULT_OBJECTIVE_ID else objective_id)
-            objective.access = access
+            objective.access, objective.plugin = access, plugin
             await self.store(objective)
         for objective in await self.locate('objectives', match=dict(id=objective_id)):
             objective.block(Objective.why_blocked)
@@ -717,6 +722,8 @@ class DataService(DataServiceInterface, BaseService):
             special_payloads=dict(),
             extensions=dict(),
         )
+        functions = self.get_service('file_svc').special_payloads
+        before = dict(functions)
         for filename in glob.iglob('%s/payloads/*.yml' % plugin.data_dir, recursive=False):
             try:
                 standard_payloads, special_payloads, extensions = self._read_payload_sections(filename).values()
@@ -730,6 +737,7 @@ class DataService(DataServiceInterface, BaseService):
             except Exception as e:
                 self.log.error('Failed to load all of payload file %s: %s: %s', filename, type(e).__name__, e)
         self._plugin_payloads[plugin.name] = payload_config
+        self._plugin_payload_functions[plugin.name] = {name: function for name, function in functions.items() if before.get(name) is not function}
         self._update_payload_config(payload_config, plugin.name)
 
     def _update_payload_config(self, updates, curr_plugin_name):
