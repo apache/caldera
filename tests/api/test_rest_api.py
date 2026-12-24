@@ -97,6 +97,14 @@ async def _stored(ram_key, **match):
     return await BaseService.get_service('data_svc').locate(ram_key, match=match)
 
 
+def _add_potential_link(objects):
+    """A command that a user can add to the operation of a team."""
+    link = Link.load(dict(command='', paw=objects['agent'].paw, ability=objects['ability'], executor=objects['executor'],
+                          id=objects['link'].id + '-potential'))
+    objects['operation'].potential_links.append(link)
+    return link
+
+
 class TestRestApiTeams:
 
     @pytest.mark.parametrize('caller, other', PAIRS)
@@ -169,11 +177,13 @@ class TestRestApiTeams:
         assert await resp.json() == []
         assert not theirs['agent'].links
 
-    # Every function that changes the status of a link for somebody, and the request that ends there.
+    # Every function that sets the status of a link for somebody, and the request that ends there.
     DECIDES = dict(
         update_chain_data=lambda operation, link, status: ('PUT', '/api/rest', dict(index='chain', link_id=link.id, status=status)),
         update_operation_link=lambda operation, link, status: ('PATCH', f'/api/v2/operations/{operation.id}/links/{link.id}',
-                                                               dict(status=status)))
+                                                               dict(status=status)),
+        apply_potential_link=lambda operation, link, status: ('PUT', '/api/rest', dict(link.schema.dump(link), index='link', status=status)))
+    ADDS = {'apply_potential_link'}  # The others change a link that the operation has already.
     # The statuses with which a command still waits for its agent or for a user. With any other one, nobody may ever report on it.
     STILL_OPEN = {'EXECUTE', 'PAUSE'}
 
@@ -187,7 +197,7 @@ class TestRestApiTeams:
         assert found == set(self.DECIDES)
 
     @pytest.mark.parametrize('caller', list(KEYS))
-    @pytest.mark.parametrize('way', list(DECIDES))
+    @pytest.mark.parametrize('way', sorted(set(DECIDES) - ADDS))
     @pytest.mark.parametrize('status, state', [('EXECUTE', 'approved'), ('DISCARD', 'discarded')])
     async def test_who_decided_is_recorded(self, api_v2_client, teams, caller, way, status, state):
         link = teams[caller]['link']
@@ -204,7 +214,7 @@ class TestRestApiTeams:
     @pytest.mark.parametrize('collected', [False, True], ids=['queued', 'running'])
     async def test_operation_goes_on_after_any_status_that_a_user_sets(self, api_v2_client, teams, monkeypatch, way, status, collected):
         """The agent never answers. So all that the operation learns about its step, and then about the clean-up of the step, is
-        the status that somebody sets."""
+        the status that somebody sets. The same holds for a command that a user adds with a status, while the others succeed."""
         operation, sleep, sent = teams['red']['operation'], asyncio.sleep, {}
         operation.adversary.atomic_ordering = [teams['red']['ability'].ability_id]
         next(teams['red']['ability'].executors).cleanup.append('clean up')
@@ -218,10 +228,16 @@ class TestRestApiTeams:
         for _ in range(150):
             for link in [link for link in operation.chain if link.id not in sent]:
                 link.collect = datetime.now(timezone.utc) if collected else None
-                method, url, data = self.DECIDES[way](operation, link, link.states[status])
-                resp = await api_v2_client.request(method, url, headers=KEYS['red'], json=data)
-                assert (resp.status, link.status) == (HTTPStatus.OK, link.states[status])
-                sent[link.id] = link
+                asked = {link.id: (way, status)}
+                if way in self.ADDS:  # once, while the operation waits for its step
+                    asked = {} if sent else {_add_potential_link(teams['red']).id: (way, status)}
+                    asked[link.id] = 'update_chain_data', 'SUCCESS'
+                for link_id, (name, wanted) in asked.items():
+                    link = next(link for link in (*operation.chain, *operation.potential_links) if link.id == link_id)
+                    method, url, data = self.DECIDES[name](operation, link, link.states[wanted])
+                    resp = await api_v2_client.request(method, url, headers=KEYS['red'], json=data)
+                    sent[link_id] = link = next(link for link in operation.chain if link.id == link_id)
+                    assert (resp.status, link.status) == (HTTPStatus.OK, link.states[wanted])
             await sleep(0.01)
         ended = run.done()
         run.cancel()
@@ -232,17 +248,23 @@ class TestRestApiTeams:
             resp = await api_v2_client.post(f'/api/v2/operations/{operation.id}/{report}', headers=KEYS['red'], json={})
             assert resp.status == HTTPStatus.OK
         resp = await api_v2_client.get(f'/api/v2/operations/{operation.id}', headers=KEYS['red'])
-        assert [link['status'] for link in (await resp.json())['chain']] == [link.status for link in sent.values()]
+        assert {link['id']: link['status'] for link in (await resp.json())['chain']} == {link.id: link.status for link in sent.values()}
 
     @pytest.mark.parametrize('way', list(DECIDES))
     @pytest.mark.parametrize('status', ['approved', '-2', 7, 0.0, True, [0], {}, None])
     async def test_status_that_no_link_has_is_refused(self, api_v2_client, teams, way, status):
         operation, link = teams['red']['operation'], teams['red']['link']
-        before = link.display
+        operation.state = 'running'
+        if way in self.ADDS:
+            link = _add_potential_link(teams['red'])
+        before = [held.display for held in operation.chain]
         method, url, data = self.DECIDES[way](operation, link, status)
         resp = await api_v2_client.request(method, url, headers=KEYS['red'], json=data)
-        assert resp.status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY)
-        assert link.display == before
+        if way in self.ADDS and status in ('-2', 0.0):  # a whole link is read by its schema, which knows a number in these forms
+            assert (resp.status, operation.chain[-1].id, operation.chain[-1].status) == (HTTPStatus.OK, link.id, int(status))
+        else:
+            assert resp.status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY)
+            assert [held.display for held in operation.chain] == before
 
     async def test_command_that_cannot_be_shown_is_refused(self, api_v2_client, teams):
         """The legacy API takes the command of a link in base64."""
@@ -296,12 +318,9 @@ class TestRestApiTeams:
     @pytest.mark.parametrize('caller, other', PAIRS)
     async def test_applying_a_link_needs_the_callers_team(self, api_v2_client, teams, caller, other):
         for team, expected in ((other, HTTPStatus.FORBIDDEN), (caller, HTTPStatus.OK)):
-            objects = teams[team]
-            operation = objects['operation']
+            operation = teams[team]['operation']
             operation.state = 'running'
-            potential = Link.load(dict(command='', paw=objects['agent'].paw, ability=objects['ability'],
-                                       executor=objects['executor'], id=objects['link'].id + '-potential'))
-            operation.potential_links.append(potential)
+            potential = _add_potential_link(teams[team])
             chain = [link.id for link in operation.chain]
             resp = await api_v2_client.put('/api/rest', headers=KEYS[caller],
                                            json=dict(index='link', **potential.schema.dump(potential)))

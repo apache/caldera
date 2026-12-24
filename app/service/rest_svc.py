@@ -350,13 +350,18 @@ class RestService(RestServiceInterface, BaseService):
         self._check_required(data, 'link_id', 'status')
         link = await self._get_authorized_link(data.pop('link_id'), access,
                                                'Cannot modify link due to insufficient permissions')
-        if not link.is_valid_status(data['status']):
-            raise web.HTTPBadRequest(body='status must be one of {}'.format(list(link.states.values())))
+        self._check_status(link, data['status'])
         if data.get('command'):
             self._check_command(data['command'])
             link.command = data['command']
         link.change_status(data['status'], requester)
         return ''
+
+    @staticmethod
+    def _check_status(link, status):
+        """Raises HTTPBadRequest for a status that no link has."""
+        if not link.is_valid_status(status):
+            raise web.HTTPBadRequest(body='status must be one of {}'.format(list(link.states.values())))
 
     def _check_command(self, command):
         """Raises ValidationError for a command that is not in base64. No operation that has it could be shown."""
@@ -439,12 +444,13 @@ class RestService(RestServiceInterface, BaseService):
     async def apply_potential_link(self, link, access=None):
         """Takes a Link and the caller's access -> adds it to the operation holding its id; returns the link id.
 
-        404 if no operation holds the id, 400 if the link has no ability or no executor. Unless access is None (the
+        404 if no operation holds the id, 400 if the link has no ability, no executor or a status that no link has. Unless access is None (the
         trusted in-process path), 403 when the caller's access is empty, the operation does not match it, or the link's paw does not name an existing
         agent that matches it (every agent with that paw must match, as for link owners in _get_authorized_link).
         """
         self._check_command(link.command)
         self._check_command(link.plaintext_command)
+        self._check_status(link, link.status)
         operation = await self.get_service('app_svc').find_op_with_link(link.id)
         if not operation:
             raise web.HTTPNotFound(body='Operation not found')
@@ -459,6 +465,7 @@ class RestService(RestServiceInterface, BaseService):
         refusal = operation.get_refusal(link)
         if refusal:
             raise ma.ValidationError(refusal)
+        link.change_status(link.status, (None, None))  # a link that comes with its result also gets the time of it
         return await operation.apply(link)
 
     async def add_manual_command(self, access, data):
@@ -623,7 +630,7 @@ class RestService(RestServiceInterface, BaseService):
         try:
             autonomous, auto_close, visibility, use_learning_parsers = (int(data.pop(option, default)) for option, default in (
                 ('autonomous', 1), ('auto_close', 0), ('visibility', 50), ('use_learning_parsers', 0)))
-        except ValueError:
+        except (ValueError, OverflowError):
             raise web.HTTPBadRequest(body='autonomous, auto_close, visibility and use_learning_parsers need a whole number')
 
         return Operation(name=name, planner=planner[0], agents=agents, adversary=adversary,
@@ -1048,7 +1055,7 @@ class RestService(RestServiceInterface, BaseService):
             await loader.load_ability_file(file_path, self.Access.APP)
         try:
             return all(ab.display for ab in loader.ram['abilities']) and len(loader.ram['abilities']) == 1
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, OverflowError):
             return False
 
     async def _get_operation_exfil_folders(self, operation_id):

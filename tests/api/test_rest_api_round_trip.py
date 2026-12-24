@@ -44,6 +44,7 @@ from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
@@ -138,6 +139,9 @@ STARTS_WORK = {'operations'}  # Sending one starts a new operation.
 SET_BY_THE_SERVER = {'created', 'unique', 'has_repeatable_abilities'}
 WITHOUT_ORDER = {'tags'}  # They are stored as a set.
 WRONG_VALUES = ({'wrong': 1}, ['wrong'], None)
+# Values that nobody knows, or that say more than they seem to: a number can also be too large, or the result of a command.
+UNKNOWN_TEXT, UNKNOWN_NUMBERS = 'unknown text', (7777, float('inf'))
+RESULTS = [status for status in Link.states.fget(None).values() if Link(status=status).is_finished()]
 
 
 def _get_paths(value, path=()):
@@ -220,7 +224,7 @@ def get_valid_requests(method):
                   contact=dict(contact='HTTP'),
                   link=dict(op_id=OPERATION, paw=link.paw),
                   operation=dict(op_id=OPERATION, state='paused', autonomous=1, obfuscator=OBFUSCATOR),
-                  task=dict(paw=link.paw, ability_id=TASK, obfuscator=OBFUSCATOR),
+                  task=dict(paw=link.paw, ability_id=TASK, obfuscator=OBFUSCATOR, facts=[Fact.schema.dump(Fact(trait='a', value='b'))]),
                   agent_configuration=dict(ability_id=ABILITY),
                   exfil_files=dict(operation_id=OPERATION)),
         DELETE=dict(agents=dict(paw=link.paw), operations=dict(id=OPERATION), abilities=dict(ability_id=ABILITY),
@@ -230,6 +234,7 @@ def get_valid_requests(method):
 METHODS = ('PUT', 'POST', 'DELETE')
 FEWEST = dict(PUT=(11, 292), POST=(8, 40), DELETE=(4, 16))  # things that a request can be about, and requests, on the day this was written
 FEWEST_VALUES = dict(PUT=171, POST=16, DELETE=4)  # places for a value in the valid requests, on the day this was written
+FEWEST_NUMBERS = dict(PUT=110, POST=5, DELETE=0)  # numbers that were put in them that day
 
 
 def _covers(shown, sent):
@@ -283,8 +288,9 @@ class LegacyApi:
         with stopped_clock():
             return {kind: [obj.display for obj in objects] for kind, objects in self.data_svc.ram.items()}
 
-    def get_unknown_states(self):
-        """The objects of any kind, also inside others, whose state is none of those that they can have."""
+    def get_wrong_states(self):
+        """The objects of any kind, also inside others, whose state is none of those that they can have, and the commands with a result
+        but without its time: an operation goes on waiting for these."""
         objects, seen, found = [*itertools.chain(*self.data_svc.ram.values())], set(), []
         while objects:
             obj = objects.pop()
@@ -295,6 +301,8 @@ class LegacyApi:
                 state = getattr(obj, 'status', getattr(obj, 'state', None))
                 if hasattr(obj, 'states') and state not in obj.states.values():
                     found.append('%s has the state %r' % (type(obj).__name__, state))
+                elif isinstance(obj, Link) and obj.is_finished() and not (obj.finish or obj.can_ignore()):
+                    found.append('Link has the result %r without a time' % state)
         return found
 
     @property
@@ -726,24 +734,28 @@ class TestLegacyApiRoundTrip:
         assert legacy_api.older_in_memory == (self.SHOWS_OLDER_VALUES if method == 'PUT' else set())
 
     @pytest.mark.parametrize('method', METHODS)
-    async def test_a_text_that_nobody_knows_is_refused_or_finds_nothing(self, legacy_api, method):
-        """Put it in the place of every value of a valid request for everything that a request can be about. It is never an error of
-        the server, a refused request changes nothing, and nothing gets a state that there is not."""
-        actions, faults, places = legacy_api.get_actions(method), [], 0
+    async def test_a_value_that_nobody_knows_is_refused_or_finds_nothing(self, legacy_api, method):
+        """Put a text in the place of every value of a valid request for everything that a request can be about, and numbers in the
+        place of every number. It is never an error of the server, a refused request changes nothing, and nothing gets a state that
+        there is not."""
+        actions, faults, places = legacy_api.get_actions(method), [], collections.Counter()
         for action in actions:
             valid = get_valid_requests(method)[action]
             for path in _get_paths(valid):
-                places += 1
-                await legacy_api.reset()
-                await legacy_api.add_work()
-                before = await legacy_api.get_state(), legacy_api.get_objects()
-                status, answer = await legacy_api.send(method, action, _replace(valid, path, 'unknown text'))
-                unknown = legacy_api.get_unknown_states()  # not every such object can be shown
-                changed = status >= 400 and (unknown or (await legacy_api.get_state(), legacy_api.get_objects()) != before)
-                if (status >= 500 or changed or unknown) and action not in self.WRITES_BEFORE_IT_CHECKS:
-                    faults.append('%s %s %s: %s %.80s%s %s' % (method, action, '.'.join(map(str, path)), status, answer,
-                                                               ', and it changed something' if changed else '', unknown))
-        assert len(actions) >= FEWEST[method][0] and places >= FEWEST_VALUES[method], 'Fewer than on the day this was written: %d' % places
+                kind = type(functools.reduce(lambda part, key: part[key], path, valid))
+                for value in (UNKNOWN_TEXT, *((*UNKNOWN_NUMBERS, *RESULTS) if kind is int else ())):
+                    places[type(value)] += 1
+                    await legacy_api.reset()
+                    await legacy_api.add_work()
+                    before = await legacy_api.get_state(), legacy_api.get_objects()
+                    status, answer = await legacy_api.send(method, action, _replace(valid, path, value))
+                    wrong = legacy_api.get_wrong_states()  # not every such object can be shown
+                    changed = status >= 400 and (wrong or (await legacy_api.get_state(), legacy_api.get_objects()) != before)
+                    if (status >= 500 or changed or wrong) and action not in self.WRITES_BEFORE_IT_CHECKS:
+                        faults.append('%s %s %s = %r: %s %.80s%s %s' % (method, action, '.'.join(map(str, path)), value, status, answer,
+                                                                        ', and it changed something' if changed else '', wrong))
+        assert len(actions) >= FEWEST[method][0] and places[str] >= FEWEST_VALUES[method] and places[int] >= FEWEST_NUMBERS[method], \
+            'Fewer than on the day this was written: %s' % places
         assert not faults, '\n'.join(faults)
 
     @pytest.mark.parametrize('kind', sorted(set(FILES) - {'planners'}))  # The old API takes one planner at a time.
