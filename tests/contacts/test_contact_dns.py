@@ -24,9 +24,11 @@ import shutil
 import tracemalloc
 
 from base64 import b64decode
+from collections.abc import Collection
 from dns import message, rdatatype
 from unittest import mock
 
+from app.contacts import contact_dns
 from app.contacts.contact_dns import Contact as DnsContact
 from app.contacts.contact_dns import DnsPacket, DnsResponse, DnsAnswerObj, DnsRecordType, DnsResponseCodes
 from app.contacts.contact_dns import Handler as DnsHandler
@@ -38,6 +40,8 @@ from app.utility.file_decryptor import read as decrypt_read, get_encryptor
 
 
 DNS_EXFIL_DIR = '/tmp/testdnsexfil'
+# The position and a wrong value of a label in a piece, which has these: id, type, number, count and data.
+WRONG_LABELS = [(1, 'xx'), (2, '9'), (2, 'x'), (3, 'x'), (4, 'xyz')]
 
 
 @pytest.fixture(scope='session')
@@ -373,6 +377,44 @@ class TestContactDns:
         self._assert_even_ipv4(response_msg)
         assert not dns_c2.handler.pending_messages[message_id].is_complete()
         assert peak < 2 ** 20
+
+    @staticmethod
+    def _get_stores(dns_c2):
+        """What the contact keeps from one request to the next -> the ids in each store, and the pieces of each message"""
+        stores = {name: list(value) for name, value in vars(dns_c2.handler).items()
+                  if isinstance(value, Collection) and not isinstance(value, str) and name != 'services'}
+        assert len(stores) >= 6, 'found only %s' % list(stores)
+        return stores, {key: dict(message.chunks) for key, message in dns_c2.handler.pending_messages.items()}
+
+    @pytest.mark.parametrize('later, position, wrong', [
+        *((later, *label) for later in (False, True) for label in WRONG_LABELS), (False, 3, '0'), (True, 1, 'other type')])
+    @pytest.mark.parametrize('message_type', [t.value for t in DnsHandler.MessageType])
+    async def test_refused_piece_leaves_nothing(self, dns_c2, get_dns_response, message_id, random_data, message_type,
+                                                later, position, wrong):
+        labels = [message_id, message_type, '0', '2', random_data, dns_c2.domain]
+        if later:
+            self._assert_even_ipv4(await get_dns_response('.'.join(labels), 'a'))
+            labels[2] = '1'
+        if wrong == 'other type':
+            wrong = next(t.value for t in DnsHandler.MessageType if t.value != message_type)
+        labels[position] = wrong
+        before = self._get_stores(dns_c2)
+
+        self._assert_nxdomain_response(await get_dns_response('.'.join(labels), 'a'))
+
+        assert self._get_stores(dns_c2) == before
+
+    @pytest.mark.parametrize('message_type', [t.value for t in DnsHandler.MessageType])
+    async def test_unfinished_messages_have_a_limit(self, dns_c2, get_dns_response, monkeypatch, random_data, message_type):
+        """The one that goes has waited longest for a piece, so a message that still arrives stays."""
+        monkeypatch.setattr(contact_dns, 'MAX_UNFINISHED_MESSAGES', 4)
+        for number in range(20):
+            for labels in (['arrives', message_type, str(number), '21'], ['other%d' % number, message_type, '0', '2']):
+                self._assert_even_ipv4(await get_dns_response('.'.join([*labels, random_data, dns_c2.domain]), 'a'))
+                assert all(len(ids) <= 4 for ids in self._get_stores(dns_c2)[0].values())
+
+        assert list(dns_c2.handler.pending_messages) == ['other17', 'other18', 'arrives', 'other19']
+        assert len(dns_c2.handler.pending_messages['arrives'].chunks) == 20
 
     async def test_instruction_download(self, get_dns_response, get_beacon_profile_qnames, message_id,
                                         get_instruction_response, dns_dummy_agent):

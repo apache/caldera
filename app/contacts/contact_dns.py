@@ -26,6 +26,8 @@ from enum import Enum
 
 from app.utility.base_world import BaseWorld
 
+MAX_UNFINISHED_MESSAGES = 10000  # an agent has few of them at a time
+
 
 class Contact(BaseWorld):
     def __init__(self, services):
@@ -650,11 +652,16 @@ class Handler(asyncio.DatagramProtocol):
         if not pending_message:
             # First chunk seen for this message ID.
             pending_message = self.TunneledMessage(message_id, message_type, num_chunks)
-            self.pending_messages[message_id] = pending_message
         elif pending_message.message_type != message_type:
             raise ValueError('New data chunk type %s does not match current message type %s for message ID %s'
                              % (pending_message.message_type.value, message_type.value, message_id))
         pending_message.add_chunk(chunk_index, data)
+        self.pending_messages.pop(message_id, None)
+        self.pending_messages[message_id] = pending_message  # at the end, so the first one has waited longest for a chunk
+        if len(self.pending_messages) > MAX_UNFINISHED_MESSAGES:
+            dropped = next(iter(self.pending_messages))
+            del self.pending_messages[dropped]
+            self.log.warning('Too many unfinished messages. Dropped the one that waited longest, ID %r' % dropped)
 
     @staticmethod
     def _generate_random_ipv4_response(last_octet_even):
