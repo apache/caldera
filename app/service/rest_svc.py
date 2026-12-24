@@ -94,12 +94,14 @@ class RestService(RestServiceInterface, BaseService):
             raise ma.ValidationError(dict(bulk=wrong))
         return items
 
-    def _check_file_ids(self, items):
+    async def _check_file_ids(self, ram_key, id_field, items):
         """Raises HTTPBadRequest, before anything is written, if an item of a legacy save gives an id that cannot
-        name a file. An item without an id gets a new uuid."""
+        name a file. An item without an id gets a new uuid. A stored object keeps an id that a new one cannot have."""
         for item in items:
             item_id = item.get('id') if isinstance(item, dict) else None
-            if item_id and not self._is_file_id(item_id):
+            if item_id and not self._is_file_id(item_id) and not (
+                    isinstance(item_id, str) and os.path.basename(item_id) == item_id
+                    and await self.get_service('data_svc').locate(ram_key, match={id_field: item_id})):
                 raise web.HTTPBadRequest(body='An id may contain only letters, digits, "-" and "_"')
 
     async def _check_stored_access(self, ram_key, id_field, items, access):
@@ -122,7 +124,7 @@ class RestService(RestServiceInterface, BaseService):
         For bulk, supply dict of form {"bulk": [{<adversary>}, {<adversary>},...]}.
         """
         data = self._get_items(data)
-        self._check_file_ids(data)
+        await self._check_file_ids('adversaries', 'adversary_id', data)
         await self._check_stored_access('adversaries', 'adversary_id', data, access)
         for adv in data:
             if not isinstance(adv.get('atomic_ordering'), list):  # A text would be saved letter by letter.
@@ -156,7 +158,7 @@ class RestService(RestServiceInterface, BaseService):
         For bulk, supply dict of form {"bulk": [{<ability>}, {<ability>},...]}.
         """
         data = self._get_items(data)
-        self._check_file_ids(data)
+        await self._check_file_ids('abilities', 'ability_id', data)
         await self._check_stored_access('abilities', 'ability_id', data, access)
         contents = []  # of the files: all are checked before the first one is written
         for ab in data:
@@ -169,7 +171,7 @@ class RestService(RestServiceInterface, BaseService):
         For bulk, supply dict of form {"bulk": [{<sourc>}, {<source>},...]}.
         """
         data = self._get_items(data)
-        self._check_file_ids(data)
+        await self._check_file_ids('sources', 'id', data)
         await self._check_stored_access('sources', 'id', data, access)
         data_svc = self.get_service('data_svc')
         for source in data:
@@ -188,7 +190,7 @@ class RestService(RestServiceInterface, BaseService):
         For bulk, supply dict of form {"bulk": [{objective}, ...]}.
         """
         data = self._get_items(data)
-        self._check_file_ids(data)
+        await self._check_file_ids('objectives', 'id', data)
         await self._check_stored_access('objectives', 'id', data, access)
         for obj in data:
             await self._keep_limits(obj)

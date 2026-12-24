@@ -25,7 +25,6 @@ have such ids. The tables hold what the app cannot tell:
 - FILES: the content of a file of each kind.
 - TEXTS: the field that a request changes, if it is not the name.
 - BODIES: what a request sends besides that field, if it is not the content of the file.
-- REFUSED: the ways that do not accept an id with such a sign, and why.
 """
 
 import glob
@@ -81,15 +80,6 @@ BODIES = {
     'PATCH /objectives/{id}': {},
     'PATCH /planners/{planner_id}': {},
     'PATCH /sources/{id}': {},
-}
-_NEW_IDS_ONLY = 'saves only ids that a new object can have'
-REFUSED = {
-    'PUT /abilities/{ability_id}': _NEW_IDS_ONLY,
-    'PATCH /abilities/{ability_id}': _NEW_IDS_ONLY,
-    'persist_ability': _NEW_IDS_ONLY,
-    'persist_adversary': _NEW_IDS_ONLY,
-    'persist_objective': _NEW_IDS_ONLY,
-    'persist_source': _NEW_IDS_ONLY,
 }
 
 
@@ -221,7 +211,7 @@ class TestObjectFiles:
     def test_tables_match_the_app(self):
         assert KINDS == set(FILES) and len(KINDS) >= 5
         assert len(WAYS) >= 18 and len(OLD_IDS) >= 34
-        assert set(BODIES) <= set(WAYS) and set(REFUSED) <= set(WAYS)
+        assert set(BODIES) <= set(WAYS)
 
     @pytest.mark.parametrize('way', WAYS)
     async def test_only_the_named_object(self, stored, aiohttp_client, way):
@@ -240,8 +230,7 @@ class TestObjectFiles:
             if '/' in object_id:  # a file of another name is not found: it stays, and the object cannot be saved
                 assert touched == ({(kind, object_id)} if deletes else set()), object_id
                 continue
-            no_route = ' ' in way and set(object_id) & NOT_IN_A_ROUTE
-            assert accepted == (_is_new_id(object_id) or not (way in REFUSED or no_route)), object_id
+            assert accepted == (not (' ' in way and set(object_id) & NOT_IN_A_ROUTE)), object_id
             assert touched == (own if accepted else set()), object_id
             if accepted:
                 assert (own & set(after) == set()) == deletes, object_id

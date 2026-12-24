@@ -87,9 +87,9 @@ class AbilityApiManager(BaseApiManager):
                 raise JsonHttpBadRequest(f'Cannot create ability {data["id"]} due to missing tactic')
             if not data.get('executors'):
                 raise JsonHttpBadRequest(f'Cannot create ability {data["id"]}: at least one executor required')
-        # Validate ID, used for file creation
+        # Validate ID, used for file creation. A stored ability keeps an ID that a new one cannot have.
         validator = re.compile(r'[a-zA-Z0-9-_]+')
-        if 'id' in data and not validator.fullmatch(data['id']):
+        if not validator.fullmatch(data['id']) and not self.find_object('abilities', dict(ability_id=data['id'])):
             raise JsonHttpBadRequest(f'Invalid ability ID {data["id"]}. IDs can only contain '
                                      'alphanumeric characters, hyphens, and underscores.')
 

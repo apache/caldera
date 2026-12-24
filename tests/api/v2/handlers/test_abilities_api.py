@@ -198,6 +198,13 @@ class TestAbilitiesApi:
         resp = await api_v2_client.post('/api/v2/abilities', cookies=api_cookies, json=payload)
         assert resp.status == HTTPStatus.BAD_REQUEST
 
+    @pytest.mark.parametrize('method, path', [('post', '/api/v2/abilities'), ('put', '/api/v2/abilities/4.6')])
+    async def test_new_ability_needs_a_plain_id(self, api_v2_client, api_cookies, new_ability_payload, method, path):
+        resp = await api_v2_client.request(method, path, cookies=api_cookies, json=dict(new_ability_payload, ability_id='4.6'))
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        assert 'Invalid ability ID 4.6' in (await resp.json())['error']
+        assert not await BaseService.get_service('data_svc').locate('abilities', {'ability_id': '4.6'})
+
     @pytest.mark.parametrize('field, value', [('ability_id', '456\n'), ('tactic', 'collection\n')],
                              ids=['id', 'tactic'])
     async def test_create_ability_refuses_a_value_that_ends_in_a_newline(self, api_v2_client, api_cookies,
