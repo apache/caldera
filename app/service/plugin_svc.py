@@ -507,7 +507,8 @@ class PluginService(PluginServiceInterface, BaseService):
         """A function that tells whether a payload would come from this plugin. It looks where file_svc.get_file() does."""
         file_svc, name = self.get_service('file_svc'), plugin.name
         files = {f for sub in ('', 'data') for _, _, found in os.walk(os.path.join('plugins', name, sub, 'payloads')) for f in found}
-        special = {key for key, function in file_svc.special_payloads.items() if plugin_of(function) == name}
+        noted = self.get_service('data_svc')._plugin_payload_functions.get(name, {})  # its payload settings can name a function of anyone
+        special = {key for key, function in file_svc.special_payloads.items() if plugin_of(function) == name or noted.get(key) is function}
         endings = tuple(key for key in special if key.startswith('.'))
         packers = {key for key, packer in file_svc.packers.items() if plugin_of(packer) == name}
 

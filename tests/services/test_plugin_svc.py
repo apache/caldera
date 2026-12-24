@@ -715,8 +715,11 @@ async def add_waiting_page(services):
         assert changes(off, shape()) == {}
 
     async def test_payload_function_that_somebody_else_has_replaced_stays(self, plugin_svc, demo):
-        functions = BaseService.get_service('file_svc').special_payloads
+        """A step that asks for the payload does not need the plugin any more."""
+        functions, ram = BaseService.get_service('file_svc').special_payloads, BaseService.get_service('data_svc').ram
         functions['core.sh'] = replacement = functools.partial(print)
+        ram['abilities'].append(by_ability(executors=[Executor(name='sh', platform='linux', payloads=['core.sh'])]))
+        ram['operations'].append(operation(steps=['user']))
         await plugin_svc.switch(demo, False)
         assert functions == {'core.sh': replacement}
 
@@ -1233,15 +1236,15 @@ class TestInUse:
             for name in names:
                 try:
                     found[name] = (await file_svc.get_file(dict(file=name)))[1]
-                except Exception:  # it is not there
-                    pass
+                except Exception as e:  # it is not there, or its function wants more than the name
+                    found[name] = type(e)
             return found
         on = await downloads()
         await plugin_svc.switch(demo, False)
         off = await downloads()
         await plugin_svc.switch(demo, True)
-        only_from_it = {name for name in on if on[name] != off.get(name)}
-        assert len(only_from_it) >= 10 and {'mine', 'mine.exe'} <= set(off)
+        only_from_it = {name for name in on if on[name] != off[name]}
+        assert len(only_from_it) >= 18 and {off['mine'], off['mine.exe']} == {b'my own'}
         for name in sorted(on):
             user = by_ability(executors=[Executor(name='sh', platform='linux', payloads=[name])])
             ram['abilities'].append(user)
