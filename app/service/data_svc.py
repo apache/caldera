@@ -153,7 +153,7 @@ class DataService(DataServiceInterface, BaseService):
             if object_name == 'agents':
                 # this comes last, because the filter can ask for trusted agents
                 for agent in removed:
-                    agent.mark_deleted()
+                    agent.trusted = False
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
 

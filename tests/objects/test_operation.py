@@ -114,11 +114,12 @@ class PretendAgent:
     def __init__(self, agent, call_server, delete=None, calls_after=0, command_takes=20):
         self.agent, self.call_server, self.delete, self.calls_after = agent, call_server, delete, calls_after
         self.command_takes, self.silent_until, self.next_call, self.running = command_takes, 0, 0, []
+        self.got = []  # the commands it got, since the deletion if there was one
 
     async def act(self, now=0):
         if self.delete and now:
             await self.delete()
-            self.delete = None
+            self.delete, self.got = None, []
             self.silent_until = self.next_call = FakeClock.TOO_LONG if self.calls_after is None else now + self.calls_after
         if now < self.silent_until:
             return
@@ -128,7 +129,9 @@ class PretendAgent:
             await self.call_server(self.agent, results=[dict(id=link_id, output='', pid=1, status=0)])
         if now >= self.next_call:
             self.next_call = now + 10
-            self.running += [(new.id, now + self.command_takes) for new in await self.call_server(self.agent)]
+            instructions = await self.call_server(self.agent)
+            self.got += [BaseWorld.decode_bytes(new.command) for new in instructions]
+            self.running += [(new.id, now + self.command_takes) for new in instructions]
 
 
 @pytest.fixture
@@ -702,9 +705,9 @@ class TestOperation:
     @pytest.mark.parametrize('slower_agent_first', [False, True])
     @pytest.mark.parametrize('joins_again', [True, False])
     @pytest.mark.parametrize('collected, calls_after', [(False, 0), (False, 40), (False, None), (True, 0), (True, None)])
-    async def test_deleted_agent_can_finish_its_cleanup(self, collected, calls_after, joins_again, slower_agent_first, make_test_link,
-                                                        stored_operation, stored_agent, test_agent, call_server, data_svc):
-        """An agent is deleted during the final wait. Until the time limit it can call again, and its cleanup is waited for."""
+    async def test_deleted_agent_gets_no_cleanup(self, collected, calls_after, joins_again, slower_agent_first, make_test_link,
+                                                 stored_operation, stored_agent, test_agent, call_server, data_svc):
+        """An agent is deleted during the final wait. Its cleanup is not waited for, and it does not get it when it calls again."""
         op = stored_operation
         op.group = stored_agent.group if joins_again else 'another group'
         op.agents = [test_agent, stored_agent] if slower_agent_first else [stored_agent]
@@ -719,14 +722,13 @@ class TestOperation:
         clock = FakeClock(*[agent.act for agent in agents])
         with clock.running():
             await op._safely_handle_cleanup(len(op.chain))
-        time_limit = op.base_timeout + op.link_timeout * len(op.chain)
-        if calls_after is None:
-            assert op.state == op.states['OUT_OF_TIME']
-            assert time_limit <= clock.now < time_limit + 5
-        else:
-            assert all(link.finish and link.status == 0 for link in op.chain), 'did not wait for a cleanup command that is running'
-            assert op.state != op.states['OUT_OF_TIME']
-            assert clock.now < time_limit
+            ended_after = clock.now
+            await clock.sleep(op.base_timeout)  # the operation has no end time yet, so an agent could still get commands of it
+            await clock.sleep(op.base_timeout)
+        assert not agents[1].got
+        assert op.state != op.states['OUT_OF_TIME']
+        assert all(link.finish and link.status == 0 for link in op.chain[:-1]), 'did not wait for the other agent'
+        assert ended_after < (90 if slower_agent_first else 10)
 
     @pytest.mark.parametrize('deleted_afterwards', [False, True])
     @pytest.mark.parametrize('from_the_start', [True, False])
@@ -748,37 +750,39 @@ class TestOperation:
             await op.wait_for_completion()
         assert {link.status for link in op.chain} == {Link().states['UNTRUSTED' if from_the_start else 'EXECUTE']}
 
-    @pytest.mark.parametrize('collected', [True, False])
-    async def test_only_cleanup_of_agent_deleted_before_is_waited_for(self, collected, make_test_link, stored_operation, stored_agent,
-                                                                      call_server, data_svc):
-        """
-        The commands of an agent that was deleted before the final wait are given up, so they do not use up the time for its cleanup.
-        If the agent had collected one, its first call brings the result, and only the next call can get the cleanup command.
-        """
+    @pytest.mark.parametrize('calls_again', [True, False])
+    async def test_agent_that_calls_again_cleans_up_only_its_own_commands(self, calls_again, make_test_link, stored_operation, stored_agent,
+                                                                          ability, executor, call_server, data_svc, planning_svc):
+        """The commands that an agent had collected before it was deleted get no cleanup, and the operation gives up those without a result."""
+        def make_link(name):
+            step = ability(ability_id=name, name=name, executors=[executor(name='psh', platform='windows', command=f'do {name}', cleanup=f'undo {name}')])
+            return Link(command='', paw=stored_agent.paw, ability=step, executor=next(step.executors), id=name)
+
         op = stored_operation
         op.agents = [stored_agent]
-        lost_link = make_test_link('lost', stored_agent.paw)
-        op.chain = [lost_link]
-        pretend_agent = PretendAgent(stored_agent, call_server, command_takes=0)
-        if collected:
-            await pretend_agent.act()
-            assert lost_link.collect
+        op.chain = [make_link('done'), make_link('lost')]
+        await call_server(stored_agent)
+        op.chain[0].finish = MOCK_LINK_FINISH_TIME
+        assert op.chain[1].collect
         await data_svc.remove('agents', match=dict(paw=stored_agent.paw))
-        cleanup_link = make_test_link('cleanup', stored_agent.paw, link_cleanup=1)
-        op.chain.append(cleanup_link)
-        clock = FakeClock(pretend_agent.act)
+        op.chain.append(make_link('own'))
+        new_agent = PretendAgent(stored_agent, call_server, calls_after=0 if calls_again else None)
+        clock = FakeClock(new_agent.act)
         with clock.running():
-            await op.wait_for_completion()
-        assert cleanup_link.finish and cleanup_link.status == 0
-        assert not lost_link.finish and lost_link.status == Link().states['UNTRUSTED']
-        assert clock.now < 60
+            if calls_again:
+                await new_agent.act()
+            await op._cleanup_operation(dict(planning_svc=planning_svc))
+        assert [link.ability.name for link in op.chain if link.cleanup] == ['own'] * calls_again
+        assert [link.ability.name for link in op.chain if link.finish] == ['done'] + ['own', 'own'] * calls_again
+        assert op.chain[1].status == Link().states['UNTRUSTED'] or not calls_again
+        assert op.state != op.states['OUT_OF_TIME']
 
     @pytest.mark.parametrize('group', ['stay', ''], ids=['group', 'no_group'])
-    async def test_deleted_agent_stays_listed_for_its_cleanup(self, group, agent, ability, executor, call_server, data_svc, planning_svc,
-                                                              monkeypatch):
+    async def test_deleted_agent_stays_listed_for_the_report(self, group, agent, ability, executor, call_server, data_svc, planning_svc,
+                                                             monkeypatch):
         """
-        The list of agents is made again when another agent joins. A deleted agent that has a link stays in it, so that its
-        cleanup is planned. Any other agent that is gone is dropped, and one that is on the server again is listed only once.
+        The list of agents is made again when another agent joins. A deleted agent that has a link stays in it, so that the report has
+        its host. Any other agent that is gone is dropped, and one that is on the server again is listed only once.
         """
         def make_agent(paw):
             return agent(paw=paw, group='stay', platform='windows', executors=['psh'], sleep_min=1, sleep_max=1, watchdog=0)
@@ -808,10 +812,11 @@ class TestOperation:
         still_deleted = [member for member in op.agents if member not in on_the_server]
         assert op.agents == on_the_server + still_deleted
         # an operation without a group has the agents of every group, so there the agent that came back takes the place of the old one
-        assert {member.paw for member in still_deleted} == {'deleted', 'deleted_too', 'deleted_twice'} | ({'back_elsewhere'} if group else set())
+        assert {member.paw for member in still_deleted} == \
+            {'deleted', 'deleted_too', 'deleted_twice', 'without_trust'} | ({'back_elsewhere'} if group else set())
         assert len({member.paw for member in op.agents}) == len(op.agents)
         for member in still_deleted:
-            assert [link.cleanup for link in await planning_svc.get_cleanup_links(op, member)] == [1]
+            assert not list(await planning_svc.get_cleanup_links(op, member))
             assert not await planning_svc.generate_and_trim_links(member, op, [step], trim=False)
 
     @pytest.mark.parametrize('next_state', ['RUNNING', 'RUN_ONE_LINK'])
@@ -1238,7 +1243,8 @@ class TestOperation:
             knowledge_svc, planning_svc):
         """
         An agent is deleted while the operation waits, and another agent can join before the deleted one calls again. Whatever
-        the deleted agent can still finish after that is waited for, and no wait goes on without a time limit.
+        the deleted agent can still finish after that is waited for, and no wait goes on without a time limit. It gets no cleanup
+        for the commands that it had collected before.
 
         A method that waits is one that sleeps when nobody is deleted. All methods are tried, so a new one is checked
         without a change here.
@@ -1293,14 +1299,16 @@ class TestOperation:
                                   abilities=abilities, link_ids=[link.id for link in op.chain], cleanup_link_count=len(op.chain))
             await data_svc.remove('operations', match=dict(id=op.id))
             await data_svc.remove('agents', match=dict(group='waits'))
+            if is_deleted:
+                assert not {'undo done', 'undo running'} & set(pretend_agents[-1].got), f'{name} lets a deleted agent clean up what it had collected'
             return clock.now, op.state, {(link.paw, link.ability.name, link.cleanup) for link in op.chain if link.finish}
 
         def can_finish(paw, name, cleanup):
             if paw == 'slower':
                 return True
-            if (name, cleanup) == ('running', 0) or calls_after is None:
-                return False  # its result can get lost, or nobody is there to send one
-            return calls_after == 0 or bool(cleanup and name != 'next')  # a command that is not cleanup is waited for only until the next look
+            if name == 'running' or cleanup:
+                return False  # the result can get lost, and cleanup that was planned before the deletion is given up
+            return calls_after == 0  # a command is waited for only until the next look
 
         waits, missed = 0, {}
         with mock.patch.dict(BaseWorld._app_configuration, main=dict(reports_dir='/tmp')):

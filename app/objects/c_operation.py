@@ -243,17 +243,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.finish = self.get_current_timestamp()
 
     async def wait_for_completion(self):
-        """
-        Wait until every agent has finished its links. The caller has to set a time limit, because the cleanup links of a
-        deleted agent are waited for as well: it can call again as a new agent and finish them.
-        :return: None
-        """
-        for member in list(self.agents):
+        for member in self.agents:
             agent = await self._get_agent(member.paw) or member
-            if not agent.trusted:
-                for link in await self._unfinished_links_for_agent(member.paw):
-                    if not self._can_still_finish(link, agent):
-                        link.status = link.states['UNTRUSTED']
+            for link in await self._unfinished_links_for_agent(member.paw):
+                if not self._can_still_finish(link, agent):
+                    link.status = link.states['UNTRUSTED']
             while any(self._can_still_finish(link, agent) for link in await self._unfinished_links_for_agent(member.paw)):
                 await asyncio.sleep(3)
                 # the agent can be deleted, and call again as a new agent, while its links run, so look it up on each round
@@ -276,7 +270,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             while not (link.finish or link.can_ignore()):
                 # self.agents can change while the link runs, so look the agent up on each round
                 member = next((member for member in self.agents if member.paw == link.paw), None)
-                if not member or not member.trusted or self._was_collected_by_deleted_agent(link, member):
+                if not member or not self._can_still_finish(link, member):
                     break
                 await asyncio.sleep(5)
 
@@ -498,13 +492,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def update_operation_agents(self, services):
         """
-        Make the list of agents again from the agents on the server. A deleted agent stays listed while it can still do the cleanup of
-        its links in the chain. It has no trust, so no new link is planned for it.
+        Make the list of agents again from the agents on the server. A deleted agent that has a link in the chain stays listed for the
+        report. It has no trust, so no link is planned for it.
         """
         agents = await services.get('rest_svc').construct_agents_for_group(self.group)
         missing_paws = {link.paw for link in self.chain} - {agent.paw for agent in agents}
-        self.agents = agents + [agent for agent in self.agents
-                                if agent.paw in missing_paws and not agent.trusted and agent.can_do_cleanup()]
+        on_the_server = await BaseService.get_service('data_svc').locate('agents')
+        self.agents = agents + [agent for agent in self.agents if agent.paw in missing_paws and agent not in on_the_server]
 
     async def _unfinished_links_for_agent(self, paw):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
@@ -517,21 +511,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
         member = next((member for member in self.agents if member.paw == paw and member.trusted), None)
         return member or next(iter(await BaseService.get_service('data_svc').locate('agents', match=dict(paw=paw))), None)
 
-    def _can_still_finish(self, link, agent):
-        """Whether to wait for an unfinished link. For a deleted agent that is only the case for its cleanup."""
-        if link.status == link.states['UNTRUSTED']:
-            return False  # given up, no agent gets it any more
-        if link.cleanup:
-            return agent.can_do_cleanup()
-        return bool(agent.trusted) and not self._was_collected_by_deleted_agent(link, agent)
-
     @staticmethod
-    def _was_collected_by_deleted_agent(link, agent):
+    def _can_still_finish(link, agent):
         """
-        A deleted agent that calls again is a new agent with the same paw. The server does not save a result that comes
-        with this first call, so a link that was collected before it may never finish.
+        Whether to wait for an unfinished link. A link that a deleted agent had collected may never finish, because the server does
+        not save a result that comes with the first call of a new agent.
         """
-        return bool(link.collect) and link.collect < agent.created
+        return bool(agent.trusted) and not link.was_for_deleted_agent(agent)
 
     async def _get_all_possible_abilities_by_agent(self, data_svc):
         abilities = {'all_abilities': [ab for ab_id in self.adversary.atomic_ordering

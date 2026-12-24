@@ -1,6 +1,7 @@
 import pytest
 import asyncio
 import base64
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, AsyncMock
 
 from app.objects.c_adversary import Adversary
@@ -384,19 +385,23 @@ class TestPlanningService:
 
     @pytest.mark.parametrize('trusted', [True, False])
     @pytest.mark.parametrize('deleted, calls_again', [(False, False), (True, False), (True, True)], ids=['on_server', 'deleted', 'deleted_and_back'])
-    async def test_deleting_an_agent_does_not_change_whether_its_cleanup_is_planned(
+    async def test_no_cleanup_is_planned_for_a_deleted_agent(
             self, trusted, deleted, calls_again, setup_planning_test, data_svc, planning_svc):
-        """A deleted agent can call again and do its cleanup. The operation may not list it then, because it can have another group."""
+        """That does not depend on whether it was trusted before, or calls again. The operation may not list it then, because it can have
+        another group."""
         ability, agent, operation, _ = setup_planning_test
         await data_svc.store(agent)
         agent.trusted = trusted
         operation.add_link(Link.load(dict(command='', paw=agent.paw, ability=ability, executor=next(ability.executors), status=0)))
+        operation.chain[-1].collect = datetime.now(timezone.utc)
+        members = [agent]
         if deleted:
             await data_svc.remove('agents', match=dict(paw=agent.paw))
         if calls_again:
-            await data_svc.store(Agent(paw=agent.paw, group='another group'))
-        links = list(await planning_svc.get_cleanup_links(operation=operation, agent=agent))
-        assert len(links) == trusted
+            members.append(await data_svc.store(Agent(paw=agent.paw, group='another group', platform=agent.platform, executors=agent.executors)))
+        for member in members:
+            links = list(await planning_svc.get_cleanup_links(operation=operation, agent=member))
+            assert len(links) == (trusted and not deleted)
         await data_svc.remove('agents', match=dict(paw=agent.paw))
 
     async def test_generate_and_trim_links(self, setup_planning_test, planning_svc):

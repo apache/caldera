@@ -80,10 +80,9 @@ class Agent(FirstClassObjectInterface, BaseObject):
                     exe_name='#{exe_name}', upstream_dest='#{upstream_dest}',
                     payload=re.compile('#{payload:(.*?)}', flags=re.DOTALL))
 
-    # An agent restored from a data/object_store saved before these attributes existed has none of them.
+    # An agent restored from a data/object_store saved before these attributes existed has neither.
     _marked_for_stop = False
     _stop_delivered = False
-    _trusted_when_deleted = False
 
     @property
     def unique(self):
@@ -253,18 +252,6 @@ class Agent(FirstClassObjectInterface, BaseObject):
 
         self._marked_for_stop = True
         self._stop_delivered = False
-
-    def mark_deleted(self) -> None:
-        """
-        Take the trust away from a deleted agent, because an operation keeps it in its list. Then the operation plans
-        and waits for nothing but the cleanup of this agent.
-        """
-        self._trusted_when_deleted = bool(self.trusted)
-        self.trusted = False
-
-    def can_do_cleanup(self) -> bool:
-        """Whether to expect cleanup from this agent. A deleted agent that is alive calls again as a new agent, and can do it then."""
-        return bool(self.trusted) or self._trusted_when_deleted
 
     def replace(self, encoded_cmd, file_svc):
         decoded_cmd = b64decode(encoded_cmd).decode('utf-8', errors='ignore').replace('\n', '')

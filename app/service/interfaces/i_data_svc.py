@@ -56,8 +56,8 @@ class DataServiceInterface(ObjectServiceInterface):
     @abc.abstractmethod
     def remove(self, object_name, match):
         """
-        Remove any c_objects which match a search. Agents also lose their trust, so that an operation waits only
-        for their cleanup, which has a time limit.
+        Remove any c_objects which match a search. Agents also lose their trust, because an operation keeps them in its
+        list, and plans and waits for nothing of an agent without trust.
 
         :param object_name:
         :param match: dict()

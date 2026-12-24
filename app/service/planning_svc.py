@@ -318,7 +318,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         return False
 
     async def _check_and_generate_cleanup_links(self, agent, operation):
-        """Generate cleanup links if agent is trusted, or was until it was deleted
+        """Generate cleanup links if agent is trusted
 
         Links will be generated with a status based on the operation
         link status.
@@ -331,7 +331,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :rtype: list(Link)
         """
         agent_cleanup_links = []
-        if agent.can_do_cleanup():
+        if agent.trusted:
             agent_cleanup_links = await self._generate_cleanup_links(operation=operation,
                                                                      agent=agent,
                                                                      link_status=operation.link_status())
@@ -365,7 +365,8 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         return links
 
     async def _generate_cleanup_links(self, operation, agent, link_status):
-        """Generate cleanup links with given status
+        """Generate cleanup links with given status. What a deleted
+        agent with the same paw had collected gets no cleanup.
 
         :param operation: Operation to generate cleanup links for
         :type operation: Operation
@@ -379,7 +380,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         links = []
         cleanup_commands = set()
         for link in operation.chain:
-            if link.paw != agent.paw:
+            if link.paw != agent.paw or link.was_for_deleted_agent(agent):
                 continue
 
             for cleanup in link.executor.cleanup:

@@ -104,12 +104,15 @@ class TestContactSvc:
     @pytest.mark.parametrize('deleted', [False, True])
     async def test_no_command_is_in_the_answer_to_a_result(self, deleted, setup_contact_service, contact_svc, data_svc, agent_config, link,
                                                            fire_event_mock):
-        """An agent does not read the answer to a call that brings a result. This can be the first call after the agent was deleted."""
+        """
+        An agent does not read the answer to a call that brings a result. This can be the first call after the agent was deleted. Its
+        next call gets the bootstrap and deadman commands then, as those of any new agent, but no cleanup.
+        """
         step = setup_contact_service
         tagent = (await data_svc.locate('agents', match=dict(paw=step.paw)))[0]
         toperation = next(op for op in await data_svc.locate('operations') if tagent in op.agents)
-        agent_config['bootstrap_abilities'] = [step.ability.ability_id]
-        profile = dict(paw=tagent.paw, platform=step.executor.platform, executors=tagent.executors)
+        agent_config['bootstrap_abilities'] = agent_config['deadman_abilities'] = [step.ability.ability_id]
+        profile = dict(paw=tagent.paw, platform=step.executor.platform, executors=tagent.executors, deadman_enabled=True)
         with mock.patch.dict(BaseWorld._app_configuration, agents=agent_config):
             _, instructions = await contact_svc.handle_heartbeat(**profile)
             assert [instruction.id for instruction in instructions] == [step.id]
@@ -117,8 +120,10 @@ class TestContactSvc:
                 await data_svc.remove('agents', match=dict(paw=tagent.paw))
             else:
                 await tagent.bootstrap(data_svc)
+                await tagent.deadman(data_svc)
             toperation.chain.append(link(command='', paw=tagent.paw, ability=step.ability, id='cleanup', executor=step.executor, cleanup=1))
             tagent, instructions = await contact_svc.handle_heartbeat(**profile, results=[dict(id=step.id, output='', pid=1, status=0)])
             assert not instructions
             _, instructions = await contact_svc.handle_heartbeat(**profile)
-        assert [instruction.id for instruction in instructions] == ['cleanup', tagent.links[0].id]
+        assert [instruction.id for instruction in instructions] == ['cleanup'] * (not deleted) + [link.id for link in tagent.links]
+        assert [instruction.deadman for instruction in instructions][-2:] == [False, True]
