@@ -209,7 +209,7 @@ class RestApi(BaseWorld):
 
         if request.query.get('file'):
             try:
-                file = base64.b64decode(request.query.get('file')).decode('ascii')
+                file = base64.b64decode(request.query.get('file')).decode('utf-8', 'surrogateescape')  # as Python reads names from the disk
                 file = os.path.realpath(file)  # compare real paths: the setting and the request may write the same folder in different ways
                 if not is_in_exfil_dir(file) or not os.path.isfile(file):
                     return web.HTTPNotFound(body="File not found in exfil dir")

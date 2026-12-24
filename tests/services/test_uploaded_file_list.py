@@ -23,10 +23,11 @@ operation come from Operation."""
 
 import ast
 import asyncio
+import base64
 import logging
 import string
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -51,6 +52,7 @@ NAMES = ['', 'a name', '.', '..', '../../a', 'Straße 日本', None, 5] + [
     name % character for character in [*string.punctuation, *map(chr, range(32)), '\x7f', '\ud800', '\udcff', '\uffff', '\u0378']
     for name in ('%s', 'a%sb')] + [character * length for character in 'aü日😀' for length in (59, 64, 118, 128, 230, 236, 237, 255, 256, 5000)]
 OLD = 'the list has no place for a file that is not in the folder of an operation, as in 5.3.0'
+LARGE = 2 ** 19  # bytes: more than arrives at once, so that the server waits while it reads a file
 
 
 async def _by_route(client, folder, *contents):
@@ -91,7 +93,7 @@ UPLOADS = {
 }
 # all functions with each folder that an agent may name
 CASES = [pytest.param(function, folder, id='%s-%s' % (function.split('.')[0], folder),
-                      marks=[] if upload is _by_route else pytest.mark.xfail(strict=True, reason=OLD))
+                      marks=[] if upload is _by_route else pytest.mark.xfail(strict=True, raises=AssertionError, reason=OLD))
          for function, (upload, only_paw) in UPLOADS.items() for folder in (['%(paw)s'] if only_paw else ['%(host)s-%(paw)s', '%(paw)s'])]
 
 
@@ -113,6 +115,13 @@ async def _listed(client, **search):
     async with client.post('/api/rest', json=dict(index='exfil_files', **search)) as answer:
         assert answer.status == 200
         return {path for folders in (await answer.json()).values() for files in folders.values() for path in files.values()}
+
+
+async def _downloaded(client, path):
+    """The answer to a download of a path from the list"""
+    file = base64.b64encode(path.encode('utf-8', 'surrogateescape')).decode()
+    async with client.get('/file/download_exfil', params=dict(file=file)) as answer:
+        return answer.status, await answer.read()
 
 
 @pytest.mark.parametrize('function, folder', CASES)
@@ -173,6 +182,7 @@ async def test_file_of_a_deleted_agent_of_an_operation_is_kept(web_client, state
 
 @pytest.mark.parametrize('function', UPLOADS)
 async def test_file_is_kept_whatever_the_operation_is_called(web_client, function):
+    """It can be downloaded, and the file of a later operation with the same name does not replace it."""
     upload, only_paw = UPLOADS[function]
     folders = {}
     for number, name in enumerate(NAMES):
@@ -184,14 +194,20 @@ async def test_file_is_kept_whatever_the_operation_is_called(web_client, functio
         if upload is _by_route:  # the others: see OLD
             assert await _listed(web_client, operation_id=paw) == {str(path)}
             assert path.parent.parent.name == '%s-%s' % (HOST, paw)
-    assert len(_kept()) == len(NAMES) >= 100
-    if upload is _by_route:  # a name that a folder can have stays as it is, and of any other name the start stays
+            assert await _downloaded(web_client, str(path)) == (200, b'content'), name
+            [operation] = await BaseService.get_service('data_svc').locate('operations', match=dict(id=paw))
+            operation.start += timedelta(days=1)
+            await upload(web_client, '%s-%s' % (HOST, paw))
+            assert len(list(path.parent.parent.rglob('file'))) == 2, name
+    assert len(folders) == len(set(NAMES)) >= 100
+    if upload is _by_route:  # a name that a folder can have stays as it is, and of any other name the beginning stays
         assert folders['a name'].startswith('a name_2') and folders['Straße 日本'].startswith('Straße 日本_2')
         assert folders['a' * 5000].startswith('a' * 200) and folders['a\0b'].startswith('a_b_2')
 
 
 @pytest.mark.parametrize('function', [
-    pytest.param(function, marks=pytest.mark.xfail(strict=True, reason='files of one agent share one folder there'))
+    pytest.param(function, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                                   reason='files of one agent share one folder there'))
     if upload is _by_dns else function for function, (upload, _) in UPLOADS.items()])
 async def test_file_with_the_same_name_does_not_replace_another(web_client, monkeypatch, function):
     """Without a running operation, also in the same second."""
@@ -206,9 +222,11 @@ async def test_file_with_the_same_name_does_not_replace_another(web_client, monk
 
 async def test_files_with_the_same_name_sent_together_are_all_kept(web_client):
     await _store(Agent(paw='abcdef', host=HOST), None)
-    await asyncio.gather(*(_by_route(web_client, HOST + '-abcdef', b'%d' % number, b'%d again' % number) for number in range(10)))
+    sent = [[text % number for text in (b'%d', b'%d again')] for number in range(10)]
+    await asyncio.gather(*(_by_route(web_client, HOST + '-abcdef', *(content.ljust(LARGE) for content in contents)) for contents in sent))
     kept = _kept()
-    assert sorted(kept.values()) == sorted(content % number for number in range(10) for content in (b'%d', b'%d again'))
+    assert {len(content) for content in kept.values()} == {LARGE}
+    assert sorted(content.rstrip() for content in kept.values()) == sorted(sum(sent, []))
     assert await _listed(web_client) == set(kept)
 
 
