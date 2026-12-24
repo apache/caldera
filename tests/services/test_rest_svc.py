@@ -21,7 +21,7 @@ from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
-async def setup_rest_svc_test(data_svc):
+async def setup_rest_svc_test(init_base_world, data_svc, knowledge_svc):
     BaseWorld.apply_config(name='main', config={'app.contact.http': '0.0.0.0',
                                                 'plugins': ['sandcat', 'stockpile'],
                                                 'crypt_salt': 'BLAH',
@@ -72,6 +72,7 @@ async def setup_rest_svc_test(data_svc):
 
 
 @pytest.mark.usefixtures(
+    "data_svc",
     "setup_rest_svc_test"
 )
 class TestRestSvc:
