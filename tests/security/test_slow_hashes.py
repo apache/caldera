@@ -32,6 +32,7 @@ from unittest import mock
 
 import pytest
 from aiohttp import web
+from aiohttp_security.api import IDENTITY_KEY
 from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import VerifyMismatchError
 
@@ -78,7 +79,7 @@ def methods_for_a_request(api_v2_client, auth_svc):
     async def _call(method, parameters, key, form):
         policy = mock.AsyncMock(identify=mock.AsyncMock(return_value=None))
         request = mock.Mock(headers=key, post=mock.AsyncMock(return_value=form), app=api_v2_client.app,
-                            config_dict=ChainMap(dict(aiohttp_security_identity_policy=policy), api_v2_client.app))
+                            config_dict=ChainMap({IDENTITY_KEY: policy}, api_v2_client.app))
         try:
             await method(**{name: request if name == 'request' else 'app' for name in parameters})
         except web.HTTPException as refusal:
@@ -168,8 +169,8 @@ async def test_a_key_that_was_changed_is_no_longer_right(api_v2_client, auth_svc
 async def test_each_key_has_the_access_of_its_team(auth_svc):
     for _ in range(2):  # compared, then recognized
         for key, team in ((RED, auth_svc.Access.RED), (BLUE, auth_svc.Access.BLUE)):
-            request = mock.Mock(headers=key, config_dict=dict(aiohttp_security_identity_policy=mock.AsyncMock(
-                identify=mock.AsyncMock(return_value=None))))
+            request = mock.Mock(headers=key, config_dict={IDENTITY_KEY: mock.AsyncMock(
+                identify=mock.AsyncMock(return_value=None))})
             assert await auth_svc.get_permissions(request) == (team, auth_svc.Access.APP)
 
 

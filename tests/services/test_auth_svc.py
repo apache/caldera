@@ -18,6 +18,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aiohttp_security.api import IDENTITY_KEY
 
 from app.service.auth_svc import AuthService
 from app.utility.base_world import BaseWorld
@@ -31,7 +32,7 @@ def auth_svc():
 def _request_signed_in_as(identity):
     """A request whose session names this identity and that carries no API key."""
     identity_policy = MagicMock(identify=AsyncMock(return_value=identity))
-    return MagicMock(config_dict={'aiohttp_security_identity_policy': identity_policy}, headers={})
+    return MagicMock(config_dict={IDENTITY_KEY: identity_policy}, headers={})
 
 
 class TestAuthService:
