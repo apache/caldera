@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import asyncio
 import copy
 import uuid
 
@@ -33,6 +32,7 @@ from app.objects.c_ability import AbilitySchema, MANUAL_COMMAND
 from app.objects.c_agent import Agent
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
 
@@ -69,7 +69,7 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpBadRequest(start_error)
         operation.set_start_details()
         operation.store(self._data_svc.ram)
-        asyncio.get_event_loop().create_task(operation.run(self.services))
+        run_in_background(operation.run(self.services), 'The operation %s' % operation.name)
         return operation
 
     async def find_and_update_object(self, ram_key: str, data: dict, search: dict = None):
@@ -136,10 +136,11 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpBadRequest(f'Cannot mark link {link_id}: no agent has collected this command yet.')
         link.add_detection(mark, requester)
         # Not awaited: the mark is set, also if the event cannot be delivered.
-        asyncio.get_event_loop().create_task(
+        run_in_background(
             self.services['event_svc'].fire_event(exchange=Link.EVENT_EXCHANGE,
                                                   queue=Link.EVENT_QUEUE_DETECTION_CHANGED,
-                                                  link=link.id, state=mark['state'], set_by=requester[0]))
+                                                  link=link.id, state=mark['state'], set_by=requester[0]),
+            'The event about the detection of link %s' % link.id)
         return link.display
 
     async def update_operation_link(self, operation_id: str, link_id: str, link_data: dict, access: BaseWorld.Access,
