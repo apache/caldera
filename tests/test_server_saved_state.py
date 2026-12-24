@@ -523,9 +523,10 @@ class TestEndAtAnyMoment:
 
     def test_two_signals_lose_nothing(self, saved_server):
         """The first signal comes in a request, the second one at a call that is made after it, also by a library. The test takes
-        TWO_SIGNALS of these calls, spread over all of them."""
+        TWO_SIGNALS of these calls, spread over all of them, and the last ones."""
         def two_signals(number):
-            """-> Whether the server ended by itself, and how many calls it has made after the first signal"""
+            """-> Whether the server ended by itself, and how many calls it has made after the first signal. Its last calls come after it
+            has stopped and no longer handles the signals: then one ends the process, and only what is saved counts."""
             def interrupt():
                 calls.append('the first signal')
                 signal.raise_signal(SIGNALS[number % 2])
@@ -534,15 +535,17 @@ class TestEndAtAnyMoment:
                 if calls:
                     calls.append(call)
                     if len(calls) == number:
+                        has_stopped.append(signal.getsignal(signal.SIGINT) == before)
                         signal.raise_signal(SIGNALS[number % 2 - 1])
 
-            calls = []
-            return saved_server.run(watch, everywhere=True, in_request=interrupt), len(calls)
+            calls, has_stopped, before = [], [], signal.getsignal(signal.SIGINT)
+            return saved_server.run(watch, everywhere=True, in_request=interrupt) or any(has_stopped), len(calls)
 
+        two_signals(0)  # the first time it makes more calls
         ended, count = two_signals(0)
         assert ended and count >= 500
         problems = {}
-        for number in range(2, count, max(1, count // self.TWO_SIGNALS)):
+        for number in (*range(2, count, max(1, count // self.TWO_SIGNALS)), *range(count - 9, count)):
             ended, _ = two_signals(number)
             lost = saved_server.lost(saved_server.new)
             if lost or not ended or saved_server.exit_code != 0:
