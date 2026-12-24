@@ -1,3 +1,19 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 """Read-only installation diagnostics: python3 -m app.utility.doctor.
 
 Keep server and plugin imports out of this module: it must run even when the
@@ -91,9 +107,9 @@ def load_config(root, environment):
     """Read the selected config without generating local credentials or files."""
     path = root / 'conf' / f'{environment}.yml'
     checks = []
-    if environment == 'local' and not path.exists():
+    if environment == 'local' and not os.path.exists(path):
         path = root / 'conf' / 'default.yml'
-        checks.append(Check('configuration', 'WARN', 'conf/local.yml is absent; checking conf/default.yml.',
+        checks.append(Check('configuration', 'WARN', 'conf/local.yml is absent or not accessible; checking conf/default.yml.',
                             'Normal server startup generates local.yml; doctor does not create it.'))
     try:
         import yaml
@@ -101,8 +117,10 @@ def load_config(root, environment):
         return None, checks + [Check('configuration', 'FAIL', 'Cannot read configuration: PyYAML is not installed.', INSTALL_CORE)]
     try:
         config = yaml.safe_load(path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeError, yaml.YAMLError):
-        # YAML exception messages may contain passwords or tokens from the file.
+    except (OSError, ValueError, KeyError, IndexError, AttributeError, RecursionError, yaml.YAMLError):
+        # Impossible dates raise ValueError, deep nesting RecursionError, and explicit tags which do not fit
+        # their value, such as !!bool word, KeyError, IndexError or AttributeError. YAML exception messages may
+        # contain passwords or tokens from the file.
         checks.append(Check('configuration', 'FAIL', 'Cannot read the selected YAML configuration.',
                             'Check the selected conf/<environment>.yml file and its read permissions.'))
         return None, checks
@@ -115,97 +133,40 @@ def load_config(root, environment):
     return config, checks
 
 
-def version_satisfies(version, constraints):
-    """Evaluate numeric runtime ranges; return None for unsupported syntax.
-
-    Supports comparator conjunctions, || alternatives and npm caret ranges.
-    Wildcards, prereleases and other npm syntax are deliberately unchecked.
-    """
-    def numeric(value):
-        if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', value):
-            raise ValueError
-        return tuple(int(p) for p in value.split('.')) + ((0,) if value.count('.') == 1 else ())
-
-    try:
-        installed = numeric(version)
-        alternatives = []
-        for alternative in constraints.split('||'):
-            matches = []
-            for token in alternative.split():
-                match = re.fullmatch(r'(\^|>=|<=|>|<|=)?(\d+\.\d+(?:\.\d+)?)', token)
-                if not match:
-                    return None
-                operator, target = match.groups()
-                bound = numeric(target)
-                if operator == '^':
-                    if target.count('.') != 2:
-                        return None
-                    index = next((i for i, part in enumerate(bound) if part), 2)
-                    upper = bound[:index] + (bound[index] + 1,) + (0,) * (2 - index)
-                    matches.append(bound <= installed < upper)
-                else:
-                    matches.append({'>=': installed >= bound, '>': installed > bound,
-                                    '<=': installed <= bound, '<': installed < bound,
-                                    '=': installed == bound, None: installed == bound}[operator])
-            if not matches:
-                return None
-            alternatives.append(all(matches))
-        return any(alternatives)
-    except (ValueError, AttributeError, TypeError):
-        return None
-
-
-def node_constraints(root):
-    """Read requirements of the checked-out UI, rather than hardcoding Vite versions."""
-    try:
-        path = root / 'plugins' / 'magma'
-        package = json.loads((path / 'package.json').read_text(encoding='utf-8'))
-        lock = json.loads((path / 'package-lock.json').read_text(encoding='utf-8'))
-        vite = lock['packages']['node_modules/vite']['engines']['node']
-        declared = package.get('engines', {}).get('node')
-        ranges = [vite] + ([declared] if declared is not None else [])
-        return ranges if all(isinstance(r, str) and r for r in ranges) else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-
-
-def go_constraints(root):
-    try:
-        module = (root / 'plugins' / 'sandcat' / 'gocat' / 'go.mod').read_text(encoding='utf-8')
-        match = re.search(r'^go\s+(\d+\.\d+(?:\.\d+)?)\s*$', module, re.MULTILINE)
-        return [f'>={match.group(1)}'] if match else None
-    except (OSError, ValueError):
-        return None
-
-
-def check_tool(name, command, remedy, constraints=(), required=False):
+def check_tool(name, command, remedy):
     """Probe only fixed version commands, without a shell or network requests."""
     executable = shutil.which(command[0])
     if executable is None:
         return Check(name, 'WARN', f'{name} is not available on PATH.', remedy)
     try:
-        environment = os.environ.copy()
-        if command[0] == 'go':
-            environment.update(GOTOOLCHAIN='local', GOTELEMETRY='off')
         result = subprocess.run(
             [executable, *command[1:]], capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=5, check=False, env=environment,
+            encoding='utf-8', errors='replace', timeout=5, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return Check(name, 'WARN', f'Could not query the {name} version.', remedy)
-    pattern = r'go version go(\d+\.\d+(?:\.\d+)?)(?=\s|$)' if command[0] == 'go' else r'^v?(\d+\.\d+(?:\.\d+)?)(?=\s|$)'
-    match = re.search(pattern, result.stdout)
+    match = re.search(r'\d+\.\d+(?:\.\d+)?', result.stdout)
     if result.returncode or not match:
         return Check(name, 'WARN', f'Could not determine the {name} version.', remedy)
-    installed = match.group(1)
-    if constraints is None:
-        return Check(name, 'WARN', f'{name} {installed}: version requirements could not be read.', remedy)
-    outcomes = [version_satisfies(installed, constraint) for constraint in constraints]
-    if None in outcomes:
-        return Check(name, 'WARN', f'{name} {installed}: runtime range syntax is not supported by doctor.', remedy)
-    if not all(outcomes):
-        return Check(name, 'FAIL' if required else 'WARN', f'{name} {installed} does not satisfy {" AND ".join(constraints)}.', remedy)
-    return Check(name, 'PASS', f'{name} {installed} is available' + (f' and satisfies {" AND ".join(constraints)}.' if constraints else '.'))
+    return Check(name, 'PASS', f'{name} {match.group(0)} is available.')
+
+
+def check_plugin(path, enabled):
+    """Check one plugin without importing it; FAIL only for what makes the server exit."""
+    # os.path returns False for a path the user may not open, where Path methods raise PermissionError before Python 3.14.
+    name = f'plugin:{path.name}'
+    if os.path.isfile(path / 'hook.py'):
+        return Check(name, 'PASS', 'Plugin entrypoint is present; plugin code was not executed.')
+    submodules = ('For a Git clone, run: git submodule update --init --recursive. '
+                  'For a source archive, follow the README plugin-revisions.txt instructions.')
+    if not os.path.lexists(path):  # a broken link is still an entry the server tries to load
+        reason = 'enabled in the configuration' if enabled else 'needed for the web interface'
+        return Check(name, 'WARN', f'Plugin is {reason} but absent; the server starts without it.', submodules)
+    if not os.path.isdir(path) or path.name.startswith('__'):
+        return Check(name, 'FAIL', 'Not a plugin directory; the server exits when plugins/ contains it.',
+                     'Move or remove this entry from plugins/.')
+    return Check(name, 'FAIL', 'Plugin entrypoint hook.py is missing or not accessible; the server exits.',
+                 f'Check that this user may read the plugin directory. {submodules}')
 
 
 def diagnose(root, environment='local'):
@@ -215,56 +176,46 @@ def diagnose(root, environment='local'):
                         'Supported server platform.' if supported else 'The Caldera server requires Linux or macOS.',
                         '' if supported else 'On Windows, run Caldera and doctor inside WSL or a Linux container.'))
     supported_python = sys.version_info >= (3, 11)
-    checks.append(Check('python', 'PASS' if supported_python else 'FAIL', f'Python {platform.python_version()}; required >=3.11.',
+    checks.append(Check('python', 'PASS' if supported_python else 'FAIL', f'Python {platform.python_version()}.',
                         '' if supported_python else 'Use Python 3.11 or later.'))
     checks.extend(check_requirements(root / 'requirements.txt', root))
     config, config_checks = load_config(root, environment)
     checks.extend(config_checks)
 
-    # server.py attempts to load every plugin directory by default, including
-    # plugins not enabled in the config. Check their entrypoints without imports.
+    # server.py attempts to load every entry of plugins/ whose name does not start
+    # with a dot, including files and plugins not enabled in the config.
     plugin_dir = root / 'plugins'
     try:
-        plugins = {p.name for p in plugin_dir.iterdir() if p.is_dir() and not p.name.startswith(('.', '__'))}
+        plugins = {p.name for p in plugin_dir.iterdir() if not p.name.startswith('.')}
     except OSError:
         plugins = set()
         checks.append(Check('plugins', 'FAIL', 'Cannot read the plugins directory.'))
     enabled = set(config.get('plugins', [])) if config is not None else set()
     for name in sorted(plugins | enabled | {'magma'}):
         path = plugin_dir / name
-        if not (path / 'hook.py').is_file():
-            checks.append(Check(f'plugin:{name}', 'FAIL', 'Plugin entrypoint hook.py is missing.',
-                                'For a Git clone, run: git submodule update --init --recursive. '
-                                'For a source archive, follow the README plugin-revisions.txt instructions.'))
-            continue
-        checks.append(Check(f'plugin:{name}', 'PASS', 'Plugin entrypoint is present; plugin code was not executed.'))
+        check = check_plugin(path, name in enabled)
+        checks.append(check)
         requirements = path / 'requirements.txt'
-        if requirements.exists():
-            checks.extend(check_requirements(requirements, root, required=name in enabled or name == 'magma'))
+        if check.status == 'PASS' and os.path.exists(requirements):
+            # The server logs a plugin which cannot be loaded and carries on.
+            checks.extend(check_requirements(requirements, root, required=False))
 
-    # These optional dependencies live outside core requirements in 5.4.0.
-    if config is not None:
-        optional = []
-        if 'debrief' in enabled:
-            optional.append('requirements-debrief.txt')
-        if config.get('ldap'):
-            optional.append('requirements-ldap.txt')
-        for filename in optional:
-            if (root / filename).is_file():
-                checks.extend(check_requirements(root / filename, root, required=False))
+    # LDAP dependencies live outside core requirements.
+    if config is not None and config.get('ldap') and os.path.isfile(root / 'requirements-ldap.txt'):
+        checks.extend(check_requirements(root / 'requirements-ldap.txt', root, required=False))
 
-    if (plugin_dir / 'magma' / 'dist' / 'index.html').is_file():
+    if os.path.isfile(plugin_dir / 'magma' / 'dist' / 'index.html'):
         checks.append(Check('web-ui', 'PASS', 'Magma dist/index.html is present.'))
     else:
-        checks.append(Check('web-ui', 'FAIL', 'The built Magma web interface is missing.',
+        checks.append(Check('web-ui', 'WARN', 'The built Magma web interface is missing; the server starts without it.',
                             'After installing dependencies and plugins, run: python3 server.py --build'))
-        checks.append(check_tool('Node.js', ['node', '--version'], 'Install a Node.js version supported by plugins/magma.', node_constraints(root), True))
+        checks.append(check_tool('Node.js', ['node', '--version'], 'Install a Node.js version supported by plugins/magma.'))
         checks.append(check_tool('npm', ['npm', '--version'], 'Install npm to build the Magma web interface.'))
-    checks.append(check_tool('Go', ['go', 'version'], 'Install Go meeting the go directive in plugins/sandcat/gocat/go.mod.', go_constraints(root)))
+    checks.append(check_tool('Go', ['go', 'version'], 'Install Go to compile Go-based agents; see the README requirements.'))
 
     for directory in ('conf', 'data', 'data/results', 'data/payloads'):
         path = root / directory
-        accessible = path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
+        accessible = os.path.isdir(path) and os.access(path, os.R_OK | os.W_OK | os.X_OK)
         checks.append(Check(directory, 'PASS' if accessible else 'FAIL',
                             'Directory access check passed.' if accessible else 'Directory is missing or not accessible for reading/writing.',
                             '' if accessible else 'Restore this directory and grant the server user access.'))

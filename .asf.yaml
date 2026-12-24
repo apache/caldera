@@ -47,7 +47,7 @@ github:
     allow_update_branch: true
 
   dependabot_alerts: true
-  dependabot_updates: false
+  dependabot_updates: true
 
   # --- OPTIONAL self-serve branch protection (enable once the project agrees on required checks) ----
   protected_branches:
@@ -56,7 +56,7 @@ github:
          required_approving_review_count: 1
          dismiss_stale_reviews: true
        required_status_checks:
-         strict: true
+         strict: false
          contexts:
            - Code Quality
            - Security Checks
