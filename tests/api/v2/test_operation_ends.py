@@ -517,6 +517,7 @@ class TestRunningCommand:
     saves at the end has the answer. This does not depend on what ends the operation."""
 
     LONGEST = 3 * MINUTE  # what a command may take
+    LATEST = 45  # seconds after its timeout and the longest pause of the agent at which an answer still counts
     WAYS = [*itertools.product(('set_state', 'stop_legacy'), FINISHED), ('time_is_up', None)]
 
     async def end(self, user, operation, way, state):
@@ -618,6 +619,76 @@ class TestRunningCommand:
         await user.wait_for_end(operation, 10 * MINUTE)
         assert self.saved_log(operation, tmp_path)['run 0']['status'] == 0
 
+    async def test_answer_that_comes_just_after_the_timeout_counts(self, user, deploy, tmp_path):
+        """The command takes its whole timeout, and the answer comes after the longest time between two calls."""
+        agent = await deploy(seconds=NEVER)
+        operation = await user.start()
+        await user.wait_until(lambda: agent.commands)
+        [link] = (await user.find(operation)).chain
+        [known] = await BaseService.get_service('data_svc').locate('agents', dict(paw='one'))
+        await user.stop(operation)
+        await user.clock.pass_time(link.executor.timeout + known.sleep_max + self.LATEST)
+        await agent.answer(SimpleNamespace(id=link.id))
+        await user.wait_for_end(operation, 10 * MINUTE)
+        assert self.saved_log(operation, tmp_path)['run 0']['status'] == 0
+
+    @planners
+    async def test_agent_that_falls_silent_after_the_stop_is_not_awaited(self, user, deploy, planner):
+        await change_steps(cleanup=['undo %s'], timeout=2 * HOUR)
+        agent = await deploy(seconds=NEVER)
+        operation = await user.start(planner)
+        await user.clock.pass_time(MINUTE)
+        await user.stop(operation)
+        await user.clock.pass_time(MINUTE)
+        agent.on = False
+        await user.wait_for_end(operation, 10 * MINUTE)
+
+    @pytest.mark.parametrize('api', ['v2', 'legacy'])
+    @planners
+    async def test_running_command_that_is_discarded_is_not_awaited(self, user, deploy, planner, api):
+        """This is how a user ends the wait for a command with a long timeout. The agent gets its clean-up then."""
+        await change_steps(cleanup=['undo %s'], timeout=2 * HOUR)
+        agent = await deploy(seconds=NEVER)
+        operation = await user.start(planner)
+        await user.clock.pass_time(MINUTE)
+        await user.stop(operation)
+        await user.clock.pass_time(10 * MINUTE)
+        [link] = await user.links(operation)
+        assert await user.look(operation) == ('cleanup', False) and agent.commands == ['run 0']
+        agent.seconds, discard = 1, Link().states['DISCARD']
+        if api == 'v2':
+            await user.ask('PATCH', 'operations/%s/links/%s' % (operation, link['id']), json=dict(status=discard))
+        else:
+            assert await user.ask_legacy('PUT', 'chain', link_id=link['id'], status=discard)
+        assert await user.wait_for_end(operation, 10 * MINUTE) <= MINUTE
+        assert (await user.look(operation))[0] == 'finished' and agent.commands == ['run 0', 'undo a0']
+
+    async def test_clean_up_without_an_answer_is_not_awaited_twice(self, user, deploy):
+        """The server stops and starts while the agent cleans up. The clean-up has its own time limit."""
+        await change_steps(cleanup=['undo %s'], timeout=2 * HOUR)
+        agent = await deploy(loses=['undo a0'])
+        operation = await user.start()
+        await user.wait_until(lambda: agent.done)
+        await user.stop(operation)
+        await user.wait_until(lambda: 'undo a0' in agent.commands)
+        await user.restart_the_server()
+        await user.wait_for_end(operation, 10 * MINUTE)
+
+    async def test_command_that_a_stop_discards_is_not_awaited(self, user, deploy):
+        """The operation ended by itself and waits for an added command, but the agent calls rarely. Then the user stops it."""
+        agent = await deploy(seconds=20)
+        await user.ask('PATCH', 'agents/one', json=dict(sleep_min=HOUR // 2, sleep_max=HOUR // 2))
+        operation = await user.start()
+        await user.wait_until(lambda: len(agent.commands) == STEPS - 1)
+        agent.pause = HOUR // 2
+        await self.wait_for_the_last_step(user, agent)
+        await self.add(user, operation)
+        await user.clock.pass_time(2 * MINUTE)
+        assert await user.look(operation) == ('running', False)
+        await user.stop(operation)
+        assert await user.wait_for_end(operation, HOUR) <= MINUTE
+        assert 'added' not in agent.commands
+
     @pytest.mark.parametrize('way', ['added', 'approved'])
     async def test_command_given_during_the_wait_gets_its_whole_time(self, user, deploy, way):
         """The operation ended by itself and waits for a long command. Just before that one ends, the user adds another command, or
@@ -645,6 +716,33 @@ class TestRunningCommand:
         done = dict(agent.done)
         assert not [command for command in done['added'] if command.startswith('undo')]
         assert 'undo added' in done and 'undo long' in done
+
+    async def test_time_without_a_server_does_not_count_for_a_command_that_nobody_fetched(self, user, deploy):
+        """The goal is reached and the operation waits for an added command, but the server stops before the agent gets it."""
+        await change_steps(cleanup=['undo %s'], parsers=[ParserEntry(module=__name__, parserconfigs=[])])
+        [objective] = await BaseService.get_service('data_svc').locate('objectives')
+        objective.goals = [Goal(target='host.answer', value='done', count=1)]
+        agent = await deploy(seconds=20)
+        operation = await user.start()
+        await user.wait_until(lambda: agent.commands)
+        await user.clock.pass_time(17)
+        await self.add(user, operation)
+        await user.clock.pass_time(5)
+        agent.on = False
+
+        async def _call_again_once_the_operation_goes_on():
+            for goes_on in (False, True):
+                while bool(running_operations()) != goes_on:
+                    await asyncio.sleep(1)
+            await asyncio.sleep(10)
+            assert 'added' not in agent.commands
+            agent.on = True
+            await agent.work()
+
+        agent.task = asyncio.ensure_future(_call_again_once_the_operation_goes_on())
+        await user.restart_the_server(off=2 * HOUR)
+        await user.wait_for_end(operation, 10 * MINUTE)
+        assert 'undo added' not in dict(agent.done)['added'] and 'undo added' in agent.commands
 
     @pytest.mark.parametrize('number', [10 ** 12, 10 ** 400], ids=lambda number: '%d digits' % len(str(number)))
     async def test_any_number_of_seconds_can_be_awaited(self, user, deploy, number):
