@@ -146,6 +146,7 @@ class TcpSessionHandler(BaseWorld):
         try:
             profile = await self._handshake(reader)
         except Exception as e:
+            writer.transport.abort()
             self.log.debug('Handshake failed: %s' % e)
             return
         profile['executors'] = [e for e in profile['executors'].split(',') if e]

@@ -162,8 +162,10 @@ class TestTcpSessionHandler:
 
     async def test_accept_err(self, tcp_c2):
         with mock.patch.object(TcpSessionHandler, '_handshake', side_effect=Exception('mock exception')):
-            await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=_MockWriter())
+            writer = mock.Mock()
+            await tcp_c2.tcp_handler.accept(reader=_MockReader(), writer=writer)
             assert len(tcp_c2.tcp_handler.sessions) == 0
+            assert writer.transport.abort.called
 
     async def test_send_no_session(self, tcp_c2):
         status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(session_id=999999, cmd='whoami', timeout=1)
