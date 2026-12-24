@@ -149,9 +149,14 @@ class TcpSessionHandler(BaseWorld):
             writer.transport.abort()
             self.log.debug('Handshake failed: %s' % e)
             return
-        profile['executors'] = [e for e in profile['executors'].split(',') if e]
-        profile['contact'] = 'tcp'
-        agent, _ = await self.services.get('contact_svc').handle_heartbeat(**profile)
+        try:
+            profile['executors'] = [e for e in profile['executors'].split(',') if e]
+            profile['contact'] = 'tcp'
+            agent, _ = await self.services.get('contact_svc').handle_heartbeat(**profile)
+        except Exception as e:
+            writer.transport.abort()
+            self.log.error('Checking in a new client failed: %r', e)
+            return
         new_session = TCPSession(id=secrets.randbelow(SESSION_ID_LIMIT), paw=agent.paw, reader=reader, writer=writer)
         self.sessions.append(new_session)
         await self.send(new_session.id, agent.paw, timeout=5)

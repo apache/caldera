@@ -167,6 +167,14 @@ class TestTcpSessionHandler:
             assert len(tcp_c2.tcp_handler.sessions) == 0
             assert writer.transport.abort.called
 
+    @pytest.mark.parametrize('profile', [{}, 5, 'text', dict(executors=5), dict(executors='sh', paw=5)], ids=str)
+    async def test_client_without_a_usable_profile_is_disconnected(self, tcp_c2, caplog, profile):
+        writer = mock.Mock()
+        await tcp_c2.tcp_handler.accept(_stream(json.dumps(profile).encode() + b'\n'), writer)
+        assert tcp_c2.tcp_handler.sessions == []
+        assert writer.transport.abort.called
+        assert 'Checking in a new client failed' in caplog.text
+
     async def test_send_no_session(self, tcp_c2):
         status, pwd, response, agent_time = await tcp_c2.tcp_handler.send(session_id=999999, cmd='whoami', timeout=1)
         assert status == 1
