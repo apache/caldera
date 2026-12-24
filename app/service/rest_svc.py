@@ -42,6 +42,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.config_util import CONTACT_SECRETS, select_ability_ids
+from app.utility.object_files import find_object_file
 
 # The fields of an ability that the legacy API and older files have, and the names that the v2 API writes for the same values. A
 # file can have a value only under one of its names.
@@ -644,7 +645,7 @@ class RestService(RestServiceInterface, BaseService):
             f.write(yaml.dump(content))
 
     async def _get_file_path(self, planner_id):
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % planner_id, location='data')
+        file_path = await find_object_file(self.get_service('file_svc'), planner_id, 'planners')
         if not file_path:
             file_path = 'data/planners/%s.yml' % planner_id
         return file_path
@@ -787,8 +788,7 @@ class RestService(RestServiceInterface, BaseService):
         if search is None or not await data_svc.locate(ram_key, match=search):
             return 'Delete action completed'
         # look only in this type's folders (data/<ram_key>, plugins/*/data/<ram_key>): another type may use the id
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
-                                                                         location=ram_key)
+        file_path = await find_object_file(self.get_service('file_svc'), str(data.get(identifier)), ram_key)
         if not file_path and self._is_file_id(data.get(identifier)):
             file_path = 'data/%s/%s.yml' % (ram_key, data.get(identifier))
         if file_path and os.path.exists(file_path):
@@ -817,7 +817,7 @@ class RestService(RestServiceInterface, BaseService):
         """
         if not adv.get('id') or not adv['id']:
             adv['id'] = str(uuid.uuid4())
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='adversaries')
+        file_path = await find_object_file(self.get_service('file_svc'), adv['id'], 'adversaries')
         if file_path:
             # exists
             current_adv = dict(self.strip_yml(file_path)[0])
@@ -874,7 +874,7 @@ class RestService(RestServiceInterface, BaseService):
         if not isinstance(ab.get('requirements'), (list, type(None))):
             raise ma.ValidationError(dict(requirements=['Not a valid list.']))
 
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % ab['id'], location='abilities')
+        file_path = await find_object_file(self.get_service('file_svc'), ab['id'], 'abilities')
         stored = copy.deepcopy(earlier) if earlier else dict(self.strip_yml(file_path)[0][0]) if file_path else {}
         content = {**self._rename_ability_fields(stored, ab), **ab}
         await self._check_ability(content)  # first: parsers can only be added to executors in the right form
@@ -941,7 +941,7 @@ class RestService(RestServiceInterface, BaseService):
         :rtype: Ability
         """
         data_svc = self.get_service('data_svc')
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % content['id'], location='abilities')
+        file_path = await find_object_file(self.get_service('file_svc'), content['id'], 'abilities')
         found_abilities = await data_svc.locate('abilities', dict(ability_id=content['id'])) if file_path else []
         allowed = found_abilities[0].access if found_abilities else self._get_allowed_from_access(access)
         if not file_path:
@@ -980,7 +980,7 @@ class RestService(RestServiceInterface, BaseService):
     async def _persist_item(self, access, object_class_name, object_class, item):
         if not item.get('id') or not item['id']:
             item['id'] = str(uuid.uuid4())
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % item['id'], location=object_class_name)
+        file_path = await find_object_file(self.get_service('file_svc'), item['id'], object_class_name)
         if file_path:
             current_item = dict(self.strip_yml(file_path)[0])
             allowed = (await self.get_service('data_svc').locate(object_class_name, dict(id=item['id'])))[0].access

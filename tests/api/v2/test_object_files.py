@@ -114,7 +114,8 @@ WAYS = {way: kind for way, kind in WAYS.items() if kind in KINDS}
 
 OF_THE_OTHER_TEAM = 'one'
 NEW_IDS = ('one-2', 'o_ne', 'o-ne', 'o')  # also what is left of an old id when its sign is replaced or cut at
-OLD_IDS = tuple('o%sne' % sign for sign in string.punctuation + ' \u00e9' if not _is_new_id('o%sne' % sign))
+NAME_OF_ITS_FILE = 'own.yml'  # an id with the ending of the file, which has no second one
+OLD_IDS = (*('o%sne' % sign for sign in string.punctuation + ' \u00e9' if not _is_new_id('o%sne' % sign)), 'o.yml', NAME_OF_ITS_FILE)
 NOT_IN_A_ROUTE = {'{', '}'}  # aiohttp finds no route for a path with such a sign
 
 
@@ -141,7 +142,7 @@ class Stored:
     def path(kind, object_id):
         """An id with a slash cannot be the name of a file, so that file has another name."""
         folder = os.path.join('data', kind, FILES[kind][1].get('tactic', ''))
-        return os.path.join(folder, '%s.yml' % object_id.replace('/', ',,'))
+        return os.path.join(folder, object_id if object_id == NAME_OF_ITS_FILE else '%s.yml' % object_id.replace('/', ',,'))
 
     async def seed(self, kinds):
         for kind in kinds:
@@ -219,7 +220,7 @@ async def stored(tmp_path, monkeypatch):
 class TestObjectFiles:
     def test_tables_match_the_app(self):
         assert KINDS == set(FILES) and len(KINDS) >= 5
-        assert len(WAYS) >= 18 and len(OLD_IDS) >= 32
+        assert len(WAYS) >= 18 and len(OLD_IDS) >= 34
         assert set(BODIES) <= set(WAYS) and set(REFUSED) <= set(WAYS)
 
     @pytest.mark.parametrize('way', WAYS)
@@ -246,3 +247,13 @@ class TestObjectFiles:
                 assert (own & set(after) == set()) == deletes, object_id
                 expected.pop(object_id) if deletes else expected.update({object_id: 'changed %s' % object_id})
         assert await stored.texts_after_restart(kind) == sorted(expected.items())
+
+    async def test_stopping_conditions_go_to_the_file_of_the_planner(self, stored):
+        """The legacy request names the planner by its name, not by its id."""
+        await stored.seed({'planners'})
+        for object_id in (*NEW_IDS, *OLD_IDS):
+            if '/' not in object_id:
+                before = stored.everything()
+                await stored.rest_svc.update_planner(dict(name=object_id, stopping_conditions=[]))
+                after = stored.everything()
+                assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {('file', stored.path('planners', object_id))}

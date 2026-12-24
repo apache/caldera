@@ -29,6 +29,7 @@ from base64 import b64encode, b64decode
 from app.api.v2.errors import DataValidationError
 from app.api.v2.responses import JsonHttpBadRequest
 from app.utility.base_world import BaseWorld
+from app.utility.object_files import find_object_file, holds_object
 
 
 DEFAULT_LOGGER_NAME = 'rest_api_manager'
@@ -168,25 +169,15 @@ class BaseApiManager(BaseWorld):
         await self._data_svc.remove(ram_key, {id_property: identifier})
 
     async def remove_object_from_disk_by_id(self, identifier: str, ram_key: str):
-        _, file_path = await self._file_svc.find_file_path(f'{identifier}.yml', location=ram_key)
+        file_path = await find_object_file(self._file_svc, identifier, ram_key)
         if not file_path:
             # A disk that ignores upper and lower case opens a file by a name that is not in its folder's list. That file
             # can belong to another object, so its content decides.
             path = os.path.join('data', ram_key, f'{identifier}.yml')
-            if os.path.exists(path) and self._is_file_of_object(path, identifier):
+            if os.path.exists(path) and holds_object(path, identifier):
                 file_path = path
         if file_path:
             os.remove(file_path)
-
-    def _is_file_of_object(self, file_path: str, identifier: str) -> bool:
-        try:
-            contents = self.strip_yml(file_path)
-        except (OSError, ValueError, yaml.YAMLError) as e:
-            self.log.warning('%s stays, it cannot be read: %s', file_path, e)
-            return False
-        entries = [entry for content in contents for entry in (content if isinstance(content, list) else [content])]
-        return any(isinstance(entry, dict) and identifier in [v for k, v in entry.items() if str(k).endswith('_id') or k == 'id']
-                   for entry in entries)
 
     @staticmethod
     def _sanitize_id(obj_id) -> str:
@@ -210,7 +201,7 @@ class BaseApiManager(BaseWorld):
     async def _get_existing_object_file_path(self, identifier: str, ram_key: str) -> str:
         """Find file path for existing object (by id). The file is named after the id as it is, also when an earlier
         version has saved it with characters that the id of a new object may not have."""
-        _, file_path = await self._file_svc.find_file_path(f'{identifier}.yml', location=ram_key)
+        file_path = await find_object_file(self._file_svc, identifier, ram_key)
         if not file_path:
             if os.path.basename(identifier) != identifier:
                 raise DataValidationError(message='Invalid id: it cannot be the name of a file', name='id', value=identifier)
