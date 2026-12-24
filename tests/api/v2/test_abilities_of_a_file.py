@@ -209,7 +209,7 @@ class TestAbilitiesOfAFile:
     @pytest.mark.parametrize('tactic', ['discovery', 'impact'])
     async def test_an_id_that_is_twice_in_the_file_is_refused(self, refused, tactic):
         """Also if the two would get files in different folders."""
-        assert 'same' in await refused([ability('same'), ability('other'), ability('same') | dict(tactic=tactic)])
+        assert 'more than once: same' in await refused([ability('same'), ability('other'), ability('same') | dict(tactic=tactic)])
 
     @pytest.mark.parametrize('wrong', [
         'text', ['text'], dict(name='no more'), ability('no/path'), ability('a') | dict(tactic='../..'), ability('a') | dict(executors=[]),
