@@ -185,9 +185,9 @@ async def test_a_login_ends_when_its_user_changes_teams(start, config):
 
 
 async def test_a_login_ends_when_it_does_not_hold_its_page(start, config, monkeypatch):
-    """The logins of earlier versions do not. Behind a proxy the server may need that page, so everybody logs in once after the update."""
-    with monkeypatch.context() as earlier:
-        earlier.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
+    """Behind a proxy the server may need that page, so the user of such a login logs in again."""
+    with monkeypatch.context() as patch:
+        patch.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
         cookie = await (await start(config)).login('red')
     server = await start(config)
     assert not await server.accepts(cookie)

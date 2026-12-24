@@ -16,7 +16,7 @@
 # under the License.
 
 """A user's login counts for a change only when a page of this server sends it. The routes come from the running app, so a
-new one is checked without a change here. A program with an API key or without a page can send changes as before."""
+new one is checked without a change here. A program with an API key or without a page can send changes too."""
 
 import re
 from http import HTTPStatus
@@ -146,8 +146,8 @@ async def test_a_payload_is_taken_from_own_pages_only(ask, log_in, own_page, mon
 async def test_a_login_without_its_page_counts_for_no_route(api_v2_client, any_body, ask, log_in, monkeypatch):
     """Else its user could read everything, and learn only from a refused change that a new login is needed. The requests name
     another page, so that no change is made, whatever the login is worth."""
-    with monkeypatch.context() as earlier:
-        earlier.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
+    with monkeypatch.context() as patch:
+        patch.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
         login = await log_in()
     requests = set(_all_requests(api_v2_client.app))
     answers = {request: [(await ask(*request, caller, headers=dict(Origin=OTHER_PAGE))).status for caller in (None, login)] for request in sorted(requests)}

@@ -412,7 +412,7 @@ class LoginPolicy(SessionIdentityPolicy):
     """Keeps beside the user from which page the login came: behind a proxy the server may not know its own address."""
 
     async def identify(self, request):
-        """A login without that page is one of an earlier version. It has ended, so that its user logs in again."""
+        """A login without that page has ended, so that its user logs in again."""
         return await super().identify(request) if LOGIN_PAGE in await get_session(request) else None
 
     async def remember(self, request, response, identity, **kwargs):
