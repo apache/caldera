@@ -234,6 +234,11 @@ class TestRestApiTeams:
         resp = await api_v2_client.get(f'/api/v2/operations/{operation.id}', headers=KEYS['red'])
         assert [link['status'] for link in (await resp.json())['chain']] == [link.status for link in sent.values()]
 
+    async def test_exfiltrated_files_of_an_operation(self, api_v2_client, teams):
+        for operation_id, status in ((teams['red']['operation'].id, HTTPStatus.OK), ('unknown', HTTPStatus.NOT_FOUND)):
+            resp = await api_v2_client.post('/api/rest', headers=KEYS['red'], json=dict(index='exfil_files', operation_id=operation_id))
+            assert resp.status == status
+
     @pytest.mark.parametrize('caller, other', PAIRS)
     async def test_applying_a_link_needs_the_callers_team(self, api_v2_client, teams, caller, other):
         for team, expected in ((other, HTTPStatus.FORBIDDEN), (caller, HTTPStatus.OK)):

@@ -1038,6 +1038,8 @@ class RestService(RestServiceInterface, BaseService):
             return False
 
     async def _get_operation_exfil_folders(self, operation_id):
-        op = (await self.get_service('data_svc').locate('operations', match=dict(id=operation_id)))[0]
+        operations = await self.get_service('data_svc').locate('operations', match=dict(id=operation_id))
+        if not operations:
+            raise web.HTTPNotFound(body='Operation not found')
         # an agent names the folder of its files host-paw, or only paw
-        return [name for a in op.agents for name in ('%s-%s' % (a.host, a.paw), a.paw)]
+        return [name for a in operations[0].agents for name in ('%s-%s' % (a.host, a.paw), a.paw)]
