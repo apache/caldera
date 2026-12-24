@@ -896,9 +896,13 @@ class RestService(RestServiceInterface, BaseService):
             raise ma.ValidationError(twice)
         if not isinstance(ab.get('requirements'), (list, type(None))):
             raise ma.ValidationError(dict(requirements=['Not a valid list.']))
+        wrong_flags = self.get_service('data_svc').convert_ability_flags(ab)
+        if wrong_flags:
+            raise ma.ValidationError(wrong_flags)
 
         file_path = await find_object_file(self.get_service('file_svc'), ab['id'], 'abilities')
         stored = copy.deepcopy(earlier) if earlier else dict(self.strip_yml(file_path)[0][0]) if file_path else {}
+        self.get_service('data_svc').convert_ability_flags(stored)
         content = {**self._rename_ability_fields(stored, ab), **ab}
         await self._check_ability(content)  # first: parsers can only be added to executors in the right form
         parsers = self._get_parsers(stored)

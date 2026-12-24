@@ -427,7 +427,8 @@ class DataService(DataServiceInterface, BaseService):
                     if type(ab) is not dict:
                         self.log.error(f'Malformed ability file {filename}. Expected ability entry to be a dictionary, received {type(ab)} instead.')
                         continue
-                    self._convert_ability_flags(ab)
+                    for name, messages in self.convert_ability_flags(ab).items():
+                        self.log.warning(f'Ability {ab.get("id")} in {filename} has the default for "{name}": {" ".join(messages)}')
                     ability_id = ab.pop('id', None)
                     if ability_id is not None and type(ability_id) is not str:
                         ability_id = str(ability_id)
@@ -460,11 +461,18 @@ class DataService(DataServiceInterface, BaseService):
             self.log.exception(f'Failed to load ability file {filename}: {e}')
 
     @staticmethod
-    def _convert_ability_flags(ability_data: dict):
-        """Converts flags given as text in place, as the schema does: "false" would count as true."""
+    def convert_ability_flags(ability_data: dict) -> dict:
+        """Converts flags given as text in place, as the schema does: "false" would count as true. A value that is neither true nor
+        false is taken out, so that the ability has the default. Returns the messages for these values by the names of the flags."""
+        errors = {}
         for name, field in Ability.schema.fields.items():
             if isinstance(field, ma.fields.Boolean) and ability_data.get(name) is not None:
-                ability_data[name] = field.deserialize(ability_data[name])
+                try:
+                    ability_data[name] = field.deserialize(ability_data[name])
+                except ma.ValidationError as e:
+                    del ability_data[name]
+                    errors[name] = e.messages
+        return errors
 
     async def convert_v0_ability_executor(self, ability_data: dict):
         """Checks if ability file follows v0 executor format, otherwise assumes v1 ability formatting."""

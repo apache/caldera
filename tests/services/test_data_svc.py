@@ -24,6 +24,7 @@ import pathlib
 import sys
 import traceback
 
+import marshmallow as ma
 import pytest
 import yaml
 
@@ -47,6 +48,7 @@ from app.service.file_svc import FileSvc
 from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.wrong_kinds import KINDS
 
 
 PAYLOAD_CONFIG_YAMLS = {
@@ -480,6 +482,30 @@ class TestDataService:
             await self._store_with_id(data_svc, 'operations', 'removed', red, source)
             await data_svc.remove('operations', dict(id='removed'))
         assert fact.access == BaseWorld.Access.APP
+
+    @pytest.mark.parametrize('value', [*KINDS.values(), '', [], {}, 'maybe', 0, 'no', 1.5])
+    async def test_ability_file_with_any_value_for_its_flags_is_loaded(self, data_svc, tmp_path, value):
+        """Every flag of an ability, found in its schema. A value that is no flag counts as none, and a line in the log names it. The
+        other abilities in the file are loaded too."""
+        flags = [name for name, field in Ability.schema.fields.items() if isinstance(field, ma.fields.Boolean)]
+        assert len(flags) >= 3, 'Fewer than on the day this test was written.'
+        (tmp_path / 'discovery').mkdir()
+        path, defaults = tmp_path / 'discovery' / 'flags.yml', Ability(ability_id='default')
+        for flag in flags:
+            data_svc, field = copy.copy(data_svc), Ability.schema.fields[flag]
+            data_svc.ram = dict(abilities=[])
+            path.write_text(yaml.dump([dict(id='first', name='first', tactic='discovery', executors=[], **{flag: value}),
+                                       dict(id='second', name='second', tactic='discovery', executors=[])]))
+            with patch.object(data_svc, 'log') as log:
+                await data_svc.load_ability_file(str(path), BaseWorld.Access.RED)
+            assert [ability.ability_id for ability in data_svc.ram['abilities']] == ['first', 'second'], flag
+            try:
+                expected, warnings = field.deserialize(value) if value is not None else None, 0
+            except ma.ValidationError:
+                expected, warnings = getattr(defaults, flag), 1
+            assert getattr(data_svc.ram['abilities'][0], flag) is expected, flag
+            assert log.warning.call_count == warnings and all(part in str(log.warning.call_args) for part in [flag, 'first'] * warnings)
+            assert not log.exception.called
 
     @pytest.mark.parametrize('value, expected', [('false', False), ('true', True), (False, False), (True, True), (None, None)])
     async def test_load_ability_file_converts_flags(self, data_svc, value, expected):

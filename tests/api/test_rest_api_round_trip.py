@@ -681,6 +681,26 @@ class TestLegacyApiRoundTrip:
                 assert (await legacy_api.send('PUT', 'abilities', copy.deepcopy(body)))[0] == 200, content
                 assert await legacy_api.get_lost_objects() == [], content
 
+    async def test_a_flag_of_an_ability_is_true_or_false(self, legacy_api):
+        """Any other value is refused by the name of the flag. One in the file is no reason to refuse a request without this flag."""
+        (_, body) = FILES['abilities']
+        flags = [name for name, field in Ability.schema.fields.items() if isinstance(field, ma.fields.Boolean)]
+        path = next(pathlib.Path('data', 'abilities').rglob('*.yml'))
+        assert len(flags) >= 3, 'Fewer than on the day this test was written.'
+        for flag in flags:
+            for wrong in ('maybe', '', [], 5):
+                before = await legacy_api.get_state()
+                assert await legacy_api.send('PUT', 'abilities', {**body, flag: wrong}) == (400, {flag: ['Not a valid boolean.']})
+                assert await legacy_api.get_state() == before
+                path.write_text(yaml.dump([{**body, flag: wrong}]))
+                assert (await legacy_api.send('PUT', 'abilities', _leave_out({**body, flag: None}, (flag,))))[0] == 200
+                assert flag not in yaml.safe_load(path.read_text())[0]
+                await legacy_api.reset()
+            for text, value in (('false', False), ('true', True)):
+                status, answer = await legacy_api.send('PUT', 'abilities', {**body, flag: text})
+                assert (status, answer[0][flag]) == (200, value)
+            await legacy_api.reset()
+
     @BOTH_FORMS
     async def test_an_ability_can_be_twice_in_a_bulk_save(self, legacy_api):
         """The second one changes what the first one saved, whether the ability is new or not."""
