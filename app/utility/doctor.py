@@ -133,22 +133,106 @@ def load_config(root, environment):
     return config, checks
 
 
-def check_tool(name, command, remedy):
+def version_satisfies(version, constraints):
+    """Evaluate numeric runtime ranges; return None for unsupported syntax.
+
+    Supports comparator conjunctions, || alternatives and npm caret ranges.
+    Wildcards, prereleases and other npm syntax are deliberately unchecked.
+    """
+    def numeric(value):
+        if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', value):
+            raise ValueError
+        return tuple(int(p) for p in value.split('.')) + ((0,) if value.count('.') == 1 else ())
+
+    try:
+        installed = numeric(version)
+        alternatives = []
+        for alternative in constraints.split('||'):
+            matches = []
+            for token in alternative.split():
+                match = re.fullmatch(r'(\^|>=|<=|>|<|=)?(\d+\.\d+(?:\.\d+)?)', token)
+                if not match:
+                    return None
+                operator, target = match.groups()
+                bound = numeric(target)
+                if operator == '^':
+                    if target.count('.') != 2:
+                        return None
+                    index = next((i for i, part in enumerate(bound) if part), 2)
+                    upper = bound[:index] + (bound[index] + 1,) + (0,) * (2 - index)
+                    matches.append(bound <= installed < upper)
+                else:
+                    matches.append({'>=': installed >= bound, '>': installed > bound,
+                                    '<=': installed <= bound, '<': installed < bound,
+                                    '=': installed == bound, None: installed == bound}[operator])
+            if not matches:
+                return None
+            alternatives.append(all(matches))
+        return any(alternatives)
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def node_constraints(root):
+    """Read requirements of the checked-out UI, rather than hardcoding Vite versions.
+
+    A range which cannot be read is None, so that the other one is still checked.
+    """
+    def read(name, *keys, default=None):
+        try:
+            value = json.loads((root / 'plugins' / 'magma' / name).read_text(encoding='utf-8'))
+            for key in keys[:-1]:
+                value = value.get(key, {})
+            value = value.get(keys[-1], default)
+        except (OSError, ValueError, AttributeError, RecursionError):
+            return None
+        return value if isinstance(value, str) else None
+
+    vite = read('package-lock.json', 'packages', 'node_modules/vite', 'engines', 'node')
+    declared = read('package.json', 'engines', 'node', default='')  # Magma does not have to declare one
+    return [vite] if declared == '' else [vite, declared]
+
+
+def go_constraints(root):
+    """Read the oldest Go version which Sandcat's module accepts."""
+    try:
+        module = (root / 'plugins' / 'sandcat' / 'gocat' / 'go.mod').read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return [None]
+    match = re.search(r'^go\s+(\d+\.\d+(?:\.\d+)?)\s*$', module, re.MULTILINE)
+    return [f'>={match.group(1)}'] if match else [None]
+
+
+def check_tool(name, command, remedy, constraints=()):
     """Probe only fixed version commands, without a shell or network requests."""
     executable = shutil.which(command[0])
     if executable is None:
         return Check(name, 'WARN', f'{name} is not available on PATH.', remedy)
+    # Keep go from downloading or switching to the toolchain which a go.mod or go.work asks for.
+    environment = {**os.environ, 'GOTOOLCHAIN': 'local'}
     try:
         result = subprocess.run(
             [executable, *command[1:]], capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=5, check=False,
+            encoding='utf-8', errors='replace', timeout=5, check=False, env=environment,
         )
     except (OSError, subprocess.TimeoutExpired):
         return Check(name, 'WARN', f'Could not query the {name} version.', remedy)
-    match = re.search(r'\d+\.\d+(?:\.\d+)?', result.stdout)
+    # A prerelease such as v24.0.0-rc.1 or go1.25rc1 is not compared with the ranges.
+    prefix = r'go version go' if command[0] == 'go' else r'v?'
+    match = re.match(prefix + r'(\d+\.\d+(?:\.\d+)?)(?=\s|$)', result.stdout)
     if result.returncode or not match:
         return Check(name, 'WARN', f'Could not determine the {name} version.', remedy)
-    return Check(name, 'PASS', f'{name} {match.group(0)} is available.')
+    installed = match.group(1)
+    outcomes = {constraint: version_satisfies(installed, constraint) for constraint in constraints}
+    unmet = [constraint for constraint, outcome in outcomes.items() if outcome is False]
+    if unmet:  # certain, whatever the ranges which could not be checked say
+        return Check(name, 'WARN', f'{name} {installed} does not satisfy {" and ".join(unmet)}.', remedy)
+    if None in constraints:
+        return Check(name, 'WARN', f'{name} {installed} is available; not all version requirements could be read.', remedy)
+    if None in outcomes.values():
+        return Check(name, 'WARN', f'{name} {installed} is available; the doctor cannot evaluate all version requirements.', remedy)
+    satisfied = f' and satisfies {" and ".join(constraints)}' if constraints else ''
+    return Check(name, 'PASS', f'{name} {installed} is available{satisfied}.')
 
 
 def check_plugin(path, enabled):
@@ -209,9 +293,11 @@ def diagnose(root, environment='local'):
     else:
         checks.append(Check('web-ui', 'WARN', 'The built Magma web interface is missing; the server starts without it.',
                             'After installing dependencies and plugins, run: python3 server.py --build'))
-        checks.append(check_tool('Node.js', ['node', '--version'], 'Install a Node.js version supported by plugins/magma.'))
+        checks.append(check_tool('Node.js', ['node', '--version'], 'Install a Node.js version supported by plugins/magma.',
+                                 node_constraints(root)))
         checks.append(check_tool('npm', ['npm', '--version'], 'Install npm to build the Magma web interface.'))
-    checks.append(check_tool('Go', ['go', 'version'], 'Install Go to compile Go-based agents; see the README requirements.'))
+    checks.append(check_tool('Go', ['go', 'version'], 'Install Go to compile Go-based agents, in the version plugins/sandcat/gocat/go.mod asks for.',
+                             go_constraints(root)))
 
     for directory in ('conf', 'data', 'data/results', 'data/payloads'):
         path = root / directory

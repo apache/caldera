@@ -140,8 +140,14 @@ python3 -B -m app.utility.doctor -E default --json
 The doctor checks the server platform, Python version, installed Python package
 versions, plugin entrypoints, the built Magma interface, and access to the local
 `conf` and data directories. It reports Go availability and, when the interface
-needs building, Node.js and npm availability. Tool versions are displayed; their
-full version constraints are not evaluated.
+needs building, Node.js and npm availability.
+
+Node.js is compared with the versions that Magma and its locked Vite accept, and
+Go with the `go` line in Sandcat's `gocat/go.mod`. A version that does not fit is
+a `WARN`, because the server starts without them. So is a requirement the doctor
+cannot read or evaluate: it understands comparisons such as `>=22.12.0`, caret
+ranges such as `^20.19.0`, and `||` between them. The npm version is only
+displayed. The Go check does not download another toolchain.
 
 It runs without importing the server or executing plugin code, and does not
 install dependencies, generate credentials, or change configuration or operation
