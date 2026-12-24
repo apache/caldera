@@ -95,7 +95,7 @@ RUN pip3 install --break-system-packages --no-cache-dir -r requirements.txt
 # Install lxml for the debrief plugin. svglib is LGPL 3.0, so it is left out.
 RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: lxml==6.2.1
 
-# Install the training plugin's requirements.
+# Install the training plugin's requirements. The debrief plugin needs reportlab from them too.
 RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: -r plugins/training/requirements.txt
 
 # Install the Font Awesome web fonts for the web interface (not part of the source release)

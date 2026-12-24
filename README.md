@@ -145,11 +145,11 @@ LDAP login is optional. To use it, also install the LDAP requirements, which are
 pip3 install -r requirements-ldap.txt
 ```
 
-Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief below. The training plugin is enabled by default and needs its requirements:
+Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief below. The training plugin is enabled by default and needs its requirements. The debrief plugin needs `reportlab` from the same file:
 ```Bash
 pip3 install -r plugins/training/requirements.txt
 ```
-The debrief plugin is enabled by default and does not load without `lxml`:
+The debrief plugin is enabled by default and does not load without `reportlab` and `lxml`:
 ```Bash
 pip3 install lxml==6.2.1
 ```
