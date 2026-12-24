@@ -39,6 +39,7 @@ from asyncio.events import Handle
 from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
+from unittest import mock
 
 import marshmallow as ma
 import pytest
@@ -101,12 +102,14 @@ IN_THE_SHORT_FORM = {
 
 
 def everything():
-    """What is stored: the files, and the abilities in memory with their team. The server looks up the team of a file only if that
-    file exists, so the entry of another one says nothing."""
+    """What is stored: the files, the abilities in memory with their team, and those in the profile with all abilities. The server
+    looks up the team of a file only if that file exists, so the entry of another one says nothing."""
     files = {path: Path(path).read_bytes() for path in glob.glob('data/**', recursive=True, include_hidden=True) if os.path.isfile(path)}
     teams = json.loads(files.pop('data/owner_store', '{}'))
     files['teams'] = {path: team for path, team in teams.items() if path in files}
-    return files, {ability.ability_id: (ability.display, ability.access) for ability in BaseService.get_service('data_svc').ram['abilities']}
+    ram = BaseService.get_service('data_svc').ram
+    in_profiles = {ability_id for adversary in ram['adversaries'] for ability_id in adversary.ability_ids}
+    return files, {ability.ability_id: (ability.display, ability.access) for ability in ram['abilities']}, in_profiles
 
 
 def ability(object_id, **other):
@@ -139,6 +142,24 @@ def refused(send):
         assert everything() == before
         return json.loads(text)['error'] if status in (HTTPStatus.BAD_REQUEST, HTTPStatus.REQUEST_ENTITY_TOO_LARGE) else text
     return send_wrong_file
+
+
+class EndOfRound(Exception):
+    pass
+
+
+async def look_for_changed_files():
+    """One round of the job that loads changed ability files again. It comes within a minute after every upload."""
+    async def sleep(seconds, *args):
+        if asyncio.current_task() is job and seconds:
+            waits.append(seconds)
+            if len(waits) > 1:
+                raise EndOfRound
+        await real_sleep(0 if asyncio.current_task() is job else seconds, *args)
+
+    job, real_sleep, waits = asyncio.current_task(), asyncio.sleep, []
+    with mock.patch('asyncio.sleep', sleep), pytest.raises(EndOfRound):
+        await BaseService.get_service('app_svc').watch_ability_files()
 
 
 async def after_restart():
@@ -298,7 +319,7 @@ class TestAbilitiesOfAFile:
                                (dict(json=AS_SHOWN), HTTPStatus.UNPROCESSABLE_ENTITY), ({}, HTTPStatus.UNPROCESSABLE_ENTITY)):
             answer = await api_v2_client.post(URL + '/upload', headers=KEYS[Access.RED], **kwargs)
             assert answer.status == status, await answer.text()
-        assert everything() == (dict(teams={}), {})
+        assert everything() == (dict(teams={}), {}, set())
 
     async def test_values_that_are_taken_over_count(self, send, refused, monkeypatch):
         """With `<<` an object has the values of another one, too. A short file does not need much memory because of that."""
@@ -350,9 +371,34 @@ class TestAbilitiesOfAFile:
         assert sorted(answer.status for answer in answers.values()) == [HTTPStatus.OK, HTTPStatus.BAD_REQUEST]
         winner, = [access for access, answer in answers.items() if answer.status == HTTPStatus.OK]
         paths = {'data/abilities/%s/%s.yml' % (each['tactic'], each['ability_id']) for each in files[winner]}
-        stored, abilities = everything()
+        stored, abilities, _ = everything()
         assert stored.keys() == paths | {'teams'} and stored['teams'] == dict.fromkeys(paths, winner.name)
         assert {name: access for name, (_, access) in abilities.items()} == {each['ability_id']: winner for each in files[winner]}
+
+    async def test_an_ability_that_is_created_meanwhile(self, api_v2_client, send, monkeypatch):
+        """Another request creates one while a file is stored that has it, too. So the profile with all abilities is filled at that moment."""
+        async def create_another(stored, path):
+            if stored.ability_id == 'two':
+                assert (await api_v2_client.post(URL, json=ability('three'), headers=KEYS[Access.RED])).status == HTTPStatus.OK
+            return await store(stored, path)
+        data_svc = BaseService.get_service('data_svc')
+        store = data_svc.store_with_file
+        monkeypatch.setattr(data_svc, 'store_with_file', create_another)
+        answer = await send([ability('one'), ability('two'), ability('three')])
+        assert answer.status == HTTPStatus.BAD_REQUEST and 'exist already: three' in await answer.text()
+        files, abilities, in_profiles = everything()
+        assert files.keys() == {'data/abilities/discovery/three.yml', 'teams'} and abilities.keys() == in_profiles == {'three'}
+
+    async def test_what_is_not_stored_yet_is_not_loaded(self, send, monkeypatch):
+        """The job that loads changed files looks into every folder, also into the hidden one of an upload."""
+        async def look_first(*args):
+            await look_for_changed_files()
+            seen.append((len(glob.glob('data/abilities/.upload-*/*')), len(BaseService.get_service('data_svc').ram['abilities'])))
+            return await store(*args)
+        seen, store = [], AbilityApiManager._store_all_or_none
+        monkeypatch.setattr(AbilityApiManager, '_store_all_or_none', look_first)
+        assert (await send([ability('one'), ability('two')])).status == HTTPStatus.OK
+        assert seen == [(2, 0)]
 
     async def test_a_server_that_stops_takes_everything_back(self, send, monkeypatch):
         """It cancels the requests that are not done."""
@@ -566,13 +612,15 @@ def many_parts(count):
 class TestLargeFiles:
 
     async def test_none_goes_beyond_the_limit_or_keeps_others_waiting(self, send, monkeypatch):
-        """What is stored never needs more bytes than the limit, and one turn of the event loop has about as much work as for a small file."""
+        """What is stored never needs more bytes than the limit, and one turn of the event loop has about as much work as for a small file,
+        also when the server loads the changed files again."""
         limit, payload = 2 ** 13, 'large.txt'
         Path('data/payloads').mkdir(parents=True)
         Path('data/payloads', payload).write_text('x' * (limit // 3))
-        files = [(limit, *each) for each in large_files(limit - 2000, payload)] + [(size, *each) for size in (limit, 4 * limit) for each in many_parts(80)]
+        files = [(limit, *each) for each in large_files(limit - 2000, payload)] + [(size, *each) for size in (limit, 4 * limit, 16 * limit) for each in many_parts(80)]
         with longest_turn() as small:
             assert (await send(ability('small'))).status == HTTPStatus.OK
+            await look_for_changed_files()
         answers, problems = {}, []
         for limit, name, abilities in files:
             monkeypatch.setattr('app.api.v2.managers.ability_api_manager.MAX_ABILITY_FILE_SIZE', limit)
@@ -580,6 +628,7 @@ class TestLargeFiles:
             file = json.dumps(abilities, ensure_ascii=False).encode()
             with longest_turn() as large:
                 answer = await send(file)
+                await look_for_changed_files()
             stored = sum(os.path.getsize(path) for path in glob.glob('data/abilities/**', recursive=True, include_hidden=True) if os.path.isfile(path))
             answers.setdefault(answer.status, []).append(name)
             if stored > limit or large['calls'] > 2 * small['calls']:
@@ -587,6 +636,7 @@ class TestLargeFiles:
         assert problems == []
         assert {name.split()[0] for name in answers.pop(HTTPStatus.BAD_REQUEST)} == {'ability_id', 'tactic'}  # names of files and folders
         assert answers.keys() == {HTTPStatus.OK, HTTPStatus.REQUEST_ENTITY_TOO_LARGE}, answers
+        assert {name for name, _ in many_parts(1)} <= set(answers[HTTPStatus.OK])  # at one of the sizes, so that they are stored, too
         assert len(answers[HTTPStatus.OK]) >= 70 and len(answers[HTTPStatus.REQUEST_ENTITY_TOO_LARGE]) >= 70, answers
 
 

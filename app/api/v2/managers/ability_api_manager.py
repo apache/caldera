@@ -294,7 +294,7 @@ class AbilityApiManager(BaseApiManager):
             f.write(text)
 
         for number, data in enumerate(checked, 1):
-            path = os.path.join(folder, f'{number}-{data["tactic"]}')
+            path = os.path.join(folder, f'{number}-{data["tactic"]}')  # not .yml: the server loads such files, also from a hidden folder
             with open(path, 'wb') as f:
                 try:
                     yaml.dump([data], types.SimpleNamespace(write=write), encoding='utf-8', sort_keys=False)
@@ -323,6 +323,7 @@ class AbilityApiManager(BaseApiManager):
             for path in moved:
                 if os.path.exists(path):
                     os.remove(path)
+            await self._data_svc.create_or_update_everything_adversary()  # another request can have filled it with these
             raise
 
     @staticmethod
