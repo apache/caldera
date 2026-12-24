@@ -26,6 +26,7 @@ import pytest
 from app.api.v2 import make_app
 
 SOURCES = Path(__file__).parents[3] / 'plugins' / 'magma' / 'src'
+COPIES = 'plugins/'  # in SOURCES, once the pages are built: the pages of the other plugins. Their requests count too, but how they are written is up to them
 # $api.get("..."), $api.head("..."), $api.patch(`...${id}...`), also with the address on the next line: whatever is called on $api
 REQUEST = re.compile(r"""\$api\s*\.\s*(\w+)\(\s*(["'`])(/api/v2/.*?)\2""")
 OTHER_REQUEST = re.compile(r"""\$api\s*\.\s*\w+\(\s*(["'`])/(?!api/v2/)""")
@@ -75,7 +76,7 @@ def test_the_pages_ask_only_for_routes_of_this_server():
     requests, unread = _find_requests(_page_files())
     missing = [f'{method} {address}' for method, address in sorted(requests) if not _has_route(router, method, address.removeprefix('/api/v2'))]
     assert missing == []
-    assert unread == []
+    assert [use for use in unread if not use[0].startswith(COPIES)] == []
     # As many as today. Lower it only with a reason.
     assert len(requests) >= 57
 
