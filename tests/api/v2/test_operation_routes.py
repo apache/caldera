@@ -236,7 +236,8 @@ class TestTextsInARequest:
             assert status == HTTPStatus.BAD_REQUEST and {'obfuscator': 'plain-text', 'jitter': '2/8'}[name] in text
         assert client.data_svc.ram['operations'] == [operation] and not client.data_svc.ram['schedules']
 
-    @pytest.mark.parametrize('name, value', [('obfuscator', 'unknown'), ('obfuscator', ''), ('jitter', '2-8'), ('state', 'unknown'), ('state', '')])
+    @pytest.mark.parametrize('name, value', [('obfuscator', 'unknown'), ('obfuscator', ''), ('jitter', '2-8'), ('state', 'unknown'), ('state', ''),
+                                             ('autonomous', 'yes'), ('auto_close', ''), ('visibility', 'half'), ('use_learning_parsers', 'no')])
     async def test_the_legacy_api_refuses_it_too(self, client, name, value):
         rest_svc, data = client.services['rest_svc'], dict(name='new', adversary_id='adversary')
         with pytest.raises(web.HTTPBadRequest):

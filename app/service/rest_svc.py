@@ -620,13 +620,17 @@ class RestService(RestServiceInterface, BaseService):
         if 'jitter' in data and not Operation.is_valid_jitter(data['jitter']):
             raise web.HTTPBadRequest(body='jitter must be two whole numbers of seconds, such as 2/8')
         self._check_state(data.get('state', 'running'))
+        try:
+            autonomous, auto_close, visibility, use_learning_parsers = (int(data.pop(option, default)) for option, default in (
+                ('autonomous', 1), ('auto_close', 0), ('visibility', 50), ('use_learning_parsers', 0)))
+        except ValueError:
+            raise web.HTTPBadRequest(body='autonomous, auto_close, visibility and use_learning_parsers need a whole number')
 
         return Operation(name=name, planner=planner[0], agents=agents, adversary=adversary,
                          group=group, jitter=data.pop('jitter', '2/8'), source=next(iter(sources), None),
-                         state=data.pop('state', 'running'), autonomous=int(data.pop('autonomous', 1)), access=allowed,
+                         state=data.pop('state', 'running'), autonomous=autonomous, access=allowed,
                          obfuscator=data.pop('obfuscator', 'plain-text'),
-                         auto_close=bool(int(data.pop('auto_close', 0))), visibility=int(data.pop('visibility', '50')),
-                         use_learning_parsers=bool(int(data.pop('use_learning_parsers', 0))))
+                         auto_close=bool(auto_close), visibility=visibility, use_learning_parsers=bool(use_learning_parsers))
 
     @staticmethod
     def _check_state(state):
