@@ -370,6 +370,14 @@ class TestOneStepThatAPluginCannotJudge:
         assert (await look(operation, services)).reported == dict(skipped_steps={'checked': text}, skipped_abilities={'checked': text})
         assert 'checked' in caplog.text and 'broken' in caplog.text
 
+    async def test_a_variable_that_may_or_may_not_be_filled_in_later(self, services, make_operation, run, monkeypatch, caplog):
+        let_fail(monkeypatch, 'Variables.is_global_variable', RuntimeError('broken'))
+        operation = await make_operation()
+        assert sorted(await run(operation)) == ['hidden run first', 'hidden run last', 'hidden run what was built']
+        text = "The variables could not be checked: RuntimeError('broken')"
+        assert (await look(operation, services)).reported == dict(skipped_steps={'checked': text}, skipped_abilities={'checked': text})
+        assert 'checked' in caplog.text and 'broken' in caplog.text
+
     async def test_two_steps_with_the_same_ability_have_their_own_reasons(self, services, make_operation, run, monkeypatch):
         async def _enforce(requirement, link, operation):
             raise RuntimeError('about ' + link.used[-1].value)
