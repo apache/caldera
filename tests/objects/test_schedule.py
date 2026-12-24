@@ -15,9 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import ast
 import calendar
 import itertools
+import re
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from croniter import croniter
@@ -82,3 +85,10 @@ class TestSchedule:
                                       '0 0 * * L5', '@daily', '0 0 * * 0 30', '0 0 1 1 * 0 2030/2'])
     def test_any_other_text_stays_as_it_is(self, text):
         assert Schedule(schedule=text, task=None).cron == text
+
+    def test_croniter_gets_every_schedule_in_the_form_it_reads_as_cron(self):
+        app = Path(__file__).resolve().parents[2] / 'app'
+        calls = [node for path in app.rglob('*.py') for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(node, ast.Call)]
+        given = [ast.unparse(call) for call in calls if re.search(r'(^|\.)croniter(\.is_valid|\.match|\.match_range|\.expand)?$', ast.unparse(call.func))]
+        assert len(given) >= 3  # as many as on 24 Dec 2026
+        assert [text for text in given if not re.search(r'croniter[.\w]*\((\w+\.cron\b|cron_for_croniter\()', text)] == []

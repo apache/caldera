@@ -86,7 +86,8 @@ class TestSchedulerSkipsBadSchedules:
         legacy = Schedule(schedule=time(hour, 7), task=Operation(name='ls-legacy'), id='ls-legacy')
         no_task = Schedule(schedule='* * * * *', task=None, id='ls-no-task')     # cannot be copied into a run
         not_text = Schedule(schedule=12345, task=Operation(name='ls-int'), id='ls-int')
-        good = Schedule(schedule='* * * * *', task=Operation(name='ls-good'), id='ls-good')
+        now = datetime.now()   # the good one is due all day, and croniter reads this form only through Schedule.cron
+        good = Schedule(schedule='* * * * {0}-{0}#{1}'.format(now.isoweekday(), (now.day + 6) // 7), task=Operation(name='ls-good'), id='ls-good')
         minute = (datetime.now().minute + 30) % 60
         not_due = Schedule(schedule=f'0{minute}-{minute} * * * *', task=Operation(name='ls-not-due'), id='ls-not-due')   # one minute an hour
         schedules = (legacy, no_task, not_text, not_due, good)   # the valid one comes after the bad ones
