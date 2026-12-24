@@ -144,12 +144,13 @@ async def test_a_payload_is_taken_from_own_pages_only(ask, log_in, own_page, mon
 
 
 async def test_a_login_without_its_page_counts_for_no_route(api_v2_client, any_body, ask, log_in, monkeypatch):
-    """Else its user could read everything, and learn only from a refused change that a new login is needed."""
+    """Else its user could read everything, and learn only from a refused change that a new login is needed. The requests name
+    another page, so that no change is made, whatever the login is worth."""
     with monkeypatch.context() as earlier:
         earlier.setattr(LoginPolicy, 'remember', SessionIdentityPolicy.remember)
         login = await log_in()
     requests = set(_all_requests(api_v2_client.app))
-    answers = {request: [(await ask(*request, caller)).status for caller in (None, login)] for request in sorted(requests)}
+    answers = {request: [(await ask(*request, caller, headers=dict(Origin=OTHER_PAGE))).status for caller in (None, login)] for request in sorted(requests)}
 
     assert len(requests) >= 157
     assert {request: statuses for request, statuses in answers.items() if statuses[0] != statuses[1]} == {}

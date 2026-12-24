@@ -116,11 +116,11 @@ EXAMPLES = {
                                 ['', '0', '0.0', '0.01', '-1', '.5', '365.1', '366', '1e1', 'nan', 'never']),
 }
 NOT_PLAIN = ' "\'$;&`|<>(){}\\\n\0'
+WRONG = {ma.fields.Integer: -1, ma.fields.String: 'a b'}  # a list has no wrong value: an ability that is not loaded is left out
+NOT_LEGACY = {'architecture'}  # the legacy API does not have this setting
 AGENT_TEXTS = [name for name, field in AgentConfigUpdateSchema().fields.items() if isinstance(field, ma.fields.String) and not field.dump_only]
 ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
                  if isinstance(field, ma.fields.List) and not field.dump_only]
-WRONG = {ma.fields.Integer: -1, ma.fields.String: 'a b'}  # a list has no wrong value: an ability that is not loaded is left out
-NOT_LEGACY = {'architecture'}  # the legacy API does not have this setting
 
 
 def shipped_config():
@@ -358,47 +358,6 @@ class TestConfigApi:
         assert not {name for name, answer in answers.items() if 'marker-' in await answer.text()}
 
 
-@pytest.mark.parametrize('name', ABILITY_LISTS)
-@pytest.mark.parametrize('team', KEYS)
-@pytest.mark.parametrize('api', ['v2', 'legacy'])
-class TestAgentAbilityLists:
-
-    async def test_a_user_adds_only_abilities_they_can_see(self, abilities, save_ability_list, api, team, name):
-        BaseWorld.set_config('agents', name, [])
-        requested = [*(ability_id for ids in abilities.values() for ability_id in ids), 'no-such-ability']
-        resp = await save_ability_list(api, team, name, requested)
-        assert resp.status == HTTPStatus.OK
-        assert (await resp.json())[name] == BaseWorld.get_config(name, 'agents')
-        assert BaseWorld.get_config(name, 'agents') == [
-            ability_id for access, ids in abilities.items() if access in ACCESS[team] for ability_id in ids]
-
-    async def test_an_ability_the_user_cannot_see_stays(self, abilities, save_ability_list, api, team, name):
-        stored = [ids[0] for ids in abilities.values()]
-        unseen = [ids[0] for access, ids in abilities.items() if access not in ACCESS[team]]
-        shared = abilities[BaseWorld.Access.APP][1]
-
-        BaseWorld.set_config('agents', name, list(stored))
-        await save_ability_list(api, team, name, [*stored, shared])  # the agents page sends the whole list
-        assert BaseWorld.get_config(name, 'agents') == [*stored, shared]
-        await save_ability_list(api, team, name, [shared])
-        assert BaseWorld.get_config(name, 'agents') == [shared, *unseen]
-        await save_ability_list(api, team, name, [])
-        assert BaseWorld.get_config(name, 'agents') == unseen
-        await save_ability_list(api, team, name, unseen * 2)
-        assert BaseWorld.get_config(name, 'agents') == unseen
-
-    async def test_an_ability_that_is_not_loaded_goes(self, abilities, save_ability_list, api, team, name):
-        BaseWorld.set_config('agents', name, ['no-such-ability'])
-        await save_ability_list(api, team, name, ['no-such-ability'])
-        assert BaseWorld.get_config(name, 'agents') == []
-
-    async def test_a_list_is_made_when_there_is_none(self, abilities, save_ability_list, api, team, name):
-        BaseWorld.get_config(name='agents').pop(name, None)
-        shared = abilities[BaseWorld.Access.APP]
-        await save_ability_list(api, team, name, shared)
-        assert BaseWorld.get_config(name, 'agents') == shared
-
-
 @pytest.fixture
 def agent_settings(abilities):
     """Two good values for each setting of new agents -> two sets of settings, as the agents page shows and sends them."""
@@ -444,6 +403,47 @@ class TestAllAgentSettings:
         saved, new = agent_settings
         sent = dict(new, **{name: WRONG[type(AgentConfigUpdateSchema().fields[name])]})
         assert await save_agent_settings(api, saved, sent) == (HTTPStatus.BAD_REQUEST, saved)
+
+
+@pytest.mark.parametrize('name', ABILITY_LISTS)
+@pytest.mark.parametrize('team', KEYS)
+@pytest.mark.parametrize('api', ['v2', 'legacy'])
+class TestAgentAbilityLists:
+
+    async def test_a_user_adds_only_abilities_they_can_see(self, abilities, save_ability_list, api, team, name):
+        BaseWorld.set_config('agents', name, [])
+        requested = [*(ability_id for ids in abilities.values() for ability_id in ids), 'no-such-ability']
+        resp = await save_ability_list(api, team, name, requested)
+        assert resp.status == HTTPStatus.OK
+        assert (await resp.json())[name] == BaseWorld.get_config(name, 'agents')
+        assert BaseWorld.get_config(name, 'agents') == [
+            ability_id for access, ids in abilities.items() if access in ACCESS[team] for ability_id in ids]
+
+    async def test_an_ability_the_user_cannot_see_stays(self, abilities, save_ability_list, api, team, name):
+        stored = [ids[0] for ids in abilities.values()]
+        unseen = [ids[0] for access, ids in abilities.items() if access not in ACCESS[team]]
+        shared = abilities[BaseWorld.Access.APP][1]
+
+        BaseWorld.set_config('agents', name, list(stored))
+        await save_ability_list(api, team, name, [*stored, shared])  # the agents page sends the whole list
+        assert BaseWorld.get_config(name, 'agents') == [*stored, shared]
+        await save_ability_list(api, team, name, [shared])
+        assert BaseWorld.get_config(name, 'agents') == [shared, *unseen]
+        await save_ability_list(api, team, name, [])
+        assert BaseWorld.get_config(name, 'agents') == unseen
+        await save_ability_list(api, team, name, unseen * 2)
+        assert BaseWorld.get_config(name, 'agents') == unseen
+
+    async def test_an_ability_that_is_not_loaded_goes(self, abilities, save_ability_list, api, team, name):
+        BaseWorld.set_config('agents', name, ['no-such-ability'])
+        await save_ability_list(api, team, name, ['no-such-ability'])
+        assert BaseWorld.get_config(name, 'agents') == []
+
+    async def test_a_list_is_made_when_there_is_none(self, abilities, save_ability_list, api, team, name):
+        BaseWorld.get_config(name='agents').pop(name, None)
+        shared = abilities[BaseWorld.Access.APP]
+        await save_ability_list(api, team, name, shared)
+        assert BaseWorld.get_config(name, 'agents') == shared
 
 
 @pytest.mark.parametrize('name', AGENT_TEXTS)
