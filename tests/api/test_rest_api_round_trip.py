@@ -464,6 +464,19 @@ class TestLegacyApiRoundTrip:
                 assert (status, list(answer)) == (400, [name])
                 assert await legacy_api.get_state() == before
 
+    async def test_what_is_kept_from_a_file_is_checked_too(self, legacy_api):
+        """A file that cannot be read stays as it is until a request replaces the part that is wrong."""
+        (_, body), part = FILES['abilities'], 'requirements'
+        path = next(pathlib.Path('data', 'abilities').rglob('*.yml'))
+        platforms = dict(linux=dict(sh=dict(command='run')))  # without parsers, which would have a check of their own
+        path.write_text(yaml.dump([dict(body, platforms=platforms, **{part: KINDS['list']})]))
+        before = await legacy_api.get_state()
+        status, answer = await legacy_api.send('PUT', 'abilities', _leave_out(body, (part,)))
+        assert (status, list(answer)) == (400, [part])
+        assert await legacy_api.get_state() == before
+        assert (await legacy_api.send('PUT', 'abilities', body))[0] == 200
+        assert await legacy_api.get_lost_objects() == []
+
     @BOTH_FORMS
     async def test_an_ability_can_be_twice_in_a_bulk_save(self, legacy_api):
         """The second one changes what the first one saved, whether the ability is new or not."""
