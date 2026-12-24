@@ -189,7 +189,7 @@ class AppService(AppServiceInterface, BaseService):
                     if not isinstance(s.schedule, str):
                         self.log.warning(f"The schedule {s.id} with the format `{s.schedule}` is incompatible with cron!")
                         continue
-                    if not croniter.croniter.is_valid(s.schedule):
+                    if not croniter.croniter.is_valid(s.cron):
                         match = re.match(r'^(\d{2}):(\d{2}):\d{2}\.\d{6}$', s.schedule)
                         if match:
                             hour, minute = match.groups()

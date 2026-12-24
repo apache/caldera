@@ -20,10 +20,38 @@ import uuid
 
 import marshmallow as ma
 from croniter import croniter
+from croniter.croniter import DAY_FIELD, DOW_FIELD
 
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.c_operation import OperationSchema
 from app.utility.base_object import BaseObject
+
+# One entry of a field: a value, a range or a day of the week with #, each with or without a step.
+CRON_ENTRY = re.compile(r'(?<![^,])(\w+)(?:-(\w+))?(/0*[1-9]\d*)?(?![^,#])', re.ASCII)
+
+
+def cron_for_croniter(schedule: str) -> str:
+    """The schedule in the form that croniter reads as cron does. A range from a value to itself (5-5, 05-5, fri-5, 7-0, 31-L) is that
+    value, and days of the week with a step (5/2) go on to Sunday (7). From version 7 on, croniter takes the first for the whole field
+    and the second only to Saturday."""
+    def entry(found: re.Match) -> str:
+        low, high, step = found.groups()
+        if place == DOW_FIELD and step and not high:
+            high = '7'
+        elif place == DAY_FIELD and high in ('L', 'l'):
+            high = '31'
+        ends = [str(croniter.ALPHACONV[place].get(end.lower(), end)) for end in (low, high) if end]
+        if len(ends) < 2 or not all(end.isdecimal() for end in ends):
+            return found[0]
+        first, last = map(int, ends)
+        if first == last or (place, first, last) == (DOW_FIELD, 7, 0):
+            return str(first)
+        return f'{low}-{high}{step or ""}'
+
+    fields = schedule.split()
+    for place, field in enumerate(fields[:len(croniter.ALPHACONV)]):
+        fields[place] = CRON_ENTRY.sub(entry, field)
+    return ' '.join(fields)
 
 
 class ScheduleSchema(ma.Schema):
@@ -37,7 +65,7 @@ class ScheduleSchema(ma.Schema):
 
     @ma.validates('schedule')
     def validate_schedule(self, value, **_):
-        if not croniter.is_valid(value):
+        if not croniter.is_valid(cron_for_croniter(value)):
             raise ma.ValidationError("Invalid cron syntax for schedule field.")
 
     @ma.post_load
@@ -59,11 +87,7 @@ class Schedule(FirstClassObjectInterface, BaseObject):
 
     @property
     def cron(self):
-        """The schedule in the form that croniter reads as cron does: 5-5 is the value 5, and days of the week with a step (5/2) go on
-        to Sunday (7). From version 7 on, croniter takes 5-5 for the whole field and 5/2 only to Saturday."""
-        fields = self.schedule.split()
-        fields[4:5] = [re.sub(r'(?i)(?<![\w-])(\d|[a-z]{3})/', r'\1-7/', days) for days in fields[4:5]]
-        return re.sub(r'(?i)(?<![\w-])(\w+)-\1(/\d+)?(?![\w-])', r'\1', ' '.join(fields))
+        return cron_for_croniter(self.schedule)
 
     def __init__(self, schedule, task, id=''):
         super().__init__()

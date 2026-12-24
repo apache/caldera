@@ -88,7 +88,7 @@ class TestSchedulerSkipsBadSchedules:
         not_text = Schedule(schedule=12345, task=Operation(name='ls-int'), id='ls-int')
         good = Schedule(schedule='* * * * *', task=Operation(name='ls-good'), id='ls-good')
         minute = (datetime.now().minute + 30) % 60
-        not_due = Schedule(schedule=f'{minute}-{minute} * * * *', task=Operation(name='ls-not-due'), id='ls-not-due')   # one minute an hour
+        not_due = Schedule(schedule=f'0{minute}-{minute} * * * *', task=Operation(name='ls-not-due'), id='ls-not-due')   # one minute an hour
         schedules = (legacy, no_task, not_text, not_due, good)   # the valid one comes after the bad ones
         for s in schedules:
             event_loop.run_until_complete(data_svc.store(s))
