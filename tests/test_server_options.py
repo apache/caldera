@@ -305,6 +305,21 @@ class TestInterfaceDevelopment:
             installation.run('--build')
             assert installation.npm == [['npm', 'install'], ['npm', 'run', 'build']]
 
+    def test_both_sides_name_the_same_addresses(self, installation):
+        """The command that starts the development server holds its port, the shipped settings hold the port of the Caldera server."""
+        if not (ROOT / MAGMA / 'package.json').exists():
+            pytest.skip('This checkout has no web interface')
+        found = re.findall(r'--port (\d+)', json.loads((ROOT / MAGMA / 'package.json').read_text())['scripts']['dev'])
+        assert len(found) == 1, 'The web interface names no port for its development server'
+        [pages], server_port = found, str(yaml.safe_load((ROOT / 'conf/default.yml').read_text())['port'])
+        installation.use_shipped_settings()
+        installation.add_interface()
+        installation.run('--uidev', 'localhost')
+        assert {origin for _, origin in installation.answers.values()} == {'http://localhost:' + pages}
+        named = {'README.md': {pages, server_port}, MAGMA / 'README.md': {pages, server_port}, MAGMA / 'vite.config.js': {server_port}}
+        for path, ports in named.items():
+            assert set(re.findall(r'http://(?:localhost|127\.0\.0\.1):(\d+)', (ROOT / path).read_text())) == ports, path
+
     def test_the_server_runs_without_npm(self, installation, monkeypatch):
         installation.use_shipped_settings()
         installation.add_interface()
