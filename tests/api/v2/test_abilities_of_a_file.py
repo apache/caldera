@@ -22,13 +22,21 @@ The fields of an ability come from its schema, so a new field is tested without 
 cannot tell:
 
 - WRONG_OR_NOT: a value of each kind. For each field some of them are right and the others are wrong.
-- JUDGED_AS_LEFT_OUT: values of a file that are judged another way than in a request, and why.
+- JUDGED_AS_LEFT_OUT: the kinds of values in a file that are judged another way than in a request, and why.
+- IN_THE_SHORT_FORM: the parts of a command that look another way under `platforms`.
 """
 
+import asyncio
 import copy
 import glob
+import io
 import json
 import os
+import sys
+import threading
+import tracemalloc
+from asyncio.events import Handle
+from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
 
@@ -37,9 +45,12 @@ import pytest
 import yaml
 from aiohttp import FormData
 
-from app.api.v2.managers.ability_api_manager import MAX_ABILITY_FILE_SIZE
-from app.objects.c_ability import AbilitySchema
+from app.api.v2.managers.ability_api_manager import MAX_ABILITY_FILE_SIZE, AbilityApiManager
+from app.objects.c_ability import Ability, AbilitySchema
+from app.objects.c_plugin import Plugin
+from app.objects.secondclass.c_executor import ExecutorSchema
 from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -78,11 +89,14 @@ AS_STORED = '''---
 AS_SHOWN = dict(ability_id='from-the-api', name='Who are they', description='Find the users', tactic='discovery', technique_id='T1033',
                 technique_name='System Owner/User Discovery', executors=[dict(name='sh', platform='linux', command='who', timeout=5)])
 
-WRONG_OR_NOT = ('text', '', 'false', '5', 5, 1.5, True, [], ['text'], [5], [[]], {}, {'a': 'b'}, {'a': 5}, [{}], [{'a': 'b'}])
+WRONG_OR_NOT = ('text', '', 'false', '5', 5, 0, 1.5, True, False, [], ['text'], [5], [[]], {}, {'a': 'b'}, {'a': 5}, [{}], [{'a': 'b'}])
 JUDGED_AS_LEFT_OUT = {
-    ('ability_id', 5): 'the server reads a number in a file as the text of the id',
-    ('ability_id', 1.5): 'the same, and the id cannot have a dot',
-    ('ability_id', True): 'the same',
+    ('ability_id', int): 'the server reads a number in a file as the text of the id',
+    ('ability_id', bool): 'the same',
+}
+IN_THE_SHORT_FORM = {
+    'cleanup': lambda commands: commands[0],
+    'parsers': lambda parsers: {parsers[0]['module']: [config for parser in parsers for config in parser['parserconfigs']]},
 }
 
 
@@ -275,26 +289,99 @@ class TestAbilitiesOfAFile:
             os.remove(path)
         await refused(yaml.dump(wide[:2]), status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
 
-    async def test_a_request_without_a_file(self, api_v2_client, send):
+    async def test_a_request_without_one_file(self, api_v2_client, send):
+        two = FormData()
+        for number in range(2):
+            two.add_field('file', yaml.safe_dump(ability('file-%d' % number)), filename='%d.yml' % number)
         for kwargs, status in ((dict(data=dict(file='a text')), HTTPStatus.BAD_REQUEST), (dict(data=dict(other='a')), HTTPStatus.UNPROCESSABLE_ENTITY),
+                               (dict(data=two), HTTPStatus.BAD_REQUEST),
                                (dict(json=AS_SHOWN), HTTPStatus.UNPROCESSABLE_ENTITY), ({}, HTTPStatus.UNPROCESSABLE_ENTITY)):
             answer = await api_v2_client.post(URL + '/upload', headers=KEYS[Access.RED], **kwargs)
             assert answer.status == status, await answer.text()
         assert everything() == (dict(teams={}), {})
 
-    @pytest.mark.parametrize('owner, name, status', [
-        (os, 'replace', HTTPStatus.INTERNAL_SERVER_ERROR), (DataService, '_create_ability', HTTPStatus.BAD_REQUEST)], ids=['disk', 'loader'])
-    async def test_an_error_in_the_middle_takes_everything_back(self, refused, monkeypatch, owner, name, status):
+    async def test_values_that_are_taken_over_count(self, send, refused, monkeypatch):
+        """With `<<` an object has the values of another one, too. A short file does not need much memory because of that."""
+        answer = await send('- &first %s\n- {<<: *first, ability_id: second, name: second}\n' % json.dumps(AS_SHOWN))
+        assert [each['ability_id'] for each in await answer.json()] == [AS_SHOWN['ability_id'], 'second']
+        monkeypatch.setattr('app.api.v2.managers.ability_api_manager.MAX_ABILITY_FILE_SIZE', 2 ** 15)
+        chain = '- &a0 {k0: 0}\n' + ''.join('- &a%d {<<: *a%d, k%d: 0}\n' % (number, number - 1, number) for number in range(1, 1100))
+        assert len(chain) < 2 ** 15
+        tracemalloc.start()
+        try:
+            await refused(chain, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            assert tracemalloc.get_traced_memory()[1] < 300 * len(chain)  # about what an ordinary file of this size needs, three times that of this one
+        finally:
+            tracemalloc.stop()
+
+    async def test_a_code_that_names_a_payload(self, send, refused, monkeypatch):
+        """Each command gets the text of the payload, so it counts each time. The folders are searched once for a file."""
+        folder, searched, walk = Path('data/payloads'), [], os.walk
+        folder.mkdir(parents=True)
+        for name, size in (('long.txt', MAX_ABILITY_FILE_SIZE // 10), ('too-long.txt', MAX_ABILITY_FILE_SIZE + 1), ('short.txt', 1)):
+            (folder / name).write_text('x' * size)
+        answer = await send(short_form(code='long.txt'))
+        assert [len(each['code']) for each in (await answer.json())[0]['executors']] == [MAX_ABILITY_FILE_SIZE // 10] * 4
+        names = ','.join('name-%d' % number for number in range(10))
+        await refused([ability('good'), short_form() | dict(platforms={'linux': {names: dict(code='long.txt')}})], status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        with monkeypatch.context() as patch:
+            patch.setattr(FileSvc, '_read', None)  # it is refused before it is read
+            await refused(short_form(code='too-long.txt'), status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        monkeypatch.setattr(os, 'walk', lambda *args, **kwargs: searched.append(args) or walk(*args, **kwargs))
+        times = []
+        for number, commands in enumerate((1, 50)):
+            searched.clear()
+            platforms = {'linux': {'sh-%d' % command: dict(code='short.txt' if command % 2 else 'text %d' % command) for command in range(commands + 1)}}
+            assert (await send(short_form() | dict(ability_id=str(number), platforms=platforms))).status == HTTPStatus.OK
+            times.append(len(searched))
+        assert times[0] == times[1] > 0
+
+    async def test_two_files_at_the_same_time(self, send, monkeypatch):
+        """Both have one ability with the same id. One file is stored as a whole, and nothing of the other one."""
+        async def make_together(*args):
+            made = await make(*args)
+            both_made.wait(timeout=60)
+            return made
+        make, both_made = AbilityApiManager._make_abilities, threading.Barrier(2)
+        monkeypatch.setattr(AbilityApiManager, '_make_abilities', make_together)
+        files = {Access.RED: [ability('red-%d' % n) for n in range(3)] + [ability('same')],
+                 Access.BLUE: [ability('blue')] + [ability('same') | dict(tactic='impact')] + [ability('blue-%d' % n) for n in range(5)]}
+        answers = dict(zip(files, await asyncio.gather(*(send(file, access=access) for access, file in files.items()))))
+        assert sorted(answer.status for answer in answers.values()) == [HTTPStatus.OK, HTTPStatus.BAD_REQUEST]
+        winner, = [access for access, answer in answers.items() if answer.status == HTTPStatus.OK]
+        paths = {'data/abilities/%s/%s.yml' % (each['tactic'], each['ability_id']) for each in files[winner]}
+        stored, abilities = everything()
+        assert stored.keys() == paths | {'teams'} and stored['teams'] == dict.fromkeys(paths, winner.name)
+        assert {name: access for name, (_, access) in abilities.items()} == {each['ability_id']: winner for each in files[winner]}
+
+    async def test_a_server_that_stops_takes_everything_back(self, send, monkeypatch):
+        """It cancels the requests that are not done."""
+        async def stop(*args):
+            asyncio.current_task().cancel()
+            return await store(*args)
+        assert (await send(ability('old'))).status == HTTPStatus.OK
+        before, data_svc = everything(), BaseService.get_service('data_svc')
+        store = data_svc.store_with_file
+        monkeypatch.setattr(data_svc, 'store_with_file', stop)
+        with pytest.raises(asyncio.CancelledError):
+            await AbilityApiManager(data_svc, BaseService.get_service('file_svc')).create_abilities_of_file(
+                io.BytesIO(yaml.safe_dump([ability('one'), ability('two')]).encode()), dict(access=(Access.RED,)))
+        assert everything() == before
+
+    @pytest.mark.parametrize('owner, name, call, status', [
+        (os, 'replace', 3, HTTPStatus.INTERNAL_SERVER_ERROR), (DataService, '_create_ability', 3, HTTPStatus.BAD_REQUEST),
+        (Ability, 'store', 4 + 3, HTTPStatus.BAD_REQUEST)], ids=['disk', 'loader', 'memory'])  # each file is read before the first is stored
+    async def test_an_error_in_the_middle_takes_everything_back(self, refused, monkeypatch, owner, name, call, status):
         calls, works = [], getattr(owner, name)
 
         def fails_once(*args, **kwargs):
             calls.append(args)
-            if len(calls) == 3:
+            if len(calls) == call:
                 raise OSError('No space left on device')
             return works(*args, **kwargs)
         monkeypatch.setattr(owner, name, fails_once)
         await refused([ability(str(number)) for number in range(4)], status=status)
-        assert len(calls) >= 3
+        assert len(calls) >= call
 
     async def test_an_ability_with_the_name_of_the_route(self, api_v2_client, send):
         """The address for files does not hide an ability that has its last part as an id."""
@@ -392,7 +479,7 @@ class TestAFileIsJudgedLikeARequest:
 
     @pytest.mark.parametrize('path', FIELDS, ids='.'.join)
     async def test_every_value_is_judged_the_same(self, send, by_hand, path):
-        different = []
+        different, left_out = [], set()
         for value in WRONG_OR_NOT:
             body = with_value(path, value)
             expected = await by_hand(body)
@@ -405,8 +492,154 @@ class TestAFileIsJudgedLikeARequest:
                 assert everything() == before, value
                 result = None
             self.forget()
-            if (path[0], value) in [key for key in JUDGED_AS_LEFT_OUT if type(key[1]) is type(value)]:
-                continue
             if (result and self.shown(result)) != (expected and self.shown(expected)):
-                different.append((value, expected, result))
+                if (path[0], type(value)) in JUDGED_AS_LEFT_OUT:
+                    left_out.add((path[0], type(value)))
+                else:
+                    different.append((value, expected, result))
         assert different == []
+        assert left_out == {key for key in JUDGED_AS_LEFT_OUT if key[0] == path[0]}  # each of them is still needed
+
+
+@contextmanager
+def longest_turn():
+    """The work of the event loop until another request gets its turn: the most calls of functions at a stretch. A time would depend on
+    how busy the computer is."""
+    def count(frame, event, _):
+        if event in ('call', 'c_call'):
+            turn['now'] = 0 if frame.f_code is Handle._run.__code__ and event == 'call' else turn['now'] + 1
+            turn['calls'] = max(turn.values())
+
+    turn = dict(now=0, calls=0)
+    sys.setprofile(count)  # only this thread, which has the event loop
+    try:
+        yield turn
+    finally:
+        sys.setprofile(None)
+
+
+def large_values(field, name, size, payload):
+    """Values for a field that need up to `size` bytes in a file and more elsewhere."""
+    if isinstance(field, ma.fields.String):
+        return [payload, '\n ' * (size // 3), 'ä' * (size // 2), 'a: ' * (size // 3)]
+    if isinstance(field, ma.fields.Dict):
+        return [{'k%d' % number: '' for number in range(size // 12)}]
+    if isinstance(field, ma.fields.List):
+        part = '' if isinstance(field.inner, ma.fields.String) else example_of(field.inner, name)
+        return [[part] * (size // len(json.dumps([part, '']))), *([value] for value in large_values(field.inner, name, size, payload))]
+    return []
+
+
+def field_at(path):
+    schema = AbilitySchema()
+    for name in path:
+        field = schema.load_fields[name]
+        inner = getattr(field, 'inner', field)
+        schema = getattr(inner, 'schema', None)
+    return field
+
+
+def short_form(**executor):
+    changed = ability('short')
+    changed.pop('executors')
+    return changed | dict(platforms={'linux,darwin': {'sh,bash': executor}})
+
+
+def large_files(size, payload):
+    """name -> abilities. Both forms of a file have a large value in each field that can have one."""
+    for path in FIELDS:
+        for number, value in enumerate(large_values(field_at(path), path[-1], size, payload)):
+            yield '%s %d' % ('.'.join(path), number), [with_value(path, value)]
+    for name, field in ExecutorSchema().load_fields.items():
+        for number, value in enumerate(large_values(field, name, size, payload)):
+            if name not in ('name', 'platform'):  # the keys of the short form, see below
+                yield 'short form, %s %d' % (name, number), [short_form(**{name: IN_THE_SHORT_FORM.get(name, lambda same: same)(value)})]
+
+
+def many_parts(count):
+    yield 'abilities', [ability(str(number)) for number in range(count)]
+    yield 'commands', [short_form() | dict(platforms={'linux': {str(number): {} for number in range(count)}})]
+    yield 'names', [short_form() | dict(platforms={'linux': {','.join(map(str, range(count))): {}}})]
+    yield 'codes', [short_form() | dict(platforms={'linux': {str(number): dict(code='code %d' % number) for number in range(count)}})]
+
+
+class TestLargeFiles:
+
+    async def test_none_goes_beyond_the_limit_or_keeps_others_waiting(self, send, monkeypatch):
+        """What is stored never needs more bytes than the limit, and one turn of the event loop has about as much work as for a small file."""
+        limit, payload = 2 ** 13, 'large.txt'
+        Path('data/payloads').mkdir(parents=True)
+        Path('data/payloads', payload).write_text('x' * (limit // 3))
+        files = [(limit, *each) for each in large_files(limit - 2000, payload)] + [(size, *each) for size in (limit, 4 * limit) for each in many_parts(80)]
+        with longest_turn() as small:
+            assert (await send(ability('small'))).status == HTTPStatus.OK
+        answers, problems = {}, []
+        for limit, name, abilities in files:
+            monkeypatch.setattr('app.api.v2.managers.ability_api_manager.MAX_ABILITY_FILE_SIZE', limit)
+            TestAFileIsJudgedLikeARequest.forget()
+            file = json.dumps(abilities, ensure_ascii=False).encode()
+            with longest_turn() as large:
+                answer = await send(file)
+            stored = sum(os.path.getsize(path) for path in glob.glob('data/abilities/**', recursive=True, include_hidden=True) if os.path.isfile(path))
+            answers.setdefault(answer.status, []).append(name)
+            if stored > limit or large['calls'] > 2 * small['calls']:
+                problems.append((name, answer.status, len(file), stored, large['calls']))
+        assert problems == []
+        assert {name.split()[0] for name in answers.pop(HTTPStatus.BAD_REQUEST)} == {'ability_id', 'tactic'}  # names of files and folders
+        assert answers.keys() == {HTTPStatus.OK, HTTPStatus.REQUEST_ENTITY_TOO_LARGE}, answers
+        assert len(answers[HTTPStatus.OK]) >= 70 and len(answers[HTTPStatus.REQUEST_ENTITY_TOO_LARGE]) >= 70, answers
+
+
+class TestTheShortFormIsReadAsAtTheStart:
+
+    PLACES = {'data/payloads/of-a-user.txt': b'text', 'plugins/demo/payloads/of-a-plugin.txt': b' text\n', 'plugins/demo/data/payloads/deeper/in-data.txt': b'text',
+              'plugins/off/payloads/turned-off.txt': b'text', 'plugins/demo/no-payload.txt': b'text', 'data/payloads/no-text.bin': b'\xff\xfe', 'data/payloads/empty.txt': b''}
+
+    @pytest.fixture
+    def names(self, send):
+        """The payloads, and names that no file has."""
+        data_svc = BaseService.get_service('data_svc')
+        data_svc.ram['plugins'][:] = [Plugin(name='demo', enabled=True), Plugin(name='off', enabled=False)]
+        for path, content in (*self.PLACES.items(), ('data/payloads/' + FileSvc.add_xored_extension('hidden.txt'), b'\x11\x00')):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(content)
+        yield [Path(path).name for path in self.PLACES] + ['hidden.txt', ' of-a-user.txt ', 'no file', ' ', '']
+        data_svc.ram['plugins'].clear()
+
+    @staticmethod
+    async def both(send, file):
+        """The abilities that a start of the server makes of a file, and those of an upload; None if it does not take the file."""
+        abilities, results = BaseService.get_service('data_svc').ram['abilities'], []
+        path = Path('data/abilities/discovery/sent.yml')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        file['id'] = file.pop('ability_id')
+        path.write_text(yaml.safe_dump([file]))
+        await BaseService.get_service('data_svc').load_ability_file(str(path), Access.RED)
+        results.append([each.display for each in abilities] or None)
+        TestAFileIsJudgedLikeARequest.forget()
+        answer = await send(file)
+        assert answer.status in (HTTPStatus.OK, HTTPStatus.BAD_REQUEST), await answer.text()
+        results.append(await answer.json() if answer.status == HTTPStatus.OK else None)
+        TestAFileIsJudgedLikeARequest.forget()
+        return results
+
+    async def test_a_value_can_be_the_name_of_a_payload(self, send, names):
+        fields = {name: example_of(field, name) for name, field in ExecutorSchema().load_fields.items() if name not in ('name', 'platform')}
+        texts = [name for name, value in fields.items() if value in ('value-of-%s' % name, ['value-of-%s' % name])]
+        assert len(texts) >= 7
+        different, refused = [], []
+        for name in names:
+            for field in texts:
+                value = [name] if isinstance(fields[field], list) and field not in IN_THE_SHORT_FORM else name
+                at_the_start, sent = await self.both(send, short_form(**{field: value}))
+                if sent is None:
+                    refused.append((field, name))
+                if sent != at_the_start:
+                    different.append((field, name, at_the_start, sent))
+        assert different == []
+        assert refused == [('code', 'no-payload.txt'), ('code', 'no-text.bin')]
+
+    @pytest.mark.parametrize('object_id', [0, 5, True, False, '0', 'text'])
+    async def test_an_id_that_is_no_text(self, send, object_id):
+        at_the_start, sent = await self.both(send, ability(object_id) | dict(name='a'))
+        assert sent == at_the_start and sent[0]['ability_id'] == str(object_id)

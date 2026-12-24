@@ -30,6 +30,7 @@ import warnings
 import pathlib
 from collections.abc import Iterable
 from importlib import import_module
+from typing import List
 
 import marshmallow as ma
 
@@ -47,6 +48,7 @@ from app.objects.secondclass.c_requirement import Requirement, RequirementSchema
 from app.service.interfaces.i_data_svc import DataServiceInterface
 from app.service.plugin_svc import plugin_of
 from app.utility.background_task import run_in_background
+from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -533,6 +535,18 @@ class DataService(DataServiceInterface, BaseService):
                     del ability_data[name]
                     errors[name] = e.messages
         return errors
+
+    async def read_ability_file(self, filename: str, access: BaseWorld.Access) -> List[Ability]:
+        reader = copy.copy(self)  # reads into a store of its own, as in load_plugin_data
+        reader.ram, reader._owners, reader._loading = copy.deepcopy(self.schema), {}, True
+        await reader.load_ability_file(filename, access)
+        return reader.ram['abilities']
+
+    async def store_with_file(self, c_object: BaseObject, filename: str) -> BaseObject:
+        c_object.access = self._get_owner(filename, c_object.access)
+        stored = await self.store(c_object)
+        self._keep_owner(filename, stored)
+        return stored
 
     async def convert_v0_ability_executor(self, ability_data: dict):
         """Checks if ability file follows v0 executor format, otherwise assumes v1 ability formatting."""

@@ -21,9 +21,10 @@ import pathlib
 
 from aiohttp import FormData
 
+from app.objects.c_plugin import Plugin
 from app.utility.base_service import BaseService
 from tests.all_plugins.ask_pages import RED
-from tests.all_plugins.plugin_files import ROOT, check_enough, plugin_files
+from tests.all_plugins.plugin_files import PLUGINS, ROOT, check_enough, plugin_files
 
 
 class TestFilesOfAbilities:
@@ -33,7 +34,9 @@ class TestFilesOfAbilities:
         files = sorted(ROOT.resolve().glob('plugins/*/data/abilities/**/*.yml'))
         check_enough('abilities', (path.relative_to(ROOT.resolve()).parts[1] for path in files))
         monkeypatch.chdir(tmp_path)
+        (tmp_path / 'plugins').symlink_to(ROOT.resolve() / 'plugins')  # a file can name a payload
         data_svc, wrong = BaseService.get_service('data_svc'), []
+        monkeypatch.setitem(data_svc.ram, 'plugins', [Plugin(name=name, enabled=True) for name in PLUGINS])
 
         async def take_abilities():
             found = [{**ability.display, 'plugin': ''} for ability in data_svc.ram['abilities']]

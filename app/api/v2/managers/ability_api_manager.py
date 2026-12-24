@@ -21,23 +21,37 @@ import json
 import marshmallow as ma
 import re
 import tempfile
+import types
 import uuid
 import os
 import yaml
 
-from typing import Any, BinaryIO, List
+from collections import Counter
+from typing import Any, BinaryIO, Dict, List
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpBadRequest, JsonHttpRequestEntityTooLarge
 from app.objects.c_ability import Ability, AbilitySchema
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import RequirementSchema
+from app.service.file_svc import FileDecryptionError
 from app.utility.base_world import BaseWorld
 
-# Bytes, of a file and of all that is stored from it: the server does nothing else while it stores the abilities, about a second
-# for a file of this size. The abilities of the stockpile plugin have half of it, all together.
+# Bytes, of a file and of all that is stored from it. The abilities of the stockpile plugin need half of it, all together
 MAX_ABILITY_FILE_SIZE = 2 ** 19
 EMPTY_EXECUTOR_SIZE = len(json.dumps(ExecutorSchema().dump(Executor('', ''))))
+
+
+class AbilityFileLoader(yaml.SafeLoader):
+    """Reads plain values only. With `<<` an object takes over what another one has: each value counts each time, so that a file
+    does not become much larger in memory than its size allows."""
+
+    values_of_objects = 0
+
+    def flatten_mapping(self, node):
+        super().flatten_mapping(node)
+        self.values_of_objects += len(node.value)
+        AbilityApiManager.check_size(self.values_of_objects)
 
 
 class AbilityApiManager(BaseApiManager):
@@ -55,18 +69,18 @@ class AbilityApiManager(BaseApiManager):
 
     async def create_abilities_of_file(self, file: BinaryIO, access: dict) -> List[Ability]:
         """Create every ability of a YAML file, or none. An ability can have the form of the ability files or that of the API. It
-        gets the checks, the team and the file that it gets when a request creates it alone."""
+        gets the checks, the team and the file that it gets when a request creates it alone. Reading and checking a large file
+        is slow, so it runs in a thread, with a loop of its own for the async methods of the services."""
         loop = asyncio.get_running_loop()
-        entries = await loop.run_in_executor(None, self._read_ability_file, file)
-        abilities = await self._check_entries(entries)
+        checked = await loop.run_in_executor(None, lambda: asyncio.run(self._check_entries(self._read_ability_file(file))))
         folder = os.path.join('data', 'abilities')
         os.makedirs(folder, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='.upload-', dir=folder) as new_files:
-            await loop.run_in_executor(None, self._write_files, new_files, abilities)
-            await self._store_all_or_none(new_files, abilities, self._get_allowed_from_access(access))
+        with tempfile.TemporaryDirectory(prefix='.upload-', dir=folder, ignore_cleanup_errors=True) as new_files:
+            allowed = self._get_allowed_from_access(access)
+            abilities = await loop.run_in_executor(None, lambda: asyncio.run(self._make_abilities(new_files, checked, allowed)))
+            await self._store_all_or_none(abilities)
         await self._data_svc.create_or_update_everything_adversary()
-        stored = {ability.ability_id: ability for ability in self.find_objects('abilities')}
-        return [stored[data['id']] for data in abilities]
+        return list(abilities.values())
 
     async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
         self._validate_ability_data(create=True, data=data)
@@ -137,11 +151,11 @@ class AbilityApiManager(BaseApiManager):
 
     @classmethod
     def _read_ability_file(cls, file: BinaryIO) -> list:
-        """The entries of a YAML file. It can be slow, so it does not run on the event loop."""
+        """The entries of a YAML file."""
         content = file.read(MAX_ABILITY_FILE_SIZE + 1)
-        cls._check_size(len(content))
+        cls.check_size(len(content))
         try:
-            documents = cls._convert_to_json([document for document in yaml.safe_load_all(content) if document is not None])
+            documents = cls._convert_to_json([document for document in yaml.load_all(content, AbilityFileLoader) if document is not None])
         except JsonHttpRequestEntityTooLarge:
             raise
         except Exception as e:  # yaml has no common error for a value that it cannot read
@@ -158,7 +172,7 @@ class AbilityApiManager(BaseApiManager):
         parts, size = [], 0
         for part in json.JSONEncoder(default=cls._get_text_of_date, allow_nan=False, ensure_ascii=False).iterencode(documents):
             size += len(part)
-            cls._check_size(size)
+            cls.check_size(size)
             parts.append(part)
         return json.loads(''.join(parts))
 
@@ -169,46 +183,84 @@ class AbilityApiManager(BaseApiManager):
         raise TypeError(f'a value of the kind {type(value).__name__} is not possible')
 
     @staticmethod
-    def _check_size(size: int):
+    def check_size(size: int):
         if size > MAX_ABILITY_FILE_SIZE:
-            raise JsonHttpRequestEntityTooLarge(f'The file is too large. The limit is {MAX_ABILITY_FILE_SIZE} bytes, and each use of '
-                                                'a part that is used again counts', max_size=MAX_ABILITY_FILE_SIZE)
+            raise JsonHttpRequestEntityTooLarge(f'The file is too large, or what is stored from it. The limit is {MAX_ABILITY_FILE_SIZE} bytes, '
+                                                'and each use of a part that is used again counts')
 
     async def _check_entries(self, entries: list) -> List[dict]:
         """Takes the entries of a file, returns what the file of each ability gets. A refusal names the entry."""
-        abilities, size = [], 0
+        abilities, size, files = [], 0, {}
         for number, entry in enumerate(entries, 1):
-            await asyncio.sleep(0)  # other requests get their turn
             try:
                 if not isinstance(entry, dict):
                     raise ma.ValidationError('An ability has names with values')
-                size += self._get_stored_size(entry)
-                self._check_size(size)
-                abilities.append(await self._get_ability_data(entry))
+                size += await self._get_stored_size(entry, files)
+                self.check_size(size)
+                abilities.append(await self._get_ability_data(entry, files))
                 continue
             except JsonHttpBadRequest as e:
                 reason = json.loads(e.text)['error']
             except ma.ValidationError as e:
                 reason = e.messages
-            except (AttributeError, LookupError, OSError, TypeError, ValueError) as e:  # the loader needs another kind of value
+            except (AttributeError, FileDecryptionError, LookupError, OSError, TypeError, ValueError) as e:  # the loader needs another kind of value
                 self.log.debug('Ability %d of a file cannot be read', number, exc_info=True)
                 reason = f'it has a value of a wrong kind ({e})'
             raise JsonHttpBadRequest(f'Ability {number} of the file is refused, so nothing is stored: {reason}')
+        ids = Counter(data['id'] for data in abilities)
+        self._refuse_ids('are in the file more than once', {ability_id for ability_id, uses in ids.items() if uses > 1})
+        self._refuse_ids('exist already', ids.keys() & {ability.ability_id for ability in self.find_objects('abilities')})
         return abilities
 
-    @staticmethod
-    def _get_stored_size(entry: dict) -> int:
-        """About the size of the file that an ability gets. There each name in `linux,darwin` has executors of its own."""
+    async def _get_stored_size(self, entry: dict, files: dict) -> int:
+        """About the size of the file that an ability gets, known before it is made. There each name in `linux,darwin` has
+        executors of its own, with the text that its `code` stands for."""
         size = len(json.dumps(dict(entry, platforms=None))) + EMPTY_EXECUTOR_SIZE * len(entry.get('executors') or ())
         for platforms, executors in (entry.get('platforms') or {}).items():
             for names, executor in executors.items():
+                executor = dict(executor, code=await self._read_code(executor.get('code'), files))
                 size += (platforms.count(',') + 1) * (names.count(',') + 1) * (EMPTY_EXECUTOR_SIZE + len(json.dumps(executor)))
+                self.check_size(size)
         return size
 
-    async def _get_ability_data(self, entry: dict) -> dict:
+    async def _read_code(self, code: Any, files: dict) -> Any:
+        """What the data service makes of a `code`: the text of the payload with this name, if there is one. `files` keeps the names of
+        all files and the texts, so that the folders are searched once for a whole file with abilities."""
+        if not code or not isinstance(code, str):
+            return code or None
+        if not files:
+            plugins = await self._data_svc.locate('plugins', match=dict(enabled=True))
+            for folder in ('data', *(os.path.join('plugins', plugin.name) for plugin in plugins)):
+                files.update((name, None) for _, _, names in os.walk(folder) for name in names)
+            files[''] = ''
+        code = code.strip()
+        if code not in files and self._file_svc.add_xored_extension(code) not in files:
+            return code
+        if files.get(code) is None:
+            _, path = await self._file_svc.find_file_path(code, location='payloads')
+            if not path:
+                raise ma.ValidationError(f'The code is the name of a file that is no payload: {code}')
+            self.check_size(os.path.getsize(path))
+            files[code] = (await self._file_svc.read_file(code))[1].decode('utf-8').strip()
+        return files[code]
+
+    async def _get_executors(self, entry: dict, files: dict) -> List[Executor]:
+        """The data service knows both forms, and searches all folders for each `code`. So it gets the parts without theirs."""
+        if 'platforms' not in entry:
+            return await self._data_svc.convert_v0_ability_executor(entry)
+        made = []
+        for platforms, executors in entry.pop('platforms').items():
+            for names, executor in executors.items():
+                part = {platforms: {names: dict(executor, code=None)}}
+                for each in await self._data_svc.convert_v0_ability_executor(dict(platforms=part)):
+                    each.code = await self._read_code(executor.get('code'), files)
+                    made.append(each)
+        return made
+
+    async def _get_ability_data(self, entry: dict, files: dict) -> dict:
         """The data service knows both forms of a file. What it makes of an entry gets the checks of a request."""
         entry = {name: value for name, value in entry.items() if value is not None or name == 'platforms'}
-        ability_id = entry.pop('id', None) or entry.pop('ability_id', '')
+        ability_id = entry.pop('id' if 'id' in entry else 'ability_id', '')
         schema = ExecutorSchema(exclude=('cleanup', 'parsers'), unknown=ma.EXCLUDE)  # these two have another form in a file, name and platform are keys
         for executors in entry.get('platforms', {}).values():
             for executor in executors.values():
@@ -219,7 +271,7 @@ class AbilityApiManager(BaseApiManager):
         if not isinstance(requirements, list) or not all(isinstance(each, dict) and each for each in requirements):
             raise ma.ValidationError('The requirements are no list of requirements')
         data = dict(ability_id=str(ability_id),
-                    executors=ExecutorSchema(many=True).dump(await self._data_svc.convert_v0_ability_executor(entry)),
+                    executors=ExecutorSchema(many=True).dump(await self._get_executors(entry, files)),
                     technique_id=self._data_svc.convert_v0_ability_technique_id(entry),
                     technique_name=self._data_svc.convert_v0_ability_technique_name(entry),
                     requirements=RequirementSchema(many=True).dump(await self._data_svc.convert_v0_ability_requirements(requirements)))
@@ -231,35 +283,46 @@ class AbilityApiManager(BaseApiManager):
         self._validate_ability_data(create=True, data=data)
         return data
 
-    @staticmethod
-    def _write_files(folder: str, abilities: List[dict]):
-        for number, data in enumerate(abilities):
-            with open(os.path.join(folder, str(number)), 'wb') as f:
-                try:
-                    yaml.dump([data], f, encoding='utf-8', sort_keys=False)
-                except RecursionError:
-                    raise JsonHttpBadRequest(f'Ability {number + 1} of the file has too many levels of lists and objects')
+    async def _make_abilities(self, folder: str, checked: List[dict], access: BaseWorld.Access) -> Dict[str, Ability]:
+        """Write a file for each ability and read it as at a start of the server -> the abilities by their files."""
+        abilities, size = {}, 0
 
-    async def _store_all_or_none(self, folder: str, abilities: List[dict], access: BaseWorld.Access):
-        """Move the files of new abilities to their places and load them. If one of them fails, all are taken back."""
-        ids = [data['id'] for data in abilities]
-        stored = {ability.ability_id for ability in self.find_objects('abilities')}
-        self._refuse_ids('exist already', stored.intersection(ids))
-        self._refuse_ids('are in the file more than once', {ability_id for ability_id in ids if ids.count(ability_id) > 1})
-        moved = []
+        def write(text: bytes):
+            nonlocal size
+            size += len(text)
+            self.check_size(size)
+            f.write(text)
+
+        for number, data in enumerate(checked, 1):
+            path = os.path.join(folder, f'{number}-{data["tactic"]}')
+            with open(path, 'wb') as f:
+                try:
+                    yaml.dump([data], types.SimpleNamespace(write=write), encoding='utf-8', sort_keys=False)
+                except RecursionError:
+                    raise JsonHttpBadRequest(f'Ability {number} of the file has too many levels of lists and objects')
+            made = await self._data_svc.read_ability_file(path, access)
+            self._refuse_ids('cannot be loaded, the server log shows the reason', () if made else {data['id']})
+            abilities[path], = made
+        return abilities
+
+    async def _store_all_or_none(self, abilities: Dict[str, Ability]):
+        """Move the files of new abilities to their places and store the abilities. If one of them fails, all are taken back."""
+        moved = {}
         try:
-            for number, data in enumerate(abilities):
-                path = self._create_ability_filepath(data['tactic'], data['id'])
-                self._refuse_ids('have a file already', {data['id']} if os.path.exists(path) else ())
-                os.replace(os.path.join(folder, str(number)), path)
-                moved.append(path)
-                await self._data_svc.load_ability_file(path, access)
-            stored = {ability.ability_id for ability in self.find_objects('abilities')}
-            self._refuse_ids('cannot be loaded, the server log shows the reason', set(ids) - stored)
-        except Exception:
-            await self._data_svc.remove('abilities', dict(ability_id=tuple(ids)))
+            for new_file, ability in abilities.items():
+                await asyncio.sleep(0)  # other requests get their turn, and can create an ability with this id
+                ids = {ability.ability_id}
+                self._refuse_ids('exist already', ids if ability.retrieve(self._data_svc.ram['abilities'], ability.unique) else ())
+                path = self._create_ability_filepath(ability.tactic, ability.ability_id)
+                self._refuse_ids('have a file already', ids if os.path.exists(path) else ())
+                os.replace(new_file, path)
+                moved[path] = ability
+                self._refuse_ids('cannot be stored, the server log shows the reason', () if await self._data_svc.store_with_file(ability, path) else ids)
+        except BaseException:  # also when the server stops meanwhile
+            await self._data_svc.remove('abilities', dict(ability_id=tuple(ability.ability_id for ability in moved.values())))
             for path in moved:
-                os.remove(path)
+                if os.path.exists(path):
+                    os.remove(path)
             raise
 
     @staticmethod

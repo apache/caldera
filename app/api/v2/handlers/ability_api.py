@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
+
 import aiohttp_apispec
 from aiohttp import web
 
@@ -80,17 +82,19 @@ class AbilityApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['abilities'], summary='Creates the abilities of a file.',
                           description='Creates every ability of a YAML file, or none if one of them is refused. The file has one '
                                       'ability or a list of them, as Caldera stores them ("id", "platforms") or as this API shows '
-                                      'them ("ability_id", "executors"). An ability with an id that exists already is refused.')
+                                      'them ("ability_id", "executors"). An ability with an id that exists already is refused. '
+                                      'One request takes one file.')
     @aiohttp_apispec.form_schema(AbilityFileRequestSchema)
     @aiohttp_apispec.response_schema(AbilitySchema(many=True),
                                      description='The created abilities, in the order of the file.')
     async def create_abilities_of_file(self, request: web.Request):
         access = await self.get_request_permissions(request)
-        upload = request['form']['file']
-        if not isinstance(upload, web.FileField):
-            raise JsonHttpBadRequest('The form field "file" has no file')
-        abilities = await self._api_manager.create_abilities_of_file(upload.file, access)
-        return web.json_response([ability.display for ability in abilities])
+        uploads = (await request.post()).getall('file')
+        if len(uploads) != 1 or not isinstance(uploads[0], web.FileField):
+            raise JsonHttpBadRequest('The form field "file" needs one file')
+        abilities = await self._api_manager.create_abilities_of_file(uploads[0].file, access)
+        shown = await asyncio.get_running_loop().run_in_executor(None, lambda: [ability.display for ability in abilities])
+        return web.json_response(shown)
 
     @aiohttp_apispec.docs(tags=['abilities'], summary='Replaces an existing ability.',
                           description='Replaces an ability based on the `AbilitySchema` values provided '

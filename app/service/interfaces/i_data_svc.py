@@ -16,9 +16,11 @@
 # under the License.
 
 import abc
-from typing import Iterable
+from typing import Iterable, List
 
+from app.objects.c_ability import Ability
 from app.service.interfaces.i_object_svc import ObjectServiceInterface
+from app.utility.base_object import BaseObject
 from app.utility.base_world import BaseWorld
 
 
@@ -102,6 +104,29 @@ class DataServiceInterface(ObjectServiceInterface):
 
         :param c_object:
         :return: a single c_object
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def read_ability_file(self, filename: str, access: BaseWorld.Access) -> List[Ability]:
+        """
+        Make the abilities of a file as they are when the file is loaded, but store nothing. It never waits for the event loop
+        of the server, so it can run in a thread of its own.
+
+        :param filename:
+        :param access: the access that the abilities get
+        :return: the abilities; none if the file cannot be loaded, the log has the reason
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def store_with_file(self, c_object: BaseObject, filename: str) -> BaseObject:
+        """
+        Store an object whose file is in place, and keep the access of the object for the next start
+
+        :param c_object:
+        :param filename: the file of the object
+        :return: the stored object, or None if it cannot be stored
         """
         raise NotImplementedError
 
