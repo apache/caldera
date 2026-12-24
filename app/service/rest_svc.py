@@ -896,24 +896,30 @@ class RestService(RestServiceInterface, BaseService):
         return kept
 
     @staticmethod
-    def _split_executors(platforms):
-        """Get a copy of the platforms of an ability in which each executor has an entry of its own. One key can name several
-        platforms or executors ('darwin,linux': {'bash,sh': ...}). They are read as load_executors_from_platform_dict() reads them."""
+    def _split_names(platform_names, executor_names):
+        """Get each (platform, executor) that one entry of an ability names. An entry can join several platforms and several executors
+        ('darwin,linux' and 'bash,sh'). They are read as load_executors_from_platform_dict() reads them, but a name that is no text,
+        such as a number in a file, is taken as text."""
+        return itertools.product(str(platform_names).lower().split(','), str(executor_names).split(','))
+
+    def _split_executors(self, platforms):
+        """Get a copy of the platforms of an ability in which each executor has an entry of its own."""
         single = {}
         for platform_names, executors in platforms.items():
             for executor_names, executor in executors.items():
-                for platform, name in itertools.product(platform_names.lower().split(','), executor_names.split(',')):
+                for platform, name in self._split_names(platform_names, executor_names):
                     single.setdefault(platform, {})[name] = copy.deepcopy(executor)
         return single
 
     def _get_parsers(self, stored):
-        """Get the parsers of a stored ability, in either form of its file: {(platform, executor): {module: settings}}."""
+        """Get the parsers of a stored ability, in either form of its file: {(platform, executor): {module: settings}}. An executor
+        that several entries of the v2 form name has the parsers of each of them."""
         parsers = {(platform, name): executor['parsers'] for platform, executors in self._split_executors(stored.get('platforms', {})).items()
                    for name, executor in executors.items() if executor.get('parsers')}
         for executor in stored.get('executors') or []:
-            for parser in executor.get('parsers') or []:
-                own = parsers.setdefault((executor['platform'].lower(), executor.get('name')), {})
-                own.setdefault(parser['module'], []).extend(parser['parserconfigs'])
+            for names in self._split_names(executor['platform'], executor.get('name') or ''):
+                for parser in executor.get('parsers') or []:
+                    parsers.setdefault(names, {}).setdefault(parser['module'], []).extend(copy.deepcopy(parser['parserconfigs']))
         return parsers
 
     def _add_parsers(self, platforms, parsers):

@@ -74,6 +74,19 @@ def make_parsers(name):
             'app.parsers.other': [dict(source=name)]}
 
 
+def make_executor(name):
+    """What a request sends for an executor: a new value for each field, which shows to which executor it belongs."""
+    return dict(command='new ' + name, cleanup='new cleanup ' + name, timeout=100 + len(name), code='new code ' + name, language='new ' + name,
+                build_target='new target ' + name, payloads=['new ' + name, 'other'], uploads=['new ' + name, 'other'],
+                variations=[dict(description=variation, command='new %s %s' % (variation, name)) for variation in ('a', 'b')])
+
+
+def show_executor(platform, name, sent, parsers):
+    """An executor as the API shows it after a request has sent it. A field that was not sent has its default."""
+    return {**Executor.schema.dump(Executor(name=name, platform=platform)), **sent,
+            'cleanup': [sent['cleanup']] if 'cleanup' in sent else [], 'parsers': parsers}
+
+
 # One valid file for each kind of object that the old API saves, in the order in which they need each other. What a save loses is only
 # seen in a value that the example has: test_tables_match_the_app says what an example needs.
 FILES = dict(
@@ -291,15 +304,16 @@ class LegacyApi:
         for kind, objects in copy.deepcopy(self.objects).items():
             self.data_svc.ram[kind][:] = objects
 
-    async def add_file(self, kind, content):
-        """Store an object and its file, in the form that these tests are about."""
+    async def add_file(self, kind, content, **v2_values):
+        """Store an object and its file, in the form that these tests are about. The v2 API can write other values than the ones that
+        it has read."""
         path = pathlib.Path('data', kind, content['tactic'] if kind == 'abilities' else '', content['id'] + '.yml')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.dump([content] if kind == 'abilities' else content, sort_keys=False))
         await self._load_file(self.data_svc, kind, path)
         if self.form == 'v2':
             handler = self.v2_handlers[kind]
-            await handler._api_manager.find_and_update_on_disk_object({}, {handler.id_property: content['id']}, kind, handler.id_property,
+            await handler._api_manager.find_and_update_on_disk_object(v2_values, {handler.id_property: content['id']}, kind, handler.id_property,
                                                                       handler.obj_class)
         return path
 
@@ -528,6 +542,14 @@ class TestLegacyApiRoundTrip:
     async def test_a_saved_ability_has_what_was_sent_and_keeps_the_rest(self, legacy_api):
         """Save it with none, each and all of the fields that a request need not have, and with the technique in each of its forms."""
         kind, (_, content) = 'abilities', FILES['abilities']
+        before = await legacy_api.show(kind)
+
+        def replace_executors(make):
+            """What is sent, and what is shown for it."""
+            sent = {platform: {name: make('%s %s' % (platform, name)) for name in executors} for platform, executors in content['platforms'].items()}
+            return dict(platforms=sent), dict(executors=[
+                show_executor(shown['platform'], shown['name'], sent[shown['platform']][shown['name']], shown['parsers']) for shown in before['executors']])
+
         names = dict(technique_id='T2', technique_name='other')
         # each choice: what is sent, and what is shown for it
         techniques = [({}, {}), (dict(technique=dict(attack_id='T2', name='other')), names), (names, names)]
@@ -536,10 +558,13 @@ class TestLegacyApiRoundTrip:
             name='new name', description='new', privilege='User', repeatable=False, singleton=False, delete_payload=True, buckets=['new'],
             additional_info=dict(new='1')).items()]
         others += [(dict(requirements=[dict(new=[dict(source='a')])]), dict(requirements=[dict(module='new', relationship_match=[dict(source='a')])]))]
+        others += [replace_executors(make_executor)]
         nothing, everything = ({}, {}), tuple({name: value for choice in others for name, value in choice[part].items()} for part in (0, 1))
-        needed = dict(id=content['id'], tactic=content['tactic'], platforms={
-            platform: {name: dict(command='new command') for name in executors} for platform, executors in content['platforms'].items()})
+        platforms, executors = replace_executors(lambda name: dict(command='new ' + name))
+        needed = dict(id=content['id'], tactic=content['tactic'], **platforms)
         assert {*needed, 'technique', *everything[0]} == set(content), 'Give each field a new value.'
+        stored = {name: value for part in content['platforms'].values() for executor in part.values() for name, value in executor.items()}
+        assert {name for name, value in make_executor('').items() if value != stored[name]} == {*stored} - {'parsers'}, 'Give each field a new value.'
         faults, saves = [], 0
         for technique, other in itertools.product(techniques, (nothing, *others, everything)):
             sent, expected = ({**technique[part], **other[part]} for part in (0, 1))
@@ -548,43 +573,51 @@ class TestLegacyApiRoundTrip:
             for data in (body, in_bulk) if other in (nothing, everything) else (body,):
                 saves += 1
                 await legacy_api.reset()
-                before = await legacy_api.show(kind)
                 status, answer = await legacy_api.send('PUT', kind, data)
                 shown, lost = await legacy_api.show(kind) or {}, await legacy_api.get_lost_objects()
-                executors = [Executor.schema.dump(Executor(name=executor['name'], platform=executor['platform'], command='new command'))
-                             | dict(parsers=executor['parsers']) for executor in before['executors']]
-                wanted = {**before, **expected, 'executors': executors}
+                wanted = {**before, **executors, **expected}
                 if status != 200 or shown != wanted or lost or legacy_api.older_in_memory:
                     wrong = {name: shown.get(name) for name, value in wanted.items() if shown.get(name) != value}
                     faults.append('%s: %s %s, wrong: %s, lost: %s' % (sent, status, '' if shown else answer, wrong, lost))
-        assert saves >= 65, 'Fewer than on the day this test was written: %d' % saves
+        assert saves >= 70, 'Fewer than on the day this test was written: %d' % saves
         assert not faults, '%d of %d\n%s' % (len(faults), saves, '\n'.join(faults))
 
     @BOTH_FORMS
     async def test_an_executor_keeps_its_parsers_however_the_keys_are_joined(self, legacy_api):
-        """One key of an ability can name several platforms or executors. Write the same four executors in each way, in the file and in
-        the request: with the platforms joined, with the executors joined, and with the platforms in capital letters."""
+        """One entry of an ability can name several platforms or executors. Write the same four executors in each way, in the file and
+        in the request: with the platforms joined, with the executors joined, and with the platforms in capital letters. Each executor
+        has what was sent for it, and the parsers of the file."""
         def write(way, make):
             join_platforms, join_executors, change_case = way
             platforms, executors = [change_case('linux'), change_case('darwin')], ['sh', 'bash']
             return {platform: {executor: make(platform + ' ' + executor) for executor in ([','.join(executors)] if join_executors else executors)}
                     for platform in ([','.join(platforms)] if join_platforms else platforms)}
 
-        async def get_parsers(command):
-            shown = (await legacy_api.show('abilities'))['executors']
-            assert {executor['command'] for executor in shown} == {command}
-            return {(executor['platform'], executor['name']): executor['parsers'] for executor in shown}
+        def split(platform, executor):
+            return itertools.product(platform.lower().split(','), executor.split(','))
+
+        async def get_executors():
+            return (await legacy_api.show('abilities'))['executors']
 
         (_, content), faults = FILES['abilities'], []
         ways = list(itertools.product((False, True), (False, True), (str, str.upper)))
         for stored, sent in itertools.product(ways, ways):
             await legacy_api.reset()
-            await legacy_api.add_file('abilities', dict(content, platforms=write(stored, lambda name: dict(command='run', parsers=make_parsers(name)))))
-            before = await get_parsers('run')
-            assert len(before) == 4 and all(len(parsers) == 2 for parsers in before.values())
-            platforms = {**write(sent, lambda _: dict(command='new')), 'windows': dict(sh=dict(command='new'))}
+            platforms = write(stored, lambda name: dict(command='run', parsers=make_parsers(name)))
+            v2_executors = [dict(platform=platform, name=name, command='run', parsers=[
+                dict(module=module, parserconfigs=settings) for module, settings in executor['parsers'].items()])
+                for platform, executors in platforms.items() for name, executor in executors.items()]
+            path = await legacy_api.add_file('abilities', dict(content, platforms=platforms), executors=v2_executors)
+            before = await get_executors()
+            assert len(before) == (len(v2_executors) if legacy_api.form == 'v2' else 4)  # Only the v2 API leaves joined names as they are.
+            parsers = {names: executor['parsers'] for executor in before for names in split(executor['platform'], executor['name'])}
+            assert len(parsers) == 4 and all(len(own) == 2 for own in parsers.values())
+            platforms = {**write(sent, make_executor), 'windows': dict(sh=make_executor('windows sh'))}
             status, answer = await legacy_api.send('PUT', 'abilities', dict(id=content['id'], tactic=content['tactic'], platforms=platforms))
-            if status != 200 or await get_parsers('new') != {**before, ('windows', 'sh'): []} or await legacy_api.get_lost_objects():
+            shown = {(executor['platform'], executor['name']): executor for executor in await get_executors()}
+            wanted = {names: show_executor(*names, executor, parsers.get(names, [])) for platform, executors in platforms.items()
+                      for name, executor in executors.items() for names in split(platform, name)}
+            if status != 200 or shown != wanted or await legacy_api.get_lost_objects() or '&id' in path.read_text():  # &id: parts that share a value
                 faults.append('%s after %s: %s %s' % (sent, stored, status, answer))
         assert not faults, '%d of %d\n%s' % (len(faults), len(ways) ** 2, '\n'.join(faults))
 
@@ -611,6 +644,19 @@ class TestLegacyApiRoundTrip:
         assert await legacy_api.get_state() == before
         assert (await legacy_api.send('PUT', 'abilities', dict(content, platforms=dict(linux=dict(bash=dict(command='run'))))))[0] == 200
         assert await legacy_api.get_lost_objects() == []
+
+    async def test_a_file_with_names_that_are_no_text_can_be_saved_again(self, legacy_api):
+        """A request that replaces the executors of a file is saved, whatever the names of the platforms and executors in the file are."""
+        (_, body), executor = FILES['abilities'], dict(command='run', parsers=[dict(module='app.parsers.basic', parserconfigs=[dict(source='a')])])
+        rest, path = _leave_out(body, ('platforms',)), next(pathlib.Path('data', 'abilities').rglob('*.yml'))
+        for wrong in (value for kind, value in KINDS.items() if kind != 'text'):
+            files = [dict(rest, executors=[dict(executor, platform=platform, name=name)]) for platform, name in ((wrong, 'sh'), ('linux', wrong))]
+            if not isinstance(wrong, (list, dict)):  # They cannot be keys.
+                files += [dict(rest, platforms=platforms) for platforms in ({wrong: dict(sh=dict(command='run'))}, dict(linux={wrong: dict(command='run')}))]
+            for content in files:
+                path.write_text(yaml.dump([content]))
+                assert (await legacy_api.send('PUT', 'abilities', copy.deepcopy(body)))[0] == 200, content
+                assert await legacy_api.get_lost_objects() == [], content
 
     @BOTH_FORMS
     async def test_an_ability_can_be_twice_in_a_bulk_save(self, legacy_api):
