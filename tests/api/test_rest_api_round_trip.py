@@ -233,8 +233,8 @@ def get_valid_requests(method):
 
 METHODS = ('PUT', 'POST', 'DELETE')
 FEWEST = dict(PUT=(11, 292), POST=(8, 40), DELETE=(4, 16))  # things that a request can be about, and requests, on the day this was written
-FEWEST_VALUES = dict(PUT=171, POST=16, DELETE=4)  # places for a value in the valid requests, on the day this was written
-FEWEST_NUMBERS = dict(PUT=110, POST=5, DELETE=0)  # numbers that were put in them that day
+FEWEST_VALUES = dict(PUT=171, POST=31, DELETE=4)  # places for a value in the valid requests, on the day this was written
+FEWEST_NUMBERS = dict(PUT=110, POST=15, DELETE=0)  # numbers that were put in them that day
 
 
 def _covers(shown, sent):
