@@ -561,6 +561,34 @@ class TestLegacyApiRoundTrip:
         assert not faults, '%d of %d\n%s' % (len(faults), saves, '\n'.join(faults))
 
     @BOTH_FORMS
+    async def test_an_executor_keeps_its_parsers_however_the_keys_are_joined(self, legacy_api):
+        """One key of an ability can name several platforms or executors. Write the same four executors in each way, in the file and in
+        the request: with the platforms joined, with the executors joined, and with the platforms in capital letters."""
+        def write(way, make):
+            join_platforms, join_executors, change_case = way
+            platforms, executors = [change_case('linux'), change_case('darwin')], ['sh', 'bash']
+            return {platform: {executor: make(platform + ' ' + executor) for executor in ([','.join(executors)] if join_executors else executors)}
+                    for platform in ([','.join(platforms)] if join_platforms else platforms)}
+
+        async def get_parsers(command):
+            shown = (await legacy_api.show('abilities'))['executors']
+            assert {executor['command'] for executor in shown} == {command}
+            return {(executor['platform'], executor['name']): executor['parsers'] for executor in shown}
+
+        (_, content), faults = FILES['abilities'], []
+        ways = list(itertools.product((False, True), (False, True), (str, str.upper)))
+        for stored, sent in itertools.product(ways, ways):
+            await legacy_api.reset()
+            await legacy_api.add_file('abilities', dict(content, platforms=write(stored, lambda name: dict(command='run', parsers=make_parsers(name)))))
+            before = await get_parsers('run')
+            assert len(before) == 4 and all(len(parsers) == 2 for parsers in before.values())
+            platforms = {**write(sent, lambda _: dict(command='new')), 'windows': dict(sh=dict(command='new'))}
+            status, answer = await legacy_api.send('PUT', 'abilities', dict(id=content['id'], tactic=content['tactic'], platforms=platforms))
+            if status != 200 or await get_parsers('new') != {**before, ('windows', 'sh'): []} or await legacy_api.get_lost_objects():
+                faults.append('%s after %s: %s %s' % (sent, stored, status, answer))
+        assert not faults, '%d of %d\n%s' % (len(faults), len(ways) ** 2, '\n'.join(faults))
+
+    @BOTH_FORMS
     async def test_a_value_under_both_of_its_names_is_refused(self, legacy_api):
         """Each of these alone could be loaded."""
         (_, body), before = FILES['abilities'], await legacy_api.get_state()

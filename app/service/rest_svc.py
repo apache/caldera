@@ -842,10 +842,10 @@ class RestService(RestServiceInterface, BaseService):
 
         The model/format of the incoming ability (i.e. 'ab') is most similar to the ability
         yaml file definition, with a few exceptions:
-          - 'platforms' sub-dict has sub executor keys split out versus a joined csv string
           - 'platforms' executor sub-dicts dont have a 'parsers' field
           - 'platforms' executor sub-dicts have a 'timeout' field
-        So a stored ability is updated with the new one, and its executors keep their parsers.
+        So a stored ability is updated with the new one, and an executor that both have keeps its stored parsers. One key can name
+        several platforms or executors, in the stored ability and in the new one. Each of them is looked up by itself.
 
         :param ab: Ability to add or update
         :type ab: dict
@@ -876,29 +876,53 @@ class RestService(RestServiceInterface, BaseService):
 
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % ab['id'], location='abilities')
         stored = copy.deepcopy(earlier) if earlier else dict(self.strip_yml(file_path)[0][0]) if file_path else {}
-        stored, parsers = await self._strip_parsers_from_ability(self._rename_ability_fields(stored, ab))
-        content = {**stored, **ab}
+        content = {**self._rename_ability_fields(stored, ab), **ab}
         await self._check_ability(content)  # first: parsers can only be added to executors in the right form
-        if any(parsers.values()):
-            content = await self._add_parsers_to_ability(content, parsers)
+        parsers = self._get_parsers(stored)
+        if parsers:
+            content['platforms'] = self._add_parsers(content['platforms'], parsers)
             await self._check_ability(content)
         return content
 
     @staticmethod
     def _rename_ability_fields(stored, sent):
-        """Give the values of a stored ability that a request replaces the names that the request has for them."""
-        if 'executors' in stored:
-            platforms = stored.setdefault('platforms', {})
-            for executor in stored.pop('executors') or []:  # the request has the executors, only the parsers are kept
-                parsers = platforms.setdefault(executor['platform'], {}).setdefault(executor.get('name'), {}).setdefault('parsers', {})
-                for parser in executor.get('parsers') or []:
-                    parsers.setdefault(parser['module'], []).extend(parser['parserconfigs'])
-        if 'technique' in sent:
-            stored = {name: value for name, value in stored.items() if name not in V2_NAMES['technique']}
-        elif 'technique' in stored and any(name in sent for name in V2_NAMES['technique']):
-            technique = stored.pop('technique')
-            stored.update(technique_id=technique.get('attack_id'), technique_name=technique.get('name'))
-        return stored
+        """Get the values of a stored ability without those that a request replaces under another name. A part of the technique
+        that the request does not replace gets the name that goes with those of the request."""
+        replaced = [v2_name for name, v2_names in V2_NAMES.items() if name in sent for v2_name in v2_names]
+        kept = {name: value for name, value in stored.items() if name not in replaced}
+        if 'technique' in kept and any(name in sent for name in V2_NAMES['technique']):
+            technique = kept.pop('technique')
+            kept.update(technique_id=technique.get('attack_id'), technique_name=technique.get('name'))
+        return kept
+
+    @staticmethod
+    def _split_executors(platforms):
+        """Get a copy of the platforms of an ability in which each executor has an entry of its own. One key can name several
+        platforms or executors ('darwin,linux': {'bash,sh': ...}). They are read as load_executors_from_platform_dict() reads them."""
+        single = {}
+        for platform_names, executors in platforms.items():
+            for executor_names, executor in executors.items():
+                for platform, name in itertools.product(platform_names.lower().split(','), executor_names.split(',')):
+                    single.setdefault(platform, {})[name] = copy.deepcopy(executor)
+        return single
+
+    def _get_parsers(self, stored):
+        """Get the parsers of a stored ability, in either form of its file: {(platform, executor): {module: settings}}."""
+        parsers = {(platform, name): executor['parsers'] for platform, executors in self._split_executors(stored.get('platforms', {})).items()
+                   for name, executor in executors.items() if executor.get('parsers')}
+        for executor in stored.get('executors') or []:
+            for parser in executor.get('parsers') or []:
+                own = parsers.setdefault((executor['platform'].lower(), executor.get('name')), {})
+                own.setdefault(parser['module'], []).extend(parser['parserconfigs'])
+        return parsers
+
+    def _add_parsers(self, platforms, parsers):
+        """Get a copy of the platforms of a request in which each executor has an entry of its own, with its stored parsers."""
+        platforms = self._split_executors(platforms)
+        for (platform, name), own in parsers.items():
+            if name in platforms.get(platform, {}):
+                platforms[platform][name]['parsers'] = own
+        return platforms
 
     async def _persist_ability(self, access, content):
         """Persist ability.
@@ -1004,34 +1028,6 @@ class RestService(RestServiceInterface, BaseService):
             return all(ab.display for ab in loader.ram['abilities']) and len(loader.ram['abilities']) == 1
         except (AttributeError, TypeError, ValueError):
             return False
-
-    async def _strip_parsers_from_ability(self, ability):
-        """Remove the parsers sub-dict from the executors of an ability
-        (where the ability is not an ability object but just the loaded
-        dict from yaml ability file)
-
-        Return ability (minus parsers) and parsers as seperate dict
-        """
-        parsers = {}
-        for platform, executors in ability.get('platforms', {}).items():
-            parsers[platform] = {}
-            for executor, d in executors.items():
-                if d.get('parsers', False):
-                    parsers[platform][executor] = d['parsers']
-                    del ability["platforms"][platform][executor]['parsers']
-        return ability, parsers
-
-    async def _add_parsers_to_ability(self, ability, parsers):
-        """Add parsers back into an ability (where the ability is
-        not an ability object but just the loaded dict from yaml
-        ability file)
-        """
-        for platform, executors in ability.get('platforms', {}).items():
-            if parsers.get(platform, False):
-                for executor, _ in executors.items():
-                    if parsers[platform].get(executor, False):
-                        ability['platforms'][platform][executor]['parsers'] = parsers[platform][executor]
-        return ability
 
     async def _get_operation_exfil_folders(self, operation_id):
         op = (await self.get_service('data_svc').locate('operations', match=dict(id=operation_id)))[0]
