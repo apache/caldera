@@ -378,6 +378,13 @@ class TestIdsOfASavedState:
         assert await self._used(operation) == {'of its fact source', 'secret', 'saved without a team'}
         assert 'secret' not in json.dumps([fact.display for fact in another.source.facts])
 
+    async def test_deleted_fact_source_of_the_other_team(self, operation, data_svc):
+        """Each operation has only the fact source that it holds itself: its own team goes on with the facts, the other one does not get them."""
+        another = await self._another(data_svc, 'another', operation.source)
+        await data_svc.remove('sources', dict(id='source'))
+        assert await another.all_facts() == []
+        assert '<of its fact source>' in [fact.value for fact in await operation.all_facts()]
+
     async def test_shared_fact_source(self, operation, data_svc):
         """Both teams use it, with what is stored for it without a team."""
         data_svc.ram['sources'][0].access = Access.APP

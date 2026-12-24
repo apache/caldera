@@ -1911,7 +1911,7 @@ class TestEveryWayToUseIt:
 
     # Place -> why the plugin may go although this names something of it
     HARMLESS = {
-        'Operation.source': 'an operation has its own copy, with all facts in it',
+        'Operation.source': 'an operation has its own copy, and uses the facts in it when the fact source is gone',
         'Operation.objective': 'an operation that has one has its own copy',
         'Operation.saved_source_id': 'the fact source that the operation makes itself',
         'Fact.source': 'says only where a fact comes from',

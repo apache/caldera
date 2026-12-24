@@ -50,6 +50,7 @@ from cryptography.fernet import Fernet
 import server
 from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
 from app.objects.c_agent import Agent
+from app.objects.c_operation import Operation
 from app.objects.c_plugin import Plugin
 from app.objects.secondclass.c_link import Link
 from app.service.app_svc import AppService
@@ -371,7 +372,8 @@ async def _use_the_plugin(session):
     steps = [ABILITY, dict(ability_id=ABILITY, metadata=dict(step_id='one', executor_facts=dict(linux=[dict(trait='a.b', value='x')])))]
     task = dict(adversary=dict(adversary_id='demo'), planner=dict(id='demo'), source=dict(id='demo'), auto_close=False)
     for path, body in [
-        ('abilities', dict(description='x', tactic='discovery', technique_id='T1', technique_name='x', executors=[dict(name='sh', platform='linux', command='id')])),
+        ('abilities', dict(description='x', tactic='discovery', technique_id='T1', technique_name='x',
+                           executors=[dict(name='sh', platform='linux', command='echo #{a.b} #{learned}')])),
         ('adversaries', dict(atomic_ordering=steps, objective='demo')),
         ('objectives', dict(goals=[dict(target='a.b', value='c', count=1)])),
         ('sources', dict(facts=[dict(trait='a.b', value='c')], adjustments={ABILITY: {'a.b': [dict(value='c', offset=1)]}})),
@@ -382,7 +384,7 @@ async def _use_the_plugin(session):
         async with session.post('/api/v2/' + path, json=dict(body, name=MINE + ' of ' + path, **own_id)) as answer:
             assert answer.status == 200, (path, await answer.text())
     fact = dict(trait='learned', value=MINE)
-    for path, body in [('facts', fact), ('relationships', dict(source=fact, edge='has', target=dict(trait='a.b', value='c')))]:
+    for path, body in [('facts', fact), ('relationships', dict(source=fact, edge='has', target=dict(trait='a.b', value='d')))]:
         async with session.post('/api/v2/' + path, json=body) as answer:
             assert answer.status == 200, (path, await answer.text())
     for path, body in [('agents', dict(sleep_max=77, bootstrap_abilities=[ABILITY])), ('main', dict(prop='objects.planners.default', value='demo'))]:
@@ -406,15 +408,30 @@ async def _do_a_step():
     operation.agents.append(agent)
 
 
+async def _use_of_values(operation):
+    """The values that the operation uses, its report, and the commands it can give for the ability of the user. Left out of the report
+    are the abilities that it calls skipped, because one of the plugin is not known any more when the plugin is off, and what is not the
+    same for a fact in the stored fact source and in the copy that the operation has: when that was made, and the origin (imported or seeded)."""
+    data_svc, file_svc, planning_svc = map(BaseService.get_service, ('data_svc', 'file_svc', 'planning_svc'))
+    abilities = [copy.copy(ability) for ability in await data_svc.locate('abilities') if ability.name.startswith(MINE)]
+    links = await planning_svc.generate_and_trim_links(operation.agents[0], operation, abilities)
+    report = {name: value for name, value in (await operation.report(file_svc, data_svc)).items() if not name.startswith('skipped')}
+    for fact in report['facts']:
+        del fact['created'], fact['origin_type']
+    return dict(facts=[(fact.trait, fact.value, fact.score) for fact in await operation.all_facts()], report=report,
+                commands=sorted(BaseWorld.decode_bytes(link.command) for link in links))
+
+
 async def _beside_the_store():
-    """What users have in other places: what was learned, the files of payloads, and the settings apart from the choice of plugins and
-    the payload settings of the plugin."""
+    """What users have in other places: what was learned, what an operation does with it and with the values it was given, the files of
+    payloads, and the settings apart from the choice of plugins and the payload settings of the plugin."""
     knowledge_svc, settings = BaseService.get_service('knowledge_svc'), copy.deepcopy(BaseWorld._app_configuration)
     del settings['main']['plugins']
     settings['payloads'] = {section: {name: value for name, value in entries.items() if MINE in name} for section, entries in settings['payloads'].items()}
     return dict(
         facts=sorted((fact.trait, fact.value) for fact in await knowledge_svc.get_facts(dict(value=MINE))),
         relationships=[relationship.flat_display for relationship in await knowledge_svc.get_relationships({})],
+        operations=[await _use_of_values(operation) for operation in BaseService.get_service('data_svc').ram['operations']],
         files={path.name: path.read_text() for path in Path('data/payloads').glob('*')},
         settings=settings,
     )
@@ -481,6 +498,7 @@ class TestWhatUsersHave:
         assert changed == {('main', name) for name in ('plugins', 'users', 'objects.planners.default', *HASHED_OPTIONS)} | {
             ('agents', 'sleep_max'), ('agents', 'bootstrap_abilities')}
         assert all(mine[1].values()) and all(payload_settings.values())
+        assert mine[1]['operations'][0]['commands'] == ['echo %s %s' % (value, MINE) for value in ('c', 'd')]  # given and learned
         _turn_off(installation, how, killed, with_notes)
         seen = installation.run(_look_at_both)
         saved = yaml.safe_load((installation.folder / 'conf/payloads.yml').read_text())
@@ -493,7 +511,8 @@ class TestWhatUsersHave:
         _turn_on(installation, how)
         self.check(installation.run(_look_at_both), new_server[True], mine)
         assert yaml.safe_load((installation.folder / 'conf/payloads.yml').read_text()) == payload_settings
-        assert [text for text in (record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING) if 'plugins/demo/' in text] == []
+        warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING and record.name != 'asyncio']  # left by other tests
+        assert [text for text in warnings if 'plugins/demo/' in text] == []
 
     @pytest.mark.parametrize('older', [False, True], ids=['', 'older state'])
     def test_their_changed_copies_stay(self, install, new_server, how, killed, older):
@@ -542,6 +561,34 @@ def test_a_changed_copy_stays_while_the_server_runs(install, change):
     before, after = installation.run(switch)
     assert {kind for kind, _ in before} == set(FROM_FILES)
     assert _different(before, after) == {}
+
+
+def test_an_operation_uses_the_values_it_was_given_while_the_server_runs(install):
+    """All that it has from the plugin is the fact source, so the plugin can be changed."""
+    installation = install(chosen=True)
+    (installation.folder / 'data/planners/mine.yml').write_text('{id: mine, name: %s, description: x, module: app.planners.atomic}' % MINE)
+
+    async def change(session):
+        ability = dict(name=MINE, description='x', tactic='discovery', technique_id='T1', technique_name='x',
+                       executors=[dict(name='sh', platform='linux', command='echo #{a.b}')])
+        task = dict(name=MINE, adversary=dict(adversary_id=''), planner=dict(id='mine'), source=dict(id='demo'), auto_close=False)
+        for path, body in [('abilities', ability), ('operations', task)]:
+            async with session.post('/api/v2/' + path, json=body) as answer:
+                assert answer.status == 200, (path, await answer.text())
+        data_svc = BaseService.get_service('data_svc')
+        operation, = data_svc.ram['operations']
+        operation.agents.append(await data_svc.store(Agent(paw=MINE, platform='linux', executors=['sh'])))
+        found = {'before': await _use_of_values(operation)}
+        for method, path, body, _ in _changes():
+            async with session.request(method, path, json=body) as answer:
+                assert answer.status == 200, await answer.text()
+            found[method, path, str(body)] = await _use_of_values(operation)
+        return found
+    with mock.patch.object(Operation, 'minutes_used', 0):
+        found = installation.run(change)
+    before = found.pop('before')
+    assert (before['facts'], before['commands']) == ([('a.b', 'c', 1)], ['echo c'])
+    assert {change: _different(before, after) for change, after in found.items()} == dict.fromkeys(found, {})
 
 
 @pytest.mark.parametrize('how', ['address', 'folder'])

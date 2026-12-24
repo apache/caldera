@@ -252,9 +252,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         data_svc_handle = BaseService.get_service('data_svc')
         seeded_facts = []
         if self.source:
-            sources = await data_svc_handle.locate('sources', match=dict(id=self.source.id))
-            if not any(source.belongs_to_other_team(self.access) for source in sources):
-                seeded_facts = await data_svc_handle.get_facts_from_source(self.source.id)
+            stored = await data_svc_handle.locate('sources', match=dict(id=self.source.id))
+            if not any(source.belongs_to_other_team(self.access) for source in stored or [self.source]):
+                # a fact source that is not stored any more was deleted, or its plugin is off: the operation has a copy
+                seeded_facts = await data_svc_handle.get_facts_from_source(self.source.id) if stored else self.source.facts
             seeded_facts = [f for f in seeded_facts if f.score > 0]
         learned_facts = await knowledge_svc_handle.get_facts(criteria=dict(source=self.id))
         learned_facts = [f for f in await self._without_other_team(self._without_copies(learned_facts), self.id)
