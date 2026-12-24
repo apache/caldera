@@ -141,6 +141,10 @@ class TestPlannersApi:
         assert (await resp.json())['name'] == 'renamed'
         assert await data_svc.locate('planners') == planners
         assert [(p.module, p.params) for p in planners] == [('own', {}), ('app.planners.atomic', {'a': 1})]
+        planners[1].access, before = BaseWorld.Access.BLUE, path.read_text()
+        assert (await api_v2_client.patch('/api/v2/planners/1', cookies=api_cookies, json=dict(description='new'))).status == HTTPStatus.NOT_FOUND
+        assert path.read_text() == before and not any(p.description for p in planners)
+        planners[1].access = BaseWorld.Access.RED
         with patch.object(data_svc, 'load_yaml_file', side_effect=OSError):
             assert (await api_v2_client.patch('/api/v2/planners/1', cookies=api_cookies, json=dict(name='again'))).status >= 500
         assert [p.name for p in planners] == ['copy', 'renamed']
