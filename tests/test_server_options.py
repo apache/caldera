@@ -14,8 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Each start option leaves a server that answers as usual, also when the web interface is built already, and settings can be
-changed in the way that the server says.
+"""Each start option does something and leaves a server that answers as usual, also when the web interface is built already,
+and settings can be changed in the way that the server says.
 
 server.py runs here from its first line until it has stopped again, in a new folder. It opens one port that is free, npm is
 a stand-in, and of the contacts only the one that uses the port of the web pages runs. The options are found in the parser
@@ -67,7 +67,7 @@ def _options():
     found = [()]
     for action in server._get_parser()._actions:
         if action.dest != 'help':
-            value = action.choices[0] if action.choices else VALUES.get(action.dest)
+            value = next((choice for choice in action.choices or () if choice != action.default), VALUES.get(action.dest))
             assert action.nargs == 0 or value, 'the option %s needs a line in VALUES' % action.dest
             found.append((action.option_strings[-1], *([] if action.nargs == 0 else [value])))
     return found
@@ -78,20 +78,22 @@ class Installation:
 
     def __init__(self, monkeypatch):
         self.monkeypatch = monkeypatch
-        self.answers, self.settings, self.npm = {}, {}, []  # of the last run
+        self.answers, self.settings, self.npm, self.effects = {}, {}, [], {}  # of the last run
         for name in ('conf', 'data', 'plugins', 'static'):
             Path(name).mkdir()
         for path in (ROOT / 'conf').glob('*.yml'):
             if path.name in ('default.yml', 'agents.yml', 'payloads.yml'):
                 Path('conf', path.name).write_text(path.read_text())
-        self._add_plugin(Path('plugins/example'))
+        for name in ('example', 'other'):
+            self._add_plugin(Path('plugins', name))
         config = yaml.safe_load(Path('conf/default.yml').read_text())
         config.update(host='127.0.0.1', port=0, exfil_dir='exfil', reports_dir='reports', requirements={})
         Path('conf/default.yml').write_text(yaml.safe_dump(config))
 
     def use_shipped_settings(self):
-        """Without an option too. Else the first start makes up passwords and keys."""
-        Path('conf/local.yml').write_text(Path('conf/default.yml').read_text())
+        """Without an option too. Else the first start makes up passwords and keys. One setting tells the two files apart."""
+        config = yaml.safe_load(Path('conf/default.yml').read_text())
+        Path('conf/local.yml').write_text(yaml.safe_dump({**config, 'reports_dir': 'local reports'}))
 
     @staticmethod
     def _add_plugin(folder):
@@ -115,21 +117,30 @@ class Installation:
     async def _ask(self, address):
         """What an agent, a browser and a program get: status, whether it is the expected text, who may read it"""
         beacon = base64.b64encode(json.dumps(dict(paw='agent', platform='linux', executors=['sh'])).encode())
-        requests = dict(agent=('POST', '/beacon', beacon), page=('GET', '/', None), api=('GET', '/api/v2/health', None),
+        requests = dict(plugins=('GET', '/api/v2/plugins', None), agents=('GET', '/api/v2/agents', None),  # before the new agent
+                        agent=('POST', '/beacon', beacon), page=('GET', '/', None), api=('GET', '/api/v2/health', None),
                         docs=('GET', '/api/docs/swagger.json', None), nothing=('GET', '/api/v2/nothing', None))
-        self.answers = {}
+        self.answers, texts = {}, {}
         async with aiohttp.ClientSession('http://%s:%s' % address, timeout=aiohttp.ClientTimeout(60)) as session:
             for name, (method, path, data) in requests.items():
                 try:
                     async with session.request(method, path, data=data, headers=dict(KEY='ADMIN123')) as answer:
-                        await answer.read()
+                        texts[name] = await answer.text()
                         self.answers[name] = answer.status, answer.headers.get('Access-Control-Allow-Origin')
                 except aiohttp.ClientError as error:
                     self.answers[name] = repr(error), None
+        return texts
+
+    def _note_effects(self, texts, log_level):
+        """What an option can change, seen from outside. The status of an answer is no effect: a broken server has one too."""
+        plugins, agents = (sorted(found[key] for found in json.loads(texts[name])) if self.answers[name][0] == 200 else None
+                           for name, key in (('plugins', 'name'), ('agents', 'paw')))
+        self.effects = dict(plugins=plugins, saved_agents=agents, settings_file=self.settings['reports_dir'], log_level=log_level,
+                            npm=list(self.npm), page_may_come_from=sorted({origin for _, origin in self.answers.values() if origin}))
 
     def run(self, *options, meanwhile=None):
         """Starts the server, asks it something, calls meanwhile and stops it."""
-        addresses, start, tasks = [], web.TCPSite.start, []
+        addresses, start, tasks, set_up_log = [], web.TCPSite.start, [], mock.Mock()
 
         async def note_address(site):
             await start(site)
@@ -140,8 +151,9 @@ class Installation:
 
         async def use():
             try:
-                await self._ask(addresses[0])
+                texts = await self._ask(addresses[0])
                 self.settings = dict(BaseWorld.get_config())
+                self._note_effects(texts, set_up_log.call_args.kwargs['level'])
                 if meanwhile:
                     meanwhile()
             finally:
@@ -165,6 +177,7 @@ class Installation:
             patch.setattr(EventService, 'fire_event', mock.AsyncMock())
             patch.setattr(subprocess, 'run', self._build)
             patch.setattr(asyncio, 'create_subprocess_exec', self._dev_server)
+            patch.setattr(logging, 'basicConfig', set_up_log)
             for target, name in ((signal, 'signal'), (logging, 'captureWarnings'), (logging.Logger, 'setLevel')):
                 patch.setattr(target, name, mock.Mock())  # they would outlast the test
             with contextlib.suppress(KeyboardInterrupt):
@@ -200,20 +213,25 @@ class TestStartOptions:
         assert len(_options()) >= 8 and ('--uidev', 'localhost') in _options()
 
     @pytest.mark.parametrize('options', _options(), ids=' '.join)
-    def test_the_server_answers_as_without_the_option(self, installation, options):
-        """First without the web interface, then with it, and then with it built."""
+    def test_the_option_has_an_effect_and_the_server_answers_as_without_it(self, installation, caplog, options):
+        """First without the web interface, then with it, and then with it built. Only without it an option may have no effect,
+        if the server says so. The start without any option shows that nothing else makes the difference."""
         installation.use_shipped_settings()
+        installation.run()  # so that each start below finds a saved state
         seen = []
         for step in ('no interface', 'interface', 'built interface'):
             if step == 'interface':
                 installation.add_interface()
             elif step == 'built interface':
                 installation._build(['npm', 'run', 'build'])
+            caplog.clear()
             installation.run(*options)
-            with_option = _statuses(installation.answers)
+            with_option, effects = _statuses(installation.answers), installation.effects
+            told = [record for record in caplog.records if options and '`%s` flag was supplied' % options[0] in record.getMessage()]
             built = (MAGMA / 'dist').exists()
             installation.run()
             assert with_option == _statuses(installation.answers), step
+            assert (effects != installation.effects) == bool(options) or (told and step == 'no interface'), (step, effects)
             assert with_option['agent'] == 200 and with_option['nothing'] == 404
             assert not built or with_option['page'] == 200
             seen.append(built)
@@ -266,7 +284,7 @@ class TestInterfaceDevelopment:
         ask, statuses = installation._ask, {}
 
         async def ask_as_a_page(address):
-            await ask(address)
+            texts = await ask(address)
             allowed = installation.answers['api'][1]
             jar = aiohttp.CookieJar(unsafe=True)  # unsafe: for an address without a name
             async with aiohttp.ClientSession('http://%s:%s' % address, cookie_jar=jar, timeout=aiohttp.ClientTimeout(60)) as session:
@@ -274,6 +292,7 @@ class TestInterfaceDevelopment:
                 for origin in (allowed, allowed + '1'):
                     async with session.post('/api/rest', json=dict(index='agents'), headers=dict(Origin=origin)) as answer:
                         statuses[origin] = answer.status
+            return texts
 
         monkeypatch.setattr(installation, '_ask', ask_as_a_page)
         installation.run('--uidev', 'localhost')
