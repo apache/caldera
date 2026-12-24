@@ -260,7 +260,8 @@ class ContactService(ContactServiceInterface, BaseService):
             await contact.stop()
 
     async def _get_instructions(self, agent):
-        ops = await self.get_service('data_svc').locate('operations', match=dict(finish=None))
+        ops = [op for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None))
+               if not op.belongs_to_other_team(agent.access)]  # another agent may have had this paw before
         instructions = []
         for operation, link in [(op, c) for op in ops for c in op.chain if c.paw == agent.paw and c.is_open()]:
             if operation.allows_link(link):
