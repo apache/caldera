@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import asyncio
 import copy
 import glob
 import itertools
@@ -41,6 +40,7 @@ from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.service.interfaces.i_rest_svc import RestServiceInterface
+from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME_RULE, is_plain_name, select_ability_ids
 from app.utility.object_files import find_object_file
@@ -55,7 +55,6 @@ class RestService(RestServiceInterface, BaseService):
     def __init__(self):
         logging.getLogger('asyncio').setLevel(logging.WARNING)
         self.log = self.add_service('rest_svc', self)
-        self._operation_tasks = set()
 
     @staticmethod
     def _names_no_group(access):
@@ -391,9 +390,7 @@ class RestService(RestServiceInterface, BaseService):
             raise ma.ValidationError(start_error)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
-        task = asyncio.create_task(operation.run(self.get_services()))
-        self._operation_tasks.add(task)
-        task.add_done_callback(self._operation_tasks.discard)
+        run_in_background(operation.run(self.get_services()), 'The operation %s' % operation.name)
         return [operation.display]
 
     async def create_schedule(self, access, data):
