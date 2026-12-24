@@ -20,11 +20,14 @@ the routes of the real application: each request acts with the access that the c
 team reads, changes and deletes its own agents, operations, abilities, adversaries and links, and the same
 requests for the other team's objects are refused or change nothing. Also tests the steps of a profile there."""
 import ast
+import asyncio
 import glob
 import os
 import pathlib
 import uuid
+from datetime import datetime, timezone
 from http import HTTPStatus
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -167,13 +170,20 @@ class TestRestApiTeams:
         assert not theirs['agent'].links
 
     # Every function that changes the status of a link for somebody, and the request that ends there.
-    DECIDES = dict(update_chain_data=lambda link, status: ('PUT', '/api/rest', dict(index='chain', link_id=link.id, status=status)),
-                   update_operation_link=lambda link, status: ('PATCH', f'/api/v2/operations/{link.id}/links/{link.id}', dict(status=status)))
+    DECIDES = dict(
+        update_chain_data=lambda operation, link, status: ('PUT', '/api/rest', dict(index='chain', link_id=link.id, status=status)),
+        update_operation_link=lambda operation, link, status: ('PATCH', f'/api/v2/operations/{operation.id}/links/{link.id}',
+                                                               dict(status=status)))
+    # The statuses with which a command still waits for its agent or for a user. With any other one, nobody may ever report on it.
+    STILL_OPEN = {'EXECUTE', 'PAUSE'}
 
     def test_every_way_to_decide_is_in_the_table(self):
+        """Also one that sets the status without change_status(), where the code answers a request."""
+        answering = {*pathlib.Path('app/api').rglob('*.py'), pathlib.Path('app/service/rest_svc.py')}
         found = {node.name for path in pathlib.Path('app').rglob('*.py') for node in ast.walk(ast.parse(path.read_text()))
                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
-                     isinstance(part, ast.Attribute) and part.attr == 'change_status' for part in ast.walk(node))}
+                     isinstance(part, ast.Attribute) and (part.attr == 'change_status' or path in answering and (
+                         part.attr == 'set_result' or part.attr == 'status' and isinstance(part.ctx, ast.Store))) for part in ast.walk(node))}
         assert found == set(self.DECIDES)
 
     @pytest.mark.parametrize('caller', list(KEYS))
@@ -182,12 +192,47 @@ class TestRestApiTeams:
     async def test_who_decided_is_recorded(self, api_v2_client, teams, caller, way, status, state):
         link = teams[caller]['link']
         link.status = link.states['PAUSE']
-        method, url, data = self.DECIDES[way](link, link.states[status])
+        method, url, data = self.DECIDES[way](teams[caller]['operation'], link, link.states[status])
         resp = await api_v2_client.request(method, url, headers=KEYS[caller], json=data)
         assert resp.status == HTTPStatus.OK
         assert link.status == link.states[status]
         given = {key: value for key, value in link.decision.items() if key != 'set_at'}
         assert given == dict(state=state, set_by=caller, set_by_type='api_key')
+
+    @pytest.mark.parametrize('way', list(DECIDES))
+    @pytest.mark.parametrize('status', list(Link.states.fget(Link)))
+    @pytest.mark.parametrize('collected', [False, True], ids=['queued', 'running'])
+    async def test_operation_goes_on_after_any_status_that_a_user_sets(self, api_v2_client, teams, monkeypatch, way, status, collected):
+        """The agent never answers. So all that the operation learns about its step, and then about the clean-up of the step, is
+        the status that somebody sets."""
+        operation, sleep, sent = teams['red']['operation'], asyncio.sleep, {}
+        operation.adversary.atomic_ordering = [teams['red']['ability'].ability_id]
+        next(teams['red']['ability'].executors).cleanup.append('clean up')
+        operation.chain.clear()
+        operation.state = 'running'
+        for name in ('_save_new_source', 'write_event_logs_to_disk'):
+            monkeypatch.setattr(Operation, name, AsyncMock())
+        monkeypatch.setattr(BaseService.get_service('app_svc'), 'save_state', AsyncMock())
+        monkeypatch.setattr(asyncio, 'sleep', lambda delay, *args: sleep(min(delay, 0.001), *args))
+        run = asyncio.ensure_future(operation.run(BaseService.get_services()))
+        for _ in range(150):
+            for link in [link for link in operation.chain if link.id not in sent]:
+                link.collect = datetime.now(timezone.utc) if collected else None
+                method, url, data = self.DECIDES[way](operation, link, link.states[status])
+                resp = await api_v2_client.request(method, url, headers=KEYS['red'], json=data)
+                assert resp.status == HTTPStatus.OK
+                sent[link.id] = link
+            await sleep(0.01)
+        ended = run.done()
+        run.cancel()
+
+        assert sent
+        assert ended != any(link.status in [link.states[name] for name in self.STILL_OPEN] for link in sent.values())
+        for report in ('report', 'event-logs'):
+            resp = await api_v2_client.post(f'/api/v2/operations/{operation.id}/{report}', headers=KEYS['red'], json={})
+            assert resp.status == HTTPStatus.OK
+        resp = await api_v2_client.get(f'/api/v2/operations/{operation.id}', headers=KEYS['red'])
+        assert [link['status'] for link in (await resp.json())['chain']] == [link.status for link in sent.values()]
 
     @pytest.mark.parametrize('caller, other', PAIRS)
     async def test_applying_a_link_needs_the_callers_team(self, api_v2_client, teams, caller, other):
