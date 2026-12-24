@@ -37,12 +37,8 @@ class Contact(BaseWorld):
 
     async def start(self):
         web_socket = self.get_config('app.contact.websocket')
-        try:
-            async with websockets.serve(self.handler.handle, *web_socket.split(':'), logger=self.log):
-                await self.stop_future
-
-        except OSError as e:
-            self.handler.log.error("WebSocket error: {}".format(e))  # self.log, for the lines of the library, is off
+        async with websockets.serve(self.handler.handle, *web_socket.split(':'), logger=self.log):
+            await self.stop_future
 
     async def stop(self):
         self.stop_future.set_result('')

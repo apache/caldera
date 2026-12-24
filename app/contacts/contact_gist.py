@@ -25,6 +25,7 @@ import uuid
 from base64 import b64encode, b64decode
 from collections import defaultdict
 
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
 
@@ -89,8 +90,7 @@ class Contact(BaseWorld):
             self.log.info('No Github Gist personal API token provided. Gist C2 contact will not be started.')
 
     def _start_operation_loop(self):
-        loop = asyncio.get_event_loop()
-        loop.create_task(self.gist_operation_loop())
+        run_in_background(self.gist_operation_loop(), 'The loop of the gist contact')
 
     async def gist_operation_loop(self):
         while True:

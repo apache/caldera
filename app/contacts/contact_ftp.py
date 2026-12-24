@@ -18,9 +18,9 @@
 import json
 import os
 import re
-import asyncio
 import aioftp
 
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
 MAX_CONNECTIONS = 256
@@ -172,7 +172,7 @@ class FtpHandler(aioftp.Server):
 
         if await connection.path_io.is_dir(real_path.parent):
             coro = stor_worker(self, connection, rest)
-            task = asyncio.create_task(coro)
+            task = run_in_background(coro, 'Receiving the file %s over the ftp contact' % split_path[-1])
             connection.extra_workers.add(task)
             code, info = '150', 'data transfer started'
         else:

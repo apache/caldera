@@ -26,6 +26,7 @@ from app.objects.c_agent import Agent
 from app.objects.secondclass.c_instruction import Instruction
 from app.objects.secondclass.c_result import Result
 from app.service.interfaces.i_contact_svc import ContactServiceInterface
+from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -188,7 +189,7 @@ class ContactService(ContactServiceInterface, BaseService):
                     parsing = await self._save_link_result(link, result)
                 finally:
                     if parsing:
-                        asyncio.get_event_loop().create_task(self._finish_after_parsing(link, finish, parsing))
+                        run_in_background(self._finish_after_parsing(link, finish, parsing), 'Parsing the output of link %s' % link.id)
                     else:
                         link.finish = finish
             else:
@@ -256,13 +257,11 @@ class ContactService(ContactServiceInterface, BaseService):
         return result
 
     async def _start_c2_channel(self, contact):
-        loop = asyncio.get_event_loop()
-        loop.create_task(contact.start())
+        run_in_background(contact.start(), 'The %s contact' % contact.name)
         self.contacts.append(contact)
 
     async def _start_c2_tunnel(self, tunnel):
-        loop = asyncio.get_event_loop()
-        loop.create_task(tunnel.start())
+        run_in_background(tunnel.start(), 'The %s tunnel' % tunnel.name)
         self.tunnels.append(tunnel)
 
     async def _stop_c2_channel(self, contact):

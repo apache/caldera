@@ -19,6 +19,7 @@ import asyncio
 import json
 
 from app.contacts.handles.h_beacon import Handle
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
 
@@ -61,4 +62,4 @@ class Handler(asyncio.DatagramProtocol):
                     await handle.run(message, self.services, addr[0])
             except Exception as e:
                 self.log.debug(e)
-        asyncio.get_event_loop().create_task(handle_msg())
+        run_in_background(handle_msg(), 'A message to the udp contact')

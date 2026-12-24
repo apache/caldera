@@ -23,6 +23,7 @@ import weakref
 
 from typing import Tuple
 
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 from app.contacts.utility.c_tcp_session import TCPSession
 from app.objects.secondclass.c_instruction import Instruction
@@ -56,10 +57,9 @@ class Contact(BaseWorld):
         self.connections = weakref.WeakSet()  # the transport of each connection, whether it became a session or not
 
     async def start(self):
-        loop = asyncio.get_event_loop()
         tcp = self.get_config('app.contact.tcp')
-        self.server_task = loop.create_task(self.start_server(*tcp.split(':')))
-        self.op_loop_task = loop.create_task(self.operation_loop())
+        self.server_task = run_in_background(self.start_server(*tcp.split(':')), 'The server of the tcp contact')
+        self.op_loop_task = run_in_background(self.operation_loop(), 'The command loop of the tcp contact')
 
     async def stop(self):
         if self.server:
@@ -103,7 +103,7 @@ class Contact(BaseWorld):
             self._start_job(self._run_instructions(session, instructions))
 
     def _start_job(self, coroutine):
-        job = asyncio.get_running_loop().create_task(coroutine)
+        job = run_in_background(coroutine, 'A round of commands of the tcp contact')
         self.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
 
@@ -221,7 +221,7 @@ class TcpSessionHandler(BaseWorld):
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
 
-            return await asyncio.shield(self._run_command(session, cmd))
+            return await asyncio.shield(run_in_background(self._run_command(session, cmd), 'A command for a terminal agent'))
         except Exception as e:
             self.log.exception(e)
             return 1, '~$ ', str(e), ''
@@ -236,8 +236,12 @@ class TcpSessionHandler(BaseWorld):
         if not instruction.payloads:
             status, _, output, agent_reported_time = await self.send(session.id, command, timeout=instruction.timeout)
             return status, output, '', agent_reported_time
+        return await asyncio.shield(run_in_background(self._run_step(session, command, instruction), 'A step with files for a terminal agent'))
+
+    async def _run_step(self, session, command, instruction):
+        """The step goes on when the caller stops waiting, so what goes wrong is dealt with here."""
         try:
-            return await asyncio.shield(self._run_with_files(session, command, instruction.payloads, instruction.delete_payload))
+            return await self._run_with_files(session, command, instruction.payloads, instruction.delete_payload)
         except MissingFile as e:
             self.log.warning('Step %s of session %s did not run: %s', instruction.id, session.id, e)
             return 1, '', f'The command did not run. {e}', ''

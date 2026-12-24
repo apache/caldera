@@ -25,6 +25,7 @@ import time
 from base64 import b64encode, b64decode
 from collections import defaultdict
 
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
 
@@ -81,8 +82,7 @@ class Contact(BaseWorld):
             self.key = self.get_config('app.contact.slack.api_key')
             self.channelid = self.get_config('app.contact.slack.channel_id')
             self.botid = self.get_config('app.contact.slack.bot_id')
-            loop = asyncio.get_event_loop()
-            loop.create_task(self.slack_operation_loop())
+            run_in_background(self.slack_operation_loop(), 'The loop of the slack contact')
 
     async def slack_operation_loop(self):
         while True:

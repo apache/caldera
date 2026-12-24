@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import aioftp
+import contextlib
 import pytest
 import json
 import logging
@@ -23,11 +25,10 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-import aioftp
-
 from app.contacts import contact_ftp
 from app.objects.c_agent import Agent
 from app.utility.base_world import BaseWorld
+from tests.contacts.contact_settings import LocalSettings
 
 beacon_profile = {'architecture': 'amd64',
                   'contact': 'ftp',
@@ -168,6 +169,25 @@ class TestFtpHandlerFiles:
             await ftp_handler.handle_agent_file(['', 'ftp_root', 'agent1', 'Payload.txt'],
                                                 json.dumps(request).encode())
         assert _files_under(tmp_path) == ['ftp_root']
+
+    @staticmethod
+    async def test_an_error_while_a_file_is_received_is_logged(contact_svc, file_svc, tmp_path, monkeypatch, caplog):
+        """The library logs it too, but the server switches the logs of its libraries off."""
+        settings = LocalSettings()
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', settings)
+        contact = contact_ftp.Contact(dict(contact_svc=contact_svc, file_svc=file_svc))
+        await contact.start()
+        folder = '/%s/agent1' % settings['app.contact.ftp.server.dir']
+        with contextlib.suppress(ConnectionError):  # the library ends the connection
+            async with aioftp.Client.context('127.0.0.1', settings['app.contact.ftp.port'], settings['app.contact.ftp.user'],
+                                             settings['app.contact.ftp.pword']) as client:
+                await client.make_directory(folder)
+                async with client.upload_stream(folder + '/Alive.txt') as stream:
+                    await stream.write(b'no JSON')
+        await contact.stop()
+        assert [record.getMessage().split(':')[0] for record in caplog.records if record.name == 'root' and record.levelno == logging.ERROR] == \
+            ['Receiving the file Alive.txt over the ftp contact failed']
 
 
 ROOT = Path(__file__).resolve().parents[2]

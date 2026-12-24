@@ -24,6 +24,7 @@ import uuid
 from base64 import b64encode
 from enum import Enum
 
+from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
 MAX_UNFINISHED_MESSAGES = 10000  # an agent has few of them at a time
@@ -369,7 +370,7 @@ class Handler(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data, addr):
-        asyncio.get_event_loop().create_task(self._handle_msg(data, addr))
+        run_in_background(self._handle_msg(data, addr), 'A message to the dns contact')
 
     async def _handle_msg(self, data, addr):
         try:
