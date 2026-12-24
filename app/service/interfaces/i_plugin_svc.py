@@ -46,7 +46,8 @@ class PluginServiceInterface(abc.ABC):
 
         :param plugin:
         :param enabled: True or False
-        :return: dict(saved=was the choice written to the settings file, reasons=why a restart is needed).
+        :return: dict(saved=was the choice written to the settings file, reasons=why a restart is needed, and which files of a
+            plugin that was turned on could not be loaded completely).
         :raises PluginChangeRefused: nothing was touched
         :raises PluginChangeFailed: the change was tried and undone as far as possible
         """

@@ -92,14 +92,14 @@ class PluginService(PluginServiceInterface, BaseService):
 
     async def switch(self, plugin: Plugin, enabled: bool) -> dict:
         not_loaded = await self._one_at_a_time(plugin, functools.partial(self._switch, plugin, enabled))
-        return self._result(plugin, not_loaded)
+        return self._result(plugin, not_loaded, plugin.broken_files if enabled else ())
 
     async def reload(self, plugin: Plugin) -> dict:
         not_loaded = await self._one_at_a_time(plugin, functools.partial(self._reload, plugin))
-        return self._result(plugin, not_loaded)
+        return self._result(plugin, not_loaded, plugin.broken_files)
 
-    def _result(self, plugin, not_loaded):
-        return dict(saved=self._saved, reasons=self._restart_reasons(plugin), **(dict(not_loaded=not_loaded) if not_loaded else {}))
+    def _result(self, plugin, not_loaded, broken_files):
+        return dict(saved=self._saved, reasons=[*self._restart_reasons(plugin), *broken_files], **(dict(not_loaded=not_loaded) if not_loaded else {}))
 
     async def close(self) -> None:
         self._closing = True
@@ -179,7 +179,8 @@ class PluginService(PluginServiceInterface, BaseService):
                 plugin.leftovers = plugin.leftovers or ['its old code could not be started again']
                 raise PluginChangeFailed('Neither the new nor the old code could be started',
                                          reasons=new.details['reasons'] + old.details['reasons'])
-            raise PluginChangeFailed('The new code could not be started, so the old code runs again', **new.details)
+            raise PluginChangeFailed('The new code could not be started, so the old code runs again',
+                                     reasons=[*new.details['reasons'], *plugin.broken_files])
 
     async def _turn_on(self, plugin):
         """Start the plugin. When it can be reloaded, with the code that is on disk now."""

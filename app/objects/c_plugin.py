@@ -52,6 +52,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
     error = None  # why the last start failed; for the log and the red user who asked, never part of a schema
     started = False  # its enable hook was called, and what that added has not been taken away since, also when it failed
     leftovers = ()  # what a change could not undo; only a restart removes it
+    broken_files = ()  # its files that were not loaded, or only in part, when it was turned on while the server runs, and why
     changing = False  # the plugin is starting, or a change of it is running
     supports = ()  # the `live` line of its hook.py: what it can do while the server runs
 

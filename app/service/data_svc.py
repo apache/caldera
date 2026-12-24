@@ -23,6 +23,7 @@ import io
 import json
 import os
 import pickle
+import re
 import tarfile
 import shutil
 import warnings
@@ -83,6 +84,9 @@ PAYLOADS_CONFIG_SPECIAL_KEY = 'special_payloads'
 PAYLOADS_CONFIG_EXTENSIONS_KEY = 'extensions'
 PAYLOADS_CONFIG_SECTIONS = (PAYLOADS_CONFIG_STANDARD_KEY, PAYLOADS_CONFIG_SPECIAL_KEY, PAYLOADS_CONFIG_EXTENSIONS_KEY)
 
+FOLDER_OF_COMPUTER = r'(?<![\w.])(/|[A-Za-z]:[\\/])[\w.].*'  # an absolute path in a text, and what comes after it
+REASON_LENGTH = 200  # characters of an error that an answer shows; the log has all of it
+
 OBJECT_IDS = ('ability_id', 'adversary_id', 'planner_id', 'id')  # each object in a file has one of them
 
 DEPRECATION_WARNING_LOAD = "Function deprecated and will be removed in a future update. Use load_yaml_file"
@@ -124,6 +128,7 @@ class DataService(DataServiceInterface, BaseService):
         self.ram = copy.deepcopy(self.schema)
         self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
         self._plugin_payload_functions = {}  # and to the functions of the file service that give a payload
+        self._broken_files = None  # while the files of one plugin are read: why some were not loaded, or only in part, by their path
         self._owners = None  # the access of the objects of a team, by the path of their file in data/
         self._loading = False  # while the server loads all files, the owner store waits for the last of them
         self._owners_to_save = False
@@ -281,11 +286,12 @@ class DataService(DataServiceInterface, BaseService):
     async def load_plugin_data(self, plugin: Plugin) -> list:
         async_tasks = []
         loader = copy.copy(self)  # reads into a store of its own, so that nothing stored here is overwritten
-        loader.ram = copy.deepcopy(self.schema)
+        loader.ram, loader._broken_files = copy.deepcopy(self.schema), {}
         await loader._load_plugin(plugin, async_tasks)
         await loader._finish_tasks(async_tasks)
         await loader._load_data_encoders([plugin])
         await loader._verify_abilities()
+        plugin.broken_files = sorted(loader._broken_files.values())
 
         # From here on nothing waits, so no other task sees or changes a half-loaded plugin
         taken = []
@@ -302,6 +308,7 @@ class DataService(DataServiceInterface, BaseService):
         return taken
 
     async def remove_plugin_data(self, plugin: Plugin) -> None:
+        plugin.broken_files = ()
         for ram_key in self.schema:
             await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name])
         sections = self._plugin_payloads.pop(plugin.name, None)
@@ -359,6 +366,19 @@ class DataService(DataServiceInterface, BaseService):
         """The payload settings in a data file, which also has an id and a name. A section can be missing or empty."""
         data = self.strip_yml(filename)[0]
         return {section: data.get(section) or {} for section in PAYLOADS_CONFIG_SECTIONS}
+
+    def _note_broken_file(self, filename, error):
+        """Keep why a file of a plugin was not loaded, or only in part, for the answer to the user who turns the plugin on: one
+        short line without the folders of this computer. The log has the whole error."""
+        _, _, path = self._owner_key(filename).partition('plugins/%s/' % self._get_plugin_name(filename))
+        if self._broken_files is None or not path:
+            return
+        mark = getattr(error, 'problem_mark', None)  # YAML knows the place
+        reason = 'line %d: %s' % (mark.line + 1, error.problem) if mark else str(error)
+        if isinstance(error, Exception):
+            reason = '%s: %s' % (type(error).__name__, reason)
+        reason = re.sub(FOLDER_OF_COMPUTER, '...', ' '.join(reason.split()))[:REASON_LENGTH]
+        self._broken_files[path] = '%s could not be loaded completely: %s' % (path, reason)
 
     @staticmethod
     def _remove_payload_entries(config, sections):
@@ -433,6 +453,7 @@ class DataService(DataServiceInterface, BaseService):
                 for ab in entries:
                     if type(ab) is not dict:
                         self.log.error(f'Malformed ability file {filename}. Expected ability entry to be a dictionary, received {type(ab)} instead.')
+                        self._note_broken_file(filename, 'an ability in it is no dictionary')
                         continue
                     for name, messages in self.convert_ability_flags(ab).items():
                         self.log.warning(f'Ability {ab.get("id")} in {filename} has the default for "{name}": {" ".join(messages)}')
@@ -468,6 +489,7 @@ class DataService(DataServiceInterface, BaseService):
                     self._keep_owner(filename, stored)
         except Exception as e:
             self.log.exception(f'Failed to load ability file {filename}: {e}')
+            self._note_broken_file(filename, e)
 
     @staticmethod
     def convert_ability_flags(ability_data: dict) -> dict:
@@ -603,6 +625,8 @@ class DataService(DataServiceInterface, BaseService):
     def _keep_owner(self, filename, obj):
         """Write the access of a stored object to the owner store, if its file is in data/ and the store has another one."""
         key = self._owner_key(filename)
+        if not obj:  # store() has refused it
+            self._note_broken_file(filename, 'an object in it cannot be stored')
         if not obj or not key.startswith('data/') or self._owners.get(key, self.Access.APP) == obj.access:
             return
         self._owners[key] = obj.access
@@ -702,6 +726,7 @@ class DataService(DataServiceInterface, BaseService):
             await self._load_packers(plug)
         except Exception as e:
             self.log.exception(f'Failed to load all data of plugin {plug.name}: {e}')
+            self._note_broken_file('plugins/%s/data' % plug.name, e)
 
     async def _finish_tasks(self, async_tasks):
         for task in async_tasks:
@@ -716,6 +741,7 @@ class DataService(DataServiceInterface, BaseService):
                 await self.load_yaml_file(Adversary, filename, plugin.access)
             except Exception as e:
                 self.log.error('Failed to load adversary file %s: %s', filename, e)
+                self._note_broken_file(filename, e)
 
     async def _load_abilities(self, plugin, tasks=None):
         tasks = [] if tasks is None else tasks
@@ -743,6 +769,7 @@ class DataService(DataServiceInterface, BaseService):
                 await self.load_yaml_file(Source, filename, plugin.access)
             except Exception as e:
                 self.log.error('Failed to load source file %s: %s: %s', filename, type(e).__name__, e)
+                self._note_broken_file(filename, e)
 
     async def _load_objectives(self, plugin):
         for filename in glob.iglob('%s/objectives/*.yml' % plugin.data_dir, recursive=False):
@@ -750,6 +777,7 @@ class DataService(DataServiceInterface, BaseService):
                 await self.load_yaml_file(Objective, filename, plugin.access)
             except Exception as e:
                 self.log.error('Objective file %s cannot be read, operations that use it will not start: %s', filename, e)
+                self._note_broken_file(filename, e)
                 for objective_id in self._get_objective_ids(filename):
                     await self._block_objective(objective_id, self._get_owner(filename, plugin.access), self._get_plugin_name(filename))
 
@@ -789,8 +817,13 @@ class DataService(DataServiceInterface, BaseService):
                 if extensions:
                     await self._apply_special_extension_hooks(extensions)
                     payload_config[PAYLOADS_CONFIG_EXTENSIONS_KEY].update(extensions)
+                without = ', '.join(str(name) for name in (*special_payloads, *extensions) if name not in functions)
+                if without:
+                    self.log.warning('Payload file %s: no function was found for %s', filename, without)
+                    self._note_broken_file(filename, 'no function was found for %s' % without)
             except Exception as e:
                 self.log.error('Failed to load all of payload file %s: %s: %s', filename, type(e).__name__, e)
+                self._note_broken_file(filename, e)
         self._plugin_payloads[plugin.name] = payload_config
         self._plugin_payload_functions.setdefault(plugin.name, {}).update(  # reading the files again can add the same function
             {name: function for name, function in functions.items() if before.get(name) is not function})
@@ -830,6 +863,7 @@ class DataService(DataServiceInterface, BaseService):
                 await self.load_yaml_file(Planner, filename, plugin.access)
             except Exception as e:
                 self.log.error('Failed to load planner file %s: %s: %s', filename, type(e).__name__, e)
+                self._note_broken_file(filename, e)
 
     async def _load_extensions(self):
         payload_config = self._app_configuration.get("payloads", {})
@@ -849,6 +883,7 @@ class DataService(DataServiceInterface, BaseService):
                     plug_packers[packer.name] = packer
             except Exception as e:
                 self.log.error('Failed to load packer file %s: %s: %s', module, type(e).__name__, e)
+                self._note_broken_file(module, e)
         self.get_service('file_svc').packers.update(plug_packers)
 
     async def _load_data_encoders(self, plugins):
@@ -859,9 +894,11 @@ class DataService(DataServiceInterface, BaseService):
                 try:
                     imported_module = import_module(module_path.replace('/', '.').replace('\\', '.').replace('.py', ''))
                     encoder = imported_module.load()
-                    await self.store(encoder)
+                    if not await self.store(encoder):
+                        raise TypeError('what it loads is no data encoder')
                 except Exception as e:
                     self.log.error('Failed to load data encoder file %s: %s: %s', module_path, type(e).__name__, e)
+                    self._note_broken_file(module_path, e)
 
     async def _create_ability(self, ability_id, name=None, description=None, tactic=None, technique_id=None,
                               technique_name=None, executors=None, requirements=None, privilege=None,

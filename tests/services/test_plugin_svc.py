@@ -2169,33 +2169,152 @@ READ_BY_CORE = {
 
 
 class TestFilesThatCannotBeRead:
-    """A change that leaves out a file of the plugin is not called a success: the answer names the file, or the change is refused."""
+    """A change that leaves out a file of the plugin, or a part of one, is not called a success without a word: the answer names the
+    file, or the change is refused. The plugin goes on with what can be read."""
+
+    # What no folder of core can hold. The last two can be read, and are nothing that core knows
+    BROKEN = {
+        '.yml': (b'{', b'a:\n\tb: c\n', b'\xff', None, b'text', b'- 5\n'),
+        '.py': (b'(', b"raise ValueError('no\\n' * 999)\n", b"open('/nowhere/else')\n", None, b'from plugins.demo.app.parts import nothing\n', b'x = 1\n'),
+    }
+    # What core refuses in a file of each kind that it can read otherwise. `%s` is the file as it was
+    REFUSED = [
+        ('abilities', '%s- 5\n'),
+        ('abilities', '%s- {id: two, name: x, tactic: discovery, requirements: [5]}\n'),
+        ('abilities', '%s- {id: two, name: 5, tactic: discovery}\n- {id: three, name: 5, tactic: discovery}\n'),
+        ('adversaries', 'id: two\nname: x\natomic_ordering: [{metadata: {}}]\n---\n%s'),
+        ('objectives', '%s---\nid: two\nname: x\ngoals: [{target: a, value: "5", operator: "=>"}]\n'),
+        ('planners', '%s---\nid: two\nname: x\nstopping_conditions: 5\n'),
+        ('sources', '%s---\nid: two\nname: x\nrules: [{action: DENY, colour: red}]\n'),
+        ('payloads', 'extensions: {.demo: plugins.demo.app.parts.payload, .two: plugins.demo.app.parts.nothing}\n'),
+        ('payloads', 'extensions: {.two: plugins.demo.app.nothing.payload, .demo: plugins.demo.app.parts.payload}\n'),
+        ('payloads', 'extensions: {.two: payload, .demo: plugins.demo.app.parts.payload}\n'),
+        ('payloads', 'special_payloads: {two: {service: demo_svc, function: nothing}}\n'),
+        ('payloads', 'special_payloads: {two: {service: demo_svc, function: __doc__}}\n'),
+        ('data_encoders', 'def load():\n    return None\n'),
+        ('packers', "%sdel name\n"),
+    ]
 
     def test_each_kind_has_a_file(self):
         folders = set(re.findall(r"'%s/(\w+)/\*", inspect.getsource(DataService)) + re.findall(r"plugins/%s/app/(\w+)/\*", inspect.getsource(DataService)))
         assert len(folders) >= 8
-        assert folders == {re.match(r'(data|app)/(\w+)', path).group(2) for path in READ_BY_CORE}
+        assert folders == {self.kind(path) for path in READ_BY_CORE} == {kind for kind, _ in self.REFUSED}
+
+    @staticmethod
+    def kind(path):
+        return re.match(r'(data|app)/(\w+)', path).group(2)
 
     @staticmethod
     def damage(file):
         file.write_text("raise ValueError('no')\n" if file.suffix == '.py' else '{')
+
+    @staticmethod
+    async def change(change, *args):
+        try:
+            return await change(*args)
+        except (PluginChangeRefused, PluginChangeFailed) as e:
+            return e.details
+
+    @staticmethod
+    def check(answer, path):
+        """The answer has one reason. It is a short line about this file, and tells nothing about the folders of this computer."""
+        reason, = answer['reasons']
+        assert path in reason and len(reason) < len(path) + 300, reason
+        assert not re.search(r'[\n\r]|Traceback|nowhere|(?<![\w.])/|%s' % re.escape(os.getcwd()), reason), reason
 
     async def test_all_of_them_are_read(self, add_plugin):
         await add_plugin(**{**FILES, **READ_BY_CORE})
         assert {'abilities', 'adversaries', 'objectives', 'planners', 'sources', 'data_encoders'} <= set(what_the_plugin_stores(core_objects()))
         assert 'packs' in BaseService.get_service('file_svc').packers
 
-    # The log names the file. The test fails once the answer does so too, so that this goes away.
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason='only the log of the server names the file')
     @pytest.mark.parametrize('path', READ_BY_CORE)
-    async def test_the_answer_names_the_file(self, plugin_svc, add_plugin, tmp_path, path):
-        demo = await add_plugin(**{**FILES, **READ_BY_CORE})
-        self.damage(tmp_path / 'plugins/demo' / path)
-        try:
-            answer = await plugin_svc.reload(demo)
-        except (PluginChangeRefused, PluginChangeFailed) as e:
-            answer = e.details
-        assert os.path.basename(path) in str(answer['reasons'])
+    async def test_the_answer_names_the_file(self, api_v2_client, plugin_svc, add_plugin, tmp_path, caplog, path):
+        await add_plugin(**{**FILES, **READ_BY_CORE})
+        file, ask = tmp_path / 'plugins/demo' / path, TestIdsThatSomethingElseHas.change
+        text = file.read_text()
+        self.damage(file)
+        caplog.clear()
+        answer, _ = await ask(api_v2_client, '{}', path='/api/v2/plugins/demo/reload', method='POST')
+        self.check(answer, path)
+        assert answer['reasons'][0].count(path) == 1
+        assert answer['state'] == 'on' and answer['saved'] and path in caplog.text
+        assert (await ask(api_v2_client, '{"enabled": false}'))[0]['reasons'] == []
+        answer, _ = await ask(api_v2_client, TURN_ON)
+        self.check(answer, path)
+        assert answer['state'] == 'on' and answer['saved']
+        file.write_text(text)
+        answer, _ = await ask(api_v2_client, '{}', path='/api/v2/plugins/demo/reload', method='POST')
+        assert answer['reasons'] == []
+
+    async def test_all_of_them_at_once(self, plugin_svc, add_plugin):
+        demo = await add_plugin(on=False, **{**FILES, **{path: 'x' for path in READ_BY_CORE}})
+        reasons = (await plugin_svc.switch(demo, True))['reasons']
+        assert [[path for path in READ_BY_CORE if path in reason] for reason in reasons] == [[path] for path in sorted(READ_BY_CORE)]
+        assert demo.state == 'on'
+
+    async def test_every_place_where_core_looks(self, plugin_svc, add_plugin, tmp_path, monkeypatch):
+        """The places come from the data service itself, as it reads the files of the plugin."""
+        places, iglob = set(), glob.iglob
+
+        def watched(pattern, **kwargs):
+            if sys._getframe(1).f_code.co_filename == inspect.getfile(DataService) and pattern.startswith('plugins/demo/'):
+                places.add((pattern.split('/*')[0], os.path.splitext(pattern)[1]))
+            return iglob(pattern, **kwargs)
+
+        demo = await add_plugin(on=False, **{**FILES, **READ_BY_CORE})
+        with monkeypatch.context() as patch:
+            patch.setattr(glob, 'iglob', watched)
+            assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        stored = {(kind, str(obj.unique)) for kind, objects in core_objects().items() for obj in objects}
+        assert len(places) >= 8
+        for folder, ending in sorted(places):
+            for number, content in enumerate(self.BROKEN[ending]):
+                file = tmp_path / folder / ('broken%d%s' % (number, ending))
+                file.parent.mkdir(parents=True, exist_ok=True)
+                if content is None:
+                    file.symlink_to('nothing')
+                else:
+                    file.write_bytes(content)
+                self.check(await self.change(plugin_svc.reload, demo), os.path.relpath(file, tmp_path / 'plugins/demo'))
+                file.unlink()
+                assert stored <= {(kind, str(obj.unique)) for kind, objects in core_objects().items() for obj in objects}, file
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+
+    @pytest.mark.parametrize('kind, content', REFUSED)
+    async def test_part_of_a_file_that_is_refused(self, plugin_svc, add_plugin, tmp_path, kind, content):
+        demo = await add_plugin(on=False, **{**FILES, **READ_BY_CORE})
+        path, = [path for path in READ_BY_CORE if self.kind(path) == kind]
+        file = tmp_path / 'plugins/demo' / path
+        file.write_text(content.replace('%s', file.read_text()))
+        self.check(await plugin_svc.switch(demo, True), path)
+        assert demo.state == 'on'
+
+    async def test_error_beside_the_files(self, plugin_svc, add_plugin):
+        """An empty part in the payload settings of the user, for example, stops the loader before it reads the other files."""
+        demo = await add_plugin(on=False, **FILES)
+        BaseWorld.get_config(name='payloads')['extensions'] = None
+        self.check(await plugin_svc.switch(demo, True), 'data')
+
+    async def test_old_code_that_runs_again_without_a_file(self, plugin_svc, demo, tmp_path):
+        folder, path = tmp_path / 'plugins/demo', 'data/sources/demo.yml'
+        self.damage(folder / path)
+        edit(folder, 'app/parts.py', 'VERSION = 1', 'VERSION = 1 / 0')
+        answer = await self.change(plugin_svc.reload, demo)
+        assert demo.state == 'on' and 'division by zero' in answer['reasons'][0]
+        self.check(dict(reasons=answer['reasons'][1:]), path)
+
+    @pytest.mark.parametrize('live, state', [("('on', 'off')", 'off'), ("('on',)", 'needs_restart')])
+    async def test_only_the_answer_to_turn_it_on_names_them(self, plugin_svc, add_plugin, live, state):
+        path = 'data/sources/demo.yml'
+        demo = await add_plugin(on=False, **{**FILES, 'hook.py': re.sub('live = .*', 'live = %s' % live, HOOK), path: '{'})
+        self.check(await plugin_svc.switch(demo, True), path)
+        self.check(await plugin_svc.switch(demo, True), path)
+        answer = await plugin_svc.switch(demo, False)
+        assert path not in str(answer) and demo.state == state
+        if state == 'off':  # only the choice is saved then, and nothing is read
+            BaseWorld.set_config('main', 'plugins.live.enabled', False)
+            answer = await plugin_svc.switch(demo, True)
+            assert path not in str(answer) and (demo.enabled, demo.state) == (False, 'needs_restart')
 
     @pytest.mark.parametrize('path', READ_BY_CORE)
     async def test_nothing_of_it_stays_when_the_plugin_goes(self, plugin_svc, add_plugin, shape, tmp_path, path):
