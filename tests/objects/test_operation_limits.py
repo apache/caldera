@@ -36,6 +36,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 STEPS = 4
 REPORTED = [status for status in Link.states.fget(Link).values() if status >= 0]  # what an agent can say about a command

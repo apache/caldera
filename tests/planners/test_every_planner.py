@@ -98,7 +98,9 @@ def make_operation(data_svc, knowledge_svc, planning_svc, fire_event_mock, init_
                 ability_id=ability_id, name=ability_id, tactic='discovery', buckets=['discovery'], executors=[
                     Executor('sh', platform, command=command, cleanup=['undo ' + command], parsers=[parser]) for platform in ('linux', 'darwin')]))
         await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
-        await data_svc.store(Objective(id='objective', name='objective', goals=[Goal()], limits=limits))
+        objective = Objective(id='objective', name='objective', goals=[Goal()], limits=limits)
+        objective.access = Objective.Access.RED  # one that is shared by all teams has no limits
+        await data_svc.store(objective)
         settings = SETTINGS.get(module, dict(name=module))
         planner = Planner(name=settings['name'], module=module, params=settings.get('params'),
                           supports_steps=settings.get('supports_steps', module not in SETTINGS))

@@ -240,7 +240,8 @@ class TestChangePlugins:
                 data_svc.ram['plugins'].clear()
                 plugin = await data_svc.store(Plugin(name='test_plugin', enabled=True, description='x', address='x'))
                 plugin.supports = Plugin.LIVE_ACTIONS
-                with mock.patch.object(PluginService, '_reload', mock.AsyncMock()), mock.patch.object(PluginService, '_switch', mock.AsyncMock()):
+                not_loaded = {name: mock.AsyncMock(return_value=['ability "one"']) for name in ('_reload', '_switch')}
+                with mock.patch.multiple(PluginService, **not_loaded):
                     status, answer = await send(method, path.replace('{name}', plugin.name), '{}' if method != 'PATCH' else '{"enabled": true}', user='red')
                 assert status == 200, (method, path, answer)
                 answer = json.loads(answer)[0] if isinstance(answer, str) else answer

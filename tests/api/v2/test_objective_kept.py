@@ -226,7 +226,9 @@ class TestLimits:
     @pytest.mark.parametrize('limit', LimitsSchema().fields)
     async def test_a_limit_of_a_started_operation_is_lowered_but_never_raised_or_removed(self, server, limit):
         others = {name: 9 for name in LimitsSchema().fields if name != limit}
-        await server.data_svc.store(Objective(id=OWN, name='test', limits={limit: 5, **others}))
+        objective = Objective(id=OWN, name='test', limits={limit: 5, **others})
+        objective.access = Objective.Access.RED
+        await server.data_svc.store(objective)
         operation = await server.start()
         ways = [(method, path) for method, path, schemas in server.routes if method in ('PATCH', 'PUT')
                 and any(isinstance(schema, OperationSchema) for schema in schemas)]
