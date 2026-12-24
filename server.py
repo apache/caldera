@@ -377,7 +377,8 @@ if __name__ == "__main__":
     BaseWorld.apply_config("main", BaseWorld.strip_yml(main_config_path)[0], apply_hash=True,
                            overwrite_path=main_config_path)
     logging.info("Using main config from %s" % main_config_path)
-    BaseWorld.apply_config("agents", BaseWorld.strip_yml("conf/agents.yml")[0])
+    # a file with only comments holds no settings
+    BaseWorld.apply_config("agents", next(iter(BaseWorld.strip_yml("conf/agents.yml")), None) or {})
     BaseWorld.apply_config("payloads", BaseWorld.strip_yml("conf/payloads.yml")[0])
     warn_about_agent_names(BaseWorld.get_config(name="agents"))
 

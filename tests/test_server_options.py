@@ -387,3 +387,14 @@ class TestChangedSettings:
             warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
             assert sorted(name for name in shipped for line in warnings if name in line) == sorted(changed)
             assert yaml.safe_load(path.read_text()) == BaseWorld.get_config(name='agents') == {**shipped, **changed}
+
+    @pytest.mark.parametrize('text', ['', '# comments only\n', '---\n# comments only\n'])
+    def test_the_server_runs_without_a_setting_for_agents(self, installation, text):
+        """One that is saved then is there at the next start."""
+        installation.use_shipped_settings()
+        path = Path('conf/agents.yml')
+        path.write_text(text)
+        installation.run(meanwhile=lambda: BaseWorld.set_config('agents', 'untrusted_timer', 5))
+        assert _statuses(installation.answers)['agent'] == 200
+        installation.run()
+        assert BaseWorld.get_config(name='agents') == yaml.safe_load(path.read_text()) == dict(untrusted_timer=5)
