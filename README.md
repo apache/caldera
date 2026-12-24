@@ -127,6 +127,128 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
 
 **Additionally, please note [security recommendations](#Security) for deploying Caldera.**
 
+### Installation diagnostics
+
+From the Caldera directory, run the installation doctor before starting the server
+or when troubleshooting an incomplete installation:
+
+```Bash
+python3 -B -m app.utility.doctor
+python3 -B -m app.utility.doctor -E default --json
+```
+
+The doctor checks the server platform, Python version, installed Python package
+versions, plugin entrypoints, the built Magma interface, and access to the local
+`conf` and data directories. It reports Go availability and, when the interface
+needs building, Node.js and npm availability. Tool versions are displayed; their
+full version constraints are not evaluated.
+
+It runs without importing the server or executing plugin code, and does not
+install dependencies, generate credentials, or change configuration or operation
+data. Missing `packaging` or `PyYAML` is reported without preventing the other
+checks from running. `-B` also prevents Python from writing bytecode caches.
+
+`-E` selects `conf/<environment>.yml`. The default is `local`; if `local.yml` has
+not been generated yet, the doctor checks `default.yml` and reports a warning.
+Credentials and YAML error excerpts are not printed.
+
+Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. `FAIL`
+means an unsupported or broken installation, such as a stray file in `plugins/`
+that makes the server exit. `WARN` means the server starts without a feature, for
+example when the web interface or a plugin's packages are missing. The
+exit code is **0** when no checks fail (warnings are allowed), **1** when a check
+fails, and **2** for invalid command arguments. `--json` emits the same checks and
+summary as JSON. LDAP dependencies are checked, as warnings, when LDAP is
+configured. Requirement files with pip directives, URLs,
+or extras are reported as unchecked rather than installed or followed.
+
+These are installation checks, not a server health test: they do not verify
+network reachability, import every package, or execute abilities.
+
+### Validate a main configuration
+
+Check a main server configuration before starting Caldera:
+
+```Bash
+python3 -B -m app.utility.config_validator conf/default.yml
+python3 -B -m app.utility.config_validator conf/local.yml --json
+```
+
+With no file argument, the validator checks `conf/local.yml`. A missing file is
+reported as an error; it does not fall back to a different configuration.
+Text diagnostics use `file:line:column`, identify the field and suggest a fix.
+For example, a boolean or out-of-range `port` is rejected with a recommendation
+to use an integer from 1 to 65535. Missing fields are reported at the start of
+the file (line 1, column 1). JSON contains `file`, `valid` and a list of structured `problems`.
+Exit codes are 0 for valid checked fields, 1 for validation/read/dependency errors,
+and 2 for invalid command arguments.
+
+The validator checks YAML syntax, duplicate explicit keys (including nested
+mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh`,
+`requirements`, `crypt_salt` and `encryption_key` fields, common string settings, positive interval/upload
+settings, a positive (possibly fractional) `session_expiration_days`, the
+`requirements` mapping (each entry a mapping with a `version`), user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
+UTF-8 files up to 1 MiB and uses PyYAML from `requirements.txt`; missing PyYAML
+produces a diagnostic. Credential values and source excerpts are not printed.
+
+The validator is stricter than the server about numbers: the server converts
+quoted values such as `port: "8888"` or `ability_refresh: "60"`, but the
+validator rejects them. Write numbers without quotes.
+
+Validation does not start the server or change the file. It checks the main
+configuration structure, not plugin-specific schemas, network connectivity or
+credential validity. The server's startup behavior is unchanged.
+
+### Support diagnostic bundle
+
+Preview a support report as JSON, then create a new ZIP when ready:
+
+```Bash
+python3 -B -m app.utility.support_bundle -E local
+python3 -B -m app.utility.support_bundle -E local --output support-bundle.zip
+python3 -B -m app.utility.support_bundle --log logs/server.log --output support-with-log-summary.zip
+```
+
+The collector works independently of server startup and reports missing
+dependencies instead of importing the server or executing plugins. PyYAML is
+optional for collection; if unavailable, configuration status says so. `-E`
+selects a name in `conf/`; missing `local.yml` falls back to `default.yml` and is
+marked in the report. Nothing is uploaded. Review the preview before sharing.
+
+The archive contains only generated JSON reports:
+
+- `manifest.json`: schema version, UTC collection time and omission policy.
+- `environment.json`: OS family/architecture, Python and Caldera versions,
+  current commit SHA when the Caldera folder is the root of a Git repository, a fixed list of public package versions,
+  and Node/npm/Go version probe results. Custom version strings are omitted.
+- `configuration.json`: bounded numeric main settings, host-binding category,
+  recognized enabled plugin names and credential-field presence booleans.
+  Quoted decimals such as `ability_refresh: "60"` are reported as the numbers
+  Caldera applies, and `session_expiration_days` may be fractional.
+  Arbitrary configuration fields, values, custom plugin names and users are omitted.
+- `plugins.json`: entrypoint presence for known plugins and Magma build presence.
+- `filesystem.json`: directory presence/access checks for the current process.
+- `logs/summary-N.json`: counts of severity tokens and fixed failure categories
+  for each explicitly selected log. These are approximate text counts, not parsed events.
+
+Raw configuration, raw log lines, source filenames, absolute paths, hostnames,
+usernames, environment variables, Git remotes, sessions, operation data, SSH
+keys and payload contents are not copied. Logs are deliberately summarized
+instead of using a secret-pattern denylist, which could miss unlabelled tokens.
+The collector reads regular files only: at most 1 MiB of configuration and the last 1 MiB of each of
+up to five explicitly named log files. Missing or invalid inputs produce safe
+status fields without source excerpts. Version commands time out after five
+seconds; Go probing disables toolchain downloads.
+
+Without `--output`, the command only prints a preview. With `--output`, it
+exclusively creates a new `.zip`, refuses existing files, and prints its SHA-256.
+On POSIX the archive requests mode 0600 (effective permissions depend on the filesystem and umask); it is not
+encrypted. Exit code 0 means preview/archive collection succeeded, including
+reports with unavailable inputs; 1 means archive creation failed; 2 indicates
+invalid arguments. No raw intermediate files are created. This is a bounded
+support snapshot, not a full installation health check or a general-purpose
+log redactor; software versions and recognized plugin presence remain visible.
+
 ## Docker Installation
 
 Local build:

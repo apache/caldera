@@ -11,6 +11,13 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 4
+    ignore:
+      # 3.1.0 greets everyone who has never opened an issue as a first-time
+      # contributor, on every pull request they open:
+      # https://github.com/actions/first-interaction/issues/369
+      # https://github.com/actions/first-interaction/issues/414
+      # Remove this entry when a release fixes it.
+      - dependency-name: "actions/first-interaction"
     groups:
       github-actions:
         patterns:
