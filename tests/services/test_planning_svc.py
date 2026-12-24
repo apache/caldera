@@ -349,6 +349,21 @@ class TestPlanningService:
         assert [link.status for link in links] == [status]
         assert [link.display['visibility'] for link in links] == [shown]
 
+    @pytest.mark.parametrize('autonomous', [True, False])
+    @pytest.mark.parametrize('offsets', [[20], [-10], [20, -10]], ids=str)
+    async def test_adjusted_step_runs_unless_it_is_above_the_limit(self, setup_planning_test, planning_svc, knowledge_svc, fire_event_mock,
+                                                                   offsets, autonomous):
+        ability, agent, operation, _ = setup_planning_test
+        operation.autonomous = autonomous
+        operation.source.adjustments = [Adjustment(ability_id=ability.ability_id, trait='antivirus', value='on', offset=offset)
+                                        for offset in offsets]
+        await knowledge_svc.add_fact(Fact(trait='antivirus', value='on', source=operation.id))
+        score, too_visible = Link().visibility.score + sum(offsets), Link().states['HIGH_VIZ']
+        for limit, status in ((score - 1, too_visible), (score, operation.link_status()), (score + 1, operation.link_status())):
+            operation.visibility = limit
+            links = await planning_svc.generate_and_trim_links(agent, operation, [ability])
+            assert [(link.visibility.score, link.status) for link in links] == [(score, status)]
+
     async def test_link_fact_coverage(self, setup_planning_test, planning_svc):
         _, agent, operation, ability = setup_planning_test
         link = Link.load(dict(command=BaseWorld.encode_string(test_string), paw=agent.paw, ability=ability,

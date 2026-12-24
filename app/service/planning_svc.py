@@ -516,7 +516,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
 
     @staticmethod
     async def _apply_adjustments(operation, links):
-        """Apply operation source ability adjustments to links
+        """Apply operation source ability adjustments to links. A link that they put above the visibility of the operation is not run.
 
         :param operation: Operation to use for source adjustments
         :type operation: Operation
@@ -527,4 +527,5 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
             for adjustment in [a for a in operation.source.adjustments if a.ability_id == a_link.ability.ability_id]:
                 if await operation.has_fact(trait=adjustment.trait, value=adjustment.value):
                     a_link.visibility.apply(adjustment)
-                    a_link.status = a_link.states['HIGH_VIZ']
+            if a_link.visibility.adjustments and a_link.visibility.score > operation.visibility:
+                a_link.status = a_link.states['HIGH_VIZ']
