@@ -70,7 +70,7 @@ DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR = os.path.join(DIR, '..', 'conf')
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def init_base_world():
     with open(os.path.join(CONFIG_DIR, 'default.yml')) as c:
         BaseWorld.apply_config('main', yaml.load(c, Loader=yaml.FullLoader), apply_hash=True)
