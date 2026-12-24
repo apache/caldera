@@ -17,15 +17,23 @@
 """The facts of a fact source: what somebody sends is what is stored, and what operations change stays until then."""
 
 import pickle
+from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
 
+import server
 from app.api.v2.managers.fact_source_manager import FactSourceApiManager
 from app.objects.c_source import Source
+from app.service.data_svc import DataService
+from app.service.file_svc import FileSvc
+from app.service.knowledge_svc import KnowledgeService
 from app.service.rest_svc import RestService
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
+SETTINGS = Path(server.__file__).parent / 'conf'
 ACCESS = dict(access=[BaseWorld.Access.RED, BaseWorld.Access.APP])
 SOURCE_ID = 'source-1'
 SAVED, LEARNED, SENT = 1, 5, 7  # scores: in the file, after an operation, in a request
@@ -36,11 +44,15 @@ def _data(score, name='first'):
 
 
 @pytest.fixture
-def manager(init_base_world, data_svc, file_svc, knowledge_svc, tmp_path, monkeypatch):
+def manager(tmp_path, monkeypatch):
+    """The manager of the fact sources, with services, settings and a folder of its own."""
+    monkeypatch.setattr(BaseService, '_services', dict(event_svc=mock.Mock(fire_event=mock.AsyncMock())))
+    monkeypatch.setattr(BaseWorld, '_app_configuration', {})
+    for name, file in dict(main='default', agents='agents', payloads='payloads').items():
+        BaseWorld.apply_config(name, yaml.safe_load((SETTINGS / (file + '.yml')).read_text()))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setitem(data_svc.ram, 'sources', [])
     (tmp_path / 'data' / 'sources').mkdir(parents=True)
-    return FactSourceApiManager(data_svc, file_svc, knowledge_svc)
+    return FactSourceApiManager(DataService(), FileSvc(), KnowledgeService())
 
 
 @pytest.fixture
