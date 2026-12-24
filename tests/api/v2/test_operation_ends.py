@@ -330,6 +330,19 @@ def deploy():
     return _deploy
 
 
+@pytest.fixture
+def events(user):
+    """All events of operations that the server sends, as pairs of the kind and the id of the operation."""
+    def _listen(topic, op=None, **_):
+        if topic.startswith(Operation.EVENT_EXCHANGE + '/'):
+            sent.append((topic.split('/')[1], op))
+
+    sent, listeners = [], BaseService.get_service('event_svc').global_listeners
+    listeners.append(_listen)
+    yield sent
+    listeners.remove(_listen)
+
+
 async def change_steps(**kwargs):
     """Give the command of each step these values; a text gets the number of the step."""
     for ability in await BaseService.get_service('data_svc').locate('abilities'):
@@ -620,15 +633,17 @@ class TestRunningCommand:
         await user.wait_for_end(operation, 10 * MINUTE)
         assert self.saved_log(operation, tmp_path)['run 0']['status'] == 0
 
-    async def test_answer_that_comes_just_after_the_timeout_counts(self, user, deploy, tmp_path):
+    @pytest.mark.parametrize('timeout', [MINUTE, 3 * HOUR])
+    async def test_answer_that_comes_just_after_the_timeout_counts(self, user, deploy, tmp_path, timeout):
         """The command takes its whole timeout, and the answer comes after the longest time between two calls."""
+        await change_steps(timeout=timeout)
         agent = await deploy(seconds=NEVER)
         operation = await user.start()
         await user.wait_until(lambda: agent.commands)
         [link] = (await user.find(operation)).chain
         [known] = await BaseService.get_service('data_svc').locate('agents', dict(paw='one'))
         await user.stop(operation)
-        await user.clock.pass_time(link.executor.timeout + known.sleep_max + self.LATEST)
+        await user.clock.pass_time(timeout + known.sleep_max + self.LATEST)
         await agent.answer(SimpleNamespace(id=link.id))
         await user.wait_for_end(operation, 10 * MINUTE)
         assert self.saved_log(operation, tmp_path)['run 0']['status'] == 0
@@ -831,7 +846,8 @@ class TestDeletedOperation:
 
     @pytest.mark.parametrize('waits_for', WAITS)
     @pytest.mark.parametrize('way, state', [*TestRunningCommand.WAYS, ('silence', None)])
-    async def test_deleted_operation_saves_nothing(self, user, deploy, way, state, waits_for, tmp_path):
+    async def test_deleted_operation_saves_nothing(self, user, deploy, way, state, waits_for, tmp_path, events):
+        """It does not say either that it is completed."""
         await change_steps(cleanup=['undo %s'], parsers=[ParserEntry(module=__name__, parserconfigs=[])])
         for route in self.routes(user.client):
             agent = await deploy(seconds=20 if waits_for == 'clean-up' else NEVER)
@@ -852,17 +868,18 @@ class TestDeletedOperation:
             await user.clock.pass_time(MINUTE)
             assert way == 'silence' or waits_for == 'clean-up' or not running_operations(), route  # it waits for nothing any more
             await user.clock.pass_time(HOUR)
-            assert self.kept(tmp_path) == before, route
+            assert self.kept(tmp_path) == before and (Operation.EVENT_QUEUE_COMPLETED, operation) not in events, route
             assert not running_operations(), route
             agent.on = False
             await user.ask('DELETE', 'agents/one')
 
-    async def test_operation_that_is_not_deleted_saves_its_source_and_its_log(self, user, deploy, tmp_path):
+    async def test_operation_that_is_not_deleted_saves_its_source_and_its_log(self, user, deploy, tmp_path, events):
         """What the test above looks for is there otherwise."""
         await deploy()
         operation, before = await user.start(), self.kept(tmp_path)
         await user.wait_for_end(operation, HOUR)
         after = self.kept(tmp_path)
+        assert events.count((Operation.EVENT_QUEUE_COMPLETED, operation)) == 1
         assert len(after[0]['sources'] - before[0]['sources']) == 1
         assert {path.parent.name for path in after[1] - before[1]} >= {'sources', 'event_logs'}
 

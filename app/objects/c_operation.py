@@ -382,7 +382,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def close(self, services):
         """Clean up and save what the operation has found. An operation that was deleted, also while it waits here, cleans up and
-        saves nothing any more: no agent gets a command of it, and what a user deletes does not come back."""
+        saves nothing any more: no agent gets a command of it, and what a user deletes does not come back. The wait for running
+        commands ends at once then; a clean-up that has begun is still awaited, up to its own time limit."""
         if self.state not in self.get_finished_states() and not await self._is_objective_completed():
             self.stopped_because = self.stopped_because or self.limit_reached()
         await self._wait_for_running_commands()
