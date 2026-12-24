@@ -358,25 +358,35 @@ class OperationApiManager(BaseApiManager):
             if not paw:
                 continue
             if paw not in agents:
-                agent_obj = self._find_agent_of_link(owner, link)
+                stored, known = self._find_agents_of_link(owner, link)
+                agent_obj = stored or known
                 tmp_agent = agent_obj.display if agent_obj else self._describe_agent_by_link(link)
-                if agent_obj not in self._data_svc.ram['agents']:
-                    tmp_agent.update(status='dead', trusted=False)
+                if not stored:
+                    tmp_agent.update(status=self._get_status_of_lost_agent(owner, link), trusted=False)
                 tmp_agent['links'] = []
                 agents[paw] = tmp_agent
             agents[paw]['links'].append(link)
             agents[paw]['host'] = link.get('host') or agents[paw]['host']
         return agents
 
-    def _find_agent_of_link(self, operation: Operation | None, link: dict) -> Agent | None:
-        """The agent on the server or, if it was deleted, the one that the operation knows. An agent of the other team can have
-        the same paw. It is another one, unless the operation knows it."""
-        paw = link.get('paw')
-        known = [agent for agent in (*operation.agents, *operation.agents_used.values()) if agent.paw == paw] if operation else []
+    def _find_agents_of_link(self, operation: Operation | None, link: dict) -> tuple[Agent | None, Agent | None]:
+        """The agent on the server, and the one that the operation knows, also after it was deleted. An agent of the other team
+        can have the same paw. It counts only if it is in the list of the operation. Without an operation there is none."""
+        if not operation:
+            return None, None
+        paw, access = link.get('paw'), operation.access
+        listed = [agent for agent in operation.agents if agent.paw == paw]
+        used = [agent for agent in operation.agents_used.values() if agent.paw == paw and not agent.belongs_to_other_team(access)]
         stored = self.find_object('agents', {'paw': paw})
-        if stored and operation and stored.belongs_to_other_team(operation.access):
+        if stored and stored not in listed and stored.belongs_to_other_team(access):
             stored = None
-        return stored or next(iter(known), None)
+        return stored, next(iter(listed + used), None)
+
+    def _get_status_of_lost_agent(self, operation: Operation | None, link: dict) -> str:
+        """The operation has no such agent any more. It still runs if it only left with the other team: then the server had
+        the agent with this paw before the link was made."""
+        agent = self.find_object('agents', {'paw': link.get('paw')}) if operation else None
+        return agent.status if agent and agent.created.strftime(self.TIME_FORMAT) <= (link.get('decide') or '') else 'dead'
 
     @staticmethod
     def _describe_agent_by_link(link: dict) -> dict:
@@ -386,9 +396,9 @@ class OperationApiManager(BaseApiManager):
         return AgentSchema(only=[*told, 'display_name', 'host_ip_addrs', 'privilege']).dump(agent)
 
     async def get_hosts(self, operation: dict, access: dict):
-        """The hosts of the links of an operation. A host is described by the agent of the link. If nothing but the link is
-        left of that one, or if it is on another host now, an agent on a host with the same name that matches the caller's
-        access describes the host. Without one the link does."""
+        """The hosts of the links of an operation. A host is described by the first of these that there is: the agent of the
+        link, another agent on this host that matches the caller's access, the agent of the link as the operation knows it, and
+        the link. An agent that is on another host now does not count."""
         hosts = {}
         chain = operation.get('chain', [])
         owner = self.find_object('operations', {'id': operation.get('id')})
@@ -397,9 +407,10 @@ class OperationApiManager(BaseApiManager):
             if not host:
                 continue
             if host not in hosts:
-                agent_obj = self._find_agent_of_link(owner, link)
-                if not agent_obj or agent_obj.host != host:
-                    agent_obj = self.find_object('agents', {'host': host, **access})
+                stored, known = self._find_agents_of_link(owner, link)
+                others = [agent for agent in self.find_objects('agents', {'host': host, **access})
+                          if owner and not agent.belongs_to_other_team(owner.access)]
+                agent_obj = next((agent for agent in (stored, *others, known) if agent and agent.host == host), None)
                 tmp_agent = agent_obj.display if agent_obj else self._describe_agent_by_link(link)
                 tmp_host = {
                     'host': tmp_agent.get('host'),

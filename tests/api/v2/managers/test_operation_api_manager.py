@@ -19,6 +19,7 @@
 operation was created with, whatever planner the request body names, and still applies the other fields. And tests for
 get_hosts and get_agents: an operation names each host and agent of its links, also when the agent was deleted, and shows
 nothing of the other team."""
+from datetime import timedelta
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
 
@@ -72,21 +73,24 @@ class TestHostsOfAnOperation:
         agent.access = owner
         return agent
 
-    async def _hosts(self, agents, access):
-        """The hosts of an operation of the red team in which the agent `mine` has run a link. The operation does not know
-        this agent any more."""
-        data_svc = MagicMock(ram=dict(agents=agents, operations=[]))
+    async def _hosts(self, agents, access, known=(), id='operation'):
+        """The hosts of an operation of the red team in which the agent `mine` has run a link. The operation still knows the
+        given agents."""
+        operation = Operation(id='operation', name='operation', agents=list(known), access=Access.RED)
+        data_svc = MagicMock(ram=dict(agents=agents, operations=[operation]))
         knowledge_svc = MagicMock(get_facts=AsyncMock(return_value=[]))
         manager = OperationApiManager(dict(data_svc=data_svc, file_svc=MagicMock(), knowledge_svc=knowledge_svc))
         chain = [dict(paw=None, host=None), dict(paw='mine', host='host')]
-        return await manager.get_hosts(dict(chain=chain), dict(access=access))
+        return await manager.get_hosts(dict(id=id, chain=chain), dict(access=access))
 
+    @pytest.mark.parametrize('is_known', (True, False))
     @pytest.mark.parametrize('owner', (Access.RED, Access.HIDDEN))
     @pytest.mark.parametrize('others', (['mine'], ['new', 'mine'], ['new']))
-    async def test_a_host_is_described_by_an_agent_that_the_caller_can_use(self, owner, others):
-        """By the agent of the link, or by a newer one on the same host if that one was deleted."""
+    async def test_a_host_is_described_by_an_agent_that_the_caller_can_use(self, owner, others, is_known):
+        """By the agent of the link, or by a newer one on the same host if that one was deleted, also when the operation still
+        knows the deleted one."""
         agents = [self._agent('other', Access.BLUE), *(self._agent(paw, owner) for paw in others)]
-        hosts = await self._hosts(agents, (owner, Access.APP))
+        hosts = await self._hosts(agents, (owner, Access.APP), [self._agent('mine', owner)] if is_known else [])
         paw = 'mine' if 'mine' in others else 'new'
         assert hosts == dict(host=dict(host='host', platform='linux of %s' % paw, host_ip_addrs=['address of %s' % paw],
                                        reachable_hosts=[]))
@@ -101,16 +105,23 @@ class TestHostsOfAnOperation:
         hosts = await self._hosts([self._agent('other', Access.BLUE)], (Access.RED, Access.APP))
         assert hosts == dict(host=dict(host='host', platform='unknown', host_ip_addrs=[], reachable_hosts=[]))
 
-    async def test_the_agent_of_the_link_comes_first(self):
-        agents = [self._agent('other', Access.BLUE), self._agent('mine', Access.RED)]
-        hosts = await self._hosts(agents, (Access.RED, Access.BLUE, Access.APP))
+    @pytest.mark.parametrize('is_deleted', (True, False))
+    async def test_the_agent_of_the_link_comes_before_one_of_the_other_team(self, is_deleted):
+        mine = self._agent('mine', Access.RED)
+        agents = [self._agent('other', Access.BLUE), *([] if is_deleted else [mine])]
+        hosts = await self._hosts(agents, (Access.RED, Access.BLUE, Access.APP), [mine])
         assert hosts['host']['host_ip_addrs'] == ['address of mine']
+
+    async def test_without_its_operation_only_the_link_describes_the_host(self):
+        """Nobody can tell then whose the agents are."""
+        hosts = await self._hosts([self._agent('mine', Access.RED)], (Access.RED, Access.APP), id=None)
+        assert hosts['host']['host_ip_addrs'] == []
 
 
 @pytest.mark.usefixtures('init_base_world')
 class TestDeletedAgentOfAnOperation:
-    """The red operation has a link of the agent `mine`, which has found the host `red-found`. An agent of the blue team with
-    the same paw, on a host with the same name, has found `blue-found`."""
+    """The red operation has a link of the agent `mine`. An agent of the blue team has the same paw, on a host with the same
+    name. The stand-in for the fact store returns the hosts that both teams have found, whatever it is asked for."""
 
     @pytest.fixture
     def mine(self):
@@ -121,12 +132,14 @@ class TestDeletedAgentOfAnOperation:
         return Agent(paw='mine', host='host', platform='linux', group='blue', host_ip_addrs=['blue address'])
 
     @staticmethod
-    async def _summary(monkeypatch, stored, known, caller=(Access.RED, Access.APP), owner=Access.RED):
+    async def _summary(monkeypatch, stored, known, caller=(Access.RED, Access.APP), owner=Access.RED, still_listed=True):
         monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(reachable_host_traits=['remote.host.fqdn']))
         facts = [Fact('remote.host.fqdn', 'red-found', collected_by=['mine']), Fact('remote.host.fqdn', 'blue-found', collected_by=['mine'])]
         facts[0].access, facts[1].access = Access.RED, Access.BLUE
         operation = Operation(id='operation', name='operation', agents=known, access=owner)
         operation.add_link(Link(id='link', paw='mine', host='host', executor=Executor(name='psh', platform='windows'), ability=Ability(ability_id='id')))
+        if not still_listed:
+            operation.agents = []
         data_svc = MagicMock(ram=dict(agents=stored, operations=[operation]))
         knowledge_svc = MagicMock(get_facts=AsyncMock(return_value=facts))
         manager = OperationApiManager(dict(data_svc=data_svc, file_svc=MagicMock(), knowledge_svc=knowledge_svc))
@@ -152,9 +165,18 @@ class TestDeletedAgentOfAnOperation:
 
     @pytest.mark.parametrize('is_known', [True, False])
     async def test_an_agent_of_the_other_team_with_its_paw_is_another_one(self, monkeypatch, mine, blue, is_known):
+        """It came to the server after the link was made."""
+        blue.created += timedelta(minutes=1)
         agent, host = await self._summary(monkeypatch, [blue], [mine] if is_known else [])
         assert 'blue' not in str((agent, host))
         assert (agent['platform'], agent['status'], agent['trusted'], host['platform']) == ('windows', 'dead', False, 'windows')
+
+    @pytest.mark.parametrize('is_known', [True, False])
+    async def test_an_agent_that_only_left_the_operation_is_not_called_dead(self, monkeypatch, blue, is_known):
+        """An operation keeps the agents of its own team only, also after a restart."""
+        agent, host = await self._summary(monkeypatch, [blue], [blue] if is_known else [], still_listed=False)
+        assert 'blue' not in str((agent, host))
+        assert (agent['status'], agent['trusted'], agent['host'], host['host']) == ('alive', False, 'host', 'host')
 
     @pytest.mark.parametrize('owner', [Access.APP, Access.HIDDEN, Access.RED])
     async def test_an_agent_that_the_operation_has_stays_as_it_is(self, monkeypatch, blue, owner):
