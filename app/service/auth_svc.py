@@ -191,7 +191,7 @@ class AuthService(AuthServiceInterface, BaseService):
             return await self.login_redirect(request, use_template=False)
 
     async def get_permissions(self, request):
-        identity_policy = request.config_dict.get('aiohttp_security_identity_policy')
+        identity_policy = request.config_dict.get(aiohttp_security_api.IDENTITY_KEY)
         identity = await identity_policy.identify(request)
         if identity in self.user_map:
             return [self.Access[p.upper()] for p in self.user_map[identity].permissions]
