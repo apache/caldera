@@ -6,10 +6,15 @@
   margin: 0;
   padding: 3px;
   background-color: transparent;
+  -webkit-filter: invert(1);
   filter: invert(1);
   vertical-align: middle;
 }
 
 .file-explorer .folder {
+  -webkit-transform: rotate(-90deg);
+  -moz-transform: rotate(-90deg);
+  -o-transform: rotate(-90deg);
+  -ms-transform: rotate(-90deg);
   transform: rotate(-90deg);
 }
