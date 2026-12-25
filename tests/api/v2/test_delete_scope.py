@@ -64,6 +64,7 @@ from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.stopped_clock import stopped_clock
 
 Access = BaseWorld.Access
 CONF = os.path.join(os.path.dirname(os.path.abspath(inspect.getfile(BaseWorld))), '..', '..', 'conf')
@@ -181,11 +182,12 @@ class Stored:
     async def everything(self):
         """{(kind, id): content} of all that is stored. A fact and a relationship has its source as id."""
         found = {('file', path): open(path, 'rb').read() for path in glob.glob('data/**', recursive=True) if os.path.isfile(path)}
-        for kind, objects in self.data_svc.ram.items():
-            for obj in objects:
-                found[kind, getattr(obj, ID_PROPERTIES.get(kind, 'unique'))] = self._text(obj)
-                for link in getattr(obj, 'chain', getattr(obj, 'links', ())):
-                    found['link', link.id] = self._text(link)
+        with stopped_clock():
+            for kind, objects in self.data_svc.ram.items():
+                for obj in objects:
+                    found[kind, getattr(obj, ID_PROPERTIES.get(kind, 'unique'))] = self._text(obj)
+                    for link in getattr(obj, 'chain', getattr(obj, 'links', ())):
+                        found['link', link.id] = self._text(link)
         for fact in await self.knowledge_svc.get_facts(criteria=None):
             found['facts', fact.source] = self._text(fact)
         for relationship in await self.knowledge_svc.get_relationships(criteria=None):

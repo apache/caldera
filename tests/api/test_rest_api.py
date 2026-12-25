@@ -219,7 +219,9 @@ class TestRestApiTeams:
         the status that somebody sets. The same holds for a command that a user adds with a status, while the others succeed."""
         operation, sleep, sent = teams['red']['operation'], asyncio.sleep, {}
         operation.adversary.atomic_ordering = [teams['red']['ability'].ability_id]
-        next(teams['red']['ability'].executors).cleanup.append('clean up')
+        executor = next(teams['red']['ability'].executors)
+        executor.cleanup.append('clean up')
+        executor.timeout = 24 * 60 * 60  # seconds: longer than the test takes, because the operation stops waiting after it
         operation.chain.clear()
         operation.state = 'running'
         for name in ('_save_new_source', 'write_event_logs_to_disk'):

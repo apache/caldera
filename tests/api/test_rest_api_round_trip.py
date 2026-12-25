@@ -57,7 +57,7 @@ from app.service.rest_svc import RestService
 from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from tests.stopped_clock import stopped_clock
+from tests.stopped_clock import half_a_day_later, stopped_clock
 from tests.wrong_kinds import KINDS
 
 # The ids and names of the test objects that others name.
@@ -801,6 +801,13 @@ class TestLegacyApiRoundTrip:
             status, answer = await legacy_api.send_text(method, text)
             assert status == 400 and answer, text
         assert await legacy_api.get_state() == before
+
+    async def test_what_is_compared_is_the_same_later(self, legacy_api):
+        """The tests compare what is stored before and after a request. How long they take makes no difference."""
+        await legacy_api.add_work()
+        before = await legacy_api.get_state(), legacy_api.get_objects()
+        with half_a_day_later():
+            assert (await legacy_api.get_state(), legacy_api.get_objects()) == before
 
     @BOTH_FORMS
     @pytest.mark.parametrize('method', METHODS)

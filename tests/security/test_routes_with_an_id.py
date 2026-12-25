@@ -46,6 +46,7 @@ from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_variation import Variation
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.stopped_clock import stopped_clock
 
 Access = BaseWorld.Access
 KEYS = {Access.RED: {'KEY': 'ADMIN123'}, Access.BLUE: {'KEY': 'BLUEADMIN123'}}
@@ -127,7 +128,9 @@ async def ask(api_v2_client, monkeypatch):
         path = re.sub(PARAMETER, 'id-of-%s' % owner.name, route)
         response = await api_v2_client.request(method, '/api/v2' + path, headers=KEYS[team], json={}, params=filters)
         return response.status, await response.text()
-    return ask
+
+    with stopped_clock():  # the answers are compared with each other
+        yield ask
 
 
 async def test_a_team_gets_what_it_can_use(ask):

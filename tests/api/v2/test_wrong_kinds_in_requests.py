@@ -19,7 +19,6 @@ import datetime
 import json
 import pathlib
 import shutil
-import sys
 from unittest.mock import AsyncMock
 
 import pytest
@@ -40,10 +39,8 @@ from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from tests.stopped_clock import stopped_clock
+from tests.stopped_clock import half_a_day_later, stopped_clock
 from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
-
-DAY = 24 * 60 * 60  # seconds: an agent that may be silent so long does not turn into a lost one while a test runs
 
 
 def make_operation():
@@ -63,7 +60,7 @@ OBJECTS = dict(
     abilities=lambda: Ability(ability_id=STORED, name='old', tactic='discovery', technique_id='T1', technique_name='test',
                               executors=[Executor(name='sh', platform='linux', command='run')]),
     adversaries=lambda: Adversary(adversary_id=STORED, name='old', atomic_ordering=[STORED]),
-    agents=lambda: Agent(paw=STORED, sleep_min=1, sleep_max=DAY, watchdog=0, executors=['sh'], platform='linux'),
+    agents=lambda: Agent(paw=STORED, sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux'),
     objectives=lambda: Objective(id=STORED, name='old', goals=[Goal(target='a', value='b')]),
     planners=lambda: Planner(planner_id=STORED, name='atomic', description='test', module='app.planners.atomic', params={}),
     sources=lambda: Source(id=STORED, name='basic', facts=[]),
@@ -162,25 +159,21 @@ async def refusal(api):
 class TestWrongKindsInRequests:
 
     async def test_only_a_change_is_seen_as_one(self, api, monkeypatch):
-        """The tests compare what is stored before and after a request. How long they take makes no difference, and a change of an
-        operation does, also inside a schedule: of its times, or of anything else."""
-        class LaterTime(datetime.datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return super().now(tz) + datetime.timedelta(seconds=DAY // 2)
-
+        """The tests compare what is stored before and after a request. How long they take makes no difference, for any kind of object,
+        and a change does: of the times of an operation, also inside a schedule, of the last call of an agent, or of anything else."""
         before = api.get_state()
-        clocks = [module for name, module in sys.modules.items() if name.startswith('app.') and getattr(module, 'datetime', None) is datetime.datetime]
-        assert {Operation.__module__, Agent.__module__} <= {module.__name__ for module in clocks}
-        with monkeypatch.context() as change:
-            for module in clocks:
-                change.setattr(module, 'datetime', LaterTime)
+        assert before[1].keys() >= OBJECTS.keys() and all(before[1][kind] for kind in OBJECTS)
+        with half_a_day_later():
             assert api.get_state() == before
+        agent, second = api.data_svc.ram['agents'][0], datetime.timedelta(seconds=1)
+        changes = [(agent, dict(last_seen=agent.last_seen + second, trusted=False, _marked_for_stop=True))]
         for operation in (api.data_svc.ram['operations'][0], api.data_svc.ram['schedules'][0].task):
-            for name, value in dict(start=operation.start + datetime.timedelta(microseconds=1), finish=BaseWorld.get_current_timestamp(),
-                                    chain=[], autonomous=0).items():
+            changes.append((operation, dict(start=operation.start + datetime.timedelta(microseconds=1), finish=BaseWorld.get_current_timestamp(),
+                                            chain=[], autonomous=0)))
+        for obj, values in changes:
+            for name, value in values.items():
                 with monkeypatch.context() as change:
-                    change.setattr(operation, name, value)
+                    change.setattr(obj, name, value)
                     assert api.get_state() != before, name
         assert api.get_state() == before
 
