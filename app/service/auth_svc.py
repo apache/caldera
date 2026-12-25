@@ -225,7 +225,8 @@ class AuthService(AuthServiceInterface, BaseService):
 
         :param request:
         :param use_template: Determines if the login handler should return an html template rather than raise
-            an HTTP redirect, if applicable. Defaults to True.
+            an HTTP redirect, if applicable. Defaults to True. The default login handler then needs a plugin with
+            a template login.html, because core has none; without one, set this to False.
         :type use_template: bool, optional
         """
         try:

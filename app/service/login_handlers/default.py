@@ -67,7 +67,9 @@ class DefaultLoginHandler(LoginHandlerInterface):
     async def handle_login_redirect(self, request, **kwargs):
         """Handle login redirect.
 
-        :return: login.html template if use_template is set to True in kwargs.
+        Core has no template login.html. The login page of the web interface is the page '/login' of Magma.
+
+        :return: login.html from the templates folder of a plugin, if use_template is set to True in kwargs. If no plugin has one, this fails.
         :raises web.HTTPFound: HTTPFound exception to redirect to the '/login' page if use_template
             is set to False or not included in kwargs.
         """
