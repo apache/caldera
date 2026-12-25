@@ -205,19 +205,21 @@ async def test_file_is_kept_whatever_the_operation_is_called(web_client, functio
         assert folders['a' * 5000].startswith('a' * 200) and folders['a\0b'].startswith('a_b_2')
 
 
+@pytest.mark.parametrize('state', [None, *STATES])
 @pytest.mark.parametrize('function', [
     pytest.param(function, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
                                                    reason='files of one agent share one folder there'))
     if upload is _by_dns else function for function, (upload, _) in UPLOADS.items()])
-async def test_file_with_the_same_name_does_not_replace_another(web_client, monkeypatch, function):
-    """Without a running operation, also in the same second."""
+async def test_file_with_the_same_name_does_not_replace_another(web_client, monkeypatch, function, state):
+    """Also in the same second. Only the route has a folder for each operation: there it replaces a file of a running one."""
     upload, only_paw = UPLOADS[function]
-    await _store(Agent(paw='abcdef', host=HOST), None)
+    await _store(Agent(paw='abcdef', host=HOST), state)
+    replaces = upload is _by_route and state and state not in Operation.get_finished_states()
     for second in (0, 0, 0, 1):
         now = datetime(2030, 1, 1, second=second, tzinfo=timezone.utc)
         monkeypatch.setattr('app.service.file_svc.datetime', mock.Mock(now=mock.Mock(return_value=now)))
         await upload(web_client, 'abcdef' if only_paw else HOST + '-abcdef')
-    assert len(_kept()) == 4
+    assert len(_kept()) == (1 if replaces else 4)
 
 
 async def test_files_with_the_same_name_sent_together_are_all_kept(web_client):
