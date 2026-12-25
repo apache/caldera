@@ -81,7 +81,7 @@ These requirements are for the computer running the core framework:
   * Python 3.11+ (with Pip3)
 * Recommended hardware to run on is 8GB+ RAM and 2+ CPUs
 * Recommended: [GoLang 1.24+](https://go.dev/doc/install) to dynamically compile GoLang-based agents.
-* Node.js 20.19+, 22.12+ or newer (26 LTS recommended) to build the v5 VueJS UI
+* Node.js 22.12 or later, to build the web UI. Node.js 26 LTS is recommended.
 
 ## Installation
 
@@ -423,7 +423,7 @@ The `FROM` line names the image built above (`caldera`); use your own image name
 If you'll be developing the UI, there are a few more additional installation steps.
 
 **Requirements**  
-* Node.js 20.19+, 22.12+ or newer (26 LTS recommended)
+* Node.js 22.12 or later. Node.js 26 LTS is recommended.
 
 **Setup**
 
