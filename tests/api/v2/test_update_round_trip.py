@@ -103,6 +103,7 @@ SET_BY_SERVER = {
     'Ability.plugin': 'the plugin whose folder has the file',
     'Adversary.plugin': 'the plugin whose folder has the file',
     'Planner.plugin': 'the plugin whose folder has the file',
+    'Schedule.task.objective': 'comes with the profile when the operation starts',
     'Source.plugin': 'the plugin whose folder has the file',
     'Source.facts.origin_type': 'imported with the source',
     'Source.facts.source': 'the id of the source',
@@ -124,9 +125,6 @@ ALSO_CHANGED = {
 KNOWN_ISSUES = {
     r'PUT /(sources/{id}:(facts|rules|relationships)|adversaries/{adversary_id}:atomic_ordering) left out': (
         OtherType, 'the class has an empty tuple as default for these lists'),
-    r'PUT /schedules/{id}:task\.(id|name|adversary|jitter=3/9|planner|auto_close|visibility|objective|use_learning_parsers|'
-    r'group|source) .*': (
-        NotStored, 'Schedule.store takes over the state, autonomous and obfuscator of the task'),
 }
 
 SEEDED = 2
@@ -806,6 +804,9 @@ class TestUpdateRoundTrip:
             return _check(outcome, not_stored=outcome.not_stored)
         name = '%s.%s' % (getattr(API.owner(schema), '__name__', ''), '.'.join((*case.path, *item_path)))
         not_stored = [n.split('.', 1)[1] for n in SET_BY_SERVER if (n + '.').startswith(name + '.')]
+        if isinstance(field, ma.fields.Nested) and API.collection_of(field.schema):  # the server takes the stored one with that id
+            inner = API.owner(field.schema).__name__ + '.'
+            not_stored += ['.'.join((*case.path, n.removeprefix(inner))) for n in SET_BY_SERVER if n.startswith(inner)]
         if case.path[0] not in API.saved_fields(case.route) and value != API.example(field, 1):
             not_stored = ['.'.join(case.path)]
         own = API.collection_of(schema)

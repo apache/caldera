@@ -19,9 +19,11 @@ from http import HTTPStatus
 from unittest.mock import AsyncMock
 
 import marshmallow as ma
+import pytest
 
 from app.objects.c_adversary import Adversary, DEFAULT_OBJECTIVE_ID
 from app.objects.c_objective import Objective
+from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import Planner
 from app.objects.c_source import Adjustment, Source
@@ -166,3 +168,63 @@ class TestPartsOfAnOperation:
         assert set(refusals) == set(PLACES) - {'beside another'}
         assert all(len(texts) == 1 for texts in refusals.values()), 'Every refusal has the same text: %s' % refusals
         assert all('adversary' in text for texts in refusals.values() for text in texts)
+
+
+class TestPartsOfAScheduleThatIsReplaced:
+    """A schedule has a copy of each part of its task."""
+
+    @staticmethod
+    async def _store(access=BaseWorld.Access.RED, object_id='full'):
+        """Store one part of each kind with this id. Returns {part: the stored objects of its kind}."""
+        data_svc = BaseService.get_service('data_svc')
+        await data_svc.store(Obfuscator('plain-text', '', ''))
+        stored = {}
+        for name, (part, _) in make_parts().items():
+            setattr(part, next(field for field in (name + '_id', 'id') if hasattr(part, field)), object_id)
+            part.name, part.access = object_id, access
+            await data_svc.store(part)
+            stored[name] = next(objects for objects in data_svc.ram.values() if part in objects)
+        return stored
+
+    @pytest.fixture
+    def put(self, api_v2_client, api_cookies):
+        async def _put(object_id, task):
+            resp = await api_v2_client.put('/api/v2/schedules/' + object_id, cookies=api_cookies,
+                                           json=dict(schedule='0 0 1 1 *', task=task))
+            return resp.status, await resp.json()
+        return _put
+
+    @pytest.mark.parametrize('name', make_parts())
+    async def test_a_part_that_is_gone_stays_in_the_schedule(self, put, name):
+        """Whoever sends a schedule back with another group keeps its profile, planner and fact source, also if that is not
+        stored any more. An id that the schedule does not have is treated as in a new schedule."""
+        stored = await self._store()
+        status, answer = await put('new', dict(name='new', **V2_PARTS))
+        assert status == HTTPStatus.OK, answer
+        stored[name].clear()
+        status, changed = await put('new', {**answer['task'], 'group': 'other'})
+        assert status == HTTPStatus.OK, changed
+        assert changed['task'] == {**answer['task'], 'group': 'other'}
+        unknown = {**answer['task'], name: dict.fromkeys(V2_PARTS[name], 'unknown')}
+        for_this, for_another = [(status, answer.get('task', {}).get(name))
+                                 for status, answer in [await put(object_id, unknown) for object_id in ('new', 'another')]]
+        assert for_this == for_another
+
+    @pytest.mark.parametrize('owner, team, caller', [
+        ('RED', 'RED', ('RED', 'BLUE', 'APP')), ('BLUE', 'BLUE', ('RED', 'BLUE', 'APP')), ('APP', 'BLUE', ('BLUE', 'APP'))])
+    async def test_a_new_part_is_one_of_the_team_of_the_schedule(self, put, monkeypatch, owner, team, caller):
+        """The operations of a schedule run for its team. A schedule without a team gets what the caller can use."""
+        get_permissions = AsyncMock(return_value=[BaseWorld.Access[team], BaseWorld.Access.APP])
+        monkeypatch.setattr(BaseService.get_service('auth_svc'), 'get_permissions', get_permissions)
+        for object_id in ('full', 'other'):
+            await self._store(BaseWorld.Access[team], object_id=object_id)
+        await put('new', dict(name='new', **V2_PARTS))
+        [schedule] = BaseService.get_service('data_svc').ram['schedules']
+        schedule.access, schedule.last_run = BaseWorld.Access[owner], 'given'
+        get_permissions.return_value = [BaseWorld.Access[name] for name in caller]
+        parts = {name: dict.fromkeys(ids, 'other') for name, ids in V2_PARTS.items()}
+        status, answer = await put('new', dict(name='new', **parts))
+        assert status == HTTPStatus.OK, answer
+        assert {name: answer['task'][name]['name'] for name in parts} == dict.fromkeys(parts, 'other')
+        assert BaseService.get_service('data_svc').ram['schedules'] == [schedule]
+        assert (schedule.access, schedule.last_run) == (BaseWorld.Access[owner], 'given')

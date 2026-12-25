@@ -20,6 +20,8 @@ from typing import Any
 
 from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.api.v2.responses import JsonHttpBadRequest
+from app.objects.c_operation import Operation
+from app.objects.c_schedule import Schedule
 from app.utility.base_world import BaseWorld
 
 
@@ -44,16 +46,22 @@ class ScheduleApiManager(OperationApiManager):
         data = self._merge_dictionaries(dumped_obj, self._filter_loadable_fields(data, type(obj)))
         return self.replace_object(obj, data)
 
+    def replace_schedule(self, schedule: Schedule, data: dict) -> Schedule:
+        """Give a stored schedule the time and the whole task of data. It keeps its team and when it last started an operation."""
+        new = schedule.schema.load(data)
+        schedule.schedule, schedule.task = new.schedule, new.task
+        return schedule
+
     def create_object_from_schema(self, schema: SchemaMeta, data: dict, access: BaseWorld.Access):
         return super(OperationApiManager, self).create_object_from_schema(schema, data, access)
 
-    async def validate_and_setup_task(self, data: dict, access: BaseWorld.Access):
+    async def validate_and_setup_task(self, data: dict, access: BaseWorld.Access, existing: Operation = None):
         if data is None:
             raise JsonHttpBadRequest('A schedule needs a task: the operation that it starts')
         if data.get('state'):
             await self.validate_operation_state(data, None)
         self.validate_run_settings(data)
-        return await self.setup_operation(data, access)
+        return await self.setup_operation(data, access, existing)
 
     def _merge_dictionaries(self, dict1, dict2):
         for key in dict1.keys():

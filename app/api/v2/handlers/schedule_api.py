@@ -105,7 +105,8 @@ class ScheduleApi(BaseObjectApi):
                               'description': 'UUID of the Schedule to be retrieved.'
                           }],
                           description='Use fields from the ScheduleSchema in the request body '
-                                      'to replace an existing Schedule or create a new Schedule.')
+                                      'to replace an existing Schedule or create a new Schedule. The whole task is '
+                                      'replaced: a field of it that is left out gets its default, as in a new Schedule.')
     @aiohttp_apispec.request_schema(ScheduleSchema(partial=True, exclude=['id']))
     @aiohttp_apispec.response_schema(ScheduleSchema, description='The response is a dump of the newly '
                                                                  'replaced Schedule object.')
@@ -143,11 +144,15 @@ class ScheduleApi(BaseObjectApi):
         matched_obj = self._api_manager.find_object(self.ram_key, query)
         if matched_obj and matched_obj.access not in access['access']:
             raise JsonHttpForbidden(f'Cannot update {self.description} due to insufficient permissions: {obj_id}')
-        return await self._create_and_dump_schedule(data, access)
+        return await self._create_and_dump_schedule(data, access, matched_obj)
 
     '''Private Methods'''
 
-    async def _create_and_dump_schedule(self, data: dict, access: BaseWorld.Access):
-        operation = await self._api_manager.validate_and_setup_task(data.get('task'), access)
+    async def _create_and_dump_schedule(self, data: dict, access: BaseWorld.Access, existing: Schedule = None):
+        if existing and existing.access != BaseWorld.Access.APP:
+            access = dict(access=(existing.access,))  # its operations run for its team, whoever else the caller belongs to
+        operation = await self._api_manager.validate_and_setup_task(data.get('task'), access, existing and existing.task)
         data['task'] = operation.schema.dump(operation)
+        if existing:
+            return self._api_manager.replace_schedule(existing, data)
         return self._api_manager.create_object_from_schema(self.schema, data, access)

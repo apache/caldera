@@ -26,8 +26,8 @@ from app.api.v2.responses import JsonHttpNotFound, JsonHttpForbidden, JsonHttpBa
 from app.objects.c_adversary import Adversary, AdversarySchema
 from app.objects.c_objective import LimitsSchema
 from app.objects.c_operation import Operation, OperationSchema
-from app.objects.c_planner import PlannerSchema
-from app.objects.c_source import SourceSchema
+from app.objects.c_planner import Planner, PlannerSchema
+from app.objects.c_source import Source, SourceSchema
 from app.objects.c_ability import AbilitySchema, MANUAL_COMMAND
 from app.objects.c_agent import Agent, AgentSchema
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
@@ -231,15 +231,16 @@ class OperationApiManager(BaseApiManager):
             return operation
         raise JsonHttpForbidden(f'Cannot view operation due to insufficient permissions: {operation_id}')
 
-    async def setup_operation(self, data: dict, access: BaseWorld.Access):
-        """Applies default settings to an operation if data is missing."""
+    async def setup_operation(self, data: dict, access: BaseWorld.Access, existing: Operation = None):
+        """Applies default settings to an operation if data is missing. An existing operation keeps its own copy of a planner,
+        adversary or fact source that data names by the same id and that is not stored any more."""
         allowed = self._get_allowed_from_access(access)
         planner_id = data.pop('planner', {}).get('id', '')
-        data['planner'] = await self._construct_and_dump_planner(planner_id, allowed)
+        data['planner'] = await self._construct_and_dump_planner(planner_id, allowed, existing and existing.planner)
         adversary_id = self._pop_adversary_id(data)
-        data['adversary'] = await self._construct_and_dump_adversary(adversary_id, allowed)
+        data['adversary'] = await self._construct_and_dump_adversary(adversary_id, allowed, existing and existing.adversary)
         fact_source_id = data.pop('source', {}).get('id', '')
-        data['source'] = await self._construct_and_dump_source(fact_source_id, allowed)
+        data['source'] = await self._construct_and_dump_source(fact_source_id, allowed, existing and existing.source)
         operation = OperationSchema().load(data)
         start_error = operation.adversary.start_error(operation.planner)
         if start_error:
@@ -257,18 +258,22 @@ class OperationApiManager(BaseApiManager):
             raise JsonHttpBadRequest('Give the id of the adversary as "adversary": {"adversary_id": "..."}')
         return adversary_id
 
-    async def _construct_and_dump_planner(self, planner_id: str, access: BaseWorld.Access):
+    async def _construct_and_dump_planner(self, planner_id: str, access: BaseWorld.Access, own: Planner = None):
         usable = (access, self.Access.APP)
         planner = await self.services['data_svc'].locate('planners', match=dict(planner_id=planner_id, access=usable))
+        if not planner and own and own.planner_id == planner_id:
+            planner = [own]
         if not planner:
             planner = await self.services['data_svc'].locate('planners', match=dict(name='atomic', access=usable))
         if not planner:
             raise JsonHttpBadRequest('Choose a planner: there is none with the given id, and no default one named atomic')
         return PlannerSchema().dump(planner[0])
 
-    async def _construct_and_dump_adversary(self, adversary_id: str, access: BaseWorld.Access):
+    async def _construct_and_dump_adversary(self, adversary_id: str, access: BaseWorld.Access, own: Adversary = None):
         usable = (access, self.Access.APP)
         adv = await self.services['data_svc'].locate('adversaries', match=dict(adversary_id=adversary_id, access=usable))
+        if not adv and own and own.adversary_id == adversary_id:
+            adv = [own]
         if not adv:
             if adversary_id not in ('', 'ad-hoc'):
                 raise JsonHttpBadRequest('Choose an adversary: there is none with the given id')
@@ -278,9 +283,11 @@ class OperationApiManager(BaseApiManager):
             adv = adv[0]
         return AdversarySchema().dump(adv)
 
-    async def _construct_and_dump_source(self, source_id: str, access: BaseWorld.Access):
+    async def _construct_and_dump_source(self, source_id: str, access: BaseWorld.Access, own: Source = None):
         usable = (access, self.Access.APP)
         source = await self.services['data_svc'].locate('sources', match=dict(id=source_id, access=usable))
+        if not source and own and own.id == source_id:
+            source = [own]
         if not source:
             source = (await self.services['data_svc'].locate('sources', match=dict(name='basic', access=usable)))
         if not source:
