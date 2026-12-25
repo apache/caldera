@@ -143,6 +143,8 @@ We utilize `tox` to test Caldera in multiple versions of Python. This will only 
 tox
 ```
 
+tox also installs the packages of the debrief and training plugins, so check out the plugin folders first (`git submodule update --init`); without them it stops before the first test.
+
 # Code Coverage
 You can generate code coverage reports manually or by running `tox`. To run them manually, you must have `coverage` installed and run the following commands:
 ```
