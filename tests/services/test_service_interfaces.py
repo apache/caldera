@@ -35,8 +35,6 @@ KNOWN = {
     'ContactService.handle_heartbeat': 'the interface declares no parameter; the service takes whatever an agent reports',
     'EventService.fire_event': 'the interface has one event, the service an exchange, a queue and a time',
     'EventService.observe_event': 'the interface has one event, the service an exchange and a queue, after the callback',
-    'FileSvc.save_file': 'the service can also be told not to encrypt, and an encoding',
-    'FileSvc.save_multipart_file_upload': 'the service can also be told not to encrypt',
     'LearningService.learn': 'the service can also be told the operation',
 }
 OTHER_EVENTS = {'EventService.fire_event', 'EventService.observe_event'}  # those of KNOWN that do not begin with the parameters of the interface

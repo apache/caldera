@@ -327,6 +327,7 @@ class Handler(asyncio.DatagramProtocol):
             self.requesting_paw = requesting_paw
             self.directory = directory
             self.filename = filename
+            self.saved_in = None  # the folder of the file, once its data has arrived
 
     def __init__(self, domain, services, name):
         super().__init__()
@@ -496,22 +497,30 @@ class Handler(asyncio.DatagramProtocol):
             unique_filename = '-'.join([upload_request.filename, request_context.request_id])
 
             # request_context.request_contents contains the file upload data
-            await self._submit_uploaded_file(upload_request.requesting_paw,
-                                             upload_request.directory,
-                                             unique_filename,
-                                             request_context.request_contents)
+            upload_request.saved_in = await self._submit_uploaded_file(upload_request.requesting_paw,
+                                                                       upload_request.directory,
+                                                                       unique_filename,
+                                                                       request_context.request_contents,
+                                                                       upload_request.saved_in)
             return self._generate_server_ready_ipv4_response(request_context.dns_request)
         else:
             self.log.warning('Client sent upload data without first making an upload request (request ID %s)' %
                              request_context.request_id)
         return self._generate_nxdomain_response(request_context.dns_request)
 
-    async def _submit_uploaded_file(self, paw, directory, filename, data):
+    async def _submit_uploaded_file(self, paw, directory, filename, data, saved_in=None):
+        """
+        Save an uploaded file. Another file with its name stays, also during an operation, because all operations share the
+        folder of an agent here.
+        :param saved_in: the folder of this file if it was saved before: its data arrives again when an answer was lost
+        :return: the folder of this file
+        """
         if paw and filename and directory and data:
             created_dir = os.path.normpath('/' + directory).lstrip('/')
-            saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
-            await self.file_svc.save_file(filename, data, saveto_dir)
+            saveto_dir = saved_in or await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
+            saveto_dir = await self.file_svc.save_file(filename, data, saveto_dir, keep_existing=not saved_in)
             self.log.debug('Uploaded file %s/%s' % (saveto_dir, filename))
+            return saveto_dir
 
     async def _process_payload_request(self, request_context):
         payload_metadata = self._unpack_json(request_context.request_contents)

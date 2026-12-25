@@ -24,6 +24,7 @@ operation come from Operation."""
 import ast
 import asyncio
 import base64
+import json
 import logging
 import string
 import uuid
@@ -34,6 +35,7 @@ from unittest import mock
 
 import aiohttp
 import pytest
+from dns import message
 
 import app
 from app.contacts import contact_dns, contact_ftp, contact_gist, contact_slack
@@ -53,6 +55,8 @@ NAMES = ['', 'a name', '.', '..', '../../a', 'Straße 日本', None, 5] + [
     for name in ('%s', 'a%sb')] + [character * length for character in 'aü日😀' for length in (59, 64, 118, 128, 230, 236, 237, 255, 256, 5000)]
 OLD = 'the list has no place for a file that is not in the folder of an operation, as in 5.3.0'
 LARGE = 2 ** 19  # bytes: more than arrives at once, so that the server waits while it reads a file
+DNS_REQUEST = '12345678'  # the number of an upload over DNS: the agent chooses it, so it can come twice
+DNS_PIECE = 31  # bytes: a part of a DNS name has at most 63 characters, and a byte takes two
 
 
 async def _by_route(client, folder, *contents):
@@ -67,8 +71,21 @@ def _contact(**attributes):
     return SimpleNamespace(file_svc=BaseService.get_service('file_svc'), log=mock.Mock(), logger=mock.Mock(), **attributes)
 
 
-async def _by_dns(client, folder):
-    await contact_dns.Handler._submit_uploaded_file(_contact(), 'paw', folder, 'file', b'content')
+async def _dns_message(handler, kind, data):
+    """Send all pieces of a message and check that the server has the whole of it: the address in its last answer is odd."""
+    pieces = [data[start:start + DNS_PIECE].hex() for start in range(0, len(data), DNS_PIECE)]
+    for index, piece in enumerate(pieces):
+        name = '.'.join([DNS_REQUEST, kind.value, str(index), str(len(pieces)), piece, handler.domain])
+        answer = message.from_wire(await handler.generate_dns_tunneling_response_bytes(message.make_query(name, 'A').to_wire()))
+    assert int(answer.answer[0][0].address.split('.')[-1]) % 2
+
+
+async def _by_dns(client, folder, *contents):
+    services = BaseService.get_services()
+    handler = services.setdefault('contact_dns', contact_dns.Contact(services)).handler  # one for each server
+    await _dns_message(handler, handler.MessageType.FileUploadRequest, json.dumps(dict(file='file', paw='paw', directory=folder)).encode())
+    for content in contents or [b'content']:
+        await _dns_message(handler, handler.MessageType.FileUploadData, content)
 
 
 async def _by_ftp(client, folder):
@@ -206,10 +223,7 @@ async def test_file_is_kept_whatever_the_operation_is_called(web_client, functio
 
 
 @pytest.mark.parametrize('state', [None, *STATES])
-@pytest.mark.parametrize('function', [
-    pytest.param(function, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                                   reason='files of one agent share one folder there'))
-    if upload is _by_dns else function for function, (upload, _) in UPLOADS.items()])
+@pytest.mark.parametrize('function', UPLOADS)
 async def test_file_with_the_same_name_does_not_replace_another(web_client, monkeypatch, function, state):
     """Also in the same second. Only the route has a folder for each operation: there it replaces a file of a running one."""
     upload, only_paw = UPLOADS[function]
@@ -220,6 +234,15 @@ async def test_file_with_the_same_name_does_not_replace_another(web_client, monk
         monkeypatch.setattr('app.service.file_svc.datetime', mock.Mock(now=mock.Mock(return_value=now)))
         await upload(web_client, 'abcdef' if only_paw else HOST + '-abcdef')
     assert len(_kept()) == (1 if replaces else 4)
+
+
+async def test_data_that_arrives_twice_over_dns_is_one_file(web_client):
+    """A question is asked again when its answer is lost. The next upload gets a folder of its own, for its repeated data too."""
+    for content in (b'first', b'second', b'third'):
+        await _by_dns(web_client, HOST + '-abcdef', content, content)
+    folder = Path(BaseWorld.get_config('exfil_dir'), HOST + '-abcdef')
+    assert _kept() == {'%s%s/file-%s' % (folder, end, DNS_REQUEST): content
+                       for end, content in (('', b'first'), ('_2', b'second'), ('_3', b'third'))}
 
 
 async def test_files_with_the_same_name_sent_together_are_all_kept(web_client):
@@ -269,7 +292,8 @@ def test_uploads_match_the_app():
         for cls in (node for node in ast.parse(path.read_text()).body if isinstance(node, ast.ClassDef)):
             for function in (node for node in cls.body if isinstance(node, ast.AsyncFunctionDef)):
                 calls = [ast.unparse(node) for node in ast.walk(function) if isinstance(node, ast.Call)]
-                if any('.create_exfil_sub_directory(' in call and 'reports_dir' not in call for call in calls):
+                if any('.create_exfil_sub_directory(' in call and 'reports_dir' not in call
+                       or '.save_file(' in call and 'contacts' in path.parts for call in calls):
                     found.add('%s.%s.%s' % (path.stem, cls.name, function.name))
     assert len(found) >= 5
     assert found == set(UPLOADS)

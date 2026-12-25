@@ -98,7 +98,7 @@ class FileSvc(FileServiceInterface, BaseService):
         contents = await self._perform_data_encoding(headers, contents)
         return file_path, contents, display_name
 
-    async def save_file(self, filename, payload, target_dir, encrypt=True, encoding=None):
+    async def save_file(self, filename, payload, target_dir, encrypt=True, encoding=None, keep_existing=False):
         if encoding:
             payload = await self._decode_contents(payload, encoding)
         full_path = os.path.join(target_dir, filename)
@@ -116,7 +116,12 @@ class FileSvc(FileServiceInterface, BaseService):
         if final != parent and not final.startswith(parent + os.sep):
             raise ValueError('save_file: path %r escapes parent %r (filename=%r, target_dir=%r)'
                              % (final, parent, filename, target_dir))
+        if keep_existing:  # nothing waits between this look and the write, so no other file can take the name
+            name = os.path.relpath(final, parent)
+            target_dir = self._folder_without(target_dir, name)
+            full_path = os.path.join(target_dir, name)
         self._save(full_path, payload, encrypt)
+        return target_dir
 
     async def create_exfil_sub_directory(self, dir_name):
         path = os.path.join(self.get_config('exfil_dir'), dir_name)
@@ -200,10 +205,8 @@ class FileSvc(FileServiceInterface, BaseService):
                     self.log.warning('Invalid filename rejected: %r', field.filename)
                     raise web.HTTPBadRequest(reason='Invalid filename: disallowed characters or path traversal')
                 _, filename = os.path.split(field.filename)
-                content = bytes(await field.read())
-                # Nothing waits between this look and the write, so no other upload can take the name.
-                folder = self._folder_without(target_dir, filename) if keep_existing else target_dir
-                await self.save_file(filename, content, folder, encrypt=encrypt, encoding=headers.get('x-file-encoding'))
+                folder = await self.save_file(filename, bytes(await field.read()), target_dir, encrypt=encrypt,
+                                              encoding=headers.get('x-file-encoding'), keep_existing=keep_existing)
                 self.log.debug('Uploaded file %s/%s' % (folder, filename))
             return web.Response()
         except web.HTTPException:

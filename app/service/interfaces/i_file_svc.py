@@ -35,7 +35,18 @@ class FileServiceInterface(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def save_file(self, filename, payload, target_dir):
+    def save_file(self, filename, payload, target_dir, encrypt=True, encoding=None, keep_existing=False):
+        """
+        Save a file on the server
+        :param filename:
+        :param payload: The content of the file.
+        :param target_dir: The path of the directory to save the file to.
+        :param encrypt: Whether to encrypt the file if the server encrypts its files.
+        :param encoding: The encoding that the payload arrived in. It is removed before the file is saved.
+        :param keep_existing: Whether a file of the same name stays: the new one then goes into '<target_dir>_2', '<target_dir>_3' ...
+        :return: the path of the directory that holds the file
+        :raises: ValueError if the file name leads out of target_dir
+        """
         raise NotImplementedError
 
     @abc.abstractmethod

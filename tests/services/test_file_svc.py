@@ -16,6 +16,7 @@
 # under the License.
 
 import base64
+import itertools
 import json
 import logging
 import os
@@ -63,6 +64,19 @@ class TestFileService:
         assert os.path.isfile(file_location)
         with open(file_location, "r") as file_contents:
             assert payload.decode("utf-8") == file_contents.read()
+
+    @pytest.mark.parametrize('name', ['file', './file', '{folder}/file'])
+    def test_save_file_keeps_an_existing_file(self, event_loop, file_svc, tmp_path, monkeypatch, name):
+        """The new file goes into the first folder that has no file of this name, however the name is written."""
+        monkeypatch.setattr('app.service.file_svc.itertools', MagicMock(chain=itertools.chain, count=lambda start: range(start, 10)))
+        folder = tmp_path / 'folder'
+        folder.mkdir()
+        contents = {'folder': b'first', 'folder_2': b'second', 'folder_3': b'third'}
+        for expected, content in contents.items():
+            saved_in = event_loop.run_until_complete(
+                file_svc.save_file(name.format(folder=folder), content, str(folder), encrypt=False, keep_existing=True))
+            assert saved_in == str(tmp_path / expected)
+        assert {path.parent.name: path.read_bytes() for path in tmp_path.rglob('file')} == contents
 
     def test_save_file_rejects_path_traversal(self, event_loop, file_svc, tmp_path):
         # save_file is reachable from the agent contact handlers (DNS, FTP, Gist,
