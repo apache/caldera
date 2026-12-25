@@ -43,7 +43,10 @@ def cron_for_croniter(schedule: str) -> str:
         ends = [str(croniter.ALPHACONV[place].get(end.lower(), end)) for end in (low, high) if end]
         if len(ends) < 2 or not all(end.isdecimal() for end in ends):
             return found[0]
-        first, last = map(int, ends)
+        try:
+            first, last, _ = map(int, (*ends, step[1:] if step else 1))
+        except ValueError:  # a number that is too long for int(): croniter refuses it
+            return found[0]
         if first == last or (place, first, last) == (DOW_FIELD, 7, 0):
             return str(first)
         return f'{low}-{high}{step or ""}'

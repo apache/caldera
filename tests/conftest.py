@@ -132,6 +132,12 @@ def shipped_secrets():
     return found
 
 
+@pytest.fixture(scope='session')
+def long_number():
+    """A number in text form with more digits than int() converts."""
+    return '9' * (sys.int_info.default_max_str_digits + 1)
+
+
 @pytest.fixture
 async def app_svc():
     # async def _init_app_svc():

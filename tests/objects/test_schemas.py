@@ -17,6 +17,8 @@
 import ast
 import importlib
 import inspect
+import itertools
+import string
 from pathlib import Path
 
 import marshmallow as ma
@@ -43,6 +45,22 @@ def _find_hooks(schema):
     """Return the names of the methods that marshmallow calls for a schema (@pre_load, @validates and so on)."""
     return sorted(name for name, method in inspect.getmembers(schema, inspect.isfunction)
                   if hasattr(method, '__marshmallow_hook__'))
+
+
+def _odd_versions(value, parts):
+    """Yield each wrong value, and the value with one part changed: in a text each word, which becomes two of the given parts with or
+    without a sign between them, and in a list or dictionary, at any depth, each entry."""
+    yield from WRONG_VALUES
+    if isinstance(value, str):
+        words = value.split()
+        for place, one, sign, two in itertools.product(range(len(words)), parts, ('', *string.punctuation), parts):
+            yield ' '.join([*words[:place], one + sign + two, *words[place + 1:]])
+    elif isinstance(value, (dict, list)):
+        for key in value if isinstance(value, dict) else range(len(value)):
+            for odd in _odd_versions(value[key], parts):
+                changed = value.copy()
+                changed[key] = odd
+                yield changed
 
 
 def _is_number_or_text(value):
@@ -79,6 +97,14 @@ HOOKS = [(schema, name) for schema in SCHEMAS for name in _find_hooks(schema)]
 # fields that hold other fields or schemas run the hooks of those schemas and are left out
 PLAIN_FIELDS = [(schema, name) for schema in SCHEMAS for name, field in schema().fields.items()
                 if not isinstance(field, (ma.fields.Nested, ma.fields.List, ma.fields.Dict))]
+# the fields that a method of the schema checks (@validates)
+CHECKED_FIELDS = [(schema, name) for schema, hook in HOOKS
+                  for _, options in getattr(schema, hook).__marshmallow_hook__.get('validates', ()) for name in options['field_names']]
+# a valid value for each of them that has no example in its description
+EXAMPLES = {
+    'AdversarySchema.atomic_ordering': ['1', dict(ability_id='1', metadata=dict(
+        step_id='1', group='1', executor_facts=dict(linux=[dict(trait='1', value='1')])))],
+}
 
 
 def _ids(value):
@@ -89,6 +115,8 @@ class TestSchemas:
 
     def test_schemas_hooks_and_fields_are_found(self):
         assert len(SCHEMAS) >= 73 and len(HOOKS) >= 60 and len(PLAIN_FIELDS) >= 331  # as many as on 23 Dec 2026
+        assert len(CHECKED_FIELDS) >= 2  # as many as on 24 Dec 2026
+        assert set(EXAMPLES) == {f'{schema.__name__}.{name}' for schema, name in CHECKED_FIELDS if 'example' not in schema().fields[name].metadata}
 
     @pytest.mark.parametrize('schema, hook', HOOKS, ids=_ids)
     def test_hook_accepts_extra_keyword_arguments(self, schema, hook):
@@ -97,13 +125,21 @@ class TestSchemas:
             'marshmallow passes keyword arguments (data_key, partial, unknown) to this method: add **kwargs'
 
     @pytest.mark.parametrize('schema, name', PLAIN_FIELDS, ids=_ids)
-    def test_wrong_value_raises_nothing_but_a_validation_error(self, schema, name):
+    def test_wrong_value_raises_nothing_but_a_validation_error(self, schema, name, long_number):
         field = schema().fields[name]
-        for value in WRONG_VALUES:
+        for value in [*WRONG_VALUES, long_number]:
             try:
                 field.deserialize(value)
             except ma.ValidationError:
                 pass  # accepted values are fine here; any other exception would reach the client as a server error
+
+    @pytest.mark.parametrize('schema, name', CHECKED_FIELDS, ids=_ids)
+    def test_a_check_raises_nothing_but_a_validation_error(self, schema, name, long_number):
+        field = schema().fields[name]
+        example = field.metadata.get('example') or EXAMPLES[f'{schema.__name__}.{name}']
+        assert schema().validate({name: example}, partial=True) == {}, 'the odd versions must be close to a valid value'
+        for odd in _odd_versions(example, ('', '1', '\u00b2', long_number)):  # \u00b2: a digit, but no number for int()
+            schema().validate({name: odd}, partial=True)  # gives the errors back; any other exception would reach the client as a server error
 
     def test_boolean_fields_are_only_set_to_booleans(self):
         names = {name for schema in SCHEMAS for name, field in schema().fields.items()

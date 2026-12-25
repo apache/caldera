@@ -148,6 +148,16 @@ class TestSchedulesApi:
         assert returned_schedule_data == stored_schedule.schema.dump(stored_schedule)
         assert returned_schedule_data == expected_new_schedule_dump
 
+    @pytest.mark.parametrize('login', [True, False])
+    @pytest.mark.parametrize('method, path', [('POST', ''), ('PUT', '/123'), ('PATCH', '/123')])
+    async def test_a_number_that_is_too_long_for_int_is_refused(self, api_v2_client, api_cookies, test_schedule, updated_schedule_payload, long_number,
+                                                                method, path, login):
+        body = dict(updated_schedule_payload, schedule='%s-2 * * * *' % long_number)
+        resp = await api_v2_client.request(method, '/api/v2/schedules' + path, cookies=api_cookies if login else None, json=body)
+        assert resp.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        stored = await BaseService.get_service('data_svc').locate('schedules')
+        assert [(schedule.id, schedule.schedule) for schedule in stored] == [('123', '0 3 * * *')]
+
     async def test_duplicate_create_schedule(self, api_v2_client, api_cookies, test_schedule):
         payload = test_schedule.schema.dump(test_schedule)
         resp = await api_v2_client.post('/api/v2/schedules', cookies=api_cookies, json=payload)

@@ -36,6 +36,7 @@ FIELDS = dict(
     month=(1, 12, dict(enumerate(calendar.month_abbr)), []),
     weekday=(0, 7, {day: calendar.day_abbr[day - 1] for day in range(7)}, ['0', '00', 'Sun']))
 STEPS = ['', '/1', '/2', '/03', '/5', '/30']
+REFUSED = {'schedule': ['Invalid cron syntax for schedule field.']}
 
 
 def _entries(first, last, names, ends):
@@ -79,7 +80,20 @@ class TestSchedule:
     @pytest.mark.parametrize('text', ['0 0 0-0 * *', '0 0 * 0-0 *', '0 0 * * fri#2,sat-sat', '60-60 * * * *', '5-5/0 * * * *', '0 0 L-L * *',
                                       '0 0 * mon-mon *', '5-5', ''])
     def test_a_text_that_the_scheduler_cannot_read_is_refused(self, text):
-        assert ScheduleSchema().validate(dict(schedule=text), partial=True) == {'schedule': ['Invalid cron syntax for schedule field.']}
+        assert ScheduleSchema().validate(dict(schedule=text), partial=True) == REFUSED
+
+    @pytest.mark.parametrize('field', FIELDS)
+    def test_a_number_that_is_too_long_for_int_is_refused(self, field, long_number):
+        """In each place of an entry, also when it has only zeros before a valid number."""
+        first = FIELDS[field][0]
+        accepted = []
+        for long, entry in itertools.product((long_number, long_number.replace('9', '0') + str(first)), (
+                '{long}', '{long}-{one}', '{one}-{long}', '{long}-{long}', '{long}/2', '{one}/{long}', '{one}-{one}/{long}', '*/{long}', '{one},{long}-{one}')):
+            fields = ['0'] * 2 + ['*'] * 3
+            fields[list(FIELDS).index(field)] = entry.format(long=long, one=first)
+            if ScheduleSchema().validate(dict(schedule=' '.join(fields)), partial=True) != REFUSED:
+                accepted.append((entry, long[0]))
+        assert accepted == []
 
     @pytest.mark.parametrize('text', ['4 3 * * *', '*/15 * * * *', '0 9-17/2 1,15 JAN-MAR MON-FRI', '0 0 L * *', '0 0 * * fri#2',
                                       '0 0 * * L5', '@daily', '0 0 * * 0 30', '0 0 1 1 * 0 2030/2'])
