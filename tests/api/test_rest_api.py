@@ -186,6 +186,8 @@ class TestRestApiTeams:
     ADDS = {'apply_potential_link'}  # The others change a link that the operation has already.
     # The statuses with which a command still waits for its agent or for a user. With any other one, nobody may ever report on it.
     STILL_OPEN = {'EXECUTE', 'PAUSE'}
+    # A command that a user added and has not approved yet is no reason to keep an operation open whose own steps have ended.
+    NOT_AWAITED = {('apply_potential_link', 'PAUSE')}
 
     def test_every_way_to_decide_is_in_the_table(self):
         """Also one that sets the status without change_status(), where the code answers a request."""
@@ -243,7 +245,8 @@ class TestRestApiTeams:
         run.cancel()
 
         assert sent
-        assert ended != any(link.status in [link.states[name] for name in self.STILL_OPEN] for link in sent.values())
+        assert ended == ((way, status) in self.NOT_AWAITED or all(
+            link.status not in [link.states[name] for name in self.STILL_OPEN] for link in sent.values()))
         for report in ('report', 'event-logs'):
             resp = await api_v2_client.post(f'/api/v2/operations/{operation.id}/{report}', headers=KEYS['red'], json={})
             assert resp.status == HTTPStatus.OK

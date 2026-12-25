@@ -603,6 +603,21 @@ class TestRunningCommand:
         await user.wait_for_end(operation, 10 * MINUTE)
         assert agent.commands == ['run 0', 'undo a0']
 
+    @pytest.mark.parametrize('way, state', [way for way in WAYS if way != ('stop_legacy', 'finished')])  # this one hands nothing out
+    @planners
+    async def test_lost_answer_is_awaited_only_once(self, user, deploy, planner, way, state):
+        """The operation gives the command up, cleans up, and ends when the clean-up is answered."""
+        await change_steps(cleanup=['undo %s'])
+        agent = await deploy(loses=['run 0'])
+        operation = await user.start(planner)
+        await user.wait_until(lambda: agent.commands)
+        await self.end(user, operation, way, state)
+        await user.wait_until(lambda: 'undo a0' in agent.commands)
+        await user.wait_for_end(operation, 2 * MINUTE)
+        assert (await user.look(operation))[0] == 'finished'
+        [run] = [run for step in (await user.ask('GET', 'operations/%s/steps' % operation))['steps'] for run in step['runs']]
+        assert run['result']['state'] == 'no_answer'
+
     async def test_lost_answer_of_long_ago_is_not_awaited_at_the_stop(self, user, deploy):
         await deploy(loses=['run 0'])
         operation = await user.start()
@@ -817,6 +832,35 @@ class TestRunningCommand:
         await user.ask('PATCH', 'operations/%s/links/%s' % (operation, added['id']), json=dict(status=-3))
         await user.clock.pass_time(MINUTE)
         assert 'added' in agent.commands
+
+
+class TestEndState:
+    """The state in which an operation ends tells if its clean-up ended, whatever became of its other commands."""
+
+    @pytest.mark.parametrize('lost, expected', [((), 'finished'), (('undo a0',), 'out_of_time')])
+    async def test_end_state_is_about_the_clean_up(self, user, deploy, lost, expected):
+        """The command of the step gets no answer. When the clean-up begins it has any status that a command can have, and an
+        agent got it or not."""
+        await change_steps(cleanup=['undo %s'])
+        agent = await deploy(loses=['run 0', *lost])
+        situations = list(itertools.product(Link().states, (False, True)))
+        operations = {situation: await user.find(await user.start()) for situation in situations}
+        await user.wait_until(lambda: len(agent.commands) == len(situations) >= 16)
+        for operation in operations.values():
+            await user.stop(operation.id)
+
+        def _all_clean_up():
+            for (status, collected), operation in operations.items():
+                if operation.id not in begun and any(link.cleanup for link in operation.chain):
+                    begun.add(operation.id)
+                    operation.chain[0].status = Link().states[status]
+                    operation.chain[0].collect = dt.datetime.now(dt.timezone.utc) if collected else None
+            return len(begun) == len(situations)
+
+        begun = set()
+        await user.wait_until(_all_clean_up)
+        await user.wait_until(lambda: all(operation.finish for operation in operations.values()))
+        assert {situation: operation.state for situation, operation in operations.items()} == dict.fromkeys(situations, expected)
 
 
 class TestDeletedOperation:

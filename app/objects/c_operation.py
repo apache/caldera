@@ -440,13 +440,15 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return False
 
     async def wait_for_completion(self):
+        """Wait for the clean-up commands. The others had their time before, see _wait_for_running_commands(), so an answer that is
+        lost is not awaited again."""
         for member in self.agents:
             if not self._awaits_agent(member.paw):
                 for link in await self._unfinished_links_for_agent(member.paw):
                     if link.set_agent_lost():
                         link.status = link.states['UNTRUSTED']
                 continue
-            while len(await self._unfinished_links_for_agent(member.paw)) > 0:
+            while any(link.cleanup for link in await self._unfinished_links_for_agent(member.paw)):
                 await asyncio.sleep(3)
                 if not self._awaits_agent(member.paw):
                     for link in await self._unfinished_links_for_agent(member.paw):

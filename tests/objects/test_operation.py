@@ -576,6 +576,7 @@ class TestOperation:
     ])
     async def test_agent_lost_while_waiting_is_recorded(self, make_test_link, operation_agent, wait):
         test_link = make_test_link(9876, operation_agent.paw)
+        test_link.cleanup = 1  # the only kind that wait_for_completion() waits for
         op = Operation(name='test', agents=[operation_agent], state='running')
         op.add_link(test_link)
 
