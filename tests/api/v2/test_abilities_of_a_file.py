@@ -28,6 +28,7 @@ cannot tell:
 
 import asyncio
 import copy
+import functools
 import glob
 import io
 import json
@@ -164,9 +165,10 @@ async def look_for_changed_files():
 
 async def after_restart():
     """The abilities that a new start loads from the files."""
-    data_svc = DataService()
-    for path in glob.glob('data/abilities/**/*.yml', recursive=True):
-        await data_svc.load_ability_file(path, Access.APP)
+    with mock.patch.dict(BaseService._services):  # the service of the server that runs stays there
+        data_svc = DataService()
+        for path in glob.glob('data/abilities/**/*.yml', recursive=True):
+            await data_svc.load_ability_file(path, Access.APP)
     return {ability.ability_id: ability.display for ability in data_svc.ram['abilities']}
 
 
@@ -214,12 +216,17 @@ class TestAbilitiesOfAFile:
 
     @pytest.mark.parametrize('access', KEYS)
     async def test_what_is_loaded_again_stays_with_its_team(self, send, access):
-        """Also what is not in memory, as after a start with a damaged file that somebody has repaired since."""
+        """Also what is not in memory, as after a start with a damaged file that somebody has repaired since, and a file with a new name."""
         assert (await send([ability('one'), ability('two')], access=access)).status == HTTPStatus.OK
         before = everything()
         del BaseService.get_service('data_svc').ram['abilities'][0]
         await look_for_changed_files()
         assert everything() == before
+        os.rename('data/abilities/discovery/two.yml', 'data/abilities/discovery/new-name.yml')
+        await look_for_changed_files()
+        files, *in_memory = everything()
+        assert in_memory == list(before[1:])
+        assert files['teams'] == dict.fromkeys(('data/abilities/discovery/one.yml', 'data/abilities/discovery/new-name.yml'), access.name)
 
     async def test_nobody_sends_a_file_without_a_login(self, refused):
         await refused(AS_SHOWN, access=None, status=HTTPStatus.UNAUTHORIZED)
@@ -468,6 +475,17 @@ def example_of(field, name):
     return 7 if isinstance(field, ma.fields.Integer) else 'value-of-%s' % name
 
 
+def changed(value):
+    """Another value of the same kind."""
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, dict):
+        return dict(value, more='more')
+    if isinstance(value, list):
+        return [*value, value[0] if isinstance(value[0], dict) else changed(value[0])]
+    return value + type(value)(2)
+
+
 def example():
     """An ability with a value for each field, except the team, which nobody can send."""
     return {name: example_of(field, name) for name, field in AbilitySchema().load_fields.items() if name != 'access'}
@@ -519,6 +537,25 @@ class TestAFileIsJudgedLikeARequest:
             answer = await send(again)
             assert answer.status == HTTPStatus.OK, await answer.text()
             assert (await answer.json())[0] == first
+
+    async def test_a_change_of_a_file_is_loaded_again(self, send):
+        """The server that runs makes the same of each change as a new start, but for these fields."""
+        assert (await send(example())).status == HTTPStatus.OK
+        path, = map(Path, glob.glob('data/abilities/**/*.yml', recursive=True))
+        text, in_memory, changes, needs_a_start = path.read_text(), BaseService.get_service('data_svc').ram['abilities'], 0, set()
+        for *parents, name in FIELDS:
+            data, = yaml.safe_load(text)
+            part = functools.reduce(lambda part, parent: part[parent][0] if isinstance(part[parent], list) else part[parent], parents, data)
+            if name in part:
+                part[name] = changed(part[name])
+                path.write_text(yaml.safe_dump([data]))
+                await look_for_changed_files()
+                changes += 1
+                if {each.ability_id: each.display for each in in_memory} != await after_restart():
+                    needs_a_start.add((*parents, name)[0])
+                path.write_text(text)
+                await look_for_changed_files()
+        assert needs_a_start == {'requirements', 'additional_info'} and changes >= 37
 
     async def test_a_word_for_yes_or_no_is_not_kept_as_a_text(self, send):
         """The answer of the server shows no difference, but every text that is not empty counts as a yes."""
