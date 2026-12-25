@@ -122,8 +122,9 @@ class Api:
     async def send_text(self, method, path, text):
         for name in ('id', 'paw', 'ability_id', 'adversary_id', 'planner_id', 'link_id', 'name'):
             path = path.replace('{%s}' % name, STORED)
+        page = str(self.client.make_url('')).rstrip('/')  # a browser names it with every request that is no GET
         resp = await self.client.request(method, path, cookies=self.cookies, data=text,
-                                         headers={'Content-Type': 'application/json'})
+                                         headers={'Content-Type': 'application/json', 'Origin': page})
         return resp.status, await resp.text()
 
     def get_state(self):
