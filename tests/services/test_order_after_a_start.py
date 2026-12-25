@@ -378,7 +378,8 @@ class TestOrderOfSets:
         """Sort the set, or keep the values in a list (`list(dict.fromkeys(values))`), if this finds a new place."""
         used, places = sources.places()
         harmless = set().union(*HARMLESS.values())
-        assert len(sources.trees) >= 130 and used >= 400  # as many as on 25 Dec 2026
+        # As many as on 25 Dec 2026. It was 500 while each name `access` was taken for a set: 287 places, and none of them is one.
+        assert len(sources.trees) >= 130 and used >= 400
         assert {place: lines for place, lines in places.items() if place not in harmless} == {}
         assert harmless - set(places) == set(), 'These need no reason any more'
 
