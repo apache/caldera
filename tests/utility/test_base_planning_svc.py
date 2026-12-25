@@ -42,8 +42,13 @@ TEXTS = [text for one, two in itertools.product(string.punctuation, repeat=2) fo
 LONG_LINE = 200000
 
 
+@pytest.fixture(scope='module', autouse=True)
+def use_own_config(own_config):
+    pass
+
+
 @pytest.fixture
-def plan(agent, ability, executor, link, planning_svc, file_svc, init_base_world):
+def plan(agent, ability, executor, link, planning_svc, file_svc):
     """Give the commands that the planning service makes of one command."""
     tagent = agent(sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux', server='http://127.0.0.1:8000')
 
@@ -59,7 +64,7 @@ def plan(agent, ability, executor, link, planning_svc, file_svc, init_base_world
 
 class TestTextBesideVariable:
     async def test_variable_before_a_bracket_does_not_stop_the_other_abilities(self, agent, ability, executor, operation, data_svc, knowledge_svc,
-                                                                               planning_svc, event_svc, file_svc, obfuscator, init_base_world):
+                                                                               planning_svc, event_svc, file_svc, obfuscator):
         for ability_id, command in (('beside', 'whoami'), ('bracket', 'echo #{server.name} ${a[0]}')):
             await data_svc.store(ability(ability_id=ability_id, name=ability_id,
                                          executors=[executor(name='sh', platform='linux', command=command)]))
