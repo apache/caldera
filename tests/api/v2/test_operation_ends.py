@@ -440,7 +440,8 @@ class TestTheTestItself:
         assert read() == before
         await clock.pass_time(HOUR)
         passed = [(after - start) for after, start in zip(read(), before)]
-        assert HOUR <= passed[0] < HOUR + 1 and passed[1] == dt.timedelta(seconds=clock.offset)
+        assert abs(passed[0] - HOUR) < 1  # rounded: the time of the loop counts from the start of the machine
+        assert passed[1] == dt.timedelta(seconds=clock.offset)
 
     @planners
     async def test_operation_whose_answers_arrive_ends(self, user, deploy, planner):
