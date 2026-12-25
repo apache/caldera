@@ -49,7 +49,7 @@ TODAY = {
     'settings_files': dict(
         builder=1, debrief=1, emu=1, gameboard=1, response=1, stockpile=1),
     'pages': dict(
-        access=4, builder=2, compass=3, debrief=10, emu=2, fieldmanual=1, gameboard=6, human=5, manx=5, response=4, sandcat=1, ssl=1, stockpile=1, training=10),
+        access=4, builder=2, compass=3, debrief=10, emu=2, fieldmanual=1, gameboard=6, human=4, manx=5, response=4, sandcat=1, ssl=1, stockpile=1, training=10),
     'pages_to_look_at': dict(
         access=1, builder=2, compass=1, debrief=4, emu=1, fieldmanual=1, gameboard=2, human=3, manx=2, response=3, sandcat=1, ssl=1, stockpile=1, training=2),
     'web_files': dict(
