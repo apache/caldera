@@ -669,7 +669,8 @@ class TestDataService:
 
     @pytest.mark.parametrize('values, field', [
         ('executor: {timeout: 60s}', 'timeout'), ('executor: {timeout: }', 'timeout'), ('executor: {timeout: [60]}', 'timeout'),
-        ('ability: {buckets: 42}', 'buckets'), ('ability: {buckets: true}', 'buckets'), ('ability: {buckets: 2026-01-01}', 'buckets')])
+        ('ability: {buckets: 42}', 'buckets'), ('ability: {buckets: true}', 'buckets'), ('ability: {buckets: 2026-01-01}', 'buckets'),
+        ('ability: {buckets: [own, null]}', 'buckets')])
     async def test_ability_file_with_a_value_of_another_kind(self, tmp_path, caplog, values, field):
         """No step can be made of such an ability, and an operation that has it could not go on. Text in digits is a number."""
         data_svc, wrong = DataService(), yaml.safe_load(values)
@@ -682,6 +683,17 @@ class TestDataService:
             dict(a=(['own'], [30]), z=(['own'], [30]))
         [message] = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
         assert str(tmp_path / 'b.yml') in message and f'{field} has to be a ' in message
+
+    @pytest.mark.parametrize('tactic', ['', 'tactic: ', 'tactic: ""'])
+    async def test_ability_file_without_a_tactic(self, tmp_path, caplog, tactic):
+        """It is in no bucket. A bucket without a name ended every operation that used the ability."""
+        data_svc = DataService()
+        (tmp_path / 'a.yml').write_text(f'- id: a\n  name: a\n  platforms: {{linux: {{sh: {{command: id}}}}}}\n  {tactic}\n')
+        await data_svc.load_ability_file(str(tmp_path / 'a.yml'), BaseWorld.Access.RED)
+        [ability] = await data_svc.locate('abilities')
+        assert ability.buckets == []
+        assert AbilitySchema().load(ability.display).ability_id == 'a'
+        assert not [record for record in caplog.records if record.levelno == logging.ERROR]
 
     async def test_two_ability_files_without_a_name(self, tmp_path, caplog):
         data_svc = DataService()
@@ -778,7 +790,8 @@ class TestUnreadableDataFiles:
 
     @staticmethod
     async def _use(data_svc):
-        """Show everything that is loaded, and plan an operation with all abilities. Returns those that give the agent a command."""
+        """Show everything that is loaded, and plan an operation with all abilities, without buckets and by bucket. Returns those that
+        give the agent a command both ways."""
         for thing in [thing for things in data_svc.ram.values() for thing in things]:
             json.dumps(thing.display)
         await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))  # server.py stores it
@@ -786,7 +799,8 @@ class TestUnreadableDataFiles:
         profile = Adversary(atomic_ordering=[ability.ability_id for ability in data_svc.ram['abilities']])
         operation = Operation(name='test', agents=[agent], adversary=profile, planner=Planner(), source=Source(id='test', name='test'))
         operation.all_facts = mock.AsyncMock(return_value=[])
-        return {link.ability.ability_id for link in await PlanningService().get_links(operation, ['test'])}
+        planned = [await PlanningService().get_links(operation, buckets) for buckets in (None, ['test'])]  # None: like the default planner
+        return set.intersection(*({link.ability.ability_id for link in links} for links in planned))
 
     async def _load(self, service_class, monkeypatch, then=None):
         """Load everything, like a start does. Returns every text that is stored then, and the loaders of each folder searched.

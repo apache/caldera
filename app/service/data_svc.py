@@ -442,8 +442,8 @@ class DataService(DataServiceInterface, BaseService):
                     repeatable = ab.pop('repeatable', False)
                     singleton = ab.pop('singleton', False)
                     requirements = await self.convert_v0_ability_requirements(ab.pop('requirements', None) or [])
-                    buckets = ab.pop('buckets', [tactic])
-                    if buckets and not isinstance(buckets, Iterable):
+                    buckets = ab.pop('buckets', [tactic] if tactic else [])
+                    if buckets and (not isinstance(buckets, Iterable) or None in list(buckets)):
                         raise ValueError(f'buckets has to be a list of names, not {buckets!r}.')
                     ab.pop('access', None)
                     plugin = self._get_plugin_name(filename)
