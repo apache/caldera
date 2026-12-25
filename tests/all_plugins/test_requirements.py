@@ -79,9 +79,7 @@ LEFT_OUT = {
     ('stockpile', 'donut-shellcode'): 'only for .donut payloads, and it cannot be installed on ARM',
 }
 # The lists that the steps install and `tox -e safety` does not check, and why.
-NOT_CHECKED = {
-    'plugins/emu/requirements.txt': 'its one package has no newer version',
-}
+NOT_CHECKED = {}
 
 
 def listed(file: str) -> dict[str, Requirement]:

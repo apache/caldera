@@ -114,6 +114,8 @@ async def server(own_modules, own_services, api_v2_client, plugin_names, copy_of
     start_program = subprocess.Popen.__init__
 
     def start_nothing(self, args, *others, **kwargs):
+        if args[:2] == ['git', 'clone']:
+            Path(args[-1]).mkdir(parents=True, exist_ok=True)  # The plugins go on with the folder that it makes.
         start_program(self, ['true'], *others, **{key: value for key, value in kwargs.items() if key not in ('shell', 'cwd', 'executable')})
     monkeypatch.setattr(subprocess.Popen, '__init__', start_nothing)
     monkeypatch.setattr('concurrent.futures.ProcessPoolExecutor', NoProcess)
