@@ -147,11 +147,11 @@ def meets_comparator(installed, comparator):
     if not match:
         return None
     symbol, target = match.groups()
+    if target.count('.') != 2 and symbol not in ('>=', '<'):
+        return None  # npm reads a two-part version as a zero patch only after these two
     bound = parse_version(target)
     if symbol != '^':
         return COMPARISONS[symbol or '='](installed, bound)
-    if target.count('.') != 2:
-        return None
     # A caret range allows changes to the right of the first number which is not zero.
     index = next((i for i, part in enumerate(bound) if part), 2)
     upper = bound[:index] + (bound[index] + 1,) + (0,) * (2 - index)

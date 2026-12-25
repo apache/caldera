@@ -36,12 +36,13 @@ class TestRuntimeVersions(unittest.TestCase):
         for version, constraint, expected in [('1.24.0', '>=1.24', True), ('1.23.9', '>=1.24.0', False),
                                               ('22.12.0', '>=22.0.0 <23.0.0', True), ('23.0.0', '>=22.0.0 <23.0.0', False),
                                               ('0.3.0', '^0.2.0', False), ('0.2.9', '^0.2.0', True),
-                                              ('0.0.2', '^0.0.1', False), ('1.2.0', '=1.2', True)]:
+                                              ('0.0.2', '^0.0.1', False), ('1.2.0', '=1.2.0', True)]:
             with self.subTest(version=version, constraint=constraint):
                 self.assertIs(doctor.version_satisfies(version, constraint), expected)
 
     def test_unknown_syntax_never_silently_passes(self):
-        for constraint in ['', '*', '>=20', '20.x', '^0.0', '~20.1.0', '>=20.0.0 || *', '>=20.0.0 ||']:
+        for constraint in ['', '*', '>=20', '20.x', '^0.0', '~20.1.0', '>=20.0.0 || *', '>=20.0.0 ||',
+                           '>20.19', '<=20.19', '=20.19', '20.19']:
             with self.subTest(constraint=constraint):
                 self.assertIsNone(doctor.version_satisfies('24.0.0', constraint))
 
