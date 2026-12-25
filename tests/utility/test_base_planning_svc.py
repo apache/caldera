@@ -27,12 +27,13 @@ from app.objects.secondclass.c_fact import Fact
 OPENS_A_VARIABLE = '#{'
 VALUES = [Fact(trait='a.b.c', value='low', score=1, technique_id='T1'), Fact(trait='a.b.c', value='high', score=3),
           Fact(trait='a.b.c', value='middle', score=2, technique_id='T1'), Fact(trait='d', value='other', technique_id='T2')]
-# Every form of a variable, and the values that it gets. Brackets that hold no filters are no limit.
+# Every form of a variable, and the values that it gets. Brackets that hold no filters are no limit, nor are filters that do not stand last.
 VARIABLES = {
     '#{a.b.c}': ['high', 'low', 'middle'],
     '#{a.b.c[0]}': ['high', 'low', 'middle'],
     '#{a.b.c[filters(max=1)]}': ['high'],
     '#{a.b.c[0][filters(max=1)]}': ['high'],
+    '#{a.b.c[filters(max=1)][0]}': ['high', 'low', 'middle'],
     '#{a.b.c[filters(technique=T1)]}': ['low', 'middle'],
     '#{a.b.c[filters(technique=T1,max=1)]}': ['middle'],
 }
@@ -93,6 +94,10 @@ class TestTextBesideVariable:
                     if made != expected:
                         wrong[command] = made
         assert not wrong, '%d commands, for example %s' % (len(wrong), list(wrong.items())[:5])
+
+    async def test_only_the_first_limit_of_a_command_counts(self, plan):
+        assert await plan('#{a.b.c[filters(max=1)]} #{d[filters(technique=T2)]}') == ['high other']
+        assert await plan('#{d[filters(technique=T2)]} #{a.b.c[filters(max=1)]}') == ['other high', 'other low', 'other middle']
 
     @pytest.mark.parametrize('piece', [*string.punctuation, '${x[0]} '])
     async def test_long_line_is_planned_at_once(self, plan, piece):

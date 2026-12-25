@@ -39,6 +39,7 @@ class BasePlanningService(BaseService):
     # Ex: Matches '#{host.file.path[filters(technique=T1005,max=3)]}'
     # Ex: Does not match: '#{server.malicious.url}'
     # Ex: Does not match: '#{server.malicious.url} ${list[0]}'
+    # Ex: Does not match: '#{host.file.path[filters(max=1)][0]}', because a limit is the last thing in its variable
     # Group 1 returns the variable. The pattern takes the rest of the line too, so only the first limit of a command counts,
     # which is one line when it is planned.
     re_limited = re.compile(r'(#{[^{}\n]+\[filters\([^{}\[\n]+\)\]}).*')
