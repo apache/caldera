@@ -18,6 +18,7 @@
 """A user's login counts for a change only when a page of this server sends it. The routes come from the running app, so a
 new one is checked without a change here. A program with an API key or without a page can send changes too."""
 
+import logging
 import re
 from http import HTTPStatus
 from unittest import mock
@@ -178,6 +179,7 @@ async def test_a_refusal_is_one_line_of_the_log(api_v2_client, any_body, ask, lo
     login, requests = await log_in(), {request for request in _all_requests(api_v2_client.app, 'a%0Ab') if 'a%0Ab' in request[1]}
     changes = {request for request in requests if request[0] not in READS}
     assert len(changes) >= 29 and len(requests - changes) >= 44
+    caplog.set_level(logging.DEBUG)
     for method, path in sorted(requests):
         for caller in (login, None):
             caplog.clear()
