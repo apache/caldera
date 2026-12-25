@@ -36,7 +36,7 @@ from app.objects.c_agent import Agent, AgentSchema
 from app.objects.c_source import Source, SourceSchema
 from app.objects.c_planner import PlannerLoadSchema
 from app.objects.c_objective import LimitsSchema, ObjectiveSchema
-from app.objects.secondclass.c_fact import FactSchema, OriginType
+from app.objects.secondclass.c_fact import Fact, FactSchema, OriginType
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.objects.interfaces.i_object import FirstClassObjectInterface
@@ -329,7 +329,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         :param deleted: its stored facts and relationships go away too
         """
         def content(facts):
-            return [(fact.trait, fact.value, fact.score) for fact in facts]
+            return [[getattr(fact, name) for name in ('trait', 'value', *Fact.SET_BY_USERS)] for fact in facts]
 
         kept = copy(self.source)  # others may hold the same object
         if content(source.facts) != content(self.source.facts):
@@ -338,7 +338,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             own = {(fact.trait, fact.value): fact for fact in self.source.facts}
             kept.facts = [deepcopy(own.get((fact.trait, fact.value), fact)) for fact in source.facts]
             for fact, newest in zip(kept.facts, source.facts):
-                fact.score = newest.score
+                for name in Fact.SET_BY_USERS:
+                    setattr(fact, name, getattr(newest, name))
         # Only the copy has them when the stored ones were deleted before, or when the operation is about to start: then they have no origin yet
         relationships = [item for item in self.source.relationships if self.has_own_relationships or item.origin != source.id]
         stored = [item for item in await self._stored_relationships(source.id) if item.origin == source.id]

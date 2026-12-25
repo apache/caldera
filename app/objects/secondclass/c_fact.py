@@ -94,6 +94,7 @@ class Fact(BaseObject):
 
     schema = FactSchema()
     load_schema = FactSchema(exclude=['unique'])
+    SET_BY_USERS = ('score', 'limit_count', 'technique_id')  # what a fact source says about a fact, beside its trait and value
 
     @property
     def unique(self):

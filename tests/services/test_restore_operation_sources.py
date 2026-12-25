@@ -41,7 +41,7 @@ from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source, SourceSchema
 from app.objects.interfaces.i_object import FirstClassObjectInterface
-from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
+from app.objects.secondclass.c_fact import Fact, FactSchema, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
@@ -281,7 +281,9 @@ async def _add_relationship(data_svc, source, origin=None):
 
 
 # What a user sets for a fact of a fact source, beside its trait and value -> another value than the fact has
-SET_FOR_A_FACT = dict(score=7)
+SET_FOR_A_FACT = dict(score=7, limit_count=5, technique_id='T1033')
+# What the operation knows about a fact that it has. It does not take that from the fact source
+KNOWN_ABOUT_A_FACT = {'source', 'origin_type', 'links', 'relationships', 'collected_by'}
 
 
 async def _set_for_a_fact(data_svc, source, **values):
@@ -341,6 +343,9 @@ class TestFactSourceThatGoesAway:
     def test_the_ways_to_go_are_known(self):
         assert {name for name in vars(DataService) if name.startswith('remove')} == set(WAYS_TO_GO)
         assert {cls for cls, _ in _kinds()} == {Operation, Schedule}, 'What else holds a fact source has to keep its values too'
+
+    def test_what_a_user_sets_is_known(self):
+        assert set(FactSchema().load_fields) == {'trait', 'value', *SET_FOR_A_FACT, *KNOWN_ABOUT_A_FACT}
 
     @pytest.mark.parametrize('form', ('stored', 'copy'))
     @pytest.mark.parametrize('way', WAYS_TO_GO)
@@ -452,7 +457,7 @@ class TestFactSourceThatGoesAway:
                     await operation._init_source()
                 source = _with_two_facts(Access.RED)
                 source.facts.append(Fact(trait='host', value='new %d' % number, source=source.id))
-                given = [*given[0][:2], ('host', 'new %d' % number, 1)], given[1]
+                given = [*given[0][:2], ('host', 'new %d' % number, 1, -1, None)], given[1]
                 await data_svc.store(source)
                 if other_starts:
                     await (await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,))))._init_source()
