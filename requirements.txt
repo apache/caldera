@@ -17,7 +17,7 @@ marshmallow-enum==1.5.1
 reportlab==4.5.1  # debrief and training
 rich==13.7.0
 dnspython==2.9.2
-asyncssh==2.24.1
+asyncssh==2.25.0
 aioftp==0.27.2
 packaging==26.3
 croniter~=3.0.3
