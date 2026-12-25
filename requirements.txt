@@ -25,9 +25,6 @@ jinja2==3.1.6
 pyyaml==6.0.5
 cryptography==50.0.1
 websockets==17.4
-Sphinx==9.0.4
-sphinx_rtd_theme==3.1.1
-myst-parser==5.2.1
 marshmallow==4.4.0
 dirhash==0.5.0
 rich==15.0.0

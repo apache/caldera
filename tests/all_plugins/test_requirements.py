@@ -48,9 +48,6 @@ ENABLED = [name for name in yaml.safe_load((ROOT / 'conf/default.yml').read_text
 
 # What core lists although core does not import it, and why.
 NOT_IMPORTED = {
-    'sphinx': 'the fieldmanual plugin builds the documentation with it and has no requirements.txt',
-    'sphinx-rtd-theme': 'the fieldmanual plugin builds the documentation with it and has no requirements.txt',
-    'myst-parser': 'the fieldmanual plugin builds the documentation with it and has no requirements.txt',
     'pyasn1': 'ldap3 needs it, and only newer versions than ldap3 asks for are free of known faults',
     'dnspython': 'the tests of the DNS contact ask with it',
     'dirhash': 'nothing uses it',
@@ -64,7 +61,6 @@ BROUGHT_ALONG = {
 BROUGHT_ALONG_FOR_PLUGINS = {
     ('fieldmanual', 'pygments'): 'sphinx',
     ('human', 'requests'): 'webdriver-manager',
-    ('stockpile', 'requests'): 'sphinx',
 }
 # Packages of plugins that need not be installed here and that code imports by another name.
 IMPORTED_AS = {
@@ -77,6 +73,7 @@ NOT_THE_SERVER = {'data', 'node_modules', 'payloads', 'tests'}
 LEFT_OUT = {
     ('debrief', 'svglib'): 'optional, and licensed under the LGPL 3.0',
     ('stockpile', 'donut-shellcode'): 'only for .donut payloads, and it cannot be installed on ARM',
+    ('stockpile', 'requests'): 'comes with Sphinx, which the steps install for the fieldmanual plugin',
 }
 # The lists that the steps install and `tox -e safety` does not check, and why.
 NOT_CHECKED = {}

@@ -36,6 +36,7 @@ sphinx:
 python:
   install:
   - requirements: requirements.txt
+  - requirements: plugins/fieldmanual/requirements.txt
 
 # Build all formats (incl. pdf, epub)
 formats: all
