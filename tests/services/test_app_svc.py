@@ -49,6 +49,7 @@ from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.utility.base_service import BaseService
 from app.utility.base_world import SECONDS, BaseWorld
+from tests.stopped_clock import TOO_LONG
 
 
 @pytest.fixture
@@ -796,7 +797,7 @@ class TestTeardown:
         with mock.patch.dict(app_svc._services, contact_svc=contact_svc, data_svc=data_svc, knowledge_svc=knowledge_svc), \
                 mock.patch.object(app_svc, '_save_configurations', mock.AsyncMock()) as save_configurations, \
                 mock.patch.object(app_svc, '_write_reports', mock.AsyncMock()):
-            await asyncio.wait_for(app_svc.teardown(), timeout=5)
+            await asyncio.wait_for(app_svc.teardown(), timeout=TOO_LONG)
 
         for save in (save_configurations, data_svc.save_state, knowledge_svc.save_state):
             save.assert_awaited_once()
@@ -820,7 +821,7 @@ class TestTeardown:
         with mock.patch.dict(app_svc._services, contact_svc=contact_svc, data_svc=data_svc, knowledge_svc=knowledge_svc), \
                 mock.patch.object(app_svc, '_save_configurations', mock.AsyncMock()) as save_configurations, \
                 mock.patch.object(app_svc, '_write_reports', mock.AsyncMock()):
-            await asyncio.wait({asyncio.ensure_future(app_svc.teardown())}, timeout=5)
+            await asyncio.wait({asyncio.ensure_future(app_svc.teardown())}, timeout=TOO_LONG)
 
         for step in (hooks['working'], contact_svc.deregister_contacts, save_configurations, data_svc.save_state,
                      knowledge_svc.save_state):

@@ -67,6 +67,7 @@ from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.rule_set import RuleAction
+from tests.stopped_clock import TOO_LONG
 
 ABILITY = 'a0000000-0000-4000-8000-000000000001'
 
@@ -374,7 +375,7 @@ def settings(tmp_path):
 
 @pytest.fixture
 def plugin_svc(app_svc, settings, monkeypatch):
-    for limit, seconds in dict(HOOK_LIMIT=2, GRACE=0.1, SHUTDOWN_WAIT=0.1).items():
+    for limit, seconds in dict(GRACE=0.1, SHUTDOWN_WAIT=0.1).items():
         monkeypatch.setattr(PluginService, limit, seconds)
     return PluginService(config_path=str(settings))
 
@@ -741,7 +742,6 @@ async def add_waiting_page(services):
         """Every shipped plugin that says it can change while the server runs: off, on, reload, and the state can be saved.
         None of that runs a program or leaves this machine."""
         monkeypatch.chdir(request.config.rootpath)
-        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', 60)
         data_svc, plugin = BaseService.get_service('data_svc'), Plugin(name=name)
         await data_svc._load_data_encoders([])
         try:
@@ -1530,6 +1530,8 @@ class TestIdsThatSomethingElseHas:
         assert len(sources) == 26 and answer['not_loaded'] == ['source "demo-source"', *('source "s%02d"' % n for n in range(19)), 'and 6 more']
 
 
+NEVER_ENDS = '    await asyncio.Event().wait()\n'
+SHORT_LIMIT = 0.5  # seconds: only for a hook that never ends. Any other one gets the limit of the server, however slow the machine is.
 STUBBORN = '''
     while not BaseWorld.get_config('demo.release'):
         try:
@@ -1548,14 +1550,15 @@ class TestPluginsThatMisbehave:
 
     @pytest.mark.parametrize('enable, reason', [
         ('    exit(1)\n', 'it called exit(1)'),
-        ('    await asyncio.Event().wait()\n', 'it did not end within'),
+        (NEVER_ENDS, 'it did not end within'),
         ('    raise asyncio.CancelledError\n', 'it was cancelled'),
         ("    services['data_svc'] = object()\n", 'it replaces what is already there: data_svc'),
         ("    services.get('file_svc').packers['upx'] = object()\n", 'it replaces what is already there: upx'),
         ("    raise ValueError('[/red]')\n", '[/red]'),
     ])
     async def test_start_is_undone(self, plugin_svc, add_plugin, shape, monkeypatch, enable, reason):
-        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', 0.5)
+        if enable == NEVER_ENDS:
+            monkeypatch.setattr(PluginService, 'HOOK_LIMIT', SHORT_LIMIT)
         BaseService.get_service('file_svc').packers['upx'] = web
         plugin = await self.add(add_plugin, on=False, enable=enable)
         before, core = shape(), dict(BaseService.get_services())
@@ -1577,7 +1580,7 @@ class TestPluginsThatMisbehave:
         assert set(changes(before, shape())) <= {'objects'}
 
     async def test_start_that_cannot_be_stopped(self, plugin_svc, add_plugin, monkeypatch):
-        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', 0.5)
+        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', SHORT_LIMIT)
         plugin = await self.add(add_plugin, on=False, enable=STUBBORN)
         with pytest.raises(PluginChangeFailed) as e:
             await plugin_svc.switch(plugin, True)
@@ -1592,7 +1595,7 @@ class TestPluginsThatMisbehave:
     @pytest.mark.parametrize('destroy, reason', [
         ("    raise ValueError('no')\n", 'its destroy hook failed: ValueError: no'),
         ('    exit(1)\n', 'exit(1)'),
-        ('    await asyncio.Event().wait()\n', 'it did not end within'),
+        (NEVER_ENDS, 'it did not end within'),
         ('    asyncio.current_task().cancel()\n    await asyncio.sleep(1)\n', 'it was cancelled'),
         ("    from app.objects.secondclass.c_executor import Executor\n    Executor.HOOKS['demo'] = parts.page\n", 'core still holds its code in Executor.HOOKS'),
         ("    services.get('auth_svc').extra = [dict(x=parts.DemoService)]\n", 'core still holds its code in auth_svc.extra'),
@@ -1601,7 +1604,8 @@ class TestPluginsThatMisbehave:
     ])
     async def test_what_stays_behind_is_named(self, api_v2_client, plugin_svc, add_plugin, settings, monkeypatch, destroy, reason):
         plugin = await self.add(add_plugin, destroy=destroy)
-        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', 0.5)
+        if destroy == NEVER_ENDS:
+            monkeypatch.setattr(PluginService, 'HOOK_LIMIT', SHORT_LIMIT)
         try:
             answer = await plugin_svc.switch(plugin, False)
         finally:
@@ -1756,7 +1760,7 @@ class TestOneAtATime:
 
     async def test_shutdown_does_not_wait_for_ever(self, plugin_svc, demo):
         await plugin_svc._lock.acquire()
-        await asyncio.wait_for(plugin_svc.close(), 2)
+        await asyncio.wait_for(plugin_svc.close(), TOO_LONG)
 
 
 class TestSaving:
@@ -2107,8 +2111,7 @@ class TestOldCodeThatStays:
         assert not plugin.enabled and len(BaseService.get_service('app_svc').plugin_routes) == 0
 
     @pytest.fixture(autouse=True)
-    def release(self, plugin_svc, monkeypatch):
-        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', 0.5)
+    def release(self, plugin_svc):
         yield
         BaseWorld.set_config('main', 'demo.release', True)
         for plugin in BaseService.get_service('data_svc').ram['plugins']:
@@ -2116,8 +2119,9 @@ class TestOldCodeThatStays:
 
     @pytest.mark.parametrize('change', CHANGES)
     @pytest.mark.parametrize('what', STAYS)
-    async def test_nothing_starts_beside_it(self, api_v2_client, plugin_svc, add_plugin, what, change):
+    async def test_nothing_starts_beside_it(self, api_v2_client, plugin_svc, add_plugin, monkeypatch, what, change):
         plugin = await add_plugin(**dict(FILES, **{'hook.py': self.hook(**self.STAYS[what])}))
+        monkeypatch.setattr(PluginService, 'HOOK_LIMIT', SHORT_LIMIT)  # some of these never end
         request = asyncio.ensure_future(get(api_v2_client, '/plugin/demo/stubborn')) if what == 'request' else None
         await asyncio.sleep(0.1)
         answer = await self.CHANGES[change](plugin_svc, plugin)

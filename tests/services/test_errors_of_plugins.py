@@ -58,6 +58,7 @@ from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import MAX_ERROR_LENGTH, BaseWorld
 from tests.services import stand_in_plugin as plugin
+from tests.stopped_clock import TOO_LONG
 
 APP = Path(app.service.app_svc.__file__).parents[1]
 BEACON = dict(paw='one', platform='linux', executors=['sh'], group='red', host='host', username='user', privilege='User',
@@ -241,8 +242,9 @@ async def make_operation(services, fast_waits):
 @pytest.fixture
 def run(services, monkeypatch):
     """Runs an operation with an agent that does what the server says, until it ends. Returns the commands that the agent got.
-    The end is saved: after a restart, the operation has the same state and the same reason."""
-    async def _run(operation, seconds=10):
+    The end is saved: after a restart, the operation has the same state and the same reason. One that does not end is left after some
+    seconds, counted from a moment."""
+    async def _run(operation, seconds=TOO_LONG, count_from=lambda: True):
         commands, saved, save_state = [], [], services['app_svc'].save_state
 
         async def _save_state():
@@ -250,6 +252,7 @@ def run(services, monkeypatch):
             await save_state()
         monkeypatch.setattr(services['app_svc'], 'save_state', _save_state)
         running, agent = asyncio.ensure_future(operation.run(services)), asyncio.ensure_future(work(services, commands))
+        await run_until(count_from)
         until = asyncio.get_running_loop().time() + seconds
         while not running.done() and asyncio.get_running_loop().time() < until:
             await asyncio.sleep(0.005)
@@ -285,7 +288,7 @@ async def work(services, commands):
 
 
 async def run_until(condition):
-    until = asyncio.get_running_loop().time() + 10
+    until = asyncio.get_running_loop().time() + TOO_LONG
     while not condition():
         assert asyncio.get_running_loop().time() < until, 'Waited too long.'
         await asyncio.sleep(0.005)
@@ -469,7 +472,7 @@ class TestPlannerThatFails:
 
     async def test_the_operation_waits_for_a_user_if_it_does_not_close_itself(self, services, make_operation, run, fail_after_one_step):
         operation = await make_operation(auto_close=False)
-        await run(operation, seconds=0.5)
+        await run(operation, seconds=0.5, count_from=lambda: operation.stopped_because)
         seen = await look(operation, services)
         assert not seen.ended and operation.state == 'running' and 'lost the way' in seen.stopped_because
         operation.state = 'cleanup'

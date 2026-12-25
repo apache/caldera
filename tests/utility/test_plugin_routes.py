@@ -210,9 +210,10 @@ async def test_plugin_closes_its_own_websockets(api_v2_client, api_cookies, app_
 
 
 async def test_request_that_does_not_end_is_reported(api_v2_client, app_svc, make_plugin):
-    release = asyncio.Event()
+    began, release = asyncio.Event(), asyncio.Event()
 
     async def stubborn(request):
+        began.set()
         while not release.is_set():
             try:
                 await asyncio.sleep(0.01)
@@ -224,7 +225,7 @@ async def test_request_that_does_not_end_is_reported(api_v2_client, app_svc, mak
     plugin = make_plugin(enable=enable)
     await plugin.on()
     request = asyncio.ensure_future(fetch(api_v2_client, '/plugin/demo/stubborn'))
-    await asyncio.sleep(0.1)
+    await began.wait()
     assert await plugin.off() == 1
     release.set()
     await asyncio.gather(request, return_exceptions=True)
