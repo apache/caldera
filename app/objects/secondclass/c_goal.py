@@ -85,8 +85,10 @@ class Goal(BaseObject):
     def satisfied(self, all_facts=None):
         met_by = [fact for fact in (all_facts or []) if self.target == fact.trait and self._is_met_by(fact.value)]
         is_met = len(met_by) >= self.count
-        # This is asked again and again, so only another result is set: to set an attribute is a change of the goal
-        if (is_met or all_facts is not None and not self.achieved) and (is_met, met_by) != (self.achieved, list(self.met_by)):
+        # This is asked again and again, so only another result is set: to set an attribute is a change of the goal. The facts
+        # are compared as objects: after a restart the known ones are equal, but only those of now get later finders
+        is_other_result = is_met != self.achieved or [*map(id, met_by)] != [*map(id, self.met_by)]
+        if (is_met or all_facts is not None and not self.achieved) and is_other_result:
             self.achieved, self.met_by = is_met, met_by
         return self.achieved
 

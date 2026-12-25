@@ -564,6 +564,16 @@ class TestNothingIsLost:
             assert page.shown[kind][TEAM]
         assert page.loaded == (2 if operation else 1)  # the steps of an operation that comes back are not new
 
+    async def test_an_open_operation_that_came_and_went_between_two_answers(self, server):
+        """The ids are the same as before, and the page has to hear that it is gone."""
+        page = await make_page(server, operation=None)
+        page.operation = 'gone'
+        answer = await page.ask()
+        assert answer['ids'] == {kind: list(page.shown[kind]) for kind in ('operations', 'agents')} and 'gone' not in answer['ids']['operations']
+        page.operation = TEAM
+        await page.follow()
+        assert 'ids' not in await page.ask()
+
     async def test_an_agent_that_an_operation_finds_later(self, patient_server):
         """The server knew it already. The page gets it without loading everything again."""
         server = await patient_server()
@@ -664,6 +674,43 @@ class TestOnlyWhatChanged:
             if is_news:
                 assert await is_told(page) and page.shown == await page.read()
         assert objective.goals[0].achieved
+
+    @pytest.mark.parametrize('happen', [None, 'restart', 'deleted and found again'])
+    async def test_a_goal_has_the_facts_as_the_server_knows_them(self, start_server, happen):
+        """Also what a later step adds to a fact that met the goal before, whatever has made the fact another object meanwhile."""
+        server = await start_server()
+        await server.store_objects()
+        operation = server.get('operations', TEAM)
+        operation.objective.goals = [Goal(target=NAME, value='found', count=1)]
+
+        async def find(link):
+            await link.save_fact(operation, Fact(NAME, 'found'), 1, None)
+            assert await operation._is_objective_completed()
+
+        async def read_facts():
+            _, known = await server.request('GET', '/api/v2/facts/' + TEAM)
+            _, shown = await server.request('GET', '/api/v2/operations/' + TEAM)
+            shown = shown['progress']['goals'][0]['facts']
+            return [{name: fact[name] for name in shown[0]} for fact in known['found'] if fact['value'] == 'found'], shown
+
+        await find(operation.chain[0])
+        if happen == 'restart':
+            for name in ('data_svc', 'knowledge_svc'):
+                await server.services[name].save_state()
+            server = await start_server()
+            for name in ('data_svc', 'knowledge_svc'):
+                await server.services[name].restore_state()
+            operation = server.get('operations', TEAM)
+        elif happen:
+            await server.services['knowledge_svc'].delete_fact(dict(trait=NAME, value='found'))
+            await find(server.make_link('again', TEAM))
+        later = server.make_link('later', TEAM)
+        later.paw, later.facts = 'other', []
+        await find(later)
+        known, shown = await read_facts()
+        assert shown == known and 'later' in shown[0]['links'] and shown[0]['collected_by'][-1] == 'other'
+        before = operation.objective.last_change()
+        assert await operation._is_objective_completed() and operation.objective.last_change() == before
 
     async def test_the_shipped_numbers_keep_the_promise(self, server, monkeypatch):
         """A change is told within about a second, and no answer keeps the server busy for long, however much has changed."""
