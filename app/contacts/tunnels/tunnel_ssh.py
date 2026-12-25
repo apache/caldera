@@ -27,6 +27,13 @@ from app.utility.base_world import BaseWorld
 LOOPBACK_NAMES = ('localhost', '127.0.0.1', '::1')
 ALL_ADDRESSES = ('0.0.0.0', '::')  # nosec
 
+# The kind of host key the server makes for itself: every sandcat since 4.0 takes it, and it needs no SHA-1.
+TEMPORARY_HOST_KEY = 'ecdsa-sha2-nistp256'
+# The signatures by which the server proves its host key: all that the key can make, and the client chooses. Without this
+# asyncssh leaves out RSA with SHA-1 (ssh-rsa), the only one that a 4.x agent takes from an RSA key. How clients sign in is
+# another option of asyncssh, and stays at its default.
+HOST_KEY_SIGNATURES = '*'
+
 # What the tunnel leads to: the names a client may use for this server, the ports of the contacts that agents reach
 # over TCP, and the address this server answers them at.
 Contacts = namedtuple('Contacts', ['names', 'ports', 'address'])
@@ -52,13 +59,14 @@ class Tunnel(BaseWorld):
             host_key = asyncssh.read_private_key(host_key_filepath, passphrase=host_key_passphrase)
         except Exception:
             self.log.info('Generating temporary SSH private key. Was unable to use provided SSH private key')
-            host_key = asyncssh.generate_private_key('ssh-rsa', comment='temporary key')
+            host_key = asyncssh.generate_private_key(TEMPORARY_HOST_KEY, comment='temporary key')
         try:
             self._contacts = self._read_contacts()
             # An agent signs in anew for each request and sends a result once, so none may be turned away because others
             # sign in at the same moment: no limit on them (None). asyncssh still ends a sign-in that takes too long.
             await asyncssh.create_server(self.server_factory, addr, int(port),
-                                         server_host_keys=[host_key], max_startups=None)
+                                         server_host_keys=[host_key], server_host_key_algs=HOST_KEY_SIGNATURES,
+                                         max_startups=None)
         except Exception as e:
             self.log.error('Error starting SSH server: %s' % e)
 

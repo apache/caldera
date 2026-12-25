@@ -16,6 +16,7 @@
 # under the License.
 
 import asyncio
+import itertools
 import logging
 import re
 
@@ -82,18 +83,6 @@ class TestContactSsh:
                 print(resp.status)
                 print(await resp.text())
 
-    async def test_agents_that_sign_in_at_the_same_moment_are_all_let_in(self, ssh_contact, monkeypatch):
-        port = free_port()
-        monkeypatch.setitem(BaseWorld._app_configuration['main'], 'app.contact.tunnel.ssh.socket', f'127.0.0.1:{port}')
-        await ssh_contact.start()
-
-        async def sign_in():
-            async with asyncssh.connect('127.0.0.1', port=port, known_hosts=None, username=USER, password=PASSWORD, config=None):
-                return 'let in'
-
-        outcomes = await asyncio.gather(*(sign_in() for _ in range(AGENTS_AT_ONCE)), return_exceptions=True)
-        assert outcomes == ['let in'] * AGENTS_AT_ONCE
-
     async def test_tunnel(self, ssh_contact):
         await ssh_contact.start()
         conn = await asyncssh.connect('127.0.0.1', port=8122, known_hosts=None, username='sandcat',
@@ -102,6 +91,89 @@ class TestContactSsh:
         listener = await conn.forward_local_port('', 61234, 'localhost', 8888)
         assert listener and listener.get_port() == 61234
         listener.close()
+
+
+# What the sandcat agents of each release offer when they connect, read from the first message of the programs in the payloads
+# folder of the sandcat plugin, as OpenSSH settings. Left out are certificates and DSA, which are no host keys of this server.
+# An agent keeps its SSH library for as long as it is deployed, so an entry stays when the plugin gets a newer library.
+AGENT_OFFERS = {
+    '4.x': dict(KexAlgorithms='curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,'
+                              'diffie-hellman-group14-sha1',
+                HostKeyAlgorithms='ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-rsa,ssh-ed25519',
+                Ciphers='aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr',
+                MACs='hmac-sha2-256-etm@openssh.com,hmac-sha2-256,hmac-sha1,hmac-sha1-96'),
+    '5.x': dict(KexAlgorithms='curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,'
+                              'ecdh-sha2-nistp521,diffie-hellman-group14-sha256,diffie-hellman-group14-sha1',
+                HostKeyAlgorithms='ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-256,rsa-sha2-512,'
+                                  'ssh-rsa,ssh-ed25519',
+                Ciphers='aes128-gcm@openssh.com,aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,'
+                        'aes192-ctr,aes256-ctr',
+                MACs='hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1,'
+                     'hmac-sha1-96')}
+AGENT_OFFERS['since June 2025'] = dict(AGENT_OFFERS['5.x'], KexAlgorithms='mlkem768x25519-sha256,%s' %
+                                       AGENT_OFFERS['5.x']['KexAlgorithms'])
+TEMPORARY = 'temporary'  # the key the server makes for itself when none is configured
+HOST_KEYS = [TEMPORARY, *AGENT_OFFERS['4.x']['HostKeyAlgorithms'].split(',')]
+
+
+class TestAgentsOfEveryRelease:
+    """An agent that is deployed stays as it is when the server gets a newer SSH library."""
+
+    @pytest.fixture
+    async def tunnel_port(self, tmp_path, monkeypatch):
+        """Starts the tunnel as the server does, with a host key of the kind asked for, and stops it."""
+        opened = []
+        create_server = asyncssh.create_server
+
+        async def note(*args, **options):
+            opened.append(await create_server(*args, **options))
+
+        async def start(host_key):
+            port = free_port()
+            folder = tmp_path / 'conf' / 'ssh_keys'
+            folder.mkdir(parents=True)
+            if host_key != TEMPORARY:
+                asyncssh.generate_private_key(host_key).write_private_key(folder / 'host_key')
+            settings = {**DEFAULT_CONFIG, 'app.contact.tunnel.ssh.socket': '127.0.0.1:%d' % port,
+                        'app.contact.tunnel.ssh.host_key_file': 'host_key',
+                        'app.contact.tunnel.ssh.host_key_passphrase': None}
+            monkeypatch.setitem(BaseWorld._app_configuration, 'main', settings)
+            await SshTunnel({}).start()
+            assert opened, 'the tunnel did not start'
+            return port
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(asyncssh, 'create_server', note)
+        yield start
+        for server in opened:
+            server.close()
+
+    @pytest.fixture
+    def sign_in(self, tmp_path):
+        """Signs in as a client that offers only what it is told to. What asyncssh itself does not know is left out."""
+        numbers = itertools.count()
+
+        async def connect(port, offer):
+            settings = tmp_path / f'client_{next(numbers)}'
+            settings.write_text('\n'.join(' '.join(line) for line in offer.items()))
+            try:
+                await _sign_in(port, config=[settings])
+            except (asyncssh.Error, OSError, ValueError) as e:
+                return repr(e)
+            return 'let in'
+        return connect
+
+    @pytest.mark.parametrize('host_key', HOST_KEYS)
+    async def test_all_are_let_in_at_the_same_moment(self, tunnel_port, sign_in, host_key):
+        port = await tunnel_port(host_key)
+        releases = list(itertools.islice(itertools.cycle(AGENT_OFFERS), AGENTS_AT_ONCE))
+        outcomes = await asyncio.gather(*(sign_in(port, AGENT_OFFERS[release]) for release in releases))
+        turned_away = {pair for pair in zip(releases, outcomes) if pair[1] != 'let in'}
+        assert not turned_away
+
+    async def test_temporary_host_key_needs_no_sha1(self, tunnel_port, sign_in):
+        port = await tunnel_port(TEMPORARY)
+        assert 'No matching host key algorithm' in await sign_in(port, dict(HostKeyAlgorithms='ssh-rsa'))
 
 
 @pytest.fixture(scope='module')
@@ -142,7 +214,7 @@ async def echo_port():
 
 def _connect(port, username=USER, password=PASSWORD, **options):
     return asyncssh.connect('127.0.0.1', port=port, username=username, password=password, known_hosts=None,
-                            config=None, agent_path=None, **{'client_keys': None, **options})
+                            agent_path=None, **{'client_keys': None, 'config': None, **options})
 
 
 async def _sign_in(port, **login):
