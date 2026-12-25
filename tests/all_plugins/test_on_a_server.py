@@ -228,11 +228,7 @@ class TestDataOfPlugins:
         for kind, method, module in sorted(named):
             try:
                 found = getattr(getattr(import_module(module), kind), method)
-            except ModuleNotFoundError as e:
-                if e.name.split('.')[0] not in ('app', 'plugins'):
-                    continue  # a package that is not installed here
-                found = None
-            except AttributeError:
+            except (ModuleNotFoundError, AttributeError):
                 found = None
             if not found or iscoroutinefunction(found) != (kind in ('Requirement', 'LogicalPlanner')) or kind == 'Parser' and 'blob' not in signature(found).parameters:
                 wrong.append((kind, method, module))

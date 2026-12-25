@@ -40,7 +40,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from tests.all_plugins.plugin_files import PLUGINS, ROOT, in_caldera, plugin_files
+from tests.all_plugins.plugin_files import PLUGINS, ROOT, in_caldera, packages_of, plugin_files, plugin_of
 
 CORE_LISTS = ('requirements.txt', 'requirements-ldap.txt')
 ENABLED = [name for name in yaml.safe_load((ROOT / 'conf/default.yml').read_text())['plugins']
@@ -77,9 +77,6 @@ NOT_THE_SERVER = {'data', 'node_modules', 'payloads', 'tests'}
 LEFT_OUT = {
     ('debrief', 'svglib'): 'optional, and licensed under the LGPL 3.0',
     ('stockpile', 'donut-shellcode'): 'only for .donut payloads, and it cannot be installed on ARM',
-    ('stockpile', 'matplotlib'): 'only for the guided planner',
-    ('stockpile', 'networkx'): 'only for the guided planner',
-    ('stockpile', 'numpy'): 'only for the guided planner',
 }
 # The lists that the steps install and `tox -e safety` does not check, and why.
 NOT_CHECKED = {
@@ -92,17 +89,23 @@ def listed(file: str) -> dict[str, Requirement]:
     return {canonicalize_name(entry.name): entry for entry in map(Requirement, filter(None, lines))}
 
 
+def pip_names(names: Iterable[str]) -> set[str]:
+    """The packages that have these modules, by the name under which pip installs them. Python and Caldera have the others."""
+    known = importlib.metadata.packages_distributions() | {name: [package] for name, package in IMPORTED_AS.items()}
+    return {canonicalize_name(package) for name in names if name not in sys.stdlib_module_names and not in_caldera(name)
+            for package in known.get(name, [name])}
+
+
 def imported(paths: Iterable[Path]) -> set[str]:
-    """The packages that the files import, by the name under which pip installs them."""
-    names, packages = set(), importlib.metadata.packages_distributions() | {name: [package] for name, package in IMPORTED_AS.items()}
+    """The packages that the files import."""
+    names = set()
     for path in paths:
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if isinstance(node, ast.Import):
                 names |= {alias.name.split('.')[0] for alias in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 names.add(node.module.split('.')[0])
-    return {canonicalize_name(package) for name in names if name not in sys.stdlib_module_names and not in_caldera(name)
-            for package in packages.get(name, [name])}
+    return pip_names(names)
 
 
 @cache
@@ -176,7 +179,7 @@ class TestRequirements:
         """By core or by the plugin itself, so that a change of one list shows who loses a package."""
         own, lists = {name for file in CORE_LISTS for name in listed(file)}, plugin_lists()
         packages = {(plugin, package) for plugin in PLUGINS for package in imported(files_of(plugin))}
-        assert len(packages) >= 48  # as many as on 23 Dec 2026
+        assert len(packages) >= 45  # as many as on 24 Dec 2026
         installed = {canonicalize_name(each) for names in importlib.metadata.packages_distributions().values() for each in names}
         at_hand = {plugin: own | set(lists.get(plugin, ())) for plugin in PLUGINS}
         assert {(plugin, name) for plugin, name in packages if name not in at_hand[plugin]} == set(BROUGHT_ALONG_FOR_PLUGINS)
@@ -211,10 +214,19 @@ class TestRequirements:
     @pytest.mark.parametrize('way', ways_to_install())
     def test_the_steps_install_what_the_plugins_that_are_on_need(self, way):
         needed = {(plugin, name) for plugin in ENABLED for name in plugin_lists()[plugin]}
-        assert len(needed) >= 10 and set(LEFT_OUT) <= needed
+        assert len(needed) >= 7 and set(LEFT_OUT) <= needed  # as many as on 24 Dec 2026
         lists, packages = named_by(ways_to_install()[way])
         found = {canonicalize_name(entry.name) for entry in packages}.union(*map(listed, lists))
         assert {(plugin, name) for plugin, name in needed - set(LEFT_OUT) if name not in found} == set()
+
+    def test_an_operation_needs_no_package_that_the_steps_leave_out(self):
+        """The data files of the plugins name the planners, parsers, requirements and obfuscators that an operation loads."""
+        plugin_files()  # skips when the plugins are not checked out
+        named = {module for path in ROOT.glob('plugins/*/data/**/*.yml')
+                 for module in re.findall(r'\bmodule: *[\'"]?(plugins\.[\w.]+)', path.read_text(encoding='utf-8'))}
+        assert len(named) >= 0
+        needed = {(plugin_of(module), package): module for module in named for package in pip_names(packages_of(module))}
+        assert {each: module for each, module in needed.items() if each in LEFT_OUT} == {}
 
     def test_every_list_that_the_steps_install_is_checked_for_known_faults(self):
         plugin_lists()

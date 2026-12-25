@@ -108,9 +108,9 @@ def plugin_modules() -> dict:
 
 
 @cache
-def packages_missing(plugin: str) -> list[str]:
-    """The packages that a plugin asks for when it starts and that are not installed here. Core does not install them."""
-    todo, seen, missing = ['plugins.%s.hook' % plugin], set(), set()
+def packages_of(module: str) -> set[str]:
+    """The packages that a file of a plugin asks for when it is loaded, itself or through other files of the plugins."""
+    todo, seen, found = [module], set(), set()
     while todo:
         name = todo.pop()
         if name in seen or name not in plugin_files():
@@ -124,8 +124,13 @@ def packages_missing(plugin: str) -> list[str]:
             else:
                 continue
             todo += names
-            missing |= {top for top in {each.split('.')[0] for each in names} if not in_caldera(top) and importlib.util.find_spec(top) is None}
-    return sorted(missing)
+            found |= {each.split('.')[0] for each in names if not in_caldera(each)}
+    return found
+
+
+def packages_missing(plugin: str) -> list[str]:
+    """The packages that a plugin asks for when it starts and that are not installed here. Core does not install them."""
+    return sorted(name for name in packages_of('plugins.%s.hook' % plugin) if importlib.util.find_spec(name) is None)
 
 
 def plugins_to_try() -> list[str]:
