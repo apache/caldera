@@ -1200,15 +1200,20 @@ class TestCleanupOfADeletedAgent:
 
     @pytest.mark.parametrize('way', ['v2', 'legacy'])
     @pytest.mark.parametrize('back', ['at once', 'in another group', 'after a restart', 'after the end', 'never'])
-    @pytest.mark.parametrize('moment', ['while a command runs', 'after its answers', 'with its cleanup planned'])
+    @pytest.mark.parametrize('moment', ['before its first command', 'while a command runs', 'after its answers', 'with its cleanup planned'])
     async def test_deleted_agent_cleans_up_only_what_it_did_after_that(self, user, deploy, moment, back, way):
         await change_steps(cleanup=['undo %s'])
         of_new_agents = await self.set_abilities_of_new_agents()
         agent = await deploy(seconds=10)
         operation = await user.start(auto_close=False)
         links = (await user.find(operation)).chain
-        await user.wait_until(lambda: 'run 0' in agent.commands)
-        if moment != 'while a command runs':
+        first_step_left = {'before its first command': 0, 'while a command runs': 1}.get(moment, STEPS)
+        if first_step_left == 0:
+            await user.wait_until(lambda: links)
+            assert not links[0].collect
+        else:
+            await user.wait_until(lambda: 'run 0' in agent.commands)
+        if first_step_left == STEPS:
             await user.wait_until(lambda: sum(bool(link.finish) for link in links) == STEPS)
         if moment == 'with its cleanup planned':
             await user.stop(operation)
@@ -1230,25 +1235,26 @@ class TestCleanupOfADeletedAgent:
             agent.on = True
             asyncio.ensure_future(agent.work())
         await user.clock.pass_time(5 * MINUTE)
-        steps = {'run %d' % i for i in range(1, STEPS)} if moment == 'while a command runs' and agent.on and back != 'after the end' else set()
+        steps = {'run %d' % i for i in range(first_step_left, STEPS)} if agent.on and back != 'after the end' else set()
         assert set(agent.commands) - set(of_new_agents) == steps | {step.replace('run ', 'undo a') for step in steps}
         assert [command for command in agent.commands if command in of_new_agents] + agent.kept == (of_new_agents if agent.on else [])
 
     @pytest.mark.parametrize('way', ['v2', 'legacy'])
     async def test_cleanup_that_was_given_is_answered_and_other_agents_clean_up(self, user, deploy, way):
         await change_steps(cleanup=['undo %s'])
-        await deploy(seconds=20)
-        other = await deploy('two')
+        agent, other = await deploy(), await deploy('two')
         operation = await user.start(auto_close=False)
         links = (await user.find(operation)).chain
         await user.wait_until(lambda: sum(bool(link.finish) for link in links) == 2 * STEPS)
+        agent.seconds = MINUTE  # so that the other agent has cleaned up before
         other.task.cancel()
         await user.stop(operation)
         await user.wait_until(lambda: any(link.cleanup and link.collect for link in links))
         assert {link.paw for link in links if link.cleanup and link.collect} == {'one'} and not any(link.finish for link in links if link.cleanup)
         await delete_agent(user, 'one', way)
         asyncio.ensure_future(other.work())
-        await user.wait_for_end(operation, 5 * MINUTE)
+        stored = await user.find(operation)
+        await user.wait_until(lambda: stored.finish)
         cleanup = [link for link in links if link.cleanup]
         assert len(cleanup) == 2 * STEPS and all(link.finish and link.status == 0 for link in cleanup)
 
