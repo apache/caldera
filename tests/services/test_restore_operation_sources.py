@@ -36,11 +36,16 @@ import pytest
 
 import app.objects
 from app.api.v2.managers.fact_api_manager import FactApiManager
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation
 from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source, SourceSchema
 from app.objects.interfaces.i_object import FirstClassObjectInterface
+from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact, FactSchema, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema
@@ -49,6 +54,7 @@ from app.service.app_svc import AppService
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
+from app.service.planning_svc import PlanningService
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -341,21 +347,22 @@ async def _values(operation):
             sorted((item.source.value, item.edge, item.target.value, item.score) for item in await operation.all_relationships()))
 
 
+async def _delete_what_is_left(data_svc, source):
+    """What the API does after it: the facts and relationships that are stored for the fact source go too."""
+    manager = FactApiManager(data_svc=data_svc, file_svc=None, knowledge_svc=data_svc.get_service('knowledge_svc'))
+    await manager.delete_facts(dict(source=source.id), dict(access=tuple(Access)))
+    await manager.delete_relationships(dict(origin=source.id), dict(access=tuple(Access)))
+
+
+async def _goes_away(data_svc, source, way):
+    await WAYS_TO_GO[way](data_svc, source)
+    if way == 'remove':
+        await _delete_what_is_left(data_svc, source)
+
+
 class TestFactSourceThatGoesAway:
     """Somebody deletes it, or its plugin is off. The values that an operation uses are then the same as before, whatever the user has
     changed since the operation started, and so are those of an operation that a schedule starts."""
-
-    @staticmethod
-    async def _delete_what_is_left(data_svc, source):
-        """What the API does after it: the facts and relationships that are stored for the fact source go too."""
-        manager = FactApiManager(data_svc=data_svc, file_svc=None, knowledge_svc=data_svc.get_service('knowledge_svc'))
-        await manager.delete_facts(dict(source=source.id), dict(access=tuple(Access)))
-        await manager.delete_relationships(dict(origin=source.id), dict(access=tuple(Access)))
-
-    async def _goes_away(self, data_svc, source, way):
-        await WAYS_TO_GO[way](data_svc, source)
-        if way == 'remove':
-            await self._delete_what_is_left(data_svc, source)
 
     def test_the_ways_to_go_are_known(self):
         assert {name for name in vars(DataService) if name.startswith('remove')} == set(WAYS_TO_GO)
@@ -385,7 +392,7 @@ class TestFactSourceThatGoesAway:
             await change(data_svc, source)
             values = [await _values(operation)]
             assert (values[0] == at_start) == (name in NOT_USED), name
-            await self._goes_away(data_svc, source, way)
+            await _goes_away(data_svc, source, way)
             assert data_svc.ram['sources'] == []
             values.append(await _values(operation))
             for _ in range(2):
@@ -431,7 +438,7 @@ class TestFactSourceThatGoesAway:
             return {operation.access.name: await _values(operation) for operation in await data_svc.locate('operations')}
         before = await values()
         assert {team: [other.name for other in TEAMS if other.name in str(found)] for team, found in before.items()} == {team.name: [team.name] for team in TEAMS}
-        await self._goes_away(data_svc, source, way)
+        await _goes_away(data_svc, source, way)
         assert await values() == before
         data_svc = await _restart(data_svc, start)
         for operation in await data_svc.locate('operations'):
@@ -448,7 +455,7 @@ class TestFactSourceThatGoesAway:
         await operation._init_source()
         await WAYS_TO_GO[way](data_svc, source)
         if way == 'remove':
-            await self._delete_what_is_left(data_svc, source)
+            await _delete_what_is_left(data_svc, source)
             data_svc = await _restart(data_svc, start)
             [operation] = await data_svc.locate('operations')
             await operation._init_source()
@@ -472,7 +479,7 @@ class TestFactSourceThatGoesAway:
             given = await _values(operation)
             values, expected = [], []
             for number, way in enumerate(ways):
-                await self._goes_away(data_svc, source, way)
+                await _goes_away(data_svc, source, way)
                 values.append(await _values(operation))
                 expected.append(given)
                 if server_starts:
@@ -501,7 +508,7 @@ class TestFactSourceThatGoesAway:
             running, operation = [await data_svc.store(_saved(Operation, ('source',), source, form, (Access.RED,))) for _ in range(2)]
             if other_starts:
                 await running._init_source()
-            await self._goes_away(data_svc, source, way)
+            await _goes_away(data_svc, source, way)
             assert len(operation.source.relationships) == 2, 'its copy, which the API shows'
             await operation._init_source()
             assert (await _values(operation))[1] == [('changed', 'has', 'changed', 1), ('kept', 'has', 'kept', 1)], other_starts
@@ -521,7 +528,7 @@ class TestFactSourceThatGoesAway:
             values = [await _values(operation)]
             for noted in ('has_stored_given', 'has_own_relationships'):
                 del vars(operation)[noted]
-            await self._goes_away(data_svc, source, way)
+            await _goes_away(data_svc, source, way)
             values.append(await _values(operation))
             await operation._init_source()
             values.append(await _values(operation))
@@ -544,7 +551,7 @@ class TestFactSourceThatGoesAway:
             await operation._init_source()
             data_svc.ram['operations'].clear()
             found = await _values(operation)
-            await self._delete_what_is_left(data_svc, source)
+            await _delete_what_is_left(data_svc, source)
             return found
 
         wrong = {}
@@ -583,3 +590,68 @@ class TestFactSourceThatGoesAway:
             await WAYS_TO_GO[way](data_svc, source)
             assert await _values(holder) == ([], []), name
             assert _shown(copy_of_it) == own, name
+
+
+class TestValueThatIsFoundAgain:
+    """An agent finds the values that the operation has, or has had, from its fact source. They are no new ones: the operation gives no
+    command twice, whatever a user has changed and wherever the fact source is by then. One that the user has turned off stays off."""
+
+    MOMENTS = ('at the start', 'after the change', 'after it went away', 'after a start of the server')
+
+    @staticmethod
+    async def _do_commands(data_svc, operation):
+        """An agent does all that the operation gives now -> the commands"""
+        await data_svc.store(Obfuscator(name=operation.obfuscator, description='', module='app.obfuscators.plain_text'))
+        links = await PlanningService().get_links(operation)
+        for link in links:
+            link.set_result(link.states['SUCCESS'], None)
+            link.finish = link.get_current_timestamp()
+            operation.add_link(link)
+        return [BaseWorld.decode_bytes(link.command) for link in links]
+
+    @staticmethod
+    async def _find_values(operation, commands):
+        for value in sorted({command.split()[1] for command in commands}):
+            await Link(command='', paw='paw', ability=Ability(ability_id='finds')).save_fact(operation, Fact(trait='host', value=value), 1, None)
+
+    async def _commands_of_a_run(self, start, form, way, change, found, with_step_ids):
+        """The agent finds the values at the moment `found` -> all commands that it got, and the values that the operation has at the end."""
+        data_svc, source, commands = start(), _with_two_facts(Access.RED), []
+        await data_svc.store(source)
+        for ability_id in ('first', 'second'):
+            await data_svc.store(Ability(ability_id=ability_id, name=ability_id, executors=[Executor('sh', 'linux', command='%s #{host}' % ability_id)]))
+        operation = await data_svc.store(_saved(Operation, ('source',), source, form, (Access.RED,)))
+        operation.agents = [await data_svc.store(Agent(paw='paw', platform='linux', executors=['sh']))]
+        operation.adversary = Adversary(atomic_ordering=[dict(ability_id='first')] if with_step_ids else ['first'])
+        for moment in self.MOMENTS:
+            if moment == 'at the start':
+                await operation._init_source()
+            elif moment == 'after the change':
+                await change(data_svc, source)
+            elif moment == 'after it went away' and way:
+                await _goes_away(data_svc, source, way)
+            elif moment == 'after a start of the server':
+                data_svc = await _restart(data_svc, start)
+                [operation] = await data_svc.locate('operations')
+                await operation._init_source()
+            commands += await self._do_commands(data_svc, operation)
+            if found == moment:
+                await self._find_values(operation, commands)
+                commands += await self._do_commands(data_svc, operation)
+        operation.adversary = Adversary(atomic_ordering=[*operation.adversary.atomic_ordering, dict(ability_id='second') if with_step_ids else 'second'])
+        commands += await self._do_commands(data_svc, operation)
+        return commands, {fact.value for fact in await operation.all_facts()}
+
+    @pytest.mark.parametrize('form', ('stored', 'copy'))
+    @pytest.mark.parametrize('way', (None, *WAYS_TO_GO))
+    async def test_no_command_is_given_twice(self, start, way, form):
+        wrong = {}
+        for (name, change), found, with_step_ids in product(CHANGES.items(), self.MOMENTS, (False, True)):
+            if 'relationship' in name:
+                continue  # an agent finds no relationship here
+            commands, values = await self._commands_of_a_run(start, form, way, change, found, with_step_ids)
+            assert set(commands[:2]) == {'first kept', 'first changed'}
+            assert {command for command in commands if 'second' in command} == {'second %s' % value for value in values}
+            if len(set(commands)) != len(commands) or name == 'a fact is off' and 'changed' in values:
+                wrong[name, found, with_step_ids] = commands
+        assert wrong == {}

@@ -271,11 +271,12 @@ class Link(BaseObject):
         return False
 
     def used_the_same(self, other: 'Link') -> bool:
-        """Whether both have the same facts for each trait. Earlier versions did not save the traits in a fixed order."""
-        def by_trait(facts):
-            return sorted(facts, key=lambda fact: str(fact.trait))  # the order of those of one trait counts: the first one is in the command
+        """Whether both have the same values for each trait, wherever these come from: an agent can find a value that was given before.
+        Earlier versions did not save the traits in a fixed order."""
+        def by_trait(facts):  # the order of those of one trait counts: the first one is in the command
+            return [fact.unique for fact in sorted(facts, key=lambda fact: str(fact.trait))]
 
-        return self.used == other.used or len(self.used) == len(other.used) and by_trait(self.used) == by_trait(other.used)
+        return len(self.used) == len(other.used) and by_trait(self.used) == by_trait(other.used)
 
     async def parse(self, operation, result):
         if self.status != 0:
@@ -466,11 +467,14 @@ class Link(BaseObject):
         rl = [relationship] if relationship else []
         if all([fact.trait, fact.value]):
             if operation and operation.source:
+                # A user can delete the stored facts of the fact source, or add a fact to it, while the operation runs
                 if any([(fact.trait, fact.value) == (x.trait, x.value) for x in
-                        await _get_facts_for_team(dict(source=operation.source.id), access)]):
+                        [*await operation.given_facts(), *await _get_facts_for_team(dict(source=operation.source.id), access)]]):
                     source = operation.source.id
             fact.source = source  # Manual addition to ensure the check works correctly
-            if not await knowledge_svc_handle.check_fact_exists(fact, all_facts):
+            criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
+            existing_facts = await _get_facts_for_team(criteria, access)
+            if not existing_facts or not await knowledge_svc_handle.check_fact_exists(fact, all_facts):
                 f_gen = Fact(trait=fact.trait, value=fact.value, source=source, score=score, collected_by=[self.paw],
                              technique_id=self.ability.technique_id, links=[self.id], relationships=rl,
                              origin_type=OriginType.LEARNED)
@@ -478,8 +482,6 @@ class Link(BaseObject):
                 self.facts.append(f_gen)
                 await knowledge_svc_handle.add_fact(f_gen)
             else:
-                criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
-                existing_facts = await _get_facts_for_team(criteria, access)
                 own_facts = [x for x in existing_facts if await self._may_describe(x, operation, access)]
                 existing_fact = (own_facts or existing_facts)[0]
                 if own_facts:
