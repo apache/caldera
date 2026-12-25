@@ -15,7 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Every request that the web pages send to the API goes to a route that this server has."""
+"""Every request that the web pages send to the API goes to a route that this server has.
+
+A page sends its requests with $api or axios. A use of these, or of what a browser has for it, that the test cannot read is a failure,
+because its address may not exist. It does not know a client that comes from another file under another name, nor what a value of the page
+in an address is.
+"""
 
 import re
 from pathlib import Path
@@ -27,15 +32,18 @@ from app.api.v2 import make_app
 
 SOURCES = Path(__file__).parents[3] / 'plugins' / 'magma' / 'src'
 COPIES = 'plugins/'  # in SOURCES, once the pages are built: the pages of the other plugins. Their requests count too, but how they are written is up to them
-# $api.get("..."), $api.head("..."), $api.patch(`...${id}...`), also with the address on the next line: whatever is called on $api
-REQUEST = re.compile(r"""\$api\s*\.\s*(\w+)\(\s*(["'`])(/api/v2/.*?)\2""")
-OTHER_REQUEST = re.compile(r"""\$api\s*\.\s*\w+\(\s*(["'`])/(?!api/v2/)""")
-CLIENT = re.compile(r'\$api\b|\baxios\b')  # by these names a page sends a request. Each use that is none of those here is one that this test cannot read
+# $api.get("..."), $api.head("..."), $api.patch(`...${id}...`), also with the address on the next line: whatever is called on $api. The text
+# has to be the whole address: a comma or the closing bracket comes after it
+ADDRESS = r"""\$api\s*\.\s*(\w+)\(\s*(["'`])(/%s(?:(?!\2).)*)\2(?=\s*[,)])"""
+REQUEST, OTHER_REQUEST = re.compile(ADDRESS % 'api/v2/'), re.compile(ADDRESS % '(?!api/v2/)')
+# By these names a page sends a request. Each use that is none of those here is one that this test cannot read
+CLIENT = re.compile(r'\$api\b|\baxios\b|\bfetch\s*\(|\bXMLHttpRequest\b')
 MADE = re.compile(r"""import axios from "axios"|const \$api = (?:axios\.create\(|inject\("\$api"\))|provide\("\$api", \$api\)""")
 GIVEN = re.compile(r'(\w+)\((?:[^()]*,)?\s*\$api(?=\s*[,)])')  # to a function, which has to call it $api too:
 TAKEN = re.compile(r'(\w+)(?: = (?:async )?)?\((?:[^()]*,)?\s*\$api\s*(?:,[^()]*)?\)\s*(?:=>|\{)')
 PLACEHOLDER = re.compile(r'\$\{(?:[^{}]|\{[^{}]*\})*\}')
 VALUE = '<value>'
+QUOTES = '"', "'", '`'
 needs_pages = pytest.mark.skipif(not SOURCES.is_dir(), reason='The web pages (plugins/magma) are not there')
 
 
@@ -84,7 +92,10 @@ def test_the_pages_ask_only_for_routes_of_this_server():
 @pytest.mark.parametrize('code', [
     '$api({ url: "/api/v2/x" })', '$api?.get("/api/v2/x")', '$api["get"]("/api/v2/x")', '$api.get(address)', '$api.get("x")', '$api.get?.("/api/v2/x")',
     'const { get } = $api;', 'const client = $api;', 'const get = $api.get;', '$api\n  .request({ url: "/api/v2/x" })', 'axios.get("/api/v2/x")',
-    'const client = axios.create({});', 'load($api);\nfunction load(client) {}', 'load(1, $api);',
+    'const client = axios.create({});', 'load($api);\nfunction load(client) {}', 'load(1, $api);', 'fetch("/api/v2/x")', 'new XMLHttpRequest()',
+    *('$api.get(%s/api/v2/x%s%s)' % (quote, quote, more) for quote in QUOTES for more in (
+        ' + "/y"', '\n  + y, z', '.concat("/y")', '.replace("x", "y"), z', '[0]', ' || "/api/v2/y"', ' ? "/api/v2/y" : "/api/v2/z"', '\n  .trim()')),
+    '$api.get("/api" + "/v2/x")', '$api.get("/" + address)', '$api.get(`/api/v2/${x ? `y` : `z`}`)', '$api.get("/api/v2/x" + (y), "z")',
 ])
 def test_a_use_that_it_cannot_read_is_told(code):
     assert _find_requests({'page': code})[1] != []
