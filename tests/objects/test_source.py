@@ -104,6 +104,15 @@ class TestSourceFacts:
         await manager._data_svc.load_yaml_file(Source, path, BaseWorld.Access.RED)
         assert _stored_score(manager) == expected
 
+    @pytest.mark.parametrize('send', [_patch, _put, _old_api])
+    async def test_a_change_that_cannot_be_saved_keeps_the_learned_score(self, manager, stored, monkeypatch, send):
+        """Also when the file, which is as before, is loaded again."""
+        with monkeypatch.context() as full_disk, pytest.raises(OSError, match='mock error'):
+            full_disk.setattr(FileSvc, 'save_file', mock.AsyncMock(side_effect=OSError('mock error')))
+            await send(manager, _data(SENT))
+        await manager._data_svc.load_yaml_file(Source, 'data/sources/%s.yml' % SOURCE_ID, BaseWorld.Access.RED)
+        assert _stored_score(manager) == LEARNED
+
     async def test_operation_uses_the_sent_score(self, manager, stored, operation, adversary):
         used = operation(name='test', agents=[], adversary=adversary(), source=stored, access=BaseWorld.Access.RED)
         await _patch(manager, _data(SENT))

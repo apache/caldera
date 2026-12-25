@@ -25,13 +25,16 @@ import collections
 import copy
 import inspect
 import os
+import pickle
 import shutil
 from pathlib import Path
 from unittest import mock
 
+import marshmallow as ma
 import pytest
 
 from app.api.v2 import make_app
+from app.api.v2.errors import DataValidationError
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
 from app.service.app_svc import AppService
@@ -187,6 +190,54 @@ class TestObjectWithoutAFile:
         assert {key: _dump(stored.objects()[key]) for key in expected} == expected
         await stored.start()
         assert {key: _dump(stored.objects()[key]) for key in expected} == expected
+
+
+class TestChangeThatFails:
+    """A change that is refused, or that the disk does not take, leaves all of the stored objects as it was, also what is not shown."""
+
+    @staticmethod
+    def _state(stored):
+        return {key: pickle.dumps(obj) for key, obj in stored.objects().items()}
+
+    @staticmethod
+    def _another(example):
+        """The same with another name, and with each entry of its lists twice."""
+        return {**{name: value * 2 if isinstance(value, list) else value for name, value in copy.deepcopy(example).items()}, 'name': 'changed'}
+
+    async def _check_each_way(self, stored, kind, wrong, error):
+        """Change the object of this kind in each way that the server has. `wrong` takes the place of what the user sends, if given."""
+        api, rest_svc = stored.apis[kind], BaseService.get_service('rest_svc')
+        new, access = {**self._another(EXAMPLES[kind]), **wrong}, dict(access=[BaseWorld.Access.RED])
+        obj = stored.objects()[kind, 'new']
+        ways = dict(PATCH=lambda: stored.change(kind, obj, new),
+                    PUT=lambda: api._api_manager.replace_on_disk_object(obj, {**new, api.id_property: 'new'}, kind, api.id_property))
+        [legacy] = [name for name in LEGACY if name == 'persist_' + api.obj_class.__name__.lower()] or [None]
+        if legacy:
+            ways[legacy] = lambda: getattr(rest_svc, legacy)(access, {**self._another(LEGACY[legacy]), **wrong, 'id': 'new'})
+        before = self._state(stored)
+        for name, change in ways.items():
+            with pytest.raises(error):
+                await change()
+            assert self._state(stored) == before, name
+        return set(ways)
+
+    def test_each_way_of_the_legacy_api_belongs_to_a_kind(self, stored):
+        assert set(LEGACY) <= {'persist_' + api.obj_class.__name__.lower() for api in stored.apis.values()}
+
+    @pytest.mark.parametrize('kind', KINDS)
+    async def test_the_disk_is_full(self, stored, monkeypatch, kind):
+        await stored.create(kind, BaseWorld.Access.RED)
+        full_disk = mock.AsyncMock(side_effect=OSError('mock error'))
+        monkeypatch.setattr(FileSvc, 'save_file', full_disk)
+        ways = await self._check_each_way(stored, kind, {}, OSError)
+        assert full_disk.await_count == len(ways) >= 2
+
+    @pytest.mark.parametrize('kind', KINDS)
+    async def test_a_value_is_refused(self, stored, kind):
+        await stored.create(kind, BaseWorld.Access.RED)
+        no_lists = {name: 5 for name, value in EXAMPLES[kind].items() if isinstance(value, list)}
+        assert no_lists
+        await self._check_each_way(stored, kind, no_lists, (ma.ValidationError, DataValidationError))
 
 
 class TestTeamOfAnObject:

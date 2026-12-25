@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import contextlib
 import copy
 import glob
 import itertools
@@ -1017,9 +1018,10 @@ class RestService(RestServiceInterface, BaseService):
         return loaded_abilities[0].display
 
     async def _persist_source(self, access, source):
-        for stored in await self.get_service('data_svc').locate('sources', match=dict(id=source.get('id'))):
-            stored.take_next_facts()
-        return await self._persist_item(access, 'sources', Source, source)
+        with contextlib.ExitStack() as changes:
+            for stored in await self.get_service('data_svc').locate('sources', match=dict(id=source.get('id'))):
+                changes.enter_context(stored.taking_next_facts())
+            return await self._persist_item(access, 'sources', Source, source)
 
     async def _persist_objective(self, access, objective):
         return await self._persist_item(access, 'objectives', Objective, objective)

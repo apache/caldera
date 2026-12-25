@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import contextlib
 from typing import Any
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
@@ -33,10 +34,9 @@ class FactSourceApiManager(BaseApiManager):
         return await super().create_on_disk_object(data, access, ram_key, id_property, obj_class)
 
     async def update_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str, obj_class: type):
-        if 'facts' in data:
-            obj.take_next_facts()
-        return await super().update_on_disk_object(obj, data, ram_key, id_property, obj_class)
+        with obj.taking_next_facts() if 'facts' in data else contextlib.nullcontext():
+            return await super().update_on_disk_object(obj, data, ram_key, id_property, obj_class)
 
     async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
-        obj.take_next_facts()
-        return await super().replace_on_disk_object(obj, data, ram_key, id_property)
+        with obj.taking_next_facts():
+            return await super().replace_on_disk_object(obj, data, ram_key, id_property)

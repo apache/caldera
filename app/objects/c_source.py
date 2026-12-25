@@ -16,6 +16,7 @@
 # under the License.
 
 from collections import namedtuple
+import contextlib
 import uuid
 
 import marshmallow as ma
@@ -132,9 +133,16 @@ class Source(FirstClassObjectInterface, BaseObject):
         self.relationships = relationships
         self.plugin = plugin
 
-    def take_next_facts(self):
-        """Somebody sends the facts of this source: the next ones that are stored count, also if they are those of the file."""
-        self.loaded_facts = None
+    @contextlib.contextmanager
+    def taking_next_facts(self):
+        """Somebody sends the facts of this source: the ones that are stored in here count, also if they are those of the file.
+        If none are stored, because the change is refused or cannot be saved, the source is as it was."""
+        loaded_facts, self.loaded_facts = self.loaded_facts, None
+        try:
+            yield
+        finally:
+            if self.loaded_facts is None:
+                self.loaded_facts = loaded_facts
 
     def store(self, ram):
         """Store the source, or update the stored one. Operations change the score and the links of its facts, so these stay
