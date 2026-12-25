@@ -1032,6 +1032,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def _load_objective(self, data_svc):
         if not self.objective:  # A resumed operation keeps its own copy, with its progress and its limits.
             self.objective = deepcopy(await self._find_objective(data_svc))
+            if self.objective:
+                self.objective.mark_changed()  # it is new here, however long the server knows the one it is a copy of
 
     async def _find_objective(self, data_svc):
         found = await data_svc.locate('objectives', match=dict(id=self.adversary.objective))

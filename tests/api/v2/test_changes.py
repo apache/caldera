@@ -379,6 +379,20 @@ class TestLife:
         assert set(sent) == {link.id for link in operation.chain}
         assert len(sent) <= 6 * len(operation.chain)  # it is planned, collected and answered, and its facts are stored
 
+    async def test_an_operation_that_starts_while_a_page_shows_it(self, patient_server):
+        """It takes over objects that the server has had for long: an objective, a fact source and the agents of its group."""
+        server = await patient_server()
+        operation, group = server.get('operations', TEAM), server.get('agents', TEAM)
+        operation.objective, operation.adversary.objective, operation.agents = None, NAME, []
+        page = await make_page(server)
+        assert not page.shown['operations'][TEAM]['progress']['goals'] and not page.shown['host_group']
+        await operation._init_source()
+        await operation._load_objective(server.data_svc)
+        await operation.update_operation_agents(server.services)
+        assert operation.objective.goals and operation.agents == [group]
+        assert await is_told(page)
+        assert page.shown == await page.read() and page.loaded == 1
+
     async def test_an_agent_that_is_silent_too_long(self, patient_server, monkeypatch):
         """Only time passes, and later the agent calls again."""
         server = await patient_server()
