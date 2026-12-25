@@ -100,31 +100,32 @@ class Parser:
 
 
 class Clock:
-    """The time of the event loop and of Caldera. While it is `fast`, waiting takes no time: when nothing is ready to
-    run, the clock moves on to the next moment at which something is."""
+    """The time of the event loop and of Caldera. It stands still while something runs, so a slow machine changes nothing: only when
+    nothing is ready to run, it moves on to the next moment at which something is. While it is `fast`, that wait takes no time."""
 
     def __init__(self, loop, monkeypatch):
         self.loop, self.offset, self.fast, clock = loop, 0.0, False, self
-        select = loop._selector.select
+        self.start, loop_start, select = dt.datetime.now(dt.timezone.utc), loop.time(), loop._selector.select
 
         def _select(timeout=None):
-            if not self.fast or not timeout:
-                return select(timeout)
-            events = select(min(timeout, 0.001))
-            if not events:
+            events = select(min(timeout, 0.001) if self.fast and timeout else timeout)
+            if timeout and not events:
                 self.offset += timeout
             return events
 
         class Moment(dt.datetime):
             @classmethod
             def now(cls, tz=None):
-                return dt.datetime.now(tz) + dt.timedelta(seconds=clock.offset)
+                return clock.now().astimezone(tz).replace(tzinfo=tz)
 
         monkeypatch.setattr(loop._selector, 'select', _select)
-        monkeypatch.setattr(loop, 'time', lambda: time.monotonic() + self.offset)
+        monkeypatch.setattr(loop, 'time', lambda: loop_start + self.offset)
         for name, module in list(sys.modules.items()):
             if name.startswith('app.') and getattr(module, 'datetime', None) is dt.datetime:
                 monkeypatch.setattr(module, 'datetime', Moment)
+
+    def now(self):
+        return self.start + dt.timedelta(seconds=self.offset)
 
     async def pass_time(self, seconds):
         self.fast = True
@@ -164,12 +165,12 @@ class AgentProgram:
                     self.kept.append(command)
                     continue
                 self.commands.append(command)
-                asyncio.ensure_future(self.run(command, instruction))
+                asyncio.ensure_future(self.run(command, instruction, self.seconds))
                 await asyncio.sleep(instruction.sleep)
             await asyncio.sleep(self.pause)
 
-    async def run(self, command, instruction):
-        await asyncio.sleep(self.seconds)
+    async def run(self, command, instruction, seconds):
+        await asyncio.sleep(seconds)
         self.done.append((command, list(self.commands)))
         if command not in self.loses and self.on:
             if self.waiting is None:
@@ -213,6 +214,7 @@ class User:
 
     def __init__(self, client, cookies, clock):
         self.client, self.cookies, self.clock, self.watch = client, cookies, clock, None
+        client.session.headers['Connection'] = 'close'  # the client does not see that hours pass, and would use one that the server ends
 
     def start_the_watch(self):
         """The server's own watch for silent agents, which begins anew with each start of the server."""
@@ -392,7 +394,7 @@ async def make_each_situation(user, planner):
     for operation, (state, status, collected) in zip(operations, SITUATIONS):
         stored = await user.find(operation)
         link = stored.chain[0]
-        link.status, link.collect = status, dt.datetime.now(dt.timezone.utc) if collected else None
+        link.status, link.collect = status, user.clock.now() if collected else None
         await user.set_state(operation, state)
     return operations + [await user.start(planner, state='paused')]
 
@@ -427,6 +429,18 @@ class TestTheTestItself:
 
     def test_enough_situations_are_found(self):
         assert len(PLANNERS) >= 2 and len(FINISHED) >= 3 and len(UNFINISHED) >= 3 and len(SITUATIONS) >= 48
+
+    async def test_the_clock_stands_still_while_something_runs(self, clock):
+        """Neither the event loop nor Caldera sees how long the work of the machine takes. What is waited for counts whole."""
+        def read():
+            return clock.loop.time(), sys.modules[Operation.__module__].datetime.now(dt.timezone.utc)
+
+        before = read()
+        time.sleep(0.05)
+        assert read() == before
+        await clock.pass_time(HOUR)
+        passed = [(after - start) for after, start in zip(read(), before)]
+        assert HOUR <= passed[0] < HOUR + 1 and passed[1] == dt.timedelta(seconds=clock.offset)
 
     @planners
     async def test_operation_whose_answers_arrive_ends(self, user, deploy, planner):
@@ -890,7 +904,7 @@ class TestEndState:
                 if operation.id not in begun and any(link.cleanup for link in operation.chain):
                     begun.add(operation.id)
                     operation.chain[0].status = Link().states[status]
-                    operation.chain[0].collect = dt.datetime.now(dt.timezone.utc) if collected else None
+                    operation.chain[0].collect = user.clock.now() if collected else None
             return len(begun) == len(situations)
 
         begun = set()
