@@ -133,6 +133,45 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
 
 **Additionally, please note [security recommendations](#Security) for deploying Caldera.**
 
+### Install packages only for the plugins you use
+
+The dependency installer reads the enabled plugins and installs the core packages
+together with those that each plugin lists in its own `requirements.txt`. In an
+active virtual environment, from the Caldera directory:
+
+```Bash
+python3 -B -m app.utility.install_dependencies            # show the plan
+python3 -B -m app.utility.install_dependencies --install  # run pip
+```
+
+Without `--install` nothing is installed. The plugins come from `conf/local.yml`,
+or from `conf/default.yml` before the first server start; use `--config` for another
+file. Reading a configuration needs PyYAML. In a new environment, name the plugins
+instead:
+
+```Bash
+python3 -B -m app.utility.install_dependencies --plugins sandcat,stockpile --install
+```
+
+All files go to pip in one call, so that it can find versions that fit together. If
+one package cannot be installed, pip installs none of them, not even the core ones.
+For example, Stockpile's `donut-shellcode` does not install on ARM Macs. You can leave
+out the packages of such a plugin. Stockpile still loads without its packages, but
+its `.donut` payloads and the `guided` planner do not work:
+
+```Bash
+python3 -B -m app.utility.install_dependencies --skip-requirements stockpile --install
+```
+
+Every selected plugin must be checked out. Its code is not run. Packages that are
+already installed are not removed, and packages listed in core's `requirements.txt`
+are always included. `--json` prints the plan as JSON. LDAP login and the web
+interface have their own steps above.
+
+The server tries to load every directory in `plugins/`, enabled or not. To load only
+the plugins in the plan, pass the `--plugins` list that the installer prints to
+`server.py`.
+
 ### Installation diagnostics
 
 From the Caldera directory, run the installation doctor before starting the server
