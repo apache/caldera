@@ -111,6 +111,8 @@ class TestIPRule:
         ([('DENY', '2001:db8::/64')], '2001:db8::5', False),
         ([('DENY', '2001:db8::5')], '[2001:DB8::5]:445', False),
         ([('DENY', '2001:db8::5')], '2001:db8::50', True),
+        ([('DENY', '::/96')], '10.0.0.5', True),    # As plain numbers, one would hold the other.
+        ([('DENY', '10.0.0.0/24')], '::a00:5', True),
     ])
     async def test_value_is_judged_by_its_addresses(self, rules, value, allowed):
         assert await _is_allowed([Rule(trait='ip', action=RuleAction[action], match=match) for action, match in rules], value) == allowed
@@ -277,6 +279,8 @@ class TestRuleForAddresses:
         ('fe80::1%en0', ('fe80::1%en0',), ('fe80::1%en1', 'fe80::1')),
         ('10.0.0.5:445', ('10.0.0.5:445',), ('10.0.0.5:80', '10.0.0.5', '10.0.0.0/24')),
         ('10.0.0.5/24', ('10.0.0.5/24',), ('10.0.0.7', '10.0.0.0/24')),
+        ('10.0.0.0/24 ', ('10.0.0.0/24 ',), ('10.0.0.5', '10.0.0.0/24')),
+        (r' 10\.', (' 10.0.0.5', ' 10.0.0.5:445'), ('10.0.0.5',)),
     ])
     async def test_rule_that_stays_a_text(self, match, others, not_others):
         rules = [Rule(trait='ip', action=RuleAction.DENY, match=match)]
