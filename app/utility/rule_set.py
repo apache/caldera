@@ -19,6 +19,10 @@ import re
 from enum import Enum
 import ipaddress
 
+# 10.0.0.5:445 or [2001:db8::5]:445. Without the brackets, 2001:db8::5:445 is an address of its own.
+ADDRESS_WITH_PORT = re.compile(r'(?P<address>[0-9.]+|\[[^]]+\]):(?P<port>[0-9]{1,5})')
+HIGHEST_PORT = 65535
+
 
 class RuleAction(Enum):
     ALLOW = 1
@@ -30,14 +34,31 @@ class RuleSet:
         self.rules = rules
 
     async def is_fact_allowed(self, fact):
+        """
+        The last rule that matches the value decides, and a value that no rule matches is allowed.
+
+        A rule with an address or a network is compared by address with a value that is an address, an address with a
+        port or a network. A network is allowed only when each of its addresses is. Everything else is compared as text.
+        """
+        rules = [(rule, self._addresses_of_rule(rule)) for rule in await self._applicable_rules(fact)]
+        value = self._addresses_of_fact(fact)
+        if value is None:
+            return await self._is_allowed_at(None, fact, rules)
+        # Within a network the answer changes only where the addresses of a rule begin or end.
+        parts = [network for _, network in rules if network and network[0] in value and network[-1] in value]
+        for address in {value[0], *(part[0] for part in parts), *(part[-1] + 1 for part in parts if part[-1] != value[-1])}:
+            if not await self._is_allowed_at(address, fact, rules):
+                return False
+        return True
+
+    async def _is_allowed_at(self, address, fact, rules):
         allowed = True
-        for rule in await self._applicable_rules(fact):
-            if await self._is_ip_rule(rule, fact):
-                # An IP rule must not fall back to regex matching: as a regex, '10.0.0.1' also matches '10.0.0.10'.
-                if await self._is_ip_rule_match(rule, fact):
-                    allowed = await self._rule_judgement(rule.action)
-                continue
-            if await self._is_regex_rule_match(rule, fact):
+        for rule, network in rules:
+            if address is None or network is None:
+                matches = await self._is_regex_rule_match(rule, fact)
+            else:
+                matches = address in network    # Compared as text, '10.0.0.1' would also match '10.0.0.10'.
+            if matches:
                 allowed = await self._rule_judgement(rule.action)
         return allowed
 
@@ -68,66 +89,37 @@ class RuleSet:
         return True
 
     @staticmethod
-    async def _is_ip_network(value):
-        try:
-            ipaddress.IPv4Network(value)
-            return True
-        except (ValueError, ipaddress.AddressValueError):
-            pass
-        return False
-
-    @staticmethod
-    async def _is_ip_address(value):
-        try:
-            ipaddress.IPv4Address(value)
-            return True
-        except (ValueError, ipaddress.AddressValueError):
-            pass
-        return False
-
-    @staticmethod
     async def _is_regex_rule_match(rule, fact):
-        return re.match(rule.match, fact.value)
+        return re.match(rule.match, str(fact.value))
 
-    async def _is_ip_rule(self, rule, fact):
-        """True when the rule match is an IPv4 address or network and the fact value is an IPv4 address.
+    def _addresses_of_rule(self, rule):
+        """The addresses that a rule is for, or None when it is a pattern for the text."""
+        # 'fe80::' stays the rule for all that begins like this, and a zone (fe80::1%en0) is lost when addresses are compared.
+        if rule.match.endswith('::') or '%' in rule.match:
+            return None
+        return self._addresses(rule.match)
 
-        Network-valued facts keep the regex fallback: _is_ip_rule_match never matches a rule address against a
-        fact network, and deciding on that alone would let a fact covering a denied address pass a DENY rule.
-        """
-        if rule.match == '.*':
-            return False
-        is_rule_ip = await self._is_ip_address(rule.match) or await self._is_ip_network(rule.match)
-        if not is_rule_ip:
-            return False
-        return await self._is_ip_address(fact.value)
+    def _addresses_of_fact(self, fact):
+        """The addresses that a value stands for, with or without a port, or None when it is any other text."""
+        value = str(fact.value).strip()    # as it is put into a command
+        with_port = ADDRESS_WITH_PORT.fullmatch(value)
+        if with_port and int(with_port['port']) <= HIGHEST_PORT:
+            value = with_port['address']
+        # 10.0.0.5/24 names the whole network too.
+        return self._addresses(value, strict=False)
 
-    async def _is_ip_rule_match(self, rule, fact):
-        """ We only match string-equivalent IP addresses, string-equivalent subnets in CIDR notation, and IP address
-        facts to the subnet rules where the address is a member of the subnet. Matching non-equivalent subnets is
-        complicated, because of the following general case:
-                                    _____________________________________
-                                    |         Rule       |     Fact     |
-                                    -------------------------------------
-                                    | DENY: 127.0.0.0/24 | 127.0.0.0/23 |
-                                    -------------------------------------
-        In the above case, we do not match on this fact, since the fact is a supernet of the rule (it "contains" the
-        rule subnet). Therefore, the rule subnet is only a portion of the fact subnet. Thus, Caldera would ignore the
-        DENY rule and scan /23 anyway. But this would include a denied subnet range, which is undesired behavior.
-        This being the case, Caldera does not match on non-equivalent subnets.
-        """
-        if rule.match != '.*':
-            is_fact_address = await self._is_ip_address(fact.value)
-            is_fact_network = await self._is_ip_network(fact.value)
-            is_rule_address = await self._is_ip_address(rule.match)
-            is_rule_network = await self._is_ip_network(rule.match)
-
-            if is_fact_address and is_rule_address:
-                return fact.value == rule.match
-            elif is_fact_network and is_rule_address:
-                return False
-            elif is_fact_address and is_rule_network:
-                return ipaddress.IPv4Address(fact.value) in ipaddress.IPv4Network(rule.match)
-            elif is_fact_network and is_rule_network:
-                return fact.value == rule.match
-        return False
+    @staticmethod
+    def _addresses(text, strict=True):
+        """A network for the text of a network or of an address (then it has this one address), or None."""
+        try:
+            if text.startswith('[') and text.endswith(']'):
+                network = ipaddress.ip_network(ipaddress.IPv6Address(text[1:-1]))
+            else:
+                network = ipaddress.ip_network(text, strict=strict)
+        except ValueError:
+            return None
+        # ::ffff:10.0.0.5 is another way to write 10.0.0.5.
+        in_ipv4 = getattr(network[0], 'ipv4_mapped', None)
+        if in_ipv4:
+            return ipaddress.ip_network((in_ipv4, in_ipv4.max_prefixlen - network.max_prefixlen + network.prefixlen))
+        return network
