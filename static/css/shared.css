@@ -94,10 +94,7 @@
   border: 2px solid #7e7e7e;
   position: absolute;
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   border-radius: 34px;
 }
 
@@ -218,7 +215,7 @@ button[disabled]:hover {
   flex-flow: row wrap;
 }
 
-.modal-card .modal-form-fields input[type=number] {
+.modal-card .modal-form-fields input[type="number"] {
   width: 75px;
 }
 
@@ -249,9 +246,7 @@ button[disabled]:hover {
 pre {
   overflow-x: auto;
   white-space: pre-wrap;
-  white-space: -moz-pre-wrap;
-  white-space: -o-pre-wrap;
-  word-wrap: break-word;
+  overflow-wrap: break-word;
   color: white;
 }
 
@@ -378,12 +373,8 @@ p[onclick] {
   border: 1px solid white;
   position: absolute;
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   background-color: black;
-  -webkit-transition: 0.4s;
   transition: 0.4s;
 }
 
@@ -395,7 +386,6 @@ p[onclick] {
   left: 4px;
   bottom: 4px;
   background-color: white;
-  -webkit-transition: 0.4s;
   transition: 0.4s;
 }
 
@@ -404,8 +394,6 @@ p[onclick] {
 }
 
 .toggle input:checked + .slider::before {
-  -webkit-transform: translateX(75px);
-  -ms-transform: translateX(75px);
   transform: translateX(75px);
 }
 
@@ -445,7 +433,7 @@ p[onclick] {
   background: white;
   border: 1px solid #ddd;
   color: #666;
-  page-break-inside: avoid;
+  break-inside: avoid;
   font-family: monospace;
   font-size: 15px;
   line-height: 1.6;
@@ -454,7 +442,7 @@ p[onclick] {
   overflow: auto;
   padding: 1em 1.5em;
   display: block;
-  word-wrap: break-word;
+  overflow-wrap: break-word;
 }
 
 .section-profile img {
@@ -488,7 +476,7 @@ p[onclick] {
   text-align: left;
 }
 
-.section-profile input[type=checkbox] {
+.section-profile input[type="checkbox"] {
   width: auto;
   vertical-align: middle;
   position: relative;
@@ -514,8 +502,6 @@ p[onclick] {
   font-size: 14px;
   text-align: center;
   position: fixed;
-  top: 43;
-  left: 5;
   bottom: auto;
   z-index: 20;
   width: 100%;
@@ -597,7 +583,7 @@ p[onclick] {
   padding: 10px 30px 0;
 }
 
-.sidebar-cutout input[type=text] {
+.sidebar-cutout input[type="text"] {
   width: 90%;
   border-radius: 5px;
 }
@@ -683,7 +669,7 @@ p[onclick] {
   color: white;
 }
 
-.column-simple .inner-box table tr td input[type=checkbox] {
+.column-simple .inner-box table tr td input[type="checkbox"] {
   border-spacing: 0;
   margin-top: 15px;
 }

@@ -73,7 +73,7 @@ function alpineCore() {
         checkQueryString(queryString) {
             if (history.pushState) {
                 const newurl = `${window.location.protocol}//${window.location.host}${window.location.pathname}?${queryString}${window.location.hash}`;
-                window.history.replaceState({ path: newurl }, "", newurl);
+                window.history.replaceState({ path: newurl }, '', newurl);
             } else {
                 window.location.search = queryString;
             }
