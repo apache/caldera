@@ -177,7 +177,7 @@ class TestDataService:
         for x in planners:
             json.dumps(x.display)
 
-    def test_multiple_agents(self, event_loop, data_svc):
+    def test_multiple_agents(self, event_loop, init_base_world, data_svc):
         event_loop.run_until_complete(data_svc.store(Agent(sleep_min=2, sleep_max=8, watchdog=0)))
         event_loop.run_until_complete(data_svc.store(Agent(sleep_min=2, sleep_max=8, watchdog=0)))
         agents = event_loop.run_until_complete(data_svc.locate('agents'))
@@ -219,7 +219,7 @@ class TestDataService:
         agents = event_loop.run_until_complete(data_svc.locate('agents', match=dict(paw=a1.paw)))
         assert len(agents) == 0
 
-    def test_no_autogen_cleanup_cmds(self, event_loop, data_svc):
+    def test_no_autogen_cleanup_cmds(self, event_loop, init_base_world, data_svc, file_svc):
         cleanup_executor = Executor(name='sh', platform='linux', cleanup='rm #{payload}')
         event_loop.run_until_complete(data_svc.store(
             Ability(ability_id='4cd4eb44-29a7-4259-91ae-e457b283a880', tactic='defense-evasion', technique_id='T1070.004',

@@ -7,6 +7,8 @@ from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
 from app.utility.base_world import BaseWorld
 
+pytestmark = pytest.mark.usefixtures('init_base_world')
+
 
 class StubDataService:
     def __init__(self):
