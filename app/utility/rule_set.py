@@ -40,8 +40,8 @@ class RuleSet:
         A rule with an address or a network is compared by address with a value that is an address, an address with a
         port or a network. A network is allowed only when each of its addresses is. Everything else is compared as text.
         """
-        rules = [(rule, self._addresses_of_rule(rule)) for rule in await self._applicable_rules(fact)]
         value = self._addresses_of_fact(fact)
+        rules = [(rule, self._addresses_of_rule(rule) if value else None) for rule in await self._applicable_rules(fact)]
         if value is None:
             return await self._is_allowed_at(None, fact, rules)
         # Within a network the answer changes only where the addresses of a rule begin or end.
@@ -54,7 +54,7 @@ class RuleSet:
     async def _is_allowed_at(self, address, fact, rules):
         allowed = True
         for rule, network in rules:
-            if address is None or network is None:
+            if network is None:
                 matches = await self._is_regex_rule_match(rule, fact)
             else:
                 matches = address in network    # Compared as text, '10.0.0.1' would also match '10.0.0.10'.
