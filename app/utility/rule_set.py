@@ -22,6 +22,8 @@ import ipaddress
 # 10.0.0.5:445 or [2001:db8::5]:445. Without the brackets, 2001:db8::5:445 is an address of its own.
 ADDRESS_WITH_PORT = re.compile(r'(?P<address>[0-9.]+|\[[^]]+\]):(?P<port>[0-9]{1,5})')
 HIGHEST_PORT = 65535
+# fe80::1%en0 or fe80::1%en0/64. The library ipaddress would take any text after the '%' for the zone.
+ADDRESS_WITH_ZONE = re.compile(r'[^%]+%[0-9A-Za-z._~-]+(/[0-9]+)?')
 
 
 class RuleAction(Enum):
@@ -111,11 +113,13 @@ class RuleSet:
     @staticmethod
     def _addresses(text, strict=True):
         """A network for the text of a network or of an address (then it has this one address), or None."""
+        in_brackets = text.startswith('[') and text.endswith(']')
+        if in_brackets:
+            text = text[1:-1]
+        if '%' in text and not ADDRESS_WITH_ZONE.fullmatch(text):
+            return None
         try:
-            if text.startswith('[') and text.endswith(']'):
-                network = ipaddress.ip_network(ipaddress.IPv6Address(text[1:-1]))
-            else:
-                network = ipaddress.ip_network(text, strict=strict)
+            network = ipaddress.ip_network(ipaddress.IPv6Address(text) if in_brackets else text, strict=strict)
         except ValueError:
             return None
         # ::ffff:10.0.0.5 is another way to write 10.0.0.5.

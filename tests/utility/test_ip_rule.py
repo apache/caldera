@@ -175,13 +175,16 @@ def _ways_for_a_rule(network):
 def _ways_for_a_value(network):
     """Every way in which a value can name these addresses: also with a port, a zone, one address of the network, or spaces around it."""
     found = _ways_for_a_rule(network) | {'%s/%d' % (network[-1], network.prefixlen)}
+    if network.version == 6:
+        found.add('%s%%%s/%d' % (network[-1], ZONE, network.prefixlen))
     if network.num_addresses == 1:
-        found |= {text.replace(']', '%eth0]') if ']' in text else '%s%%eth0' % text for text in found if ':' in text and '/' not in text}
+        found |= {text.replace(']', '%%%s]' % ZONE) if ']' in text else '%s%%%s' % (text, ZONE) for text in found if ':' in text and '/' not in text}
         found |= {'%s:%d' % (text, port) for text in found for port in PORTS if ']' in text or not re.search('[:/]', text)}
     return found | {' %s\r\n' % text for text in found}
 
 
 PORTS = (0, 445, 65535)
+ZONE = 'Br-lan_2.10~x'    # with every kind of sign that a zone may hold
 
 
 class TestRuleForAddresses:
@@ -242,18 +245,32 @@ class TestRuleForAddresses:
 
     async def test_other_text_is_judged_as_text(self):
         """What only holds an address, or is close to one, is compared with the text of the rule and nothing else."""
-        around = ('http://%s/', 'user@%s', '%s-20', '%s,%s', '%s %s', '%s:', '%s:x', '%s:65536', '%s:000445', '%s:445:445', '%s/129', '%s/',
-                  '[%s', '%s]', '[%s]x', '[[%s]]', '0%s', 'x%s')
-        texts = {text.replace('%s', address) for address in ADDRESSES for text in around}
-        texts |= {'[%s]%s' % (address, port) for address in ADDRESSES if '.' in address for port in ('', ':445')}
-        texts |= {'%s/24:445' % address for address in ADDRESSES} | {'host:445', 'aa:bb:cc:dd:ee:ff', '445', '10.0', '', '::1::', 'a:b'}
-        # The texts that are an address after all, for example with one more digit in front.
-        texts = {text for text in texts if not _is_address(text)}
+        around = ('http://%s/', 'user@%s', '%s-20', '%s,%s', '%s %s', '%s:', '%s:x', '%s:65536', '%s:000445', '%s/24:445', '%s/129', '%s/',
+                  '[%s', '%s]', '[%s]x', '[[%s]]', '0%s', 'x%s', '%s%', '%s%en0%en1', '%s%en0:445', '%s%en0]', '[%s%en0', '%s%en0,10.0.0.9',
+                  '%s%en0 10.0.0.9', '%s%en0\n10.0.0.9', '%s% 10.0.0.9', '%s%en0 10.0.0.9/64', '[%s%en0 10.0.0.9]:445')
+        around_ipv4 = ('[%s]', '[%s]:445', '%s:445:445', '%s%en0')    # An IPv6 address stays one in them.
+        # No filter here: what the program takes for an address by mistake must stay in the list.
+        texts = {text.replace('%s', address) for address in ADDRESSES for text in (*around, *(around_ipv4 if '.' in address else ()))}
+        texts |= {'host:445', 'aa:bb:cc:dd:ee:ff', '445', '10.0', '', '::1::', 'a:b'}
         matches = {text for address in ADDRESSES for text in (address, *map(str, _networks_around(address)))} | {'.*', '10', r'.*:445$', r'\d+$'}
         wrong = [(match, text) for match in matches for text in texts
                  if await _is_allowed([Rule(trait='ip', action=RuleAction.DENY, match=match)], text) != (re.match(match, text) is None)]
         assert wrong == []
-        assert len(texts) >= 100
+        assert len(texts) >= 200
+
+    async def test_two_addresses_in_one_value_are_judged_as_text(self):
+        """Whatever sign stands between them, except the ones that belong to an address or a zone."""
+        signs = [sign for sign in map(chr, range(256)) if not re.match(r'[\w.~:%-]', sign, re.ASCII)]
+        wrong, seen = [], 0
+        for first, second in itertools.product(ADDRESSES, (ADDRESSES[0], ADDRESSES[-1])):
+            matches = {first, second, str(_networks_around(first)[-9]), str(_networks_around(second)[-9])}
+            for start, sign, form in itertools.product((first, '%s%%%s' % (first, ZONE)), signs, ('%s', '[%s]', '[%s]:445')):
+                text = form % (start + sign + second)
+                seen += 1
+                wrong += [(match, text) for match in matches
+                          if await _is_allowed([Rule(trait='ip', action=RuleAction.DENY, match=match)], text) != (re.match(match, text) is None)]
+        assert wrong == []
+        assert seen >= 15000
 
     @pytest.mark.parametrize('match, others, not_others', [
         ('fe80::', ('fe80::1', 'fe80::5:1', 'fe80::/64'), ('fe80:1::1', '10.0.0.1')),
