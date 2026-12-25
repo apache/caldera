@@ -45,6 +45,9 @@ updates:
       # Revisit when the oldest supported Python changes.
       - dependency-name: "Sphinx"
         versions: [">=9.1"]
+    # With ungrouped majors, a monthly run can need more than the default of
+    # 5 open pull requests; the rest would wait for the next month.
+    open-pull-requests-limit: 10
     # Major updates are not grouped: each one gets its own pull request, so
     # one that needs code changes does not hold back the others.
     groups:
@@ -74,18 +77,20 @@ updates:
       interval: "monthly"
     cooldown:
       default-days: 4
+    # As for pip, each major update gets its own pull request.
     groups:
+      # stylelint-config-standard declares the stylelint major it supports, so
+      # the two move together.
+      npm-stylelint:
+        patterns:
+          - "stylelint"
+          - "stylelint-config-standard"
       npm-minor-patch:
         patterns:
           - "*"
         update-types:
           - "minor"
           - "patch"
-      npm-major:
-        patterns:
-          - "*"
-        update-types:
-          - "major"
       npm-security:
         applies-to: security-updates
         patterns:

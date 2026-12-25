@@ -72,7 +72,7 @@ def planner_stub(**kwargs):
 
 
 @pytest.fixture
-async def setup_planning_test(executor, ability, agent, operation, data_svc, event_svc, init_base_world):
+async def setup_planning_test(executor, ability, agent, operation, data_svc, knowledge_svc, event_svc, init_base_world):
     texecutor = executor(name='sh', platform='darwin', command='mkdir test', cleanup='rm -rf test')
     tability = ability(ability_id='123', executors=[texecutor], repeatable=True, buckets=['test'], name='test1')
     tagent = agent(sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='darwin',
