@@ -18,7 +18,9 @@
 """A set of texts has another order in each process. What the server saves, or compares with what it has saved, does not follow it.
 
 An operation runs in one process here and goes on in others, as after a stop and a start: no agent gets a command again that it has
-done. The second test reads the code of core and finds every place where the order of a set gets into a list, a text or a loop.
+done. The second test reads the code of core and finds where the order of a set gets into a list, a text or a loop, in the forms that
+`test_a_place_is_found` shows. It does not know a set that comes from a library, one that is in a list or a tuple, or what a function of
+a library does with a set, apart from those in IN_ORDER.
 """
 
 import ast
@@ -183,8 +185,11 @@ class TestCommandsAfterAStart:
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 GIVE_A_SET = {'union', 'intersection', 'difference', 'symmetric_difference'}
 IN_ANY_ORDER = {'set', 'frozenset', 'sorted', 'len', 'any', 'all', 'sum', 'min', 'max', 'update', *GIVE_A_SET}  # what they give is the same for each order
-IN_ORDER = {'list', 'tuple', 'iter', 'enumerate', 'zip', 'map', 'filter', 'str', 'repr', 'format', 'join', 'extend', 'fromkeys', 'deque', 'chain', 'product',
-            'combinations', 'permutations', 'dumps', 'json_response', 'print', 'debug', 'info', 'warning', 'error'}
+IN_ORDER = {'list', 'tuple', 'iter', 'enumerate', 'zip', 'zip_longest', 'map', 'starmap', 'filter', 'reduce', 'accumulate', 'islice', 'str', 'repr', 'format', 'join',
+            'extend', 'fromkeys', 'deque', 'Counter', 'chain', 'from_iterable', 'product', 'combinations', 'permutations', 'dumps', 'json_response', 'print', 'debug',
+            'info', 'warning', 'error'}
+NO_TIES = {'sorted', 'str', 'repr'}  # sorted(), min() and max() with another key keep the order of those with the same key
+KINDS = ('set', 'sets', 'keys')  # 'sets' is a dictionary of sets, 'keys' the keys or items of a dictionary: what is left of these after `- other` is a set
 # Why nothing that is saved or compared has the order of the set there -> the places, as (file, function)
 HARMLESS = {
     'A page or an answer shows it, and nothing keeps it.': {
@@ -211,7 +216,8 @@ def _name(node):
 class SetsInSources:
     """What is a set in these source files, {file: text}, and where something is made that has the order of one.
 
-    A set is followed through variables, attributes, what a function returns and what it is given, by their names."""
+    A set is followed through variables, attributes, what a function returns and what it is given, by their names. What it cannot follow
+    is in the text at the top of this file."""
 
     def __init__(self, files):
         self.trees = {file: ast.parse(text) for file, text in files.items()}
@@ -222,8 +228,9 @@ class SetsInSources:
             if isinstance(node, FUNCTIONS):
                 self.functions[node.name].append(node)
         self.known, self.others, before = set(), set(), None  # known: (where, name, kind). others: attributes that hold something else too
-        while before != len(self.known):
-            before = len(self.known)
+        while before != (len(self.known), len(self.others)):
+            before = len(self.known), len(self.others)
+            self.others = set()  # what a name holds may have become known since the last time
             for node in self.nodes:
                 self._learn(node)
 
@@ -240,8 +247,18 @@ class SetsInSources:
                     self._learn_name(one, value)
         elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value:
             self._learn_name(node.target, node.value)
-        elif isinstance(node, ast.Return) and node.value and self.kind(node.value):
-            self.known.add((None, self._around(node, FUNCTIONS).name + '()', self.kind(node.value)))
+        elif isinstance(node, ast.Return) and node.value:
+            function = self._around(node, FUNCTIONS)
+            if any((_name(decorator) or '').endswith('property') for decorator in function.decorator_list):
+                self._learn_attribute(function.name, self._around(function, ast.ClassDef), node.value)
+            elif self.kind(node.value):
+                self.known.add((None, function.name + '()', self.kind(node.value)))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            view, target = getattr(node.iter, 'func', None), node.target
+            if _name(view) in ('values', 'items') and self.kind(getattr(view, 'value', None)) == 'sets':
+                target = target.elts[-1] if isinstance(target, ast.Tuple) else target if _name(view) == 'values' else None
+                if isinstance(target, ast.Name):
+                    self.known.add((self._around(node, FUNCTIONS), target.id, 'set'))
         elif isinstance(node, ast.Call):
             for function in self.functions[_name(node.func)]:
                 names = [arg.arg for arg in function.args.posonlyargs + function.args.args]
@@ -249,31 +266,34 @@ class SetsInSources:
                 self.known |= {(function, name, self.kind(value)) for name, value in given if self.kind(value)}
 
     def _learn_name(self, target, value):
-        kind = self.kind(value)
         if isinstance(target, ast.Attribute):
-            if kind:
-                owner = self._around(target, ast.ClassDef) if _name(target.value) == 'self' else None
-                self.known |= {(owner, target.attr, kind), (None, target.attr, kind)}
-            elif not (isinstance(value, ast.Constant) and value.value is None):
-                self.others.add(target.attr)
-        elif kind and isinstance(target, ast.Name):
-            self.known.add((self._around(target, FUNCTIONS), target.id, kind))
+            self._learn_attribute(target.attr, self._around(target, ast.ClassDef) if _name(target.value) == 'self' else None, value)
+        elif isinstance(target, ast.Name) and self.kind(value):
+            self.known.add((self._around(target, FUNCTIONS), target.id, self.kind(value)))
+
+    def _learn_attribute(self, name, owner, value):
+        kind = self.kind(value)
+        if kind:
+            self.known |= {(owner, name, kind), (None, name, kind)}
+        elif not (isinstance(value, ast.Constant) and value.value is None):
+            self.others.add(name)
 
     def _find(self, name, places):
-        return next((kind for place in places for kind in ('set', 'sets') if (place, name, kind) in self.known), None)
+        return next((kind for place in places for kind in KINDS if (place, name, kind) in self.known), None)
 
     def kind(self, node):
-        """'set', 'sets' for a dictionary of sets, None for anything else."""
+        """One of KINDS, None for anything else."""
         if isinstance(node, (ast.Set, ast.SetComp)):
             return 'set'
         if isinstance(node, ast.Await):
             return self.kind(node.value)
         if isinstance(node, ast.IfExp):
-            return self.kind(node.body) or self.kind(node.orelse)
+            return self._first_kind(node.body, node.orelse)
         if isinstance(node, ast.BoolOp):
-            return next(filter(None, map(self.kind, node.values)), None)
+            return self._first_kind(*node.values)
         if isinstance(node, ast.BinOp):
-            return self.kind(node.left) or self.kind(node.right) if isinstance(node.op, (ast.BitOr, ast.BitAnd, ast.BitXor, ast.Sub)) else None
+            kind = self._first_kind(node.left, node.right) if isinstance(node.op, (ast.BitOr, ast.BitAnd, ast.BitXor, ast.Sub)) else None
+            return 'set' if kind == 'keys' else kind
         if isinstance(node, (ast.Dict, ast.DictComp)):
             return 'sets' if any(value and self.kind(value) for value in getattr(node, 'values', None) or [getattr(node, 'value', None)]) else None
         if isinstance(node, ast.Subscript):
@@ -289,32 +309,50 @@ class SetsInSources:
                 places.append(self._around(self.parents[places[-1]], FUNCTIONS))
             return self._find(node.id, places)
 
+    def _first_kind(self, *nodes):
+        kinds = set(map(self.kind, nodes))
+        return next((kind for kind in KINDS if kind in kinds), None)
+
     def _kind_of_call(self, node):
         name, owner = _name(node.func), getattr(node.func, 'value', None)
         if name in GIVE_A_SET or name in ('set', 'frozenset') and not owner:
             return 'set'
         if name == 'defaultdict':
             return 'sets' if node.args and _name(node.args[0]) == 'set' else None
+        if name == 'dict':
+            return 'sets' if 'set' in map(self.kind, [keyword.value for keyword in node.keywords]) else self._first_kind(*node.args)
+        if name in ('keys', 'items') and owner:
+            return 'keys'
         if name == 'copy' and owner:
             return self.kind(owner)
         if name in ('get', 'pop', 'setdefault') and owner:
             return 'set' if self.kind(owner) == 'sets' else None
         return self._find('%s()' % name, [None])
 
+    @staticmethod
+    def _is_in_any_order(node):
+        keys = [_name(keyword.value) for keyword in getattr(node, 'keywords', ()) if keyword.arg == 'key']
+        return _name(getattr(node, 'func', None)) in IN_ANY_ORDER and NO_TIES.issuperset(keys)
+
     def _gives_its_order(self, node):
         around = self.parents[node]
         if isinstance(around, ast.comprehension):
             made = self.parents[around]
-            return not isinstance(made, ast.SetComp) and _name(getattr(self.parents[made], 'func', None)) not in IN_ANY_ORDER
+            return not isinstance(made, ast.SetComp) and not self._is_in_any_order(self.parents[made])
         if isinstance(around, ast.Call):
-            return node in around.args and _name(around.func) in IN_ORDER
+            name = _name(around.func)
+            return node in around.args and (name in IN_ORDER or name in IN_ANY_ORDER and not self._is_in_any_order(around))
+        if isinstance(around, ast.Assign):  # a, b = {1, 2}, or a[:] = {1, 2}
+            return any(isinstance(target, (ast.Tuple, ast.List)) or isinstance(getattr(target, 'slice', None), ast.Slice) for target in around.targets)
+        if isinstance(around, ast.AugAssign):
+            return isinstance(around.op, ast.Add)
         if isinstance(around, ast.Attribute):
             return around.attr == 'pop'
         if isinstance(around, ast.Starred):
             return not isinstance(self.parents[around], ast.Set)
         if isinstance(around, ast.Tuple):  # the values for the text before it
             around = self.parents[around]
-        return isinstance(around, (ast.For, ast.AsyncFor, ast.FormattedValue)) or isinstance(around, ast.BinOp) and isinstance(around.op, ast.Mod)
+        return isinstance(around, (ast.For, ast.AsyncFor, ast.FormattedValue, ast.YieldFrom)) or isinstance(around, ast.BinOp) and isinstance(around.op, ast.Mod)
 
     def places(self):
         """-> (how often a set is used, where its order gets into something as {(file, function): lines})"""
@@ -350,6 +388,13 @@ class TestOrderOfSets:
         'class A:\n    def __init__(self): self.a = set()\n    def b(self): return list(self.a)\ndef save(a): return list(a.a)',
         'def b(): return {1, 2}\ndef c(): save(list(b()))', 'def b(a): return [x for x in a]\ndef c(): b({1, 2})',
         'def b(*, a): return list(a)\ndef c(): b(a=set(d))', 'async def b(): return set(a)\nasync def c(): save(list(await b()))',
+        'a = [1]; a += {2, 3}', 'a = {1: {2, 3}}; b = []; b += a[1]', 'a = dict(b=set()); save(list(a["b"]))', 'def b(a): yield from set(a)',
+        'a, b = {1, 2}', 'a, *b = set(c)', 'a = []; a[:] = {1, 2}',
+        'save(sorted({1, 2}, key=len))', 'a = set(b); save(max(a, key=lambda x: x.c))', 'a = set(b); save(sorted((x for x in a), key=len))',
+        'save(list(a.keys() - b))', 'b = a.items(); save([x for x in c - b])', 'a = b.keys() | set(); save(list(a))', 'save(dict.fromkeys(a.keys() & b))',
+        'a = defaultdict(set)\nfor b, c in a.items(): save(list(c))', 'a = {1: {2, 3}}; save([list(b) for b in a.values()])',
+        'class A:\n    @property\n    def a(self): return {1, 2}\ndef save(a): return list(a.a)',
+        'class A:\n    def __init__(self): self.a = b()\ndef save(a): return list(a.a)\ndef b(): return c()\ndef c(): return {1, 2}',
     ])
     def test_a_place_is_found(self, code):
         assert SetsInSources({'file': code}).places()[1] != {}
@@ -358,6 +403,9 @@ class TestOrderOfSets:
         'save(sorted({1, 2}))', 'a = set(b); save(1 in a)', 'a = list(dict.fromkeys(b)); save([x for x in a])', 'a = {1, 2}; save(sorted(x for x in a))',
         'a = {1, 2}; save({x + 1 for x in a})', 'a = {1, 2}; save(any(x for x in a))', 'a = set(b); save(len(a))', 'a = {1, 2}; save({*a, 3})',
         'a = {1, 2}; a.discard(1)', 'a = {1: 2}; save(list(a))', 'def b(a): return 1 in a\ndef c(): b({1, 2})',
+        'a = {1}; a |= {2, 3}', 'a, b = {1}, {2}', 'a[1] = {1, 2}', 'save(sorted({1, 2}, key=str))', 'save(list(a.keys()))', 'save([x for x in a.items()])',
+        'a = {1: {2, 3}}; save([b for b in a.items()])', 'a = {1: [2, 3]}; save([list(b) for b in a.values()])',
+        'a = b.keys(); save(sorted(a - c))', 'save(1 in a.keys() - b)', 'class A:\n    @property\n    def a(self): return [1, 2]\ndef save(a): return list(a.a)',
     ])
     def test_what_has_no_order_of_a_set_is_not_found(self, code):
         assert SetsInSources({'file': code}).places()[1] == {}
