@@ -26,7 +26,7 @@ from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.api.v2.responses import JsonHttpNotFound
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.api.v2.schemas.link_result_schema import LinkResultSchema
-from app.api.v2.schemas.operation_steps_schemas import OperationStepsSchema
+from app.api.v2.schemas.operation_steps_schemas import OperationHostsSchema, OperationStepsSchema
 from app.objects.c_operation import Operation, OperationSchema, OperationSchemaAlt, OperationOutputRequestSchema
 from app.objects.secondclass.c_link import DetectionSchema, LinkSchema
 
@@ -49,6 +49,7 @@ class OperationApi(BaseObjectApi):
         router.add_delete('/operations/{id}', self.delete_operation)
         router.add_post('/operations/{id}/report', self.get_operation_report)
         router.add_post('/operations/{id}/event-logs', self.get_operation_event_logs)
+        router.add_get('/operations/{id}/hosts', self.get_operation_hosts)
         router.add_get('/operations/{id}/steps', self.get_operation_steps)
         router.add_get('/operations/{id}/links', self.get_operation_links)
         router.add_get('/operations/{id}/links/{link_id}', self.get_operation_link)
@@ -231,6 +232,25 @@ class OperationApi(BaseObjectApi):
         access = await self.get_request_permissions(request)
         steps = await self._api_manager.get_operation_steps(operation_id, access)
         return web.json_response(steps)
+
+    @aiohttp_apispec.docs(tags=['operations'],
+                          summary='Retrieve the hosts and agents of an operation',
+                          description='Retrieve the agents of the links of one operation, and their hosts, as '
+                                      '`/operations/summary` does for all operations, but the agents without their '
+                                      'links. Uses the same access rule as `/operations/{id}`.',
+                          parameters=[{
+                              'in': 'path',
+                              'name': 'id',
+                              'schema': {'type': 'string'},
+                              'required': 'true',
+                              'description': 'UUID of the operation object to retrieve the hosts of.'
+                          }])
+    @aiohttp_apispec.response_schema(OperationHostsSchema, description='The agents and hosts of the operation.')
+    async def get_operation_hosts(self, request: web.Request):
+        operation_id = request.match_info.get('id')
+        access = await self.get_request_permissions(request)
+        hosts = await self._api_manager.get_operation_hosts(operation_id, access)
+        return web.json_response(hosts)
 
     @aiohttp_apispec.docs(tags=['operations'],
                           summary='Get Links from Operation',

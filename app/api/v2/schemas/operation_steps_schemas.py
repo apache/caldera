@@ -17,9 +17,18 @@
 
 import marshmallow as ma
 
+from app.objects.c_agent import AgentSchema
+from app.objects.c_operation import HostSchema
 from app.objects.secondclass.c_fact import FactSchema
 from app.objects.secondclass.c_link import DecisionSchema, DetectionSchema
 from app.utility.base_object import BaseObject
+
+
+class OperationHostsSchema(ma.Schema):
+    agents = ma.fields.Dict(keys=ma.fields.String(), values=ma.fields.Nested(AgentSchema(exclude=['links'])), metadata=dict(
+        description='The agents of the links by their paw.'))
+    hosts = ma.fields.Dict(keys=ma.fields.String(), values=ma.fields.Nested(HostSchema()), metadata=dict(
+        description='The hosts of the links by their name.'))
 
 
 class AttackSchema(ma.Schema):

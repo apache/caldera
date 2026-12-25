@@ -31,9 +31,11 @@ from app.objects.c_source import Source, SourceSchema
 from app.objects.c_ability import AbilitySchema, MANUAL_COMMAND
 from app.objects.c_agent import Agent, AgentSchema
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
-from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_link import Link, LinkSchema
 from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
+
+LINK_ORIGIN = ('paw', 'host', 'decide', 'executor.platform')  # the fields of a link that tell of its agent and host
 
 
 class OperationApiManager(BaseApiManager):
@@ -230,6 +232,14 @@ class OperationApiManager(BaseApiManager):
         if operation.match(access):
             return operation
         raise JsonHttpForbidden(f'Cannot view operation due to insufficient permissions: {operation_id}')
+
+    async def get_operation_hosts(self, operation_id: str, access: dict) -> dict:
+        """The agents and hosts of an operation as in the summary, but the agents without their links."""
+        operation = await self.get_operation_object(operation_id, access)
+        described = dict(id=operation.id, chain=LinkSchema(many=True, only=LINK_ORIGIN).dump(operation.chain))
+        agents = {paw: {name: value for name, value in agent.items() if name != 'links'}
+                  for paw, agent in self.get_agents(described).items()}
+        return dict(agents=agents, hosts=await self.get_hosts(described, access))
 
     async def setup_operation(self, data: dict, access: BaseWorld.Access, existing: Operation = None):
         """Applies default settings to an operation if data is missing. An existing operation keeps its own copy of a planner,
