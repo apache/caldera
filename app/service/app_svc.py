@@ -166,8 +166,8 @@ class AppService(AppServiceInterface, BaseService):
             for s in await self.get_service('data_svc').locate('schedules'):
                 try:
                     if isinstance(s.schedule, dt_time):
-                        # a time of day, as the legacy PUT /api/rest index 'schedule' stored it before 5.4.0:
-                        # its text form is converted to cron below
+                        # a time of day in UTC, as versions before 5.1.0 stored it and the legacy PUT /api/rest index
+                        # 'schedule' before 5.4.0: its text form is converted to cron below
                         s.schedule = s.schedule.strftime('%H:%M:%S.%f')
                     if not isinstance(s.schedule, str):
                         self.log.warning(f"The schedule {s.id} with the format `{s.schedule}` is incompatible with cron!")
@@ -175,14 +175,19 @@ class AppService(AppServiceInterface, BaseService):
                     if not croniter.croniter.is_valid(s.cron):
                         match = re.match(r'^(\d{2}):(\d{2}):\d{2}\.\d{6}$', s.schedule)
                         if match:
-                            hour, minute = match.groups()
-                            s.schedule = f"{minute} {hour} * * *"
-                            self.log.info(f"Converted time schedule {s.id} to cron format: {s.schedule}")
+                            s.utc_time, s.utc_line = dt_time(*map(int, match.groups())), s.schedule
+                            self.log.info(f"Converted time schedule {s.id} to cron format. It still runs at {s.utc_time:%H:%M} UTC.")
                         else:
                             self.log.warning(f"The schedule {s.id} with the format `{s.schedule}` is incompatible with cron!")
                             continue
 
-                    now = look.astimezone().replace(tzinfo=None)
+                    here = look.astimezone()
+                    if s.schedule != s.utc_line:
+                        s.utc_time = None
+                    if s.utc_time is not None:
+                        local_time = datetime.combine(look, s.utc_time, timezone.utc).astimezone(here.tzinfo)
+                        s.schedule = s.utc_line = f'{local_time:%M %H} * * *'
+                    now = here.replace(tzinfo=None)
                     cron = croniter.croniter(s.cron, now + datetime.resolution)  # so that get_prev finds a time that is now
                     diff = now - cron.get_prev(datetime)
                     due = look - diff  # in UTC, because an hour of local time comes twice in autumn

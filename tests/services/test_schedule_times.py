@@ -22,7 +22,7 @@ import itertools
 import pickle
 import random
 import time as real_time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -212,3 +212,42 @@ class TestScheduleTimes:
         minutes = [when.strftime('%H:%M') for when in server.started['* * * * *']]
         assert minutes[:5] == ['10:0%d' % minute for minute in range(5)]
         assert minutes[-36:] == ['09:%d' % minute for minute in range(35, 60)] + ['10:%02d' % minute for minute in range(11)]
+
+
+class TestTimesOfOlderVersions:
+    """Before 5.1.0 a schedule had a time of day in UTC."""
+
+    @pytest.mark.parametrize('zone', ZONES)
+    async def test_it_runs_at_the_same_moment_as_before(self, machine, zone):
+        """At any hour, also on the days on which the clocks of the zone go forward or back. The server looks every ten minutes here."""
+        whens = [time(hour, 40 * (hour % 2)) for hour in range(24)]
+        for change in map(datetime.fromisoformat, CHANGES.get(zone, CHANGES['America/New_York'])):
+            server = machine((change - timedelta(hours=14, seconds=-20)).isoformat(), zone)
+            server.jump = lambda number: timedelta(minutes=9)
+            server.add(*whens[:12], *map('{:%H:%M:%S.%f}'.format, whens[12:]))  # it is a time, or its text
+            await server.serve((change + timedelta(hours=14)).isoformat())
+            for schedule, when in zip(server.schedules, whens):
+                due = server.times(lambda t, when=when: t.astimezone(timezone.utc).time() == when)
+                started = [moment.replace(second=0) for moment in server.started[schedule.task.name]]
+                assert started == due and len(due) in (1, 2), (when, change)
+                now = server.now.astimezone(server.zone)
+                shown = datetime.combine(now, when, timezone.utc).astimezone(timezone(now.utcoffset()))
+                assert schedule.schedule == f'{shown:%M %H} * * *', 'Users see the time in the local time of today.'
+
+    async def test_a_time_that_a_user_gives_it_is_local(self, machine):
+        """The user sees the line in local time and writes the new one in local time. Another change leaves it in UTC."""
+        server = machine('2026-10-31T07:59:30', 'America/New_York')
+        server.add(time(8), time(9), time(10))
+        await server.serve('2026-10-31T08:01:00')
+        kept, changed, back = server.schedules
+        assert [schedule.schedule for schedule in server.schedules] == ['00 04 * * *', '00 05 * * *', '00 06 * * *']
+        ram = dict(schedules=server.schedules)
+        for stored, line in ((kept, kept.schedule), (changed, '0 6 * * *'), (back, '0 7 * * *')):
+            task = Operation(name='other', obfuscator='base64')
+            assert Schedule(id=stored.id, schedule=line, task=task).store(ram) is stored and stored.task.obfuscator == 'base64'
+        await server.serve('2026-10-31T08:05:00')
+        server.schedules[-1].schedule = '00 06 * * *'  # the line that it had, but now a user wrote it
+        await server.serve('2026-11-02T12:00:00')
+        assert [when.strftime('%d %H:%M') for when in server.started['08:00:00']] == ['31 08:00', '01 08:00', '02 08:00']
+        for name in ('09:00:00', '10:00:00'):
+            assert [when.strftime('%d %H:%M') for when in server.started[name]] == ['31 10:00', '01 11:00', '02 11:00']

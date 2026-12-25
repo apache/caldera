@@ -84,6 +84,11 @@ class Schedule(FirstClassObjectInterface, BaseObject):
     # does not have it.
     last_run = None
 
+    # The time of day, in UTC, of a schedule that was saved before schedules had cron lines, and the line that the scheduler made
+    # of it. The line is in local time like every other, so it changes with daylight saving time. The time is None if there is no
+    # such time, or if somebody gave the schedule another line.
+    utc_time = utc_line = None
+
     @property
     def unique(self):
         return self.hash('%s' % self.id)

@@ -19,7 +19,7 @@
 stored a datetime.time before 5.4.0, and for the scheduler (AppService.run_scheduler), which must skip a schedule
 it cannot run (a time of day is converted to cron) and keep running the others."""
 import asyncio
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from unittest import mock
 from unittest.mock import MagicMock
 
@@ -81,7 +81,7 @@ class TestSchedulerSkipsBadSchedules:
                                                      stop_scheduler):
         svc, construction_loop = build_app_svc_before_loop(event_loop)
         svc.log = MagicMock()
-        hour = (datetime.now().hour + 12) % 24   # a time of day that is not due while the test runs
+        hour = (datetime.now(timezone.utc).hour + 12) % 24   # a time of day that is not due while the test runs
         # stored before 5.4.0 by the legacy PUT: a datetime.time, which croniter cannot read
         legacy = Schedule(schedule=time(hour, 7), task=Operation(name='ls-legacy'), id='ls-legacy')
         no_task = Schedule(schedule='* * * * *', task=None, id='ls-no-task')     # cannot be copied into a run
@@ -122,7 +122,7 @@ class TestSchedulerSkipsBadSchedules:
                 event_loop.run_until_complete(data_svc.remove('operations', dict(id=op.id)))
         assert sleep.await_count == 2   # the scheduler finished both passes
         assert [op.name.split(' (')[0] for op in started if op.name.startswith('ls-')] == ['ls-good', 'ls-good']
-        assert legacy.schedule == '07 %02d * * *' % hour and croniter.croniter.is_valid(legacy.schedule)
+        assert legacy.utc_time == time(hour, 7) and croniter.croniter.is_valid(legacy.schedule)
         logged = ' '.join(str(c) for c in svc.log.error.call_args_list + svc.log.warning.call_args_list)
         assert 'ls-no-task' in logged and 'ls-int' in logged
 
