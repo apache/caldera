@@ -189,7 +189,8 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
 ### Install packages only for the plugins you use
 
 The dependency installer reads the enabled plugins and installs the core packages
-together with those that each plugin lists in its own `requirements.txt`. In an
+together with those that each plugin lists in its own `requirements.txt`. For debrief
+this includes the optional `svglib`, which is licensed under the LGPL 3.0. In an
 active virtual environment, from the Caldera directory:
 
 ```Bash
@@ -210,7 +211,7 @@ All files go to pip in one call, so that it can find versions that fit together.
 one package cannot be installed, pip installs none of them, not even the core ones.
 For example, Stockpile's `donut-shellcode` does not install on ARM Macs. You can leave
 out the packages of such a plugin. Stockpile still loads without its packages, but
-its `.donut` payloads and the `guided` planner do not work:
+its `.donut` payloads and its `steganography` obfuscator need them:
 
 ```Bash
 python3 -B -m app.utility.install_dependencies --skip-requirements stockpile --install
@@ -218,8 +219,8 @@ python3 -B -m app.utility.install_dependencies --skip-requirements stockpile --i
 
 Every selected plugin must be checked out. Its code is not run. Packages that are
 already installed are not removed, and packages listed in core's `requirements.txt`
-are always included. `--json` prints the plan as JSON. LDAP login and the web
-interface have their own steps above.
+are always included. `--json` prints the plan as JSON. LDAP login, the icon fonts
+and the web interface have their own steps above.
 
 The server tries to load every directory in `plugins/`, enabled or not. To load only
 the plugins in the plan, pass the `--plugins` list that the installer prints to
