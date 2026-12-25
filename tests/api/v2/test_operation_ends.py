@@ -961,11 +961,12 @@ class TestDeletedOperation:
 
     async def test_deleted_operation_waits_in_no_method(self, user, deploy):
         """The methods of an operation that wait in a loop are found in its code. If this test does not know how an operation gets
-        into one of them, add it here. A request that waits for a paused operation is answered too."""
+        into one of them, add it here. A request that waits for a paused operation is answered too. The same holds for operations
+        that go on after a start of the server."""
         await change_steps(cleanup=['undo %s'], timeout=2 * HOUR)
         for paw, loses in dict(silent=['run 0'], good=(), cleans=['undo a%d' % i for i in range(STEPS)]).items():
             await deploy(paw, group=paw, loses=loses)
-        for route in self.routes(user.client):
+        for route, restarted in itertools.product(self.routes(user.client), (False, True)):
             resumed = await user.start(group='silent')
             await user.clock.pass_time(MINUTE)
             await user.restart_the_server()
@@ -985,12 +986,20 @@ class TestDeletedOperation:
                 await user.clock.pass_time(1)
                 places.append([place for operation in operations for place in places_of(operation)])
             assert len(methods_that_wait()) >= 7 and methods_that_wait() <= set(places[-1])
-            assert all(map(places_of, operations)) and not request.done()
+            assert not request.done()
+            if restarted:
+                request.cancel()
+                await user.restart_the_server()
+                operations = [await user.find(operation.id) for operation in operations]
+            assert all(map(places_of, operations))
+            given = [len(operation.chain) for operation in operations]
             for operation in operations:
                 await self.delete(user, operation.id, route)
             await user.clock.pass_time(MINUTE)
-            assert [places_of(operation) for operation in operations] == [[]] * len(operations), route
-            assert request.done() and request.result().status == 403 and 'deleted' in (await request.result().json())['error'], route
+            assert [places_of(operation) for operation in operations] == [[]] * len(operations), (route, restarted)
+            assert [len(operation.chain) for operation in operations] == given  # no clean-up is planned any more
+            if not restarted:
+                assert request.result().status == 403 and 'deleted' in (await request.result().json())['error'], route
 
     async def test_operation_that_is_not_deleted_saves_its_source_and_its_log(self, user, deploy, tmp_path, events):
         """What the test above looks for is there otherwise."""
