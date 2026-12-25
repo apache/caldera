@@ -93,11 +93,13 @@ def pip_names(names: Iterable[str]) -> set[str]:
 
 def imported(paths: Iterable[Path]) -> set[str]:
     """The packages that the files import."""
-    names = set()
+    names, packages = set(), {*importlib.metadata.packages_distributions(), *IMPORTED_AS}
     for path in paths:
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if isinstance(node, ast.Import):
-                names |= {alias.name.split('.')[0] for alias in node.names}
+                found = {alias.name.split('.')[0] for alias in node.names}
+                # a file that can be started by itself names the file beside it without its folder
+                names |= {name for name in found if name in packages or not path.with_name(name + '.py').is_file()}
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 names.add(node.module.split('.')[0])
     return pip_names(names)
