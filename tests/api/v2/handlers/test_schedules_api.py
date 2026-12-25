@@ -203,6 +203,13 @@ class TestSchedulesApi:
         resp = await api_v2_client.put('/api/v2/schedules/123', json=updated_schedule_payload)
         assert resp.status == HTTPStatus.UNAUTHORIZED
 
+    async def test_replace_schedule_without_a_task(self, api_v2_client, api_cookies, test_schedule):
+        before = test_schedule.schema.dump(test_schedule)
+        resp = await api_v2_client.put('/api/v2/schedules/123', cookies=api_cookies, json=dict(schedule='0 12 12 * *'))
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        assert 'A schedule needs a task' in (await resp.json())['error']
+        assert test_schedule.schema.dump(test_schedule) == before
+
     async def test_replace_nonexistent_schedule(self, api_v2_client, api_cookies, new_schedule_payload,
                                                 expected_new_schedule_dump):
         resp = await api_v2_client.put(f'/api/v2/schedules/{expected_new_schedule_dump["id"]}',

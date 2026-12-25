@@ -41,7 +41,7 @@ from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.stopped_clock import stopped_clock
-from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_places, get_unknown_values, get_value, make_example
+from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
 
 DAY = 24 * 60 * 60  # seconds: an agent that may be silent so long does not turn into a lost one while a test runs
 
@@ -77,6 +77,10 @@ ONLY_IN_FILES = dict(sources=dict(adjustments={STORED: dict(trait=[dict(value='v
 SAVES = ('POST', 'PUT', 'PATCH')
 # Known faults, older than these tests: they refuse an unknown field without its name. An entry has to go when they give it.
 UNNAMED = {('DELETE', '/api/v2/facts', 'unknown'), ('DELETE', '/api/v2/relationships', 'unknown')}
+
+# Known gap, older than these tests: when a part of an ability is missing, these requests get the name of the ability only, and the log
+# of the server has the name of the part. An entry has to go when the answer names the part.
+NAME_THE_OBJECT_ONLY = {('POST', '/api/v2/abilities'), ('PUT', '/api/v2/abilities/{ability_id}'), ('PATCH', '/api/v2/abilities/{ability_id}')}
 
 
 class Api:
@@ -240,6 +244,29 @@ class TestWrongKindsInRequests:
         assert places >= 3725, 'Fewer than on the day this test was written: %d' % places
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
         assert unnamed == UNNAMED
+
+    async def test_a_missing_field_is_named(self, api):
+        """Leave out one field of a valid object, at any depth. If that is refused, the answer names the field and nothing is changed."""
+        places, refusals, faults, unnamed = 0, 0, [], set()
+        for method, path, schema in api.get_routes():
+            await api.reset()
+            before = api.get_state()
+            for place in get_missing_fields(schema):
+                places += 1
+                status, answer = await api.send(method, path, place.body)
+                after = api.get_state()
+                refusals += 400 <= status < 500
+                if 400 <= status < 500 and place.name not in answer and (method, path) in NAME_THE_OBJECT_ONLY and after == before:
+                    unnamed.add((method, path))
+                elif status >= 500 or status >= 400 and (place.name not in answer or after != before):
+                    faults.append('%s %s without %s: %s %s%s' % (method, path, '.'.join(map(str, place.path)), status, ' '.join(answer.split())[:200],
+                                                                 '' if after == before else ', and it changed something'))
+                if after != before:
+                    await api.reset()
+                    before = api.get_state()
+        assert places >= 936 and refusals >= 127, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
+        assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
+        assert unnamed == NAME_THE_OBJECT_ONLY
 
     async def test_a_value_that_nobody_knows_is_refused_or_finds_nothing(self, api):
         """Put an unknown text or number in the place of every value of a valid object, at any depth. It is never an error of the

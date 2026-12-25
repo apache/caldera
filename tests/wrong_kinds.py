@@ -255,6 +255,16 @@ def get_deep_places(schema):
                 yield from (make_place(path, value, refused) for value in _get_wrong_values(field))
 
 
+def get_missing_fields(schema):
+    """An object that is valid, except that one field is not there, at any depth."""
+    example = make_example(schema)
+    for start, part in _find_objects(schema, example):
+        for name in _get_part_names(part):
+            body = copy.deepcopy(example)
+            del get_value(body, start)[name]
+            yield Place(name, body, False, (*start, name))
+
+
 def get_unknown_values(schema):
     """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it."""
     example = make_example(schema)
