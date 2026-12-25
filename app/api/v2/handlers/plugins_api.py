@@ -79,7 +79,7 @@ class PluginApi(BaseObjectApi):
                           summary='Turn a plugin on or off',
                           description='Turns a plugin on or off while the server runs, and saves the choice for the next start. Only the '
                           'choice is saved when `live` of the plugin does not list the change; `state` is then `needs_restart` and '
-                          '`reasons` says why. It also names each file of the plugin that could not be loaded completely when the plugin '
+                          '`reasons` says why. It also names each file or folder of the plugin that could not be loaded completely when the plugin '
                           'was turned on. `not_loaded` names the objects of the plugin that were left out, because something '
                           'that you cannot see has their id. For red users only. A plugin that is in use is not turned off (409). One that does not '
                           'list `on` and that the settings file did not name is not turned on (409): its start may install software.',
@@ -91,7 +91,7 @@ class PluginApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['plugins'],
                           summary='Reload a plugin',
                           description='Turns a plugin off and on again with the code that is on disk now, while the server runs. When the '
-                          'new code does not start, the old code is started again (500). `reasons` names each file of the plugin that '
+                          'new code does not start, the old code is started again (500). `reasons` names each file or folder of the plugin that '
                           'could not be loaded completely. For red users only. A plugin that is in use, or '
                           'whose `live` does not list `reload`, is not touched (409).',
                           parameters=[PLUGIN_NAME, body_of(PluginReloadSchema)])

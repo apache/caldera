@@ -127,7 +127,7 @@ class PluginService(PluginServiceInterface, BaseService):
             except Exception as e:  # nobody knows how far it came
                 self.log.error('Error changing plugin=%s' % plugin.name, exc_info=True, extra=dict(markup=False))
                 plugin.leftovers = ['the change stopped half-way: %s: %s' % (type(e).__name__, e)]
-                raise PluginChangeFailed('The change stopped half-way', reasons=plugin.leftovers)
+                raise PluginChangeFailed('The change stopped half-way', reasons=[*plugin.leftovers, *plugin.broken_files])
             finally:
                 self._changing, self._task, plugin.changing = None, None, False
                 self._lock.release()
@@ -180,7 +180,7 @@ class PluginService(PluginServiceInterface, BaseService):
                 raise PluginChangeFailed('Neither the new nor the old code could be started',
                                          reasons=new.details['reasons'] + old.details['reasons'])
             raise PluginChangeFailed('The new code could not be started, so the old code runs again',
-                                     reasons=[*new.details['reasons'], *plugin.broken_files])
+                                     reasons=list(dict.fromkeys([*new.details['reasons'], *plugin.broken_files])))
 
     async def _turn_on(self, plugin):
         """Start the plugin. When it can be reloaded, with the code that is on disk now."""
@@ -253,6 +253,7 @@ class PluginService(PluginServiceInterface, BaseService):
                                  self.HOOK_LIMIT, self.GRACE)
             return not_loaded
         except Exception as e:
+            broken_files = plugin.broken_files  # _stop() forgets them
             reason = ('; '.join([str(e), *e.details.get('reasons', ())]) if isinstance(e, PluginChangeError)
                       else '%s: %s' % (type(e).__name__, e))
             self.log.error('Error starting plugin=%s, %s' % (plugin.name, reason), extra=dict(markup=False))
@@ -263,7 +264,7 @@ class PluginService(PluginServiceInterface, BaseService):
                 for key in [k for k, value in table.items() if k not in old and plugin_of(value) is None]:
                     del table[key]
             plugin.error = reason
-            raise PluginChangeFailed('The plugin could not be started', reasons=[reason, *plugin.leftovers])
+            raise PluginChangeFailed('The plugin could not be started', reasons=[reason, *plugin.leftovers, *broken_files])
 
     async def _stop(self, plugin):
         """Take the plugin away. Returns what is left behind; only a restart removes that."""

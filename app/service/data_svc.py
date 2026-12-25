@@ -129,6 +129,7 @@ class DataService(DataServiceInterface, BaseService):
         self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
         self._plugin_payload_functions = {}  # and to the functions of the file service that give a payload
         self._broken_files = None  # while the files of one plugin are read: why some were not loaded, or only in part, by their path
+        self._file_of = None  # and the file that each object comes from, by the id() of the object
         self._owners = None  # the access of the objects of a team, by the path of their file in data/
         self._loading = False  # while the server loads all files, the owner store waits for the last of them
         self._owners_to_save = False
@@ -286,12 +287,12 @@ class DataService(DataServiceInterface, BaseService):
     async def load_plugin_data(self, plugin: Plugin) -> list:
         async_tasks = []
         loader = copy.copy(self)  # reads into a store of its own, so that nothing stored here is overwritten
-        loader.ram, loader._broken_files = copy.deepcopy(self.schema), {}
+        loader.ram, loader._broken_files, loader._file_of = copy.deepcopy(self.schema), {}, {}
         await loader._load_plugin(plugin, async_tasks)
         await loader._finish_tasks(async_tasks)
         await loader._load_data_encoders([plugin])
+        plugin.broken_files = sorted(loader._broken_files.values())  # known also when something below fails
         await loader._verify_abilities()
-        plugin.broken_files = sorted(loader._broken_files.values())
 
         # From here on nothing waits, so no other task sees or changes a half-loaded plugin
         taken = []
@@ -300,9 +301,14 @@ class DataService(DataServiceInterface, BaseService):
                 existing = obj.retrieve(self.ram[ram_key], obj.unique)
                 owner = getattr(existing, 'plugin', None)
                 if existing is None:
-                    await self.store(obj)
+                    filename = loader._file_of.get(id(obj), plugin.data_dir)
+                    if not await self.store(obj):
+                        loader._note_refused_object(filename)
+                    elif getattr(obj, 'why_blocked', None) == Objective.NO_SHARED_LIMITS:
+                        loader._note_refused_object(filename, 'the objective "%s" %s' % (obj.name, obj.why_blocked))
                 elif owner != plugin.name:
                     taken.append(existing)
+        plugin.broken_files = sorted(loader._broken_files.values())
         for adversary in [a for a in self.ram['adversaries'] if a.plugin == plugin.name]:
             adversary.verify(log=self.log, abilities=self.ram['abilities'], objectives=self.ram['objectives'])
         return taken
@@ -379,6 +385,28 @@ class DataService(DataServiceInterface, BaseService):
             reason = '%s: %s' % (type(error).__name__, reason)
         reason = re.sub(FOLDER_OF_COMPUTER, '...', ' '.join(reason.split()))[:REASON_LENGTH]
         self._broken_files[path] = '%s could not be loaded completely: %s' % (path, reason)
+
+    def _note_refused_object(self, filename, reason='an object in it cannot be stored'):
+        if self._broken_files is not None:  # while a plugin is turned on, not at a normal start, where the store itself logs
+            self.log.error('Failed to load all of file %s: %s', filename, reason)
+        self._note_broken_file(filename, reason)
+
+    def _find_files(self, pattern):
+        """The files that fit the pattern. glob passes over a folder that the server cannot open without a word, so each
+        folder the pattern would search is checked here, and noted if it cannot be opened."""
+        recursive = '/**/' in pattern  # then the folders below the base are read too
+        unchecked = [os.path.dirname(pattern).partition('/**')[0]]
+        while unchecked:
+            folder = unchecked.pop()
+            try:
+                with os.scandir(folder) as entries:
+                    if recursive:
+                        unchecked += [entry.path for entry in entries if entry.is_dir(follow_symlinks=False)]
+            except OSError as e:
+                if not isinstance(e, FileNotFoundError) or os.path.islink(folder):  # a plugin need not have a folder of each kind
+                    self.log.error('Failed to open folder %s: %s', folder, e)
+                    self._note_broken_file(folder, e)
+        return glob.iglob(pattern, recursive=recursive)
 
     @staticmethod
     def _remove_payload_entries(config, sections):
@@ -626,7 +654,9 @@ class DataService(DataServiceInterface, BaseService):
         """Write the access of a stored object to the owner store, if its file is in data/ and the store has another one."""
         key = self._owner_key(filename)
         if not obj:  # store() has refused it
-            self._note_broken_file(filename, 'an object in it cannot be stored')
+            self._note_refused_object(filename)
+        elif self._file_of is not None:
+            self._file_of[id(obj)] = filename
         if not obj or not key.startswith('data/') or self._owners.get(key, self.Access.APP) == obj.access:
             return
         self._owners[key] = obj.access
@@ -736,7 +766,7 @@ class DataService(DataServiceInterface, BaseService):
                 self.log.debug(repr(e), exc_info=True)
 
     async def _load_adversaries(self, plugin):
-        for filename in glob.iglob('%s/adversaries/**/*.yml' % plugin.data_dir, recursive=True):
+        for filename in self._find_files('%s/adversaries/**/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Adversary, filename, plugin.access)
             except Exception as e:
@@ -745,7 +775,7 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_abilities(self, plugin, tasks=None):
         tasks = [] if tasks is None else tasks
-        for filename in glob.iglob('%s/abilities/**/*.yml' % plugin.data_dir, recursive=True):
+        for filename in self._find_files('%s/abilities/**/*.yml' % plugin.data_dir):
             tasks.append(asyncio.get_event_loop().create_task(self.load_ability_file(filename, plugin.access)))
 
     @staticmethod
@@ -764,7 +794,7 @@ class DataService(DataServiceInterface, BaseService):
         return ps
 
     async def _load_sources(self, plugin):
-        for filename in glob.iglob('%s/sources/*.yml' % plugin.data_dir, recursive=False):
+        for filename in self._find_files('%s/sources/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Source, filename, plugin.access)
             except Exception as e:
@@ -772,7 +802,7 @@ class DataService(DataServiceInterface, BaseService):
                 self._note_broken_file(filename, e)
 
     async def _load_objectives(self, plugin):
-        for filename in glob.iglob('%s/objectives/*.yml' % plugin.data_dir, recursive=False):
+        for filename in self._find_files('%s/objectives/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Objective, filename, plugin.access)
             except Exception as e:
@@ -807,7 +837,7 @@ class DataService(DataServiceInterface, BaseService):
         )
         functions = self.get_service('file_svc').special_payloads
         before = dict(functions)
-        for filename in glob.iglob('%s/payloads/*.yml' % plugin.data_dir, recursive=False):
+        for filename in self._find_files('%s/payloads/*.yml' % plugin.data_dir):
             try:
                 standard_payloads, special_payloads, extensions = self._read_payload_sections(filename).values()
                 payload_config[PAYLOADS_CONFIG_STANDARD_KEY].update(standard_payloads)
@@ -858,7 +888,7 @@ class DataService(DataServiceInterface, BaseService):
                                  config_section_name, curr_plugin_name)
 
     async def _load_planners(self, plugin):
-        for filename in glob.iglob('%s/planners/*.yml' % plugin.data_dir, recursive=False):
+        for filename in self._find_files('%s/planners/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Planner, filename, plugin.access)
             except Exception as e:
@@ -876,7 +906,7 @@ class DataService(DataServiceInterface, BaseService):
 
     async def _load_packers(self, plugin):
         plug_packers = dict()
-        for module in glob.iglob('plugins/%s/app/packers/**.py' % plugin.name):
+        for module in self._find_files('plugins/%s/app/packers/**.py' % plugin.name):
             try:
                 packer = import_module(module.replace('/', '.').replace('\\', '.').replace('.py', ''))
                 if await packer.check_dependencies(self.get_service('app_svc')):
@@ -890,12 +920,11 @@ class DataService(DataServiceInterface, BaseService):
         glob_paths = ['app/data_encoders/**.py'] + \
                      ['plugins/%s/app/data_encoders/**.py' % plugin.name for plugin in plugins]
         for glob_path in glob_paths:
-            for module_path in glob.iglob(glob_path):
+            for module_path in self._find_files(glob_path):
                 try:
                     imported_module = import_module(module_path.replace('/', '.').replace('\\', '.').replace('.py', ''))
                     encoder = imported_module.load()
-                    if not await self.store(encoder):
-                        raise TypeError('what it loads is no data encoder')
+                    self._keep_owner(module_path, await self.store(encoder))
                 except Exception as e:
                     self.log.error('Failed to load data encoder file %s: %s: %s', module_path, type(e).__name__, e)
                     self._note_broken_file(module_path, e)

@@ -46,6 +46,7 @@ from aiohttp import web
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_plugin import Plugin
@@ -2177,13 +2178,19 @@ class TestFilesThatCannotBeRead:
         '.yml': (b'{', b'a:\n\tb: c\n', b'\xff', None, b'text', b'- 5\n'),
         '.py': (b'(', b"raise ValueError('no\\n' * 999)\n", b"open('/nowhere/else')\n", None, b'from plugins.demo.app.parts import nothing\n', b'x = 1\n'),
     }
+    # What stands where core looks for a folder and cannot be opened
+    NO_FOLDER = {
+        'closed': lambda path: path.mkdir(mode=0),
+        'link to nothing': lambda path: path.symlink_to('nothing'),
+        'file': lambda path: path.write_text(''),
+    }
     # What core refuses in a file of each kind that it can read otherwise. `%s` is the file as it was
     REFUSED = [
         ('abilities', '%s- 5\n'),
         ('abilities', '%s- {id: two, name: x, tactic: discovery, requirements: [5]}\n'),
-        ('abilities', '%s- {id: two, name: 5, tactic: discovery}\n- {id: three, name: 5, tactic: discovery}\n'),
         ('adversaries', 'id: two\nname: x\natomic_ordering: [{metadata: {}}]\n---\n%s'),
         ('objectives', '%s---\nid: two\nname: x\ngoals: [{target: a, value: "5", operator: "=>"}]\n'),
+        ('objectives', '%slimits: {max_steps: 5}\n'),
         ('planners', '%s---\nid: two\nname: x\nstopping_conditions: 5\n'),
         ('sources', '%s---\nid: two\nname: x\nrules: [{action: DENY, colour: red}]\n'),
         ('payloads', 'extensions: {.demo: plugins.demo.app.parts.payload, .two: plugins.demo.app.parts.nothing}\n'),
@@ -2222,6 +2229,22 @@ class TestFilesThatCannotBeRead:
         assert path in reason and len(reason) < len(path) + 300, reason
         assert not re.search(r'[\n\r]|Traceback|nowhere|(?<![\w.])/|%s' % re.escape(os.getcwd()), reason), reason
 
+    @staticmethod
+    async def places(plugin_svc, demo):
+        """Turn the plugin on. Returns each folder that the data service looks into for its files, and the ending of the files."""
+        places, iglob = set(), glob.iglob
+
+        def watched(pattern, **kwargs):
+            if sys._getframe(1).f_code.co_filename == inspect.getfile(DataService) and pattern.startswith('plugins/demo/') and not pattern.endswith('/'):
+                places.add((pattern.split('/*')[0], os.path.splitext(pattern)[1]))
+            return iglob(pattern, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(glob, 'iglob', watched)
+            assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        assert len(places) >= 8
+        return sorted(places)
+
     async def test_all_of_them_are_read(self, add_plugin):
         await add_plugin(**{**FILES, **READ_BY_CORE})
         assert {'abilities', 'adversaries', 'objectives', 'planners', 'sources', 'data_encoders'} <= set(what_the_plugin_stores(core_objects()))
@@ -2252,22 +2275,11 @@ class TestFilesThatCannotBeRead:
         assert [[path for path in READ_BY_CORE if path in reason] for reason in reasons] == [[path] for path in sorted(READ_BY_CORE)]
         assert demo.state == 'on'
 
-    async def test_every_place_where_core_looks(self, plugin_svc, add_plugin, tmp_path, monkeypatch):
-        """The places come from the data service itself, as it reads the files of the plugin."""
-        places, iglob = set(), glob.iglob
-
-        def watched(pattern, **kwargs):
-            if sys._getframe(1).f_code.co_filename == inspect.getfile(DataService) and pattern.startswith('plugins/demo/'):
-                places.add((pattern.split('/*')[0], os.path.splitext(pattern)[1]))
-            return iglob(pattern, **kwargs)
-
+    async def test_every_place_where_core_looks(self, plugin_svc, add_plugin, tmp_path, caplog):
         demo = await add_plugin(on=False, **{**FILES, **READ_BY_CORE})
-        with monkeypatch.context() as patch:
-            patch.setattr(glob, 'iglob', watched)
-            assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        places = await self.places(plugin_svc, demo)
         stored = {(kind, str(obj.unique)) for kind, objects in core_objects().items() for obj in objects}
-        assert len(places) >= 8
-        for folder, ending in sorted(places):
+        for folder, ending in places:
             for number, content in enumerate(self.BROKEN[ending]):
                 file = tmp_path / folder / ('broken%d%s' % (number, ending))
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -2275,25 +2287,106 @@ class TestFilesThatCannotBeRead:
                     file.symlink_to('nothing')
                 else:
                     file.write_bytes(content)
-                self.check(await self.change(plugin_svc.reload, demo), os.path.relpath(file, tmp_path / 'plugins/demo'))
+                caplog.clear()
+                answer = await self.change(plugin_svc.reload, demo)
+                self.check(answer, os.path.relpath(file, tmp_path / 'plugins/demo'))
+                assert 'saved' not in answer or file.name in caplog.text  # a change that is refused is not in the log
                 file.unlink()
                 assert stored <= {(kind, str(obj.unique)) for kind, objects in core_objects().items() for obj in objects}, file
         assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
 
+    @pytest.mark.skipif(os.geteuid() == 0, reason='root may read every file')
+    async def test_file_that_the_server_may_not_read(self, plugin_svc, add_plugin, tmp_path):
+        demo = await add_plugin(**{**FILES, **READ_BY_CORE})
+        for path in READ_BY_CORE:
+            file = tmp_path / 'plugins/demo' / path
+            file.chmod(0)
+            self.check(await self.change(plugin_svc.reload, demo), path)
+            file.chmod(0o600)
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+
+    @pytest.mark.parametrize('what', [pytest.param(what, marks=pytest.mark.skipif(what == 'closed' and os.geteuid() == 0, reason='root may open every folder'))
+                                      for what in NO_FOLDER])
+    async def test_folder_that_the_server_cannot_open(self, plugin_svc, add_plugin, tmp_path, caplog, what):
+        demo, aside = await add_plugin(on=False, **{**FILES, **READ_BY_CORE}), tmp_path / 'aside'
+        for folder, _ in await self.places(plugin_svc, demo):
+            path = tmp_path / folder
+            path.rename(aside)
+            self.NO_FOLDER[what](path)
+            caplog.clear()
+            self.check(await plugin_svc.reload(demo), os.path.relpath(folder, 'plugins/demo'))
+            assert demo.state == 'on' and folder in caplog.text
+            path.rmdir() if path.is_dir() else path.unlink()
+            assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])  # it need not have a folder of each kind
+            aside.rename(path)
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason='root may open every folder')
+    async def test_folder_around_or_in_one_of_them(self, plugin_svc, demo, tmp_path):
+        data = tmp_path / 'plugins/demo/data'
+        for folder, named in {data: 'data/', data / 'abilities/discovery': 'data/abilities/discovery '}.items():
+            folder.chmod(0)
+            reasons = (await plugin_svc.reload(demo))['reasons']
+            folder.chmod(0o700)
+            assert reasons and all(reason.startswith(named) for reason in reasons)
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+
     @pytest.mark.parametrize('kind, content', REFUSED)
-    async def test_part_of_a_file_that_is_refused(self, plugin_svc, add_plugin, tmp_path, kind, content):
+    async def test_part_of_a_file_that_is_refused(self, plugin_svc, add_plugin, tmp_path, caplog, kind, content):
         demo = await add_plugin(on=False, **{**FILES, **READ_BY_CORE})
         path, = [path for path in READ_BY_CORE if self.kind(path) == kind]
         file = tmp_path / 'plugins/demo' / path
         file.write_text(content.replace('%s', file.read_text()))
+        caplog.clear()
         self.check(await plugin_svc.switch(demo, True), path)
-        assert demo.state == 'on'
+        assert demo.state == 'on' and path in caplog.text
+
+    @pytest.mark.parametrize('beside', ('its own objects', 'all objects'))
+    async def test_object_that_the_store_refuses(self, plugin_svc, add_plugin, monkeypatch, caplog, beside):
+        """Each kind of object that a file gives is refused when it is stored beside the others of the plugin, or beside all others."""
+        demo, ram = await add_plugin(**{**FILES, **READ_BY_CORE}), BaseService.get_service('data_svc').ram
+        kinds = {self.kind(path): path for path in READ_BY_CORE if self.kind(path) in ram}
+        assert len(kinds) >= 6
+        for kind, path in kinds.items():
+            cls = next(cls for cls in type(what_the_plugin_stores(ram)[kind]).__mro__ if 'store' in vars(cls))
+
+            def refuse(obj, into, store=cls.store):
+                if (into is ram) == (beside == 'all objects'):
+                    raise ValueError('no')
+                return store(obj, into)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(cls, 'store', refuse)
+                caplog.clear()
+                self.check(await plugin_svc.reload(demo), path)
+                assert path in caplog.text
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+
+    @pytest.mark.parametrize('kept_by', ('the team of the plugin', 'a copy of the user'))
+    async def test_limits_that_are_kept_are_no_reason(self, plugin_svc, add_plugin, kept_by):
+        limited, objectives = FILES['data/objectives/demo.yml'] + 'limits: {max_steps: 5}\n', core_objects()['objectives']
+        access = BaseWorld.Access.RED if kept_by == 'the team of the plugin' else BaseWorld.Access.APP
+        demo = await add_plugin(on=False, **{**FILES, 'data/objectives/demo.yml': limited, 'hook.py': HOOK + '\n\naccess = %r\n' % access.value})
+        if kept_by == 'a copy of the user':
+            objectives.append(Objective(id='demo-objective', name='mine', limits={'max_steps': 5}))
+            objectives[-1].access = BaseWorld.Access.RED
+        assert await plugin_svc.switch(demo, True) == dict(saved=True, reasons=[])
+        objective, = [objective for objective in objectives if objective.id == 'demo-objective']
+        assert objective.limits == {'max_steps': 5}
 
     async def test_error_beside_the_files(self, plugin_svc, add_plugin):
         """An empty part in the payload settings of the user, for example, stops the loader before it reads the other files."""
         demo = await add_plugin(on=False, **FILES)
         BaseWorld.get_config(name='payloads')['extensions'] = None
         self.check(await plugin_svc.switch(demo, True), 'data')
+
+    async def test_error_after_the_files_were_read(self, plugin_svc, add_plugin, monkeypatch):
+        path = 'data/sources/demo.yml'
+        demo = await add_plugin(on=False, **{**FILES, path: '{'})
+        monkeypatch.setattr(DataService, '_verify_abilities', AsyncMock(side_effect=ValueError('no')))
+        answer = await self.change(plugin_svc.switch, demo, True)
+        assert demo.state == 'failed' and answer['reasons'][0] == 'ValueError: no'
+        self.check(dict(reasons=answer['reasons'][1:]), path)
 
     async def test_old_code_that_runs_again_without_a_file(self, plugin_svc, demo, tmp_path):
         folder, path = tmp_path / 'plugins/demo', 'data/sources/demo.yml'
@@ -2302,6 +2395,44 @@ class TestFilesThatCannotBeRead:
         answer = await self.change(plugin_svc.reload, demo)
         assert demo.state == 'on' and 'division by zero' in answer['reasons'][0]
         self.check(dict(reasons=answer['reasons'][1:]), path)
+
+    async def test_start_that_fails_without_the_file(self, plugin_svc, demo, tmp_path):
+        """The code of the plugin needs what is in the file, so neither the new nor the old code starts."""
+        folder, path = tmp_path / 'plugins/demo', 'data/abilities/discovery/%s.yml' % ABILITY
+        needs = "next(a for a in services['data_svc'].ram['abilities'] if a.ability_id == '%s')" % ABILITY
+        edit(folder, 'hook.py', 'len(parts.ENABLE) + 1)', 'len(parts.ENABLE) + 1)\n    [%s]' % needs)
+        assert await plugin_svc.reload(demo) == dict(saved=True, reasons=[])
+        self.damage(folder / path)
+        for change, state in ((plugin_svc.reload, 'needs_restart'), (functools.partial(plugin_svc.switch, enabled=True), 'failed')):
+            answer = await self.change(change, demo)
+            assert demo.state == state and 'StopIteration' in answer['reasons'][0]
+            named = [reason for reason in answer['reasons'] if path in reason]
+            assert named  # the file is named although the start itself failed, not only when a file is left out
+            for reason in named:
+                self.check(dict(reasons=[reason]), path)  # one short line about this file, no folders of this computer
+            demo.leftovers = ()  # as after a restart
+
+    @pytest.mark.parametrize('name', ('on', 'reload'))
+    async def test_error_in_any_step_after_the_files(self, plugin_svc, add_plugin, name):
+        """The steps are found by watching a change (TestErrorInAnyStep), up to the one that makes the answer."""
+        path, steps, watch, (was_on, change) = 'data/sources/demo.yml', [], TestErrorInAnyStep().watch, TestErrorInAnyStep.CHANGES[name]
+        demo = await add_plugin(on=False, **{**FILES, 'app/parts.py': PARTS.replace('add_port, ', ''), path: '{'})
+        await plugin_svc.switch(demo, was_on)
+        with watch(steps):
+            self.check(await change(plugin_svc, demo), path)
+        first, last = ([step.split()[0] for step in steps].index(step) for step in ('load_plugin_data', '_result'))
+        assert last - first > 5, steps[first:]
+        silent = []
+        for number in range(first + 1, last):
+            await plugin_svc._stop(demo)
+            demo.leftovers = ()  # as after a restart
+            await plugin_svc.switch(demo, was_on)
+            assert demo.state == ('on' if was_on else 'off')
+            with watch([], number):
+                answer = await self.change(change, plugin_svc, demo)
+            if [path in reason for reason in answer['reasons']].count(True) != 1:
+                silent.append(steps[number])
+        assert silent == []
 
     @pytest.mark.parametrize('live, state', [("('on', 'off')", 'off'), ("('on',)", 'needs_restart')])
     async def test_only_the_answer_to_turn_it_on_names_them(self, plugin_svc, add_plugin, live, state):

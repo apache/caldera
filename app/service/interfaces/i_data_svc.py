@@ -56,7 +56,7 @@ class DataServiceInterface(ObjectServiceInterface):
     def load_plugin_data(self, plugin):
         """
         Read the data files of one plugin into the object store. A stored object of someone else is never changed: the
-        user's own copy wins, as it does when the server starts. A file that cannot be read is left out, and `broken_files` of
+        user's own copy wins, as it does when the server starts. A file or folder that cannot be read is left out, and `broken_files` of
         the plugin says why.
 
         :param plugin:
