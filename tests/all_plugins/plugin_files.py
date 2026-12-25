@@ -40,7 +40,7 @@ TODAY = {
         access=4, atomic=2, builder=6, compass=5, debrief=9, emu=6, fieldmanual=1, gameboard=11, human=7, magma=4, manx=10, response=19, sandcat=7, ssl=2,
         stockpile=11, training=73),
     'calls': dict(
-        access=19, atomic=24, builder=67, compass=14, debrief=155, emu=58, fieldmanual=1, gameboard=96, human=28, magma=2, manx=25, response=167, sandcat=46,
+        access=19, atomic=24, builder=67, compass=14, debrief=155, emu=58, fieldmanual=1, gameboard=95, human=28, magma=2, manx=25, response=167, sandcat=46,
         ssl=4, stockpile=245, training=200),
     'fields': dict(
         access=5, builder=47, compass=2, debrief=180, emu=20, gameboard=75, manx=2, response=124, sandcat=1, stockpile=182, training=116),
