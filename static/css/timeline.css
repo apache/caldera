@@ -11,7 +11,7 @@ a:hover {
 }
 
 .member-title {
-  font-family: 'Raleway', sans-serif;
+  font-family: Raleway, sans-serif;
   letter-spacing: 1.5px;
   color: var(--font-color);
   font-weight: 100;
@@ -43,7 +43,8 @@ a:hover {
 .member-result {
   color: var(--font-color);
   font-size: 13px;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 #content {
@@ -53,7 +54,7 @@ a:hover {
 
 .timeline {
   border-left: 0.25em solid var(--theme-color);
-  background: rgba(255, 255, 255, 0.1);
+  background: rgb(255 255 255 / 10%);
   margin: 2em auto;
   line-height: 1.4em;
   padding: 1em;
@@ -202,7 +203,6 @@ a:hover {
 
 .loop-section {
   border-bottom: 3px solid #777;
-  margin: 0 9;
   margin-bottom: 5px;
 }
 
