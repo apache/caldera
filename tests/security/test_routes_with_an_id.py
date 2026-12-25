@@ -16,8 +16,8 @@
 # under the License.
 
 """Asks each v2 route that reads for the objects of every owner, by id and as a list. A team gets its own objects and the
-shared ones. And asks each route that can choose the fields of its answer for every choice: a team never gets more than
-without one. And asks each list for the order of every field.
+shared ones, and cannot change those of the other team. And asks each route that can choose the fields of its answer for
+every choice: a team never gets more than without one. And asks each list for the order of every field.
 
 The routes come from the app and the kinds of objects from the data service, so a new one is tested without a change here.
 """
@@ -27,6 +27,7 @@ import inspect
 import json
 import pkgutil
 import re
+from http import HTTPStatus
 from importlib import import_module
 from unittest import mock
 
@@ -49,9 +50,11 @@ from app.utility.base_world import BaseWorld
 Access = BaseWorld.Access
 KEYS = {Access.RED: {'KEY': 'ADMIN123'}, Access.BLUE: {'KEY': 'BLUEADMIN123'}}
 OWNERS = (Access.RED, Access.BLUE, Access.HIDDEN, Access.APP)
+REFUSED = (HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND, HTTPStatus.UNPROCESSABLE_ENTITY)  # the last one: a body with required fields
 PARAMETER = r'{(\w+)(?::(?:[^{}]|{[^{}]*})*)?}'
-ROUTES = sorted({route.resource.canonical for route in make_app(mock.MagicMock()).router.routes()
-                 if route.method == 'GET'})
+ALL_ROUTES = {(route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()}
+ROUTES = sorted(path for method, path in ALL_ROUTES if method == 'GET')
+CHANGES = sorted((method, path) for method, path in ALL_ROUTES if method in ('PUT', 'PATCH', 'DELETE') and re.search(PARAMETER, path))
 FILTERS = ('include', 'exclude')
 
 
@@ -178,3 +181,18 @@ async def test_a_list_has_the_order_asked_for(ask):
                 ordered.add((method, route))
     # The other lists take the choice and do not follow it: facts, relationships and the links of an operation.
     assert len(routes) >= 17 and len(ordered) >= 11, (len(routes), ordered)
+
+
+async def test_a_change_for_the_other_team_is_refused(ask):
+    """The answer names the reason, it is no error of the server, and nothing changes."""
+    def stored():
+        return {kind: [(obj.unique, obj.access, obj.schema and str(obj.display)) for obj in objects]
+                for kind, objects in BaseService.get_service('data_svc').ram.items()}
+
+    before = stored()
+    for team, other in (KEYS, reversed(KEYS)):
+        for method, route in CHANGES:
+            status, answer = await ask(team, route, other, method)
+            assert status in REFUSED, (team, method, route, status, answer)
+    assert stored() == before
+    assert len(CHANGES) >= 20
