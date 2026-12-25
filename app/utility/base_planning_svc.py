@@ -38,7 +38,10 @@ class BasePlanningService(BaseService):
     # Matches facts/variables that contain limits, denoted by brackets in the fact name.
     # Ex: Matches '#{host.file.path[filters(technique=T1005,max=3)]}'
     # Ex: Does not match: '#{server.malicious.url}'
-    re_limited = re.compile(r'#{.*\[*\]}')
+    # Ex: Does not match: '#{server.malicious.url} ${list[0]}'
+    # Group 1 returns the variable. The pattern takes the rest of the line too, so only the first limit of a command counts,
+    # which is one line when it is planned.
+    re_limited = re.compile(r'(#{[^{}\n]+\[filters\([^{}\[\n]+\)\]}).*')
 
     # Matches the trait of a limited fact
     # Group 0 returns the trait excluding any limits
