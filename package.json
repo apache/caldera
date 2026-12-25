@@ -13,8 +13,8 @@
     "stylelint-config-standard": "^41.1.0"
   },
   "scripts": {
-    "lint-js": "eslint ./static/js/*.js ./templates/*.html",
-    "lint-js-fix": "eslint ./static/js/*.js ./templates/*.html --fix",
+    "lint-js": "eslint ./static/js/*.js",
+    "lint-js-fix": "eslint ./static/js/*.js --fix",
     "lint-css": "stylelint static/css/*.css",
     "lint-css-fix": "stylelint static/css/*.css --fix"
   }

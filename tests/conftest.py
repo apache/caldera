@@ -395,7 +395,6 @@ async def api_v2_client(aiohttp_client, contact_svc):
         magma_dist = 'plugins/magma/dist'
         if os.path.exists(magma_dist):
             templates.append(magma_dist)
-        templates.append("templates")
         aiohttp_jinja2.setup(app_svc.application, loader=jinja2.FileSystemLoader(templates))
         return app_svc
 
