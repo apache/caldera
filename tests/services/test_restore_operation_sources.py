@@ -280,6 +280,13 @@ async def _add_relationship(data_svc, source, origin=None):
     await data_svc.get_service('knowledge_svc').add_relationship(relationship)
 
 
+async def _change_relationships(data_svc, source):
+    """One has another edge now, one is there as it was, and one is new."""
+    ends = [dict(trait=trait, value=value) for trait, value in (('host', 'kept'), ('host', 'changed'), ('port', 'kept'), ('port', 'new'))]
+    await data_svc.store(Source.load(dict(id=source.id, name=source.name, facts=ends[:2], relationships=[
+        dict(source=ends[0], edge='has', target=ends[2]), dict(source=ends[1], edge='new', target=ends[2]), dict(source=ends[0], edge='has', target=ends[3])])))
+
+
 # What a user sets for a fact of a fact source, beside its trait and value -> another value than the fact has
 SET_FOR_A_FACT = dict(score=7, limit_count=5, technique_id='T1033')
 # What the operation knows about a fact that it has. It does not take that from the fact source
@@ -308,7 +315,10 @@ CHANGES = {
     'a relationship is gone': lambda data_svc, source: data_svc.get_service('knowledge_svc').delete_relationship(
         dict(origin=source.id, source=dict(value='changed'))),
     'every relationship is gone': lambda data_svc, source: data_svc.get_service('knowledge_svc').delete_relationship(dict(origin=source.id)),
+    'other relationships are in the fact source': _change_relationships,
 }
+# An operation uses the relationships that it has stored at its start, not those that somebody puts into the fact source later
+NOT_USED = {'nothing', 'other relationships are in the fact source'}
 
 
 def _with_two_facts(access):
@@ -361,7 +371,7 @@ class TestFactSourceThatGoesAway:
             at_start = await _values(operation)
             await change(data_svc, source)
             values = [await _values(operation)]
-            assert (values[0] == at_start) == (name == 'nothing'), name
+            assert (values[0] == at_start) == (name in NOT_USED), name
             await self._goes_away(data_svc, source, way)
             assert data_svc.ram['sources'] == []
             values.append(await _values(operation))

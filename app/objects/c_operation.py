@@ -141,6 +141,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     # The fact source was deleted, and its stored relationships too: the operation uses those in its copy until the server starts again.
     # When a fact source with the same id is made again, it uses the facts of that one, but still these relationships.
     has_own_relationships = False
+    has_stored_given = False  # the operation has stored the facts and relationships of its fact source. An older version did not note that
 
     @property
     def unique(self):
@@ -340,8 +341,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
             for fact, newest in zip(kept.facts, source.facts):
                 for name in Fact.SET_BY_USERS:
                     setattr(fact, name, getattr(newest, name))
-        # Only the copy has them when the stored ones were deleted before, or when the operation is about to start: then they have no origin yet
-        relationships = [item for item in self.source.relationships if self.has_own_relationships or item.origin != source.id]
+        # Only the copy has them when the stored ones were deleted before, or when the operation is about to start: then they have no origin yet.
+        # Else it uses the stored ones: an operation that has the stored fact source itself does not get what somebody has put into that since.
+        relationships = [item for item in self.source.relationships if self.has_own_relationships or
+                         not self.has_stored_given and item.origin != source.id]
         stored = [item for item in await self._stored_relationships(source.id) if item.origin == source.id]
         relationships = self._with_missing(relationships, stored)
         if self._ends(relationships) != self._ends(self.source.relationships):
@@ -1081,7 +1084,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 r.source = self._resolve_fact(r.source, self.source.facts)
                 r.target = self._resolve_fact(r.target, self.source.facts)
                 await knowledge_svc_handle.add_relationship(r)
-            self.has_own_relationships = False  # they are stored again
+            self.has_stored_given, self.has_own_relationships = True, False
 
     @staticmethod
     def _resolve_fact(fact, fact_list):
