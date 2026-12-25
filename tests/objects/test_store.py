@@ -68,3 +68,19 @@ class TestStore:
                     faults.append('%s with another %s: %d stored' % (cls.__name__, name, len(stored)))
         assert len(classes) >= 11 and pairs >= 11, 'Fewer than on the day this test was written: %d, %d' % (len(classes), pairs)
         assert not faults, '\n'.join(faults)
+
+    def test_an_object_that_is_stored_again_belongs_to_the_newer_plugin(self):
+        """Every class whose objects know the plugin that they come from: a plugin that is turned off or on takes its own objects with it."""
+        classes = []
+        for cls in find_classes():
+            make, values = make_values(cls)
+            first, second = make(copy.deepcopy(values)), make(copy.deepcopy(values))
+            if not hasattr(first, 'plugin'):
+                continue
+            classes.append(cls.__name__)
+            first.plugin, second.plugin = 'first', 'second'
+            ram = collections.defaultdict(list)
+            first.store(ram)
+            assert second.store(ram).plugin == 'second', cls.__name__
+            assert [obj.plugin for stored in ram.values() for obj in stored] == ['second'], cls.__name__
+        assert len(classes) >= 5, 'Fewer than on the day this test was written: %s' % classes
