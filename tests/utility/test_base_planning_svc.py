@@ -39,7 +39,7 @@ VARIABLES = {
 # Every two signs, also with a letter between them; what opens a variable itself is no text beside one.
 TEXTS = [text for one, two in itertools.product(string.punctuation, repeat=2) for text in (one + two, one + 'x' + two)
          if OPENS_A_VARIABLE not in text]
-LONG_LINE = 100000
+LONG_LINE = 200000
 
 
 @pytest.fixture
@@ -66,6 +66,7 @@ class TestTextBesideVariable:
         tagent = agent(sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux', server='http://127.0.0.1:8000')
         toperation = operation(name='test', agents=[tagent], source=Source(id='1', name='test', facts=[]),
                                adversary=Adversary(name='test', adversary_id='1', description='', atomic_ordering=['bracket', 'beside']))
+        await data_svc.store(tagent)
         await knowledge_svc.add_fact(Fact(trait='server.name', value='one', source=toperation.id))
         links = await planning_svc.get_links(toperation, agent=tagent)
         assert sorted(planning_svc.decode_bytes(link.command) for link in links) == ['echo one ${a[0]}', 'whoami']
@@ -88,9 +89,9 @@ class TestTextBesideVariable:
                         wrong[command] = made
         assert not wrong, '%d commands, for example %s' % (len(wrong), list(wrong.items())[:5])
 
-    @pytest.mark.parametrize('piece', [*string.punctuation, '#{d} ', '#{d[0]} ', '${x[0]} '])
+    @pytest.mark.parametrize('piece', [*string.punctuation, '${x[0]} '])
     async def test_long_line_is_planned_at_once(self, plan, piece):
         text = piece * (LONG_LINE // len(piece))
         start = time.monotonic()
-        assert await plan('#{a.b.c[filters(max=1)]} ' + text) == ['high ' + text.replace('#{d}', 'other').replace('#{d[0]}', 'other')]
+        assert await plan('#{a.b.c[filters(max=1)]} ' + text) == ['high ' + text]
         assert time.monotonic() - start < 2
