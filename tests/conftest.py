@@ -70,7 +70,7 @@ DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR = os.path.join(DIR, '..', 'conf')
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def init_base_world():
     with open(os.path.join(CONFIG_DIR, 'default.yml')) as c:
         BaseWorld.apply_config('main', yaml.load(c, Loader=yaml.FullLoader), apply_hash=True)
@@ -118,12 +118,6 @@ def event_svc(contact_svc, init_base_world):
 
 @pytest.fixture
 async def rest_svc():
-    """
-    The REST service requires the test's loop in order to be initialized in the same Thread
-    as the test. This mitigates the issue where the service's calls to `asyncio.get_event_loop`
-    would result in a RuntimeError indicating that there is no currentevent loop in the main
-    thread.
-    """
     async def _init_rest_svc():
         return RestService()
 

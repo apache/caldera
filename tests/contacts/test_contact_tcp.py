@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 @pytest.fixture
-def tcp_c2(app_svc, contact_svc, data_svc, obfuscator):
+def tcp_c2(init_base_world, app_svc, contact_svc, data_svc, fire_event_mock, obfuscator):
     services = app_svc.get_services()
     tcp_contact_svc = Contact(services=services)
     return tcp_contact_svc

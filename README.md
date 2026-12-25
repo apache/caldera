@@ -1,14 +1,14 @@
-[![Release](https://img.shields.io/badge/dynamic/json?color=blue&label=Release&query=tag_name&url=https%3A%2F%2Fapi.github.com%2Frepos%2Fmitre%2Fcaldera%2Freleases%2Flatest)](https://github.com/mitre/caldera/releases/latest)
-[![Testing Status](https://github.com/mitre/caldera/actions/workflows/quality.yml/badge.svg?branch=master)](https://github.com/mitre/caldera/actions/workflows/quality.yml?query=branch%3Amaster)
-[![Security Status](https://github.com/mitre/caldera/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/mitre/caldera/actions/workflows/security.yml?query=branch%3Amaster)
-[![codecov](https://codecov.io/gh/mitre/caldera/branch/master/graph/badge.svg)](https://codecov.io/gh/mitre/caldera)
+[![Release](https://img.shields.io/badge/dynamic/json?color=blue&label=Release&query=tag_name&url=https%3A%2F%2Fapi.github.com%2Frepos%2Fapache%2Fcaldera%2Freleases%2Flatest)](https://github.com/apache/caldera/releases/latest)
+[![Testing Status](https://github.com/apache/caldera/actions/workflows/quality.yml/badge.svg?branch=master)](https://github.com/apache/caldera/actions/workflows/quality.yml?query=branch%3Amaster)
+[![Security Status](https://github.com/apache/caldera/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/apache/caldera/actions/workflows/security.yml?query=branch%3Amaster)
+[![codecov](https://codecov.io/gh/apache/caldera/branch/master/graph/badge.svg)](https://codecov.io/gh/apache/caldera)
 [![Documentation Status](https://readthedocs.org/projects/caldera/badge/?version=stable)](http://caldera.readthedocs.io/?badge=stable)
 
-# MITRE Caldera&trade;
+# Apache Caldera (Incubating)
 
-MITRE Caldera&trade; is a cyber security platform designed to easily automate adversary emulation, assist manual red-teams, and automate incident response.
+Apache Caldera (Incubating) is a cyber security platform designed to easily automate adversary emulation, assist manual red-teams, and automate incident response.
 
-It is built on the [MITRE ATT&CK™ framework](https://attack.mitre.org/) and is an active research project at MITRE.
+It is built on the [MITRE ATT&CK™ framework](https://attack.mitre.org/) and was originally developed at MITRE.
 
 The framework consists of two components:
 
@@ -19,14 +19,9 @@ an asynchronous command-and-control (C2) server with a REST API and a web interf
 ## Resources & Socials
 * 📜 [Documentation, training, and use-cases](https://caldera.readthedocs.io/en/latest/)
 * 🎬 [Tutorial Videos](https://www.youtube.com/playlist?list=PLF2bj1pw7-ZvLTjIwSaTXNLN2D2yx-wXH)
-* ✍️ [Caldera's blog](https://medium.com/@mitrecaldera/welcome-to-the-official-mitre-caldera-blog-page-f34c2cdfef09)
-* 🌐 [Homepage](https://caldera.mitre.org)
+* ✍️ [Caldera's blog](https://medium.com/@apachecaldera/welcome-to-the-official-apache-caldera-blog-page-f34c2cdfef09)
+* 🌐 [Homepage](https://caldera.apache.org)
 
-### User Survey
-
-It is always incredibly helpful for our team to hear from users about their Caldera use cases and the value that Caldera provides for their learning, research, or cyber security work. If you or your team uses Caldera significantly, we would greatly appreciate hearing from you.
-
-📋 **Survey** - https://forms.office.com/g/ByBWxYTf8e
 
 ## Plugins
 
@@ -64,7 +59,7 @@ These plugins are ready to use but are not included by default and are not maint
 These requirements are for the computer running the core framework:
 
 * Any Linux or MacOS
-  * Python 3.10+ (with Pip3)
+  * Python 3.11+ (with Pip3)
 * Recommended hardware to run on is 8GB+ RAM and 2+ CPUs
 * Recommended: [GoLang 1.24+](https://go.dev/doc/install) to dynamically compile GoLang-based agents.
 * NodeJS (v16+ recommended for v5 VueJS UI)
@@ -79,22 +74,53 @@ source .calderavenv/bin/activate
 
 Concise installation steps:
 ```Bash
-git clone https://github.com/mitre/caldera.git --recursive
+git clone https://github.com/apache/caldera.git --recursive
 cd caldera
 pip3 install -r requirements.txt
+pip3 install -r plugins/debrief/requirements.txt  # the debrief plugin, enabled by default
+pip3 install -r plugins/training/requirements.txt  # the training plugin, enabled by default
 python3 server.py --insecure --build
 ```
 
 Full steps:
 Start by cloning this repository recursively, passing the desired version/release in x.x.x format. This will pull in all available plugins.
 ```Bash
-git clone https://github.com/mitre/caldera.git --recursive --tag x.x.x
+git clone https://github.com/apache/caldera.git --recursive --branch x.x.x
 ```
+
+If you start from the source release archive (`apache-caldera-x.x.x-incubating-src.tar.gz`) instead of a clone, note that it holds the core framework only. The plugin directories in it are empty, and the server needs the plugins to start. The file `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
+```Bash
+grep -v '^#' plugin-revisions.txt | while read -r path commit url; do
+    if [ ! -d "$path/.git" ]; then
+        git clone "$url" "$path" || exit 1
+    fi
+    git -C "$path" checkout --detach "$commit" || exit 1
+done
+```
+If a plugin cannot be fetched, the loop stops with an error. Run it again to continue: plugins that were already cloned are reused. The recursive clone of the same version gives the same plugin commits.
 
 Next, install the PIP requirements:
 ```Bash
 pip3 install -r requirements.txt
 ```
+
+LDAP login is optional. To use it, also install the LDAP requirements, which are kept in a separate file because the `ldap3` package is licensed under the LGPL 3.0:
+```Bash
+pip3 install -r requirements-ldap.txt
+```
+
+Some plugins have their own `requirements.txt`. Install it for each one you enable. The debrief plugin is enabled by default and does not load without its requirements:
+```Bash
+pip3 install -r plugins/debrief/requirements.txt
+```
+This installs `svglib`, which draws the graphs in debrief's PDF reports and is licensed under the LGPL 3.0.
+
+The training plugin is also enabled by default and needs its requirements too:
+```Bash
+pip3 install -r plugins/training/requirements.txt
+```
+
+These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
 
 Finally, start the server.
 ```Bash
@@ -107,11 +133,133 @@ If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondi
 
 **Additionally, please note [security recommendations](#Security) for deploying Caldera.**
 
+### Installation diagnostics
+
+From the Caldera directory, run the installation doctor before starting the server
+or when troubleshooting an incomplete installation:
+
+```Bash
+python3 -B -m app.utility.doctor
+python3 -B -m app.utility.doctor -E default --json
+```
+
+The doctor checks the server platform, Python version, installed Python package
+versions, plugin entrypoints, the built Magma interface, and access to the local
+`conf` and data directories. It reports Go availability and, when the interface
+needs building, Node.js and npm availability. Tool versions are displayed; their
+full version constraints are not evaluated.
+
+It runs without importing the server or executing plugin code, and does not
+install dependencies, generate credentials, or change configuration or operation
+data. Missing `packaging` or `PyYAML` is reported without preventing the other
+checks from running. `-B` also prevents Python from writing bytecode caches.
+
+`-E` selects `conf/<environment>.yml`. The default is `local`; if `local.yml` has
+not been generated yet, the doctor checks `default.yml` and reports a warning.
+Credentials and YAML error excerpts are not printed.
+
+Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. `FAIL`
+means an unsupported or broken installation, such as a stray file in `plugins/`
+that makes the server exit. `WARN` means the server starts without a feature, for
+example when the web interface or a plugin's packages are missing. The
+exit code is **0** when no checks fail (warnings are allowed), **1** when a check
+fails, and **2** for invalid command arguments. `--json` emits the same checks and
+summary as JSON. LDAP dependencies are checked, as warnings, when LDAP is
+configured. Requirement files with pip directives, URLs,
+or extras are reported as unchecked rather than installed or followed.
+
+These are installation checks, not a server health test: they do not verify
+network reachability, import every package, or execute abilities.
+
+### Validate a main configuration
+
+Check a main server configuration before starting Caldera:
+
+```Bash
+python3 -B -m app.utility.config_validator conf/default.yml
+python3 -B -m app.utility.config_validator conf/local.yml --json
+```
+
+With no file argument, the validator checks `conf/local.yml`. A missing file is
+reported as an error; it does not fall back to a different configuration.
+Text diagnostics use `file:line:column`, identify the field and suggest a fix.
+For example, a boolean or out-of-range `port` is rejected with a recommendation
+to use an integer from 1 to 65535. Missing fields are reported at the start of
+the file (line 1, column 1). JSON contains `file`, `valid` and a list of structured `problems`.
+Exit codes are 0 for valid checked fields, 1 for validation/read/dependency errors,
+and 2 for invalid command arguments.
+
+The validator checks YAML syntax, duplicate explicit keys (including nested
+mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh`,
+`requirements`, `crypt_salt` and `encryption_key` fields, common string settings, positive interval/upload
+settings, a positive (possibly fractional) `session_expiration_days`, the
+`requirements` mapping (each entry a mapping with a `version`), user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
+UTF-8 files up to 1 MiB and uses PyYAML from `requirements.txt`; missing PyYAML
+produces a diagnostic. Credential values and source excerpts are not printed.
+
+The validator is stricter than the server about numbers: the server converts
+quoted values such as `port: "8888"` or `ability_refresh: "60"`, but the
+validator rejects them. Write numbers without quotes.
+
+Validation does not start the server or change the file. It checks the main
+configuration structure, not plugin-specific schemas, network connectivity or
+credential validity. The server's startup behavior is unchanged.
+
+### Support diagnostic bundle
+
+Preview a support report as JSON, then create a new ZIP when ready:
+
+```Bash
+python3 -B -m app.utility.support_bundle -E local
+python3 -B -m app.utility.support_bundle -E local --output support-bundle.zip
+python3 -B -m app.utility.support_bundle --log logs/server.log --output support-with-log-summary.zip
+```
+
+The collector works independently of server startup and reports missing
+dependencies instead of importing the server or executing plugins. PyYAML is
+optional for collection; if unavailable, configuration status says so. `-E`
+selects a name in `conf/`; missing `local.yml` falls back to `default.yml` and is
+marked in the report. Nothing is uploaded. Review the preview before sharing.
+
+The archive contains only generated JSON reports:
+
+- `manifest.json`: schema version, UTC collection time and omission policy.
+- `environment.json`: OS family/architecture, Python and Caldera versions,
+  current commit SHA when the Caldera folder is the root of a Git repository, a fixed list of public package versions,
+  and Node/npm/Go version probe results. Custom version strings are omitted.
+- `configuration.json`: bounded numeric main settings, host-binding category,
+  recognized enabled plugin names and credential-field presence booleans.
+  Quoted decimals such as `ability_refresh: "60"` are reported as the numbers
+  Caldera applies, and `session_expiration_days` may be fractional.
+  Arbitrary configuration fields, values, custom plugin names and users are omitted.
+- `plugins.json`: entrypoint presence for known plugins and Magma build presence.
+- `filesystem.json`: directory presence/access checks for the current process.
+- `logs/summary-N.json`: counts of severity tokens and fixed failure categories
+  for each explicitly selected log. These are approximate text counts, not parsed events.
+
+Raw configuration, raw log lines, source filenames, absolute paths, hostnames,
+usernames, environment variables, Git remotes, sessions, operation data, SSH
+keys and payload contents are not copied. Logs are deliberately summarized
+instead of using a secret-pattern denylist, which could miss unlabelled tokens.
+The collector reads regular files only: at most 1 MiB of configuration and the last 1 MiB of each of
+up to five explicitly named log files. Missing or invalid inputs produce safe
+status fields without source excerpts. Version commands time out after five
+seconds; Go probing disables toolchain downloads.
+
+Without `--output`, the command only prints a preview. With `--output`, it
+exclusively creates a new `.zip`, refuses existing files, and prints its SHA-256.
+On POSIX the archive requests mode 0600 (effective permissions depend on the filesystem and umask); it is not
+encrypted. Exit code 0 means preview/archive collection succeeded, including
+reports with unavailable inputs; 1 means archive creation failed; 2 indicates
+invalid arguments. No raw intermediate files are created. This is a bounded
+support snapshot, not a full installation health check or a general-purpose
+log redactor; software versions and recognized plugin presence remain visible.
+
 ## Docker Installation
 
 Local build:
 ```sh
-git clone https://github.com/mitre/caldera.git --recursive
+git clone https://github.com/apache/caldera.git --recursive
 cd caldera
 docker build --build-arg VARIANT=full -t caldera .
 docker run -it -p 8888:8888 caldera
@@ -121,7 +269,7 @@ Adjust the port forwarding (`-p`) and build args (`--build-arg`) as desired to m
 
 Pre-Built Image (from GitHub Container Registry):
 ```sh
-docker run -p 8888:8888 ghcr.io/mitre/caldera:latest
+docker run -p 8888:8888 ghcr.io/apache/caldera:latest
 ```
 This container may be slightly outdated, we recommend building the container yourself.
 
@@ -135,6 +283,21 @@ docker stop <container ID>
 ```
 
 There are two variants available, *full* and *slim*. The *slim* variant doesn't include files necessary for the `emu` and `atomic` plugins, which will be downloaded on-demand if the plugins are ever enabled. The *full* variant is suitable for operation in environments without an internet connection. Slim images on GHCR are prefixed with "slim".
+
+The Docker images of version 5.4.0 and later leave out two packages that are licensed under the LGPL 3.0: `ldap3`, which LDAP login needs, and `svglib`, which draws the graphs in the PDF reports of the debrief plugin. Without `svglib`, debrief still builds PDF reports, with a note in place of each graph. Installing those packages on the host does not add them to a container. To use these features with Docker, build your own image on top of a Caldera image and install the files you need. Both files are in the image's working directory, `/usr/src/app`. Save the following as `Dockerfile.extended`, keeping only the lines you need:
+```Dockerfile
+FROM ghcr.io/apache/caldera:latest
+# LDAP login
+RUN pip3 install --break-system-packages --no-cache-dir -r requirements-ldap.txt
+# Graphs in the PDF reports of the debrief plugin
+RUN pip3 install --break-system-packages --no-cache-dir -r plugins/debrief/requirements.txt
+```
+Then build and run it:
+```sh
+docker build -t caldera-extended -f Dockerfile.extended .
+docker run -it -p 8888:8888 caldera-extended
+```
+To extend an image that you built locally, use its name in the `FROM` line, for example `FROM caldera`.
 
 **Docker Container Notes**
 - The Caldera container will automatically generate keys/usernames/password on first start.
@@ -167,20 +330,18 @@ The Caldera team highly reccommends standing up the Caldera server on a secure e
 
 ### Vulnerability Disclosures
 
-Refer to our [Vulnerability Disclosure Documentation](SECURITY.md) for submitting bugs.
+To report a security issue, see [SECURITY.md](SECURITY.md). Apache Caldera follows the [Apache Software Foundation security process](https://www.apache.org/security/). Please do not report security issues in public GitHub issues.
 
 #### Recent Vulnerability Disclosures
 
-`🚨Security Notice🚨`: (17 Feb 2025 10:00 EST) Please pull v5.1.0+ for a recent security patch for [CVE-2025-27364](https://www.cve.org/CVERecord?id=CVE-2025-27364). Please update your Caldera instance, especially if you host Caldera on a publicly accessible network. [Vulnerability walkthrough.](https://medium.com/@mitrecaldera/mitre-caldera-security-advisory-remote-code-execution-cve-2025-27364-5f679e2e2a0e)
+`🚨Security Notice🚨`: (17 Feb 2025 10:00 EST) Please pull v5.1.0+ for a recent security patch for [CVE-2025-27364](https://www.cve.org/CVERecord?id=CVE-2025-27364). Please update your Caldera instance, especially if you host Caldera on a publicly accessible network. [Vulnerability walkthrough.](https://medium.com/@apachecaldera/mitre-caldera-security-advisory-remote-code-execution-cve-2025-27364-5f679e2e2a0e)
 
 ## Contributing
 
 Refer to our [contributor documentation](CONTRIBUTING.md).
 
-## Licensing
+## Disclaimer
 
-To discuss licensing opportunities, please reach out to caldera@mitre.org or directly to [MITRE's Technology Transfer Office](https://www.mitre.org/about/corporate-overview/contact-us#technologycontact).
+Apache Caldera (incubating) is an effort undergoing incubation at The Apache Software Foundation (ASF), sponsored by the Apache Incubator. Incubation is required of all newly accepted projects until a further review indicates that the infrastructure, communications, and decision-making process have stabilized in a manner consistent with other successful ASF projects. While incubation status is not necessarily a reflection of the completeness or stability of the code, it does indicate that the project has yet to be fully endorsed by the ASF.
 
-## Caldera Benefactor Program
-
-If you are interested in partnering to support, sustain, and evolve MITRE Caldera&trade;'s open source capabilities, please contact us at caldera@mitre.org.
+See the [DISCLAIMER-WIP](DISCLAIMER-WIP) file for the full disclaimer and the list of known issues.
