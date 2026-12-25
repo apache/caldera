@@ -6,7 +6,7 @@
   "devDependencies": {
     "eslint": "^8.50.0",
     "eslint-config-airbnb-base": "^15.0.0",
-    "eslint-plugin-html": "^6.2.0",
+    "eslint-plugin-html": "^8.2.1",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-jinja2": "^0.1.0",
     "stylelint": "^15.10.3",
