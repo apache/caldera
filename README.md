@@ -392,7 +392,7 @@ If you'll be developing the UI, there are a few more additional installation ste
 1. Install NodeJS dependencies: `cd plugins/magma && npm install && cd ../..`
 1. Start the Caldera server with an additional flag: `python3 server.py --uidev localhost`
 
-Your Caldera server is available at http://localhost:8888 as usual, but there will now also be a hot-reloading development server for the VueJS front-end. The terminal shows its address, usually http://localhost:5173. Its pages get no data from the Caldera server; to see them with data, start the server with `--build`. Both logs from the server and the front-end will display in the terminal you launched the server from.
+Your Caldera server is available at http://localhost:8888 as usual, but there will now also be a hot-reloading development server for the VueJS front-end at http://localhost:3000. Its pages get their data from the Caldera server. Both logs from the server and the front-end will display in the terminal you launched the server from.
 
 ## Security
 
