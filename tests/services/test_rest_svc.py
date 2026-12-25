@@ -582,11 +582,11 @@ class TestRestSvc:
             if os.path.exists('data/adversaries/names-objective.yml'):
                 os.remove('data/adversaries/names-objective.yml')
 
-    @pytest.mark.parametrize('change', [{'objective': {'name': 'no id'}}, {'name': ['no text']}, {'atomic_ordering': []}])
+    @pytest.mark.parametrize('change', [{'objective': {'name': 'no id'}}, {'name': ['no text']}, {'phases': {'1': ['step']}}])
     async def test_adversary_that_could_not_be_loaded_again_is_not_saved(self, init_base_world, data_svc, file_svc, change):
-        """The last case: a file in the old form with phases cannot take steps as well."""
+        """The last case: a profile has its steps under one name only, the current or the old one."""
         path = 'data/adversaries/not-ruined.yml'
-        content = 'id: not-ruined\nname: test\n' + ('phases: {1: [step]}\n' if 'atomic_ordering' in change else '')
+        content = 'id: not-ruined\nname: test\n'
         try:
             with open(path, 'w') as f:
                 f.write(content)

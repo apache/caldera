@@ -166,16 +166,25 @@ async def server(api_v2_client, api_cookies, tmp_path, monkeypatch):
     return Server()
 
 
-async def ways_to_save(server, steps):
-    """Save the profile in every way that stores one; gives the way and the status of the answer."""
-    profile, legacy = dict(profile_with(steps), adversary_id=PROFILE), dict(profile_with(steps), id=PROFILE)
+def with_phases(profile):
+    """The same profile with its steps under the name that they had in older versions, one phase for each step."""
+    steps = {number: [step] for number, step in enumerate(profile['atomic_ordering'], 1)}
+    return {name: value for name, value in dict(profile, phases=steps).items() if name != 'atomic_ordering'}
+
+
+async def ways_to_save(server, steps, sent=dict, stored=dict):
+    """Save the profile in every way that stores one; gives the way and the status of the answer. sent and stored make the form
+    of what is saved and of the file that is there before."""
+    profile, legacy = sent(dict(profile_with(steps), adversary_id=PROFILE)), sent(dict(profile_with(steps), id=PROFILE))
 
     async def before(*old_steps):
         await server.data_svc.remove('adversaries', dict(adversary_id=PROFILE))
         if os.path.exists('data/adversaries/%s.yml' % PROFILE):
             os.remove('data/adversaries/%s.yml' % PROFILE)
         if old_steps:
-            await server.ask('POST', '/api/v2/adversaries', dict(adversary_id=PROFILE, name='old', atomic_ordering=list(old_steps)))
+            with open('data/adversaries/%s.yml' % PROFILE, 'w') as f:
+                yaml.safe_dump(stored(dict(id=PROFILE, name='old', atomic_ordering=list(old_steps))), f, sort_keys=False)
+            await server.load_files()
 
     for method, path, schema in routes(server.app):
         if schema and method != 'DELETE' and isinstance(schema, AdversarySchema):
@@ -186,7 +195,8 @@ async def ways_to_save(server, steps):
         yield ('legacy PUT', way), (await server.ask('PUT', '/api/rest', dict(body, index='adversaries')))[0]
     await before(*steps)
     shown = (await server.ask('POST', '/api/rest', dict(index='adversaries', adversary_id=PROFILE)))[1][0]['atomic_ordering']
-    yield ('legacy PUT', 'as shown'), (await server.ask('PUT', '/api/rest', dict(legacy, index='adversaries', atomic_ordering=shown)))[0]
+    yield ('legacy PUT', 'as shown'), (await server.ask('PUT', '/api/rest', dict(
+        profile_with(shown), index='adversaries', id=PROFILE)))[0]
     await before()
     with open('data/adversaries/%s.yml' % PROFILE, 'w') as f:
         yaml.safe_dump(legacy, f, sort_keys=False)
@@ -244,6 +254,16 @@ class TestProfileStepsAreKept:
         async for way, status in ways_to_start(server):
             assert status == 400 or way == ('state', 'restore'), way
         assert server.data_svc.ram['operations'] == server.data_svc.ram['schedules'] == []
+
+    @pytest.mark.parametrize('sent, stored', [(with_phases, dict), (dict, with_phases), (with_phases, with_phases)])
+    async def test_steps_can_have_their_old_name(self, server, sent, stored):
+        """PATCH does not know the old name yet: it leaves the steps as they were, and refuses new ones for a file with the old name."""
+        steps, saved = known_steps()[:-1], {}  # the last one is a short form that the older API reads in another way
+        async for way, status in ways_to_save(server, steps, sent, stored):
+            shown = await server.shown()
+            saved[way] = [status, *(place for place, profiles in shown.items() if profiles != [profile_with(steps)])]
+        assert {way for way in saved if saved[way] != [200]} == {way for way in saved if way[0] == 'PATCH'}, saved
+        assert len(saved) >= 8
 
     async def test_every_shipped_profile_comes_back_as_it_was_written(self, server):
         paths = sorted([*ROOT.glob('data/adversaries/*.yml'), *ROOT.glob('plugins/*/data/adversaries/**/*.yml')])

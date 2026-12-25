@@ -135,6 +135,8 @@ class RestService(RestServiceInterface, BaseService):
         await self._check_file_ids('adversaries', 'adversary_id', data)
         await self._check_stored_access('adversaries', 'adversary_id', data, access)
         for adv in data:
+            if isinstance(adv.get('phases'), dict):  # The name of the steps in older versions.
+                Adversary.schema.phase_to_atomic_ordering(adv)
             if not isinstance(adv.get('atomic_ordering'), list):  # A text would be saved letter by letter.
                 raise ma.ValidationError(dict(atomic_ordering=['Not a valid list.']))
             adv['atomic_ordering'] = [self._entry_to_step(entry) for entry in adv['atomic_ordering']]
@@ -869,7 +871,7 @@ class RestService(RestServiceInterface, BaseService):
         file_path = await find_object_file(self.get_service('file_svc'), adv['id'], 'adversaries')
         if file_path:
             # exists
-            current_adv = dict(self.strip_yml(file_path)[0])
+            current_adv = Adversary.schema.phase_to_atomic_ordering(dict(self.strip_yml(file_path)[0]))
             allowed = (await self.get_service('data_svc').locate('adversaries', dict(adversary_id=adv['id'])))[0].access
             current_adv.update(adv)
             final = current_adv
