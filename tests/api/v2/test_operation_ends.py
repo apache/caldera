@@ -23,8 +23,10 @@ server's own watch for silent agents, with the settings of conf/agents.yml. Only
 What an operation can wait for is not listed here: the tests take the states of operations and links, the planners of core
 and the routes that delete an agent from the code, and put an operation into each combination.
 """
+import ast
 import asyncio
 import datetime as dt
+import inspect
 import itertools
 import json
 import pickle
@@ -176,6 +178,28 @@ def running_operations():
 
 def running_planners():
     return [task for task in asyncio.all_tasks() if getattr(task.get_coro(), '__qualname__', '') == 'LogicalPlanner.execute']
+
+
+def methods_that_wait():
+    """The methods of an operation that wait in a loop, taken from its code."""
+    return {method.name for method in ast.walk(ast.parse(inspect.getsource(Operation))) if isinstance(method, ast.AsyncFunctionDef)
+            for loop in ast.walk(method) if isinstance(loop, ast.While) and any(isinstance(part, ast.Await) for part in ast.walk(loop))}
+
+
+def places_of(operation):
+    """Where each task is that is at work for the operation: the innermost method of the operation or of its planner."""
+    places = []
+    for task in asyncio.all_tasks():
+        part, place = task.get_coro(), None
+        while part is not None:
+            frame = getattr(part, 'cr_frame', None)
+            owner = frame.f_locals.get('self') if frame else None
+            if operation in (owner, getattr(owner, 'operation', None)):
+                place = frame.f_code.co_name
+            part = getattr(part, 'cr_await', None)
+        if place:
+            places.append(place)
+    return places
 
 
 class User:
@@ -864,8 +888,8 @@ class TestEndState:
 
 
 class TestDeletedOperation:
-    """What a user deletes is gone: an operation that still waits for something when it is deleted saves nothing later. This does not
-    depend on how it was ended or deleted, nor on what it waits for."""
+    """What a user deletes is gone: an operation that still waits for something when it is deleted waits no longer and saves nothing
+    later. This does not depend on how it was ended or deleted, nor on what it waits for."""
 
     WAITS = ['command', 'clean-up']
 
@@ -910,12 +934,57 @@ class TestDeletedOperation:
             await self.delete(user, operation, route)
             before = self.kept(tmp_path)
             await user.clock.pass_time(MINUTE)
-            assert way == 'silence' or waits_for == 'clean-up' or not running_operations(), route  # it waits for nothing any more
+            assert not running_operations(), route  # it waits for nothing any more
             await user.clock.pass_time(HOUR)
             assert self.kept(tmp_path) == before and (Operation.EVENT_QUEUE_COMPLETED, operation) not in events, route
-            assert not running_operations(), route
             agent.on = False
             await user.ask('DELETE', 'agents/one')
+
+    @pytest.mark.parametrize('restarted', [False, True])
+    @pytest.mark.parametrize('planner', [*PLANNERS, *STUCK])
+    async def test_nothing_runs_for_a_deleted_operation_in_each_situation(self, user, deploy, planner, restarted):
+        """Nobody stopped it, and its agent goes on calling."""
+        await deploy(seconds=NEVER)
+        operations = await make_each_situation(user, planner)
+        await (user.restart_the_server() if restarted else user.clock.pass_time(10 * MINUTE))
+        assert len(running_operations()) == len(operations)
+        for operation, route in zip(operations, itertools.cycle(self.routes(user.client))):
+            await self.delete(user, operation, route)
+        await user.clock.pass_time(MINUTE)
+        assert not running_operations() and not running_planners()
+
+    async def test_deleted_operation_waits_in_no_method(self, user, deploy):
+        """The methods of an operation that wait in a loop are found in its code. If this test does not know how an operation gets
+        into one of them, add it here. A request that waits for a paused operation is answered too."""
+        await change_steps(cleanup=['undo %s'], timeout=2 * HOUR)
+        for paw, loses in dict(silent=['run 0'], good=(), cleans=['undo a%d' % i for i in range(STEPS)]).items():
+            await deploy(paw, group=paw, loses=loses)
+        for route in self.routes(user.client):
+            resumed = await user.start(group='silent')
+            await user.clock.pass_time(MINUTE)
+            await user.restart_the_server()
+            operations = [await user.find(operation) for operation in (
+                resumed, await user.start(group='silent'), await user.start(group='silent'), await user.start(group='cleans'),
+                await user.start(group='good', auto_close=False), await user.start(group='good', state='paused'))]
+            _, _, stopped, cleans, _, paused = operations
+            await user.wait_until(lambda stopped=stopped, cleans=cleans: any(link.collect for link in stopped.chain) and
+                                  any(link.finish for link in cleans.chain))
+            for operation in (stopped, cleans):
+                await user.stop(operation.id)
+            request = asyncio.ensure_future(user.client.post(
+                '/api/v2/operations/%s/potential-links' % paused.id, cookies=user.cookies,
+                json=dict(paw='good', executor=dict(name='sh', platform='linux', command='added'))))
+            places = []
+            while len(places) < 4 * MINUTE and not methods_that_wait() <= set(itertools.chain(*places[-1:])):
+                await user.clock.pass_time(1)
+                places.append([place for operation in operations for place in places_of(operation)])
+            assert len(methods_that_wait()) >= 7 and methods_that_wait() <= set(places[-1])
+            assert all(map(places_of, operations)) and not request.done()
+            for operation in operations:
+                await self.delete(user, operation.id, route)
+            await user.clock.pass_time(MINUTE)
+            assert [places_of(operation) for operation in operations] == [[]] * len(operations), route
+            assert request.done() and request.result().status == 403 and 'deleted' in (await request.result().json())['error'], route
 
     async def test_operation_that_is_not_deleted_saves_its_source_and_its_log(self, user, deploy, tmp_path, events):
         """What the test above looks for is there otherwise."""

@@ -305,12 +305,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def apply(self, link):
         """Add a link as soon as the state of the operation allows it. Returns its id, or None if the operation was stopped or
-        has ended, or if the agent was deleted and has not called since: the link is not added then."""
-        while self.state not in (self.states['RUNNING'], self.states['RUN_ONE_LINK']):
-            if self.state in self.get_finished_states():
-                return None
+        deleted, or has ended, or if the agent was deleted and has not called since: the link is not added then."""
+        while not self._is_over() and self.state not in (self.states['RUNNING'], self.states['RUN_ONE_LINK']):
             await asyncio.sleep(15)
-        if not await self.is_agent_on_server(link.paw):
+        if self._is_over() or not await self.is_agent_on_server(link.paw):
             return None
         self.add_link(link)
         if self.state == self.states['RUN_ONE_LINK']:
@@ -361,8 +359,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     def get_refusal(self, link: Link) -> str:
         """Tell why a link that somebody wants to add is refused; empty if it is not."""
-        if self.state in self.get_finished_states():
-            return 'This operation was stopped or has ended, so no command can be added.'
+        if self._is_over():
+            return 'This operation was stopped or deleted, or it has ended, so no command can be added.'
         if link.cleanup and self.objective and self.objective.limits:
             return 'This operation has limits, so only the operation itself can add clean-up steps.'
         return self.limit_reached()
@@ -381,9 +379,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return ''
 
     async def close(self, services):
-        """Clean up and save what the operation has found. An operation that was deleted, also while it waits here, cleans up and
-        saves nothing any more: no agent gets a command of it, and what a user deletes does not come back. The wait for running
-        commands ends at once then; a clean-up that has begun is still awaited, up to its own time limit."""
+        """Clean up and save what the operation has found. An operation that was deleted, also while it waits here, waits for
+        nothing, cleans up and saves nothing any more: no agent gets a command of it, and what a user deletes does not come back."""
         if self.state not in self.get_finished_states() and not await self._is_objective_completed():
             self.stopped_because = self.stopped_because or self.limit_reached()
         await self._wait_for_running_commands()
@@ -448,7 +445,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     if link.set_agent_lost():
                         link.status = link.states['UNTRUSTED']
                 continue
-            while any(link.cleanup for link in await self._unfinished_links_for_agent(member.paw)):
+            while not self.is_deleted and any(link.cleanup for link in await self._unfinished_links_for_agent(member.paw)):
                 await asyncio.sleep(3)
                 if not self._awaits_agent(member.paw):
                     for link in await self._unfinished_links_for_agent(member.paw):
@@ -487,8 +484,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return await self.is_finished() or self.auto_close
 
     async def is_finished(self):
-        return self.state in self.get_finished_states() or await self._is_objective_completed() or \
-            self.is_ended_by_limit()
+        return self._is_over() or await self._is_objective_completed() or self.is_ended_by_limit()
+
+    def _is_over(self) -> bool:
+        """True if the operation was stopped or deleted, or has ended: it waits for nothing then, and takes no new command."""
+        return self.is_deleted or self.state in self.get_finished_states()
 
     async def _has_only_cleanup_left(self):
         """True if the operation gives no further steps. One that a limit ends waits for nobody, so it is not among these."""
@@ -699,11 +699,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await self.close(services)
 
     async def _execute_planner(self, planner):
-        """Execute the planner until it is done, the operation is stopped or a limit ends it, even if the planner waits for a
-        step or is paused."""
+        """Execute the planner until it is done, the operation is stopped or deleted, or a limit ends it, even if the planner waits
+        for a step or is paused."""
         execution = asyncio.ensure_future(planner.execute())
         try:
-            while not (execution.done() or self.state in self.get_finished_states() or self.is_ended_by_limit()):
+            while not (execution.done() or self._is_over() or self.is_ended_by_limit()):
                 await asyncio.wait([execution], timeout=5)
             if execution.done():
                 execution.result()  # Raises what the planner raised.
@@ -727,7 +727,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 self.steps_at_start = await self._describe_steps(data_svc)
             if await self._has_only_cleanup_left():
                 await self._wait_for_open_links(cleanup=False)
-                await self._plan_cleanup(services)  # the server may have stopped before all of it was planned
+                if not self.is_deleted:
+                    await self._plan_cleanup(services)  # the server may have stopped before all of it was planned
             await self._wait_for_open_links()
             await self.cede_control_to_planner(services)
             await services.get('app_svc').save_state()
@@ -917,7 +918,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         waited = dict.fromkeys((link.id for link in open_links), 0)
         last_calls = {agent.paw: agent.last_seen for agent in self.agents}
         only_cleanup_left = await self._has_only_cleanup_left()
-        while await self._has_only_cleanup_left() if only_cleanup_left else not await self.is_finished():
+        while not self.is_deleted and (await self._has_only_cleanup_left() if only_cleanup_left else not await self.is_finished()):
             stored = {agent.paw: agent for agent in await BaseService.get_service('data_svc').locate('agents')}
             trusted = {agent.paw for agent in self.agents if agent.trusted}
             if only_cleanup_left:  # the operation still trusts an agent that was deleted, also when it is back as a new one
