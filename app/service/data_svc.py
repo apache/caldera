@@ -77,6 +77,8 @@ DATA_FILE_GLOBS = (
     'data/new_fact_store',
     'data/new_served_agents_store',
     NEW_OWNER_STORE,
+    'data/.new_*',  # left when the server ends while it writes a file
+    'data/*/.new_*',
     COMMANDS_GIVEN,
     SERVED_AGENTS,
     'data/cookie_storage',

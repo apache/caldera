@@ -37,6 +37,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from app.objects.c_operation import Operation
 from app.service.interfaces.i_file_svc import FileServiceInterface
 from app.utility.base_service import BaseService
+from app.utility.config_util import write_file
 from app.utility.payload_encoder import xor_bytes
 
 _SAFE_FILENAME_RE = re.compile(r'^[a-zA-Z0-9._\-]+$')
@@ -429,8 +430,7 @@ class FileSvc(FileServiceInterface, BaseService):
     def _save(self, filename, content, encrypt=True):
         if encrypt:
             content = self._encrypt(content)
-        with open(filename, 'wb') as f:
-            f.write(content)
+        write_file(filename, content)
 
     def _read(self, filename):
         with open(filename, 'rb') as f:

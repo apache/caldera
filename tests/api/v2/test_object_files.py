@@ -26,14 +26,19 @@ have such ids. The tables hold what the app cannot tell:
 - TEXTS: the field that a request changes, if it is not the name.
 - CHANGED_BY_NAME: what a request changes that names the object by its name.
 - BODIES: what a request sends besides that field, if it is not the content of the file.
+
+A server that is killed while it saves an object, or a full disk, leaves the file of the object whole.
 """
 
 import glob
 import inspect
 import os
 import re
+import resource
 import string
+import sys
 from http import HTTPStatus
+from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
 
@@ -63,7 +68,8 @@ from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 Access = BaseWorld.Access
-CONF = os.path.join(os.path.dirname(os.path.abspath(inspect.getfile(BaseWorld))), '..', '..', 'conf')
+APP = str(Path(inspect.getfile(BaseWorld)).resolve().parents[1])
+CONF = os.path.join(APP, '..', 'conf')
 
 TECHNIQUE = dict(tactic='discovery', technique_id='T1033', technique_name='discovery')
 FILES = {
@@ -105,6 +111,7 @@ WAYS.update({name: _plural(name.split('_', 1)[1]) for name, _ in inspect.getmemb
 WAYS = {way: kind for way, kind in WAYS.items() if kind in KINDS}
 WAYS_BY_NAME = {name: _plural(name.split('_', 1)[1]) for name, _ in inspect.getmembers(RestService, inspect.isfunction)
                 if name.startswith('update_') and _plural(name.split('_', 1)[1]) in KINDS}  # they get the name of the object, not its id
+SAVES = {way: kind for way, kind in {**WAYS, **WAYS_BY_NAME}.items() if not way.lower().startswith('delete')}
 
 OF_THE_OTHER_TEAM = 'one'
 NEW_IDS = ('one-2', 'o_ne', 'o-ne', 'o')  # also what is left of an old id when its sign is replaced or cut at
@@ -266,3 +273,67 @@ class TestObjectFiles:
         after = stored.everything()
         assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {
             (kind, object_id), ('file', stored.path(kind, object_id))}
+
+
+class TestTheFileStaysWhole:
+    """The file of an object that is saved again holds all of the old content or all of the new one."""
+
+    def test_the_ways_to_save_are_found(self):
+        assert len(SAVES) >= 11 and set(SAVES.values()) == KINDS
+
+    @staticmethod
+    async def _contents(path, save):
+        """What the file holds at each call of the app while something is saved: this is what a kill at that moment leaves."""
+        def watch(frame, event, called):
+            if event != 'return' and frame.f_code.co_filename.startswith(APP):
+                seen.add(path.read_bytes() if path.exists() else None)
+
+        seen = set()
+        sys.setprofile(watch)
+        try:
+            await save
+        finally:
+            sys.setprofile(None)
+        return seen
+
+    @pytest.fixture
+    async def saved(self, request, stored, aiohttp_client):
+        """The path of an object, and what saves it in this way."""
+        way = request.param
+        await stored.seed({SAVES[way], 'objectives'}, NEW_IDS[:1])
+        client = await aiohttp_client(stored.app_svc.application)
+        return Path(stored.path(SAVES[way], NEW_IDS[0])), lambda: stored.request(client, way, SAVES[way], NEW_IDS[0])
+
+    @pytest.mark.parametrize('saved', SAVES, indirect=True)
+    async def test_killed_at_any_moment(self, saved):
+        path, save = saved
+        before = path.read_bytes()
+        seen = await self._contents(path, save())
+        assert path.read_bytes() != before
+        assert seen == {before, path.read_bytes()}
+
+    @pytest.mark.parametrize('size', [0, 20])
+    @pytest.mark.parametrize('saved', SAVES, indirect=True)
+    async def test_a_full_disk(self, saved, size):
+        """No file can grow beyond this size."""
+        path, save = saved
+        before, limits = path.read_bytes(), resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (size, limits[1]))
+        try:
+            with pytest.raises((OSError, AssertionError)):  # the v2 API answers with an error
+                await save()
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        assert path.read_bytes() == before
+        assert list(Path('data').rglob('.new_*')) == []
+
+    async def test_an_ability_that_is_put_back(self, stored, aiohttp_client):
+        """The new file cannot be loaded, so the old content comes back."""
+        await stored.seed({'abilities', 'objectives'}, NEW_IDS[:1])
+        client = await aiohttp_client(stored.app_svc.application)
+        path = Path(stored.path('abilities', NEW_IDS[0]))
+        before = path.read_bytes()
+        with mock.patch.object(stored.data_svc, 'load_ability_file', mock.AsyncMock()):
+            seen = await self._contents(path, stored.request(client, 'PUT /abilities/{ability_id}', 'abilities', NEW_IDS[0]))
+        assert path.read_bytes() == before
+        assert len(seen) == 2 and all(yaml.safe_load(content) for content in seen)

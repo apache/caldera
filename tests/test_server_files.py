@@ -213,7 +213,8 @@ class TestDockerImage:
             made |= (installation.at_start.keys() | installation.files().keys()) - shipped
         assert {'conf/local.yml', 'data/cookie_storage', 'data/object_store', 'data/fact_store'} <= made
         assert [name for name in made if name.startswith('data/backup/')]
-        assert {'conf/.new_local.yml', 'data/new_object_store', 'data/new_fact_store'} <= made
+        assert {'data/new_object_store', 'data/new_fact_store'} <= made
+        assert [name for name in made if name.startswith('conf/.new_local.yml.')]
         assert {name for name in made if _in_docker_image(name)} == set()
 
     def test_the_data_that_a_fresh_start_removes_stays_out(self):

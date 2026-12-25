@@ -606,9 +606,13 @@ class TestFreshStart:
         def give_a_command():
             BaseService.get_service('app_svc').note_commands_given(SimpleNamespace(unique='agent'), [SimpleNamespace(id='command')])
 
-        folder, name = saved_server.folder, 'data/sources/one.yml'  # of an object that was saved without a team
+        def note_and_replace(source, target):
+            files.update(saved_server.read_files())
+            replace_file(source, target)
+
+        replace_file, folder, name = os.replace, saved_server.folder, 'data/sources/one.yml'  # of an object that was saved without a team
         files = {**saved_server.files, folder / name: b'{id: one, name: one}', folder / OWNER_STORE: json.dumps({name: 'RED'}).encode()}
-        with mock.patch.object(os, 'replace', side_effect=os.replace) as replace:
+        with mock.patch.object(os, 'replace', side_effect=note_and_replace) as replace:
             for in_request in (give_a_command, lambda: None):  # the second start finds what a kill has left of the first one
                 saved_server.run(lambda call: files.update(saved_server.read_files()), dict(files), in_request=in_request)
         written_first = {folder / call.args[0] for call in replace.mock_calls}  # each of them then takes the place of another file

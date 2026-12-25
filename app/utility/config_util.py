@@ -60,9 +60,11 @@ HASHED_OPTIONS = ('api_key_blue', 'api_key_red')
 # the passwords and tokens of the contacts: no API answer shows them, and they are changed in the config file only
 CONTACT_SECRETS = ('app.contact.ftp.pword', 'app.contact.gist', 'app.contact.slack.api_key',
                    'app.contact.tunnel.ssh.host_key_passphrase', 'app.contact.tunnel.ssh.user_password')
-# A settings file cannot be replaced if the server may not change its folder or its owner, or if it is mounted into a
+# A file cannot be replaced if the server may not change its folder or its owner, or if it is mounted into a
 # container as a single file. A full disk is not among these errors: the file has to stay as it is then.
 IRREPLACEABLE_ERRORS = (errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY, errno.EXDEV)
+NEW_FILE_NAME = '.new_%s.%s'  # of a file that is not finished; .gitignore, .dockerignore and DATA_FILE_GLOBS name it too
+MAX_NAME_BYTES = 255  # the longest file name that the usual file systems take
 
 
 def _is_hashed(val):
@@ -209,19 +211,29 @@ def make_secure_config():
 
 
 def write_config_file(path: Union[str, os.PathLike], content: str) -> None:
+    """Writes the text of a settings file as write_file does. Only the owner of the folder can read a new file."""
+    write_file(path, content, for_owner=True)
+
+
+def write_file(path: Union[str, os.PathLike], content: Union[str, bytes], for_owner: bool = False) -> None:
     """
-    Writes the text of a settings file whole or not at all: beside the file first, then in its place. The file keeps
-    its owner and its access rights, and a link stays a link. Only the owner of the folder can read a new file. A file
-    that cannot be replaced is written in place.
+    Writes a file whole or not at all: beside the file first, then in its place. The file keeps its owner and its access
+    rights, and a link stays a link. A file that cannot be replaced is written in place.
+
+    :param path: The file, which is made if it does not exist
+    :param content: All of the new content
+    :param for_owner: Whether only the owner of the folder can read a new file
+    :raises OSError: the file could not be written
     """
     path = os.path.realpath(path)
-    new_path = os.path.join(os.path.dirname(path), '.new_' + os.path.basename(path))
+    new_path = _path_beside(path)
+    kind = '' if isinstance(content, str) else 'b'
     try:
-        _write_beside(path, new_path, content)
+        _write_beside(path, new_path, 'x' + kind, content, for_owner)
         os.replace(new_path, path)
     except OSError as e:
         if e.errno in IRREPLACEABLE_ERRORS:
-            with open(path, 'w', opener=_open_for_owner) as fle:  # if this fails, the text is still in the new file
+            with open(path, 'w' + kind, opener=_open_for_owner if for_owner else None) as fle:  # if this fails, the new file still has it
                 fle.write(content)
         with contextlib.suppress(OSError):
             os.remove(new_path)
@@ -229,21 +241,30 @@ def write_config_file(path: Union[str, os.PathLike], content: str) -> None:
             raise
 
 
+def _path_beside(path):
+    """A name that no other file has. It does not end as that of the file, so that nothing loads what a killed server left."""
+    folder, name = os.path.split(path)
+    unique = secrets.token_hex(4)
+    room = MAX_NAME_BYTES - len(NEW_FILE_NAME % ('', unique))
+    return os.path.join(folder, NEW_FILE_NAME % (os.fsencode(name)[:room].decode(errors='ignore'), unique))
+
+
 def _open_for_owner(path, flags):
     return os.open(path, flags, mode=0o600)
 
 
-def _write_beside(path, new_path, content):
+def _write_beside(path, new_path, mode, content, for_owner):
     exists = os.path.exists(path)
     if exists and not os.access(path, os.W_OK):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
-    with open(new_path, 'w', opener=_open_for_owner) as fle:
+    with open(new_path, mode, opener=_open_for_owner if exists or for_owner else None) as fle:
         fle.write(content)
-        fle.flush()
-        os.fsync(fle.fileno())
+        if exists or for_owner:  # any other new file replaces nothing, and waiting for the disk would hold up the server
+            fle.flush()
+            os.fsync(fle.fileno())
     if exists:
         _copy_owner_and_rights(path, new_path)
-    else:
+    elif for_owner:
         _give_to_owner_of_folder(new_path)
 
 

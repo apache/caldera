@@ -41,7 +41,7 @@ data/backup/*
 data/planners/*
 !data/planners/aaa7c857-37a0-4c4a-85f7-4e9f7f30e31a.yml
 conf/local.yml
-conf/.new_*.yml
+**/.new_*
 conf/ssh_keys/*
 ftp_dir/*
 **/plugins/atomic/data/atomic-red-team

@@ -36,6 +36,7 @@ from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import RequirementSchema
 from app.service.file_svc import FileDecryptionError
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import write_file
 
 # Bytes, of a file and of all that is stored from it. The abilities of the stockpile plugin need half of it, all together
 MAX_ABILITY_FILE_SIZE = 2 ** 19
@@ -363,6 +364,5 @@ class AbilityApiManager(BaseApiManager):
             if file_before is None:
                 os.remove(file_path)
             else:
-                with open(file_path, 'wb') as f:
-                    f.write(file_before)
+                write_file(file_path, file_before)
             raise JsonHttpBadRequest(f'Ability {data["id"]} cannot be loaded with these values. The server log shows the reason.')

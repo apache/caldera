@@ -16,6 +16,7 @@ core.db
 venv/
 calderaenv/
 .env
+.new_*
 conf/*.yml
 !conf/default.yml
 data/*_store

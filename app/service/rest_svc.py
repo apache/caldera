@@ -44,7 +44,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
-from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME_RULE, is_plain_name, select_ability_ids
+from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME_RULE, is_plain_name, select_ability_ids, write_file
 from app.utility.object_files import find_object_file
 
 # The fields of an ability that the legacy API and older files have, and the names that the v2 API writes for the same values. A
@@ -689,8 +689,7 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     async def _write_to_yaml(file_path, content):
-        with open(file_path, 'w') as f:
-            f.write(yaml.dump(content))
+        write_file(file_path, yaml.dump(content))
 
     async def _get_file_path(self, planner_id):
         file_path = await find_object_file(self.get_service('file_svc'), planner_id, 'planners')
