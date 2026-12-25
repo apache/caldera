@@ -175,6 +175,14 @@ class TestAgentsOfEveryRelease:
         port = await tunnel_port(TEMPORARY)
         assert 'No matching host key algorithm' in await sign_in(port, dict(HostKeyAlgorithms='ssh-rsa'))
 
+    @pytest.mark.parametrize('host_key', HOST_KEYS[1:])
+    async def test_configured_host_key_is_the_only_one_shown(self, tunnel_port, sign_in, host_key):
+        """A client that remembers the keys of its servers must not get one that is gone after the next start."""
+        port = await tunnel_port(host_key)
+        others = ','.join(kind for kind in HOST_KEYS[1:] if kind != host_key)
+        assert 'No matching host key algorithm' in await sign_in(port, dict(HostKeyAlgorithms=others))
+        assert await sign_in(port, dict(HostKeyAlgorithms=host_key)) == 'let in'
+
 
 @pytest.fixture(scope='module')
 def ssh_key():

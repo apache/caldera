@@ -31,7 +31,8 @@ ALL_ADDRESSES = ('0.0.0.0', '::')  # nosec
 TEMPORARY_HOST_KEY = 'ecdsa-sha2-nistp256'
 # The signatures by which the server proves its host key: all that the key can make, and the client chooses. Without this
 # asyncssh leaves out RSA with SHA-1 (ssh-rsa), the only one that a 4.x agent takes from an RSA key. How clients sign in is
-# another option of asyncssh, and stays at its default.
+# another option of asyncssh, and stays at its default. A temporary second key would let those agents in too, but a client
+# that remembers the keys of its servers could keep that one, and would refuse this server after its next start.
 HOST_KEY_SIGNATURES = '*'
 
 # What the tunnel leads to: the names a client may use for this server, the ports of the contacts that agents reach
