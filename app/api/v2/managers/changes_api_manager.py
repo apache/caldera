@@ -24,6 +24,8 @@ from hashlib import blake2b
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.schemas.changes_schemas import ChangedAgentSchema, ChangedOperationSchema
+from app.objects.c_adversary import AdversarySchema
+from app.objects.c_source import SourceSchema
 from app.utility.base_object import ChangeClock
 
 LOOK_SECONDS = 0.5  # between two looks for changes: an answer holds all that happened in this time
@@ -32,10 +34,10 @@ MICROSECONDS = 1000000  # in a second: the unit of the moment of a change
 MAX_OBJECTS = 100  # in one answer, so that the server is soon free for the next request
 DEFAULT_MAX_WAITING = 10  # as in conf/default.yml
 DEFAULT_WAIT_SECONDS = 20  # as in conf/default.yml
-ID_FIELDS = dict(operations='id', links='id', agents='paw', host_group='paw')  # of the objects of each kind
+ID_FIELDS = dict(operations='id', links='id', agents='paw', host_group='paw', adversaries='adversary_id', objectives='id', sources='id')  # of each kind
 
 Marker = namedtuple('Marker', 'moment tie ids')  # the last change that a caller has got, and a digest of the ids it knows
-Look = namedtuple('Look', 'cursor reset more changed opened ids has_news')
+Look = namedtuple('Look', 'access cursor reset more changed opened ids has_news')
 
 
 class ChangesApiManager(BaseApiManager):
@@ -75,15 +77,19 @@ class ChangesApiManager(BaseApiManager):
         found = {kind: list(self.find_objects(kind, access)) for kind in kinds}
         opened = next(self.find_objects('operations', dict(access, id=operation)), None) if operation else None
         if opened:
-            found.update(links=opened.chain, host_group=opened.agents)
+            found['host_group'] = opened.agents
         for agent in (*self._data_svc.ram['agents'], *(opened.agents if opened else ())):
             agent.note_status()
-        ids = {kind: [getattr(obj, ID_FIELDS[kind]) for obj in objects] for kind, objects in found.items() if kind != 'links'}
-        digest = self._get_digest(ids)
+        ids = {kind: [getattr(obj, ID_FIELDS[kind]) for obj in objects] for kind, objects in found.items()}
         marker = self._read_marker(since)
         if not marker:
-            return Look(self._write_marker(ChangeClock.next_moment(), '', digest), True, False, {}, None, None, True)
+            # Without a digest, so that the next answer has the ids: nothing else tells what has come and gone while the caller loads everything
+            return Look(access['access'], self._write_marker(ChangeClock.next_moment(), '', ''), True, False, {}, None, None, True)
 
+        digest = self._get_digest(ids)
+        if opened:
+            parts = dict(adversaries=opened.adversary, objectives=opened.objective, sources=opened.source)
+            found.update({kind: [part] for kind, part in parts.items() if part}, links=opened.chain)
         changes = sorted(self._find_changes(found, marker))
         more = len(changes) > MAX_OBJECTS
         moment, tie = changes[MAX_OBJECTS - 1][:2] if more else (ChangeClock.next_moment(), '')
@@ -91,7 +97,7 @@ class ChangesApiManager(BaseApiManager):
         for _, _, kind, position in changes[:MAX_OBJECTS]:
             changed[kind].append(position)
         has_other_ids = digest != marker.ids
-        return Look(cursor=self._write_marker(moment, tie, digest), reset=False, more=more, opened=opened,
+        return Look(access=access['access'], cursor=self._write_marker(moment, tie, digest), reset=False, more=more, opened=opened,
                     changed={kind: [found[kind][position] for position in sorted(positions)] for kind, positions in changed.items()},
                     ids=ids if has_other_ids or (operation and not opened) else None, has_news=bool(changes) or has_other_ids)
 
@@ -101,14 +107,23 @@ class ChangesApiManager(BaseApiManager):
         operations = look.changed.get('operations', [])
         if look.opened and look.opened not in operations:
             operations = [*operations, look.opened]
-        answer = dict(cursor=look.cursor, reset=look.reset, more=look.more,
+        answer = dict(access=[kind.name for kind in look.access], cursor=look.cursor, reset=look.reset, more=look.more,
                       pause=0 if has_place or look.more or look.reset else PAUSE_SECONDS,
-                      operations=[operation.clean(dict(ChangedOperationSchema().dump(operation), links_total=len(operation.chain)))
+                      operations=[self._describe_operation(operation, operation is look.opened and look.changed.get('objectives'))
                                   for operation in operations],
                       links=[link.display for link in look.changed.get('links', [])],
                       host_group=ChangedAgentSchema(many=True).dump(look.changed.get('host_group', [])),
+                      adversaries=AdversarySchema(many=True).dump(look.changed.get('adversaries', [])),
+                      sources=SourceSchema(many=True).dump(look.changed.get('sources', [])),
                       agents=[agent.clean(ChangedAgentSchema().dump(agent)) for agent in look.changed.get('agents', [])])
         return answer if look.ids is None else dict(answer, ids=look.ids)
+
+    @staticmethod
+    def _describe_operation(operation, has_new_goals):
+        described = dict(ChangedOperationSchema().dump(operation), links_total=len(operation.chain), changed_at=operation.last_change())
+        if has_new_goals:
+            described['progress'] = operation.progress
+        return operation.clean(described)
 
     def _find_changes(self, found, marker):
         """-> For each change after the marker: its moment, a text that tells apart what has the same moment, the kind and the

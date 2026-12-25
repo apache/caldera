@@ -561,7 +561,7 @@ class TestStart:
         operation.objective.limits = {}
         operation.add_link(make_link(operation))
         operation.stopped_because, operation.chain[0].refused = 'a limit', 'a limit'
-        operation.objective.goals[0].satisfied([])
+        operation.objective.goals[0].met_by = []
         for restored in (operation, operation.objective, operation.objective.goals[0], operation.chain[0]):
             newer_fields = set(vars(restored)) & set(vars(type(restored)))
             assert newer_fields, 'A field with a class default is one that an older version may not have.'

@@ -92,6 +92,10 @@ class Objective(FirstClassObjectInterface, BaseObject):
         """True if the goals never end the operation: it ends when the planner has no more steps, or at a limit."""
         return all(goal.is_endless for goal in self.goals)
 
+    def last_change(self) -> int:
+        """Also that of a fact that meets a goal, because the progress of an operation shows it."""
+        return max([super().last_change(), *(fact._changed_at for goal in self.goals for fact in goal.met_by)])
+
     def completed(self, facts=None):
         """Check every goal, so that each one shows its progress. Without goals there is nothing to complete."""
         return bool(self.goals) and all([goal.satisfied(facts) for goal in self.goals])

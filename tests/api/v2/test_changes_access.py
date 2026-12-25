@@ -24,11 +24,14 @@ import asyncio
 import json
 import time
 from http import HTTPStatus
+from unittest import mock
 
 import pytest
 
 from app.api.v2.managers import changes_api_manager
 from app.api.v2.schemas.changes_schemas import KINDS
+from app.objects.c_adversary import Adversary
+from app.objects.c_source import Source
 from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -39,9 +42,9 @@ OWNERS = ['marker-%s' % access.name.lower() for access in BaseWorld.Access]
 
 
 async def store_for_everybody(server):
-    """An operation, an agent and a link for each kind of access, in each place the name of the owner."""
+    """An operation, an agent, a link, a profile and a fact source for each kind of access, in each place the name of the owner."""
     for access, owner in zip(BaseWorld.Access, OWNERS):
-        parts = {part: getattr(server.data_svc.ram['operations'][0], part) for part in ('adversary', 'planner', 'source')}
+        parts = dict(adversary=Adversary(adversary_id=owner, name=owner), source=Source(id=owner, name=owner), planner=server.data_svc.ram['planners'][0])
         link = server.make_link(owner, owner)
         await server.add_operation(owner, parts, link.ability, link.executor, access=access)
 
@@ -62,13 +65,22 @@ async def ask(server, headers, **fields):
 
 
 async def wait_for_changes(server, headers, **fields):
-    """-> A request that waits: nothing has changed since its marker."""
+    """-> A request that waits: nothing has changed since its marker, and it is not the first one, which gets the ids at once."""
     status, answer = await ask(server, headers, **fields)
+    status, answer = await ask(server, headers, since=answer['cursor'], **fields)
     assert status == HTTPStatus.OK
     waiting = asyncio.create_task(ask(server, headers, since=answer['cursor'], **fields))
     await asyncio.sleep(0.1)
     assert not waiting.done()
     return waiting
+
+
+def count_waiting():
+    """How many requests hold a place."""
+    api = next(route.handler.__self__ for resource in BaseService.get_service('app_svc').application.router.resources()
+               if 'app' in resource.get_info() for route in resource.get_info()['app'].router.routes()
+               if route.resource.canonical.endswith('/changes'))
+    return api._api_manager._waiting
 
 
 class TestWhoHearsWhat:
@@ -87,7 +99,7 @@ class TestWhoHearsWhat:
             since = first['cursor'] if team else None
             for changed in OWNERS:
                 operation = server.get('operations', changed)
-                for obj in (operation, *operation.agents, *operation.chain):
+                for obj in (operation, *operation.agents, *operation.chain, operation.adversary, operation.source):
                     obj.mark_changed()
                 status, answer = await server.request('POST', CHANGES, team, json=dict(operation=opened, since=since))
                 found = {owner for owner in OWNERS if owner in json.dumps(answer)}
@@ -189,6 +201,20 @@ class TestEndOfTheLogin:
             assert status == HTTPStatus.OK
             status, answer = await asyncio.wait_for(ask(server, headers, since=answer['cursor'], operation='red'), 20)
         assert status == HTTPStatus.UNAUTHORIZED and 'changed' not in json.dumps(answer)
+        await until(lambda: count_waiting() == 0)
+
+    async def test_a_request_that_waits_has_the_rights_of_now(self, start_server):
+        """The user goes to the other team, which nobody tells the request. From then on it hears only of what that team has."""
+        server = await start_server(live_updates_wait_seconds=60)
+        await server.store_objects()
+        waiting = await wait_for_changes(server, await log_in(server), operation='red')
+        users = server.auth_svc.user_map
+        users['red'] = users['red']._replace(permissions=users['blue'].permissions)
+        for team in KEYS:
+            server.get('operations', team).name = 'changed ' + team
+        status, answer = await asyncio.wait_for(waiting, 20)
+        assert status == HTTPStatus.OK and 'changed blue' in json.dumps(answer) and 'red' not in json.dumps(answer)
+        assert answer['access'] == [server.auth_svc.Access[name.upper()].name for name in users['blue'].permissions]
 
     async def test_another_login_of_the_same_user_goes_on(self, start_server):
         server = await start_server(live_updates_wait_seconds=60)
@@ -219,13 +245,14 @@ class TestEndOfTheLogin:
 
 class TestPlaces:
 
-    @staticmethod
-    def waiting_requests():
-        """How many requests hold a place."""
-        api = next(route.handler.__self__ for resource in BaseService.get_service('app_svc').application.router.resources()
-                   if 'app' in resource.get_info() for route in resource.get_info()['app'].router.routes()
-                   if route.resource.canonical.endswith('/changes'))
-        return api._api_manager._waiting
+    async def test_a_place_is_free_again_after_an_error(self, start_server, monkeypatch):
+        server = await start_server(live_updates_wait_seconds=60)
+        await server.store_objects()
+        waiting = await wait_for_changes(server, {HEADER_API_KEY: KEYS['red']})
+        assert count_waiting() == 1
+        monkeypatch.setattr(changes_api_manager.ChangesApiManager, 'look', mock.Mock(side_effect=ValueError))
+        assert (await asyncio.wait_for(waiting, 20))[0] == HTTPStatus.INTERNAL_SERVER_ERROR
+        await until(lambda: count_waiting() == 0)
 
     async def test_only_as_many_wait_as_there_are_places(self, start_server):
         """Everybody else gets the changes too, but at once and with the advice to come back later. A place is free again
@@ -234,19 +261,19 @@ class TestPlaces:
         await server.store_objects()
         headers = {HEADER_API_KEY: KEYS['red']}
         waiting = [await wait_for_changes(server, headers) for _ in range(2)]
-        assert self.waiting_requests() == 2
+        assert count_waiting() == 2
         since = (await ask(server, headers))[1]['cursor']
         status, answer = await ask(server, headers, since=since)
         assert status == HTTPStatus.OK and answer['pause'] == changes_api_manager.PAUSE_SECONDS and not answer['operations']
         waiting[0].cancel()
-        await until(lambda: self.waiting_requests() == 1)
+        await until(lambda: count_waiting() == 1)
         waiting.append(await wait_for_changes(server, headers))
         server.get('operations', 'red').name = 'changed'
         status, answer = await ask(server, headers, since=since)
         assert [operation['name'] for operation in answer['operations']] == ['changed']
         for request in waiting[1:]:
             assert 'changed' in json.dumps((await asyncio.wait_for(request, 20))[1])
-        await until(lambda: self.waiting_requests() == 0)
+        await until(lambda: count_waiting() == 0)
 
     @pytest.mark.parametrize('name, otherwise', [
         ('live_updates_max_waiting', changes_api_manager.DEFAULT_MAX_WAITING), ('live_updates_wait_seconds', changes_api_manager.DEFAULT_WAIT_SECONDS)])
@@ -286,7 +313,7 @@ class TestPlaces:
             _, writer = await asyncio.open_connection(server.client.host, server.client.port, limit=1)
             writer.write(request)
             writers.append(writer)
-        await until(lambda: self.waiting_requests() == callers)
+        await until(lambda: count_waiting() == callers)
         if is_gone:
             for writer in writers:
                 writer.transport.abort()
@@ -297,6 +324,6 @@ class TestPlaces:
             await page.follow()
             assert time.monotonic() - started < 10
             assert {link['status'] for link in page.shown['links'].values()} == {number}
-        await until(lambda: self.waiting_requests() == 0)
+        await until(lambda: count_waiting() == 0)
         for writer in writers:
             writer.transport.abort()

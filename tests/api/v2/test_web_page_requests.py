@@ -115,4 +115,5 @@ async def test_what_they_read_by_name_is_there(api_v2_client, api_cookies):
     addresses = sorted((method, address) for method, address in _find_requests(_page_files())[0] if method in ('GET', 'HEAD') and VALUE not in address)
     answers = {(method, address): (await api_v2_client.request(method, address, cookies=api_cookies)).status for method, address in addresses}
     assert {request: status for request, status in answers.items() if status != 200} == {}
-    assert len(answers) >= 18
+    # One less than before: the page with the operations hears of changes and asks no more for /operations/summary
+    assert len(answers) >= 17

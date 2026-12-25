@@ -44,6 +44,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship
+from app.objects.secondclass.c_rule import Rule, RuleAction
 from app.service.app_svc import AppService
 from app.service.auth_svc import HEADER_API_KEY, AuthService
 from app.service.contact_svc import ContactService
@@ -96,7 +97,8 @@ class Server:
     async def store_objects(self):
         executor = Executor(name='sh', platform='linux', command='id')
         ability = Ability(ability_id=NAME, name=NAME, tactic='discovery', technique_id='T0', technique_name=NAME, executors=[executor])
-        adversary, source = Adversary(adversary_id=NAME, name=NAME, atomic_ordering=[NAME]), Source(id=NAME, name=NAME)
+        adversary, seed = Adversary(adversary_id=NAME, name=NAME, atomic_ordering=[NAME]), Fact(trait=NAME, value='seed', source=NAME)
+        source = Source(id=NAME, name=NAME, facts=[seed], rules=[Rule(RuleAction.DENY, trait=NAME)], relationships=[Relationship(source=seed, edge=NAME)])
         planner = Planner(planner_id=NAME, name=NAME, module='app.planners.atomic', params={}, description=NAME)
         parts = dict(adversary=adversary, planner=planner, source=source)
         objective = Objective(id=NAME, name=NAME, goals=[Goal()])
@@ -154,9 +156,13 @@ class Server:
 class Page:
     """Loads everything once and then only what has changed, as a page of the web interface does."""
 
+    # What an answer has apart, only for the operation of the page -> where that has it, and its id
+    PARTS = dict(adversaries=('adversary', 'adversary_id'), sources=('source', 'id'))
+
     def __init__(self, server, team='red', operation=None):
         self.server, self.team, self.operation = server, team, operation
         self.cursor, self.answers, self.loaded, self.ids = None, [], 0, {}
+        self.changed_at, self.is_below_old = None, False  # whether to ask again for what is worked out from the operation, as its report
 
     async def ask(self, **fields):
         status, answer = await self.server.request('POST', '/api/v2/changes', self.team, json=dict(
@@ -179,16 +185,28 @@ class Page:
         return shown
 
     def _take(self, kind, shown):
-        """What the page keeps of an object: not the parts that it gets by themselves, and the progress only of its operation."""
-        left_out = {'chain', 'host_group', 'links_total'} if kind == 'operations' else {'links'}
+        """What the page keeps of an object: not the parts that it gets by themselves, and the progress and the whole profile and
+        fact source only of its operation. Of the facts in them not the score and the finders, which no page shows there."""
+        def shorten(holders):
+            return [dict(holder, facts=[{name: value for name, value in fact.items() if name not in Fact.UNNOTED} for fact in holder['facts']])
+                    if 'facts' in holder else holder for holder in holders]
+
+        left_out = {'chain', 'host_group', 'links_total', 'changed_at'} if kind == 'operations' else {'links'}
+        parts = {}
         if kind == 'operations' and shown['id'] != self.operation:
             left_out.add('progress')
-        return {name: value for name, value in shown.items() if name not in left_out}
+            parts = {part: {key: shown[part][key] for key in (name, 'name')} for part, name in self.PARTS.values() if shown[part]}
+        elif kind == 'operations':
+            parts = dict(source=shown['source'] and shorten([shown['source']])[0],
+                         progress=dict(shown['progress'], goals=shorten(shown['progress'].get('goals', []))))
+        return dict({name: value for name, value in shown.items() if name not in left_out}, **parts)
 
     async def load(self):
+        """The first question after that gets an answer at once."""
         self.loaded += 1
         self.cursor = (await self.ask(since=None))['cursor']
         self.shown, self.ids = await self.read(), {}
+        await self.follow()
 
     async def follow(self):
         """Take over all changes that there are, up to the first answer that says there are no more."""
@@ -204,7 +222,13 @@ class Page:
     def _take_over(self, answer):
         for operation in answer['operations']:
             if operation['id'] == self.operation:
-                self.links_total = operation['links_total']
+                self.is_below_old |= operation['changed_at'] != self.changed_at or bool(answer['links'] or answer['host_group'])
+                self.links_total, self.changed_at = operation['links_total'], operation['changed_at']
+                known = self.shown['operations'].get(self.operation, {})
+                operation['progress'] = dict(known.get('progress', {}), **operation['progress'])
+                for kind, (part, name) in self.PARTS.items():
+                    if operation[part]:
+                        operation[part] = next((whole for whole in (*answer[kind], known.get(part) or {}) if whole.get(name) == operation[part][name]), None)
             self.shown['operations'][operation['id']] = self._take('operations', operation)
         for kind, name in (('agents', 'paw'), ('host_group', 'paw'), ('links', 'id')):
             self.shown[kind].update({obj[name]: obj for obj in answer[kind]})
@@ -218,7 +242,8 @@ class Page:
                 return False
             self.shown[kind] = {name: self.shown[kind][name] for name in names}
         if self.operation in self.shown['operations']:
-            return self.links_total == len(self.shown['links'])
+            has_parts = all(self.shown['operations'][self.operation][part] is not None for part, _ in self.PARTS.values())
+            return has_parts and self.links_total == len(self.shown['links'])
         self.shown.update(links={}, host_group={})
         return True
 

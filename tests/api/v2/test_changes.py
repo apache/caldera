@@ -30,22 +30,28 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+import marshmallow as ma
 import pytest
 from aiohttp import FormData
 
 from app.api.rest_api import RestApi
 from app.api.v2 import make_app
+from app.api.v2.handlers import changes_api
 from app.api.v2.managers import changes_api_manager
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
+from app.objects.c_source import Adjustment
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_goal import Goal
 from app.utility.base_object import BaseObject, ChangeClock
 from app.utility.base_world import BaseWorld
 from tests.api.v2.changes_page import NAME, Page, until
 
 RUN = Operation.run  # the fixtures replace it
+LOOKS = [(module, module.LOOK_SECONDS) for module in (changes_api, changes_api_manager)]  # and this too
 TEAM = 'red'  # the operation, its agent and its link have this name too
 EXECUTOR = dict(name='sh', platform='linux', command='id')
 ABILITY = dict(name='new', tactic='discovery', technique_id='T1', technique_name='new', executors=[EXECUTOR])
@@ -134,6 +140,11 @@ LEGACY_EXEMPT = {
     'POST operation_report': 'only reads',
     'POST result': 'only reads',
     'POST task': 'gives a command to an agent without an operation, which no answer about changes shows',
+}
+LISTS_BY_HAND = {
+    'Planner.stopping_conditions': 'a person writes a few into a file',
+    'Planner.ignore_enforcement_modules': 'a person writes a few into a file',
+    'Objective.goals': 'a person writes a few. The test makes the facts that meet them many',
 }
 BELOW = ('/steps', '/hosts', '/links', '/links/{link_id}', '/links/{link_id}/result')  # what else a page shows of an operation
 
@@ -230,35 +241,40 @@ class TestEveryChange:
             status, answer = await send(server, request_line)
             assert status < 300, (request_line, answer)
             for page, shown in [(page, await page.read()) for page in pages]:
-                if shown != page.shown or page.operation and await read_below(server) != below:
+                is_below_old = page.operation and await read_below(server) != below
+                if shown != page.shown or is_below_old:
                     changing.add(request_line)
-                    if not await is_told(page) or page.shown != shown or page.loaded > 1:
+                    if not await is_told(page) or page.shown != shown or page.loaded > 1 or is_below_old and TEAM in shown['operations'] and not page.is_below_old:
                         wrong.append((request_line, page.operation))
         assert wrong == []
         assert len(changing) >= 29, changing
 
     async def test_attributes(self, patient_server):
-        """Each attribute of an operation, a link and an agent, and of the objects that they hold, gets another value."""
+        """Each attribute of an operation, a link, an agent, a profile, a fact source and an objective, and of the objects that
+        they hold, gets another value. The page also hears of it when only something shows it that the server works out from the operation, as its report."""
         server = await patient_server()
         operation = server.get('operations', TEAM)
         pages = [await make_page(server), await make_page(server, operation=None)]
-        shown_attributes, wrong = set(), []
-        for obj in (operation, operation.chain[0], operation.agents[0]):
+        shown_attributes, shown_below, wrong = set(), set(), []
+        for obj in (operation, operation.chain[0], operation.agents[0], operation.adversary, operation.source, operation.objective):
             for holder, name in list(attributes(obj)):
                 where = '%s: %s.%s' % (type(obj).__name__, type(holder).__name__, name)
                 for value in other_values(getattr(holder, name)):
                     old = getattr(holder, name)
                     for new in (value, old):
+                        below = await read_below(server)
                         setattr(holder, name, new)
                         for page in pages:
-                            shown = await read_or_none(page)
-                            if shown not in (None, page.shown):
-                                shown_attributes.add(where)
-                                if not await is_told(page) or page.shown != shown:
+                            shown, page.is_below_old = await read_or_none(page), False
+                            is_below_old = shown and page.operation in shown['operations'] and await read_below(server) != below
+                            if shown not in (None, page.shown) or is_below_old:
+                                (shown_below if shown == page.shown else shown_attributes).add(where)
+                                if not await is_told(page) or page.shown != shown or is_below_old and not page.is_below_old:
                                     wrong.append((where, page.operation))
                                     await page.load()
         assert wrong == []
-        assert len(shown_attributes) >= 131, shown_attributes
+        assert len(shown_attributes) >= 168, shown_attributes
+        assert len(shown_below) >= 1, shown_below
 
 
 def attributes(obj):
@@ -383,6 +399,20 @@ class TestLife:
             assert await is_told(page)
             assert page.shown['agents'][TEAM]['status'] == 'dead'
 
+    @pytest.mark.parametrize('kind', ['agents', 'host_group'])
+    async def test_an_agent_that_is_silent_and_only_in_one_list(self, patient_server, kind):
+        """No operation is open that has it, or it was deleted and is still in the open one."""
+        server = await patient_server()
+        if kind == 'host_group':
+            server.data_svc.ram['agents'].remove(server.get('agents', TEAM))
+        page = await make_page(server, TEAM if kind == 'host_group' else None)
+        waiting = asyncio.create_task(is_told(page))
+        await asyncio.sleep(0.1)
+        assert not waiting.done()
+        with mock.patch('app.objects.c_agent.datetime', mock.Mock(wraps=datetime, now=lambda zone: datetime.now(zone) + timedelta(days=1))):
+            assert await waiting
+            assert page.shown[kind][TEAM]['status'] == 'dead' and page.shown == await page.read()
+
 
 async def agrees(page):
     """The page follows until it shows what the other routes show. Other tasks may change something between two answers."""
@@ -416,6 +446,22 @@ class TestNothingIsLost:
             assert await is_told(page)
         assert page.shown == await page.read()
         assert page.shown['operations'][TEAM]['name'] == operation.name
+
+    async def test_what_comes_and_goes_while_the_page_loads(self, patient_server):
+        """The lists that the page has loaded still have it, and the ids are the same as before the page began."""
+        server = await patient_server()
+        page = Page(server, TEAM, operation=TEAM)
+        page.cursor = (await page.ask(since=None))['cursor']
+        gone = dict(operations=Operation(id='gone', name='gone', access=BaseWorld.Access.RED), agents=Agent(paw='gone', group='gone'))
+        gone['agents'].access = BaseWorld.Access.RED
+        for obj in gone.values():
+            obj.store(server.data_svc.ram)
+        page.shown = await page.read()
+        assert all('gone' in page.shown[kind] for kind in gone)
+        for kind, obj in gone.items():
+            server.data_svc.ram[kind].remove(obj)
+        assert await is_told(page)
+        assert page.shown == await page.read()
 
     async def test_a_break_in_the_connection(self, patient_server):
         """The page has not got the answer, or has given up waiting, and asks with the same marker again."""
@@ -460,6 +506,24 @@ class TestNothingIsLost:
                 assert await is_told(page)
                 assert [link['id'] for link in page.answers[-1]['links']] == ['link-0']
             assert page.shown == await page.read()
+
+    @pytest.mark.parametrize('is_saved', [True, False], ids=['stopped', 'killed'])
+    async def test_a_marker_of_an_earlier_start(self, start_server, is_saved):
+        """The clock has gone on as usual, so only the start tells that the marker is none of this server. After a kill the state is
+        older than what the page has seen."""
+        first = await start_server(live_updates_wait_seconds=60)
+        await first.store_objects()
+        page = await make_page(first)
+        await first.data_svc.save_state()
+        first.get('operations', TEAM).chain[0].output = 'after the state was saved'
+        assert await is_told(page)
+        if is_saved:
+            await first.data_svc.save_state()
+        page.server = second = await start_server(live_updates_wait_seconds=60)
+        await second.data_svc.restore_state()
+        assert await is_told(page)
+        assert page.loaded == 2 and page.shown == await page.read()
+        assert ('after' in page.shown['links'][TEAM]['output']) == is_saved
 
     async def test_a_clock_that_is_set_back(self, patient_server):
         server = await patient_server()
@@ -532,14 +596,91 @@ class TestNothingIsLost:
         assert {link['id'] for answer in page.answers for link in answer['links']} == {link.id for link in operation.chain}
 
 
+def lists_of(operation):
+    """Each list that an operation shows, by itself or in one of its parts -> (its holder, its name)."""
+    for holder in (operation, *(getattr(operation, name) for name in operation._get_shown_parts())):
+        for name, field in holder.schema.fields.items():
+            if isinstance(field, ma.fields.List):
+                yield holder, field.attribute or name
+
+
 class TestOnlyWhatChanged:
 
     async def test_one_result_among_many_steps(self, server):
-        operation, page = add_links(server, 500), await make_page(server)
+        """Nothing else comes with it, however long the lists of the operation are."""
+        operation, long = add_links(server, 500), set()
+        examples = dict(adjustments=Adjustment(NAME, NAME, NAME, 1), tags=NAME)
+        for holder, name in lists_of(operation):
+            where = '%s.%s' % (type(holder).__name__, name)
+            if where not in LISTS_BY_HAND:
+                setattr(holder, name, [*(getattr(holder, name) or [examples[name]])] * 2000)
+                long.add(where)
+        assert len(long) >= 7, long
+        goal, facts = operation.objective.goals[0], [Fact(trait=NAME, value='value %s' % number, source=TEAM) for number in range(2001)]
+        goal.target, goal.value, goal.operator = NAME, 'value', 'in'
+        operation.objective.completed(facts[:2000])
+        assert len(goal.met_by) == 2000
+        page = await make_page(server)
+        for part, names in dict(adversary=['atomic_ordering'], source=['facts', 'rules', 'relationships']).items():
+            assert all(len(page.shown['operations'][TEAM][part][name]) == 2000 for name in names)
         operation.chain[250].set_result(0, 0)
         answer = await page.ask()
         assert [link['id'] for link in answer['links']] == [operation.chain[250].id]
         assert len(json.dumps(answer)) < 20000
+        operation.source.facts[0].value = operation.adversary.name = 'new'
+        for goal_facts in (facts, facts[1:]):
+            operation.objective.completed(goal_facts)
+            await page.follow()
+            assert page.loaded == 1 and page.shown == await page.read()
+            assert len(page.shown['operations'][TEAM]['progress']['goals'][0]['facts']) == len(goal_facts)
+        facts[5].value = 'value corrected by hand'
+        await page.follow()
+        assert page.loaded == 1 and page.shown == await page.read()
+
+    async def test_a_goal_is_checked_again_and_again(self, patient_server):
+        """The server does so while the operation runs. Only another result is news."""
+        server = await patient_server()
+        objective, one = server.get('operations', TEAM).objective, [Fact(trait=NAME, value=NAME, source=TEAM)]
+        objective.goals = [Goal(target=NAME, value=NAME, count=2)]
+        page = await make_page(server)
+        for facts, is_news in ((one, True), (one, False), (one * 2, True), (one * 2, False), (one, False), (None, False)):
+            before = objective.last_change()
+            objective.completed(facts)
+            assert (objective.last_change() > before) == is_news, facts
+            if is_news:
+                assert await is_told(page) and page.shown == await page.read()
+        assert objective.goals[0].achieved
+
+    async def test_the_shipped_numbers_keep_the_promise(self, server, monkeypatch):
+        """A change is told within about a second, and no answer keeps the server busy for long, however much has changed."""
+        for module, seconds in LOOKS:
+            monkeypatch.setattr(module, 'LOOK_SECONDS', seconds)
+        operation, page = add_links(server, 1000), await make_page(server)
+        waiting = asyncio.create_task(page.ask())
+        await asyncio.sleep(0.1)
+        operation.chain[1].output = 'new'
+        started = time.monotonic()
+        assert len((await waiting)['links']) == 1
+        assert time.monotonic() - started < 0.9
+        for link in operation.chain:
+            link.output = 'newer'
+        page.answers = []
+        await page.follow()
+        assert page.shown == await page.read()
+        assert max(len(json.dumps(answer)) for answer in page.answers) < 300000 < len(json.dumps(page.shown['links']))
+
+    async def test_a_new_reason_why_a_step_has_no_command(self, patient_server):
+        """Only the report of the operation shows it, so the page has to hear that it is another one now."""
+        server = await patient_server()
+        operation = server.get('operations', TEAM)
+        operation.chain = []
+        page = await make_page(server)
+        for text in ('one', 'two'):
+            page.is_below_old = False
+            operation.note_step(None, NAME, TEAM, 'value_missing', text)
+            assert text in json.dumps((await read_below(server))['/steps'])
+            assert await is_told(page)
+            assert page.is_below_old and page.shown == await page.read()
 
     async def test_facts_that_many_steps_have_used(self, server):
         """A result changes the score of the facts that its step has used. That is no news about the other steps."""

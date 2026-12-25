@@ -84,11 +84,10 @@ class Goal(BaseObject):
 
     def satisfied(self, all_facts=None):
         met_by = [fact for fact in (all_facts or []) if self.target == fact.trait and self._is_met_by(fact.value)]
-        if len(met_by) >= self.count:
-            self.achieved = True
-            self.met_by = met_by
-        elif all_facts is not None and not self.achieved:
-            self.met_by = met_by
+        is_met = len(met_by) >= self.count
+        # This is asked again and again, so only another result is set: to set an attribute is a change of the goal
+        if (is_met or all_facts is not None and not self.achieved) and (is_met, met_by) != (self.achieved, list(self.met_by)):
+            self.achieved, self.met_by = is_met, met_by
         return self.achieved
 
     @property

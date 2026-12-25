@@ -30,16 +30,20 @@ import marshmallow as ma
 import pytest
 
 from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
+from app.objects.c_objective import Objective
 from app.objects.c_operation import Operation
+from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_visibility import Visibility
 from app.utility.base_object import BaseObject, ChangeClock
 
 ROOT = Path(__file__).resolve().parents[2]
-WATCHED = (Operation, Agent, Link, Visibility)  # what a page shows while it changes
+WATCHED = (Operation, Agent, Link, Visibility, Adversary, Source, Objective, Goal)  # what a page shows while it changes
 IN_PLACE = {'add', 'append', 'clear', 'discard', 'extend', 'insert', 'pop', 'popitem', 'remove', 'reverse', 'setdefault', 'sort', 'update'}
 EXEMPT = {
     'task links': 'no answer about changes shows the own links of an agent',

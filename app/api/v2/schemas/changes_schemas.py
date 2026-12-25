@@ -17,8 +17,10 @@
 
 import marshmallow as ma
 
+from app.objects.c_adversary import AdversarySchema
 from app.objects.c_agent import AgentSchema
 from app.objects.c_operation import OperationSchema
+from app.objects.c_source import SourceSchema
 from app.objects.secondclass.c_link import LinkSchema
 
 KINDS = ('operations', 'agents')
@@ -42,6 +44,15 @@ class ChangedOperationSchema(OperationSchema):
     class Meta:
         exclude = OPERATION_PARTS
 
+    # These can be long and seldom change. An answer has all of the profile and the fact source once, apart: see ChangesSchema.
+    progress = ma.fields.Function(lambda operation: operation.usage, metadata=dict(
+        description='As in the operation. The `goals`, with the facts that meet them, are there only for the named operation, and only if '
+                    'they have changed. That another step has found such a fact too is no change.'))
+    adversary = ma.fields.Nested(AdversarySchema(only=['adversary_id', 'name']), dump_only=True)
+    source = ma.fields.Nested(SourceSchema(only=['id', 'name']), dump_only=True)
+    changed_at = ma.fields.Integer(dump_only=True, metadata=dict(
+        description='Higher after each change of the operation, also one that only `/operations/{id}/steps` shows, such as the reason why '
+                    'a step has no command.'))
     links_total = ma.fields.Integer(dump_only=True, metadata=dict(description='The number of links that the operation has now.'))
 
 
@@ -58,20 +69,29 @@ class ChangedIdsSchema(ma.Schema):
 
 
 class ChangesSchema(ma.Schema):
+    access = ma.fields.List(ma.fields.String(), metadata=dict(
+        description='The kinds of access that the caller has now. When they are not the same as before, for example because somebody else has '
+                    'logged in, a page starts anew.'))
     cursor = ma.fields.String(metadata=dict(description='To send as `since` with the next request.'))
     reset = ma.fields.Boolean(metadata=dict(
         description='True if `since` was missing or is of an earlier start of the server: load everything again, then go on with `cursor`.'))
     more = ma.fields.Boolean(metadata=dict(description='True if there are more changes than one answer holds: ask again at once.'))
     pause = ma.fields.Integer(metadata=dict(description='Seconds to wait before the next request, because too many callers wait here.'))
     operations = ma.fields.List(ma.fields.Nested(ChangedOperationSchema), metadata=dict(
-        description='The operations that have changed, and always the named one. The `progress` of another one, and which of its '
-                    'goals are achieved, are as of its last change: a result of a link is no change of the operation.'))
+        description='The operations that have changed, and always the named one. The `progress` of another one is as of its last change: a '
+                    'result of a link is no change of the operation.'))
     links = ma.fields.List(ma.fields.Nested(LinkSchema), metadata=dict(description='The links of the named operation that have changed.'))
     host_group = ma.fields.List(ma.fields.Nested(ChangedAgentSchema), metadata=dict(
         description='The agents of the named operation that have changed.'))
+    adversaries = ma.fields.List(ma.fields.Nested(AdversarySchema), metadata=dict(
+        description='The profile of the named operation, if it has changed. The operation itself only tells which one it has: a caller '
+                    'that knows another one loads the operation again.'))
+    sources = ma.fields.List(ma.fields.Nested(SourceSchema), metadata=dict(
+        description='The same for its fact source. That another step has changed the score of a fact is no change.'))
     agents = ma.fields.List(ma.fields.Nested(ChangedAgentSchema), metadata=dict(
         description='The agents that have changed, of those that the caller may see.'))
     ids = ma.fields.Nested(ChangedIdsSchema, metadata=dict(
-        description='Everything that is there now, if that is not the same as at `since` or if the named operation is not among it. '
+        description='Everything that is there now, if that is not the same as at `since`, if `since` is the first one that the caller has got, '
+                    'or if the named operation is not among it. '
                     'When `more` is false and the caller does not know one of these, or has not as many links as `links_total`, it '
                     'loads everything again.'))

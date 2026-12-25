@@ -199,13 +199,21 @@ class Operation(FirstClassObjectInterface, BaseObject):
         seconds = (end.replace(tzinfo=timezone.utc) - self.start.replace(tzinfo=timezone.utc)).total_seconds()
         return max(0, int(seconds // 60))
 
+    def last_change(self) -> int:
+        """Also that of the goals of its objective, which it shows with the facts that meet them."""
+        return max(super().last_change(), self.objective.last_change() if self.objective else 0)
+
+    @property
+    def usage(self) -> dict:
+        """What was used of the limits."""
+        return dict(steps_used=self.steps_used, minutes_used=self.minutes_used)
+
     @property
     def progress(self) -> dict:
         """What was used of the limits and, for each goal in the order of the objective, the facts that met it."""
         proof = FactSchema(many=True, only=['trait', 'value', 'source', 'links', 'collected_by'])
-        return dict(steps_used=self.steps_used, minutes_used=self.minutes_used,
-                    goals=[dict(target=goal.target, achieved=goal.achieved, facts=proof.dump(goal.met_by))
-                           for goal in (self.objective.goals if self.objective else [])])
+        return dict(self.usage, goals=[dict(target=goal.target, achieved=goal.achieved, facts=proof.dump(goal.met_by))
+                                       for goal in (self.objective.goals if self.objective else [])])
 
     def __init__(self, name, adversary=None, agents=None, id='', jitter='2/8', source=None, planner=None,
                  state='running', autonomous=True, obfuscator='plain-text', group=None, auto_close=True, visibility=50,
