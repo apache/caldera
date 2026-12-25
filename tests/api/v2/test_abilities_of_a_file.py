@@ -212,6 +212,15 @@ class TestAbilitiesOfAFile:
             assert answer.status == (HTTPStatus.OK if reader == access else HTTPStatus.FORBIDDEN)
         assert json.loads(Path('data/owner_store').read_text()) == {'data/abilities/discovery/from-the-api.yml': access.name}
 
+    @pytest.mark.parametrize('access', KEYS)
+    async def test_what_is_loaded_again_stays_with_its_team(self, send, access):
+        """Also what is not in memory, as after a start with a damaged file that somebody has repaired since."""
+        assert (await send([ability('one'), ability('two')], access=access)).status == HTTPStatus.OK
+        before = everything()
+        del BaseService.get_service('data_svc').ram['abilities'][0]
+        await look_for_changed_files()
+        assert everything() == before
+
     async def test_nobody_sends_a_file_without_a_login(self, refused):
         await refused(AS_SHOWN, access=None, status=HTTPStatus.UNAUTHORIZED)
 
