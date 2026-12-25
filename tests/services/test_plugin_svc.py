@@ -248,6 +248,7 @@ FILES = {
     'payloads/built': 'program',
     'payloads/deep/secret.exe.xored': 'program',
 }
+WITHOUT_PARTS = "description = address = ''\nlive = ('on', 'off')\n\n\nasync def enable(services):\n    pass\n"  # hook.py of another plugin
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(inspect.getfile(Plugin))))
@@ -1221,9 +1222,17 @@ class TestInUse:
         assert users and all(user.source.facts for user in users)
         assert [kind for kind, objects in core_objects().items() if any(getattr(obj, 'plugin', '') == 'demo' for obj in objects)] in ([], ['plugins'])
 
-    async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, tmp_path, monkeypatch):
-        """Whatever an agent can download only while the plugin is on keeps it on, for a step and for a waiting link."""
+    async def test_every_payload_that_only_it_can_give(self, plugin_svc, demo, add_plugin, tmp_path, monkeypatch):
+        """Whatever an agent can download only while the plugin is on keeps it on, for a step and for a waiting link. Everything else does not,
+        also what another plugin gives in the same ways."""
         ram, file_svc = BaseService.get_service('data_svc').ram, BaseService.get_service('file_svc')
+        before = {*file_svc.special_payloads}
+        await add_plugin('another', **{'payloads/theirs': 'program', 'hook.py': WITHOUT_PARTS, 'data/payloads/another.yml': '''
+standard_payloads: {theirs: {id: b0000000-0000-4000-8000-000000000006}}
+special_payloads: {theirs.sh: {id: b0000000-0000-4000-8000-000000000007, service: file_svc, function: find_file_path}}
+extensions: {.theirs: app.service.file_svc.FileSvc}
+'''})
+        assert {*file_svc.special_payloads} - before == {'theirs.sh', '.theirs'}
         for name in ('mine', 'mine.exe'):
             (tmp_path / 'data/payloads').mkdir(parents=True, exist_ok=True)
             (tmp_path / 'data/payloads' / name).write_text('my own')
@@ -1267,7 +1276,7 @@ class TestInUse:
 
     @pytest.mark.parametrize('line', ['from plugins.demo.app.parts import DemoService', 'from plugins.demo.app import parts', 'import plugins.demo.app.parts as x'])
     async def test_other_plugin_that_imported_its_code(self, plugin_svc, demo, add_plugin, line):
-        user = await add_plugin('user', **{'hook.py': line + "\ndescription = address = ''\nlive = ('on', 'off')\n\n\nasync def enable(services):\n    pass\n"})
+        user = await add_plugin('user', **{'hook.py': line + '\n' + WITHOUT_PARTS})
         with pytest.raises(PluginChangeRefused) as e:
             await plugin_svc.switch(demo, False)
         assert e.value.details == dict(reasons=['plugin "user" uses code of it'])
@@ -1275,7 +1284,7 @@ class TestInUse:
         assert await plugin_svc.switch(demo, False) == dict(saved=True, reasons=[])
 
     async def test_other_plugin_that_names_its_parser(self, plugin_svc, demo, add_plugin):
-        user = await add_plugin('user', **{'hook.py': "description = address = ''\nlive = ('on', 'off')\n\n\nasync def enable(services):\n    pass\n"})
+        user = await add_plugin('user', **{'hook.py': WITHOUT_PARTS})
         parsers = [Parser('plugins.demo.app.parts', [])]
         BaseService.get_service('data_svc').ram['abilities'].append(by_ability(plugin=user.name, executors=[Executor(name='sh', platform='linux', parsers=parsers)]))
         with pytest.raises(PluginChangeRefused) as e:

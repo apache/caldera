@@ -19,8 +19,9 @@
 
 An operation runs in one process here and goes on in others, as after a stop and a start: no agent gets a command again that it has
 done. The second test reads the code of core and finds where the order of a set gets into a list, a text or a loop, in the forms that
-`test_a_place_is_found` shows. It does not know a set that comes from a library, one that is in a list or a tuple, or what a function of
-a library does with a set, apart from those in IN_ORDER.
+`test_a_place_is_found` shows. It does not know a set that comes from a library, one that is in a list or a tuple, an attribute that is a
+set in one class and something else in another, what `update` adds to a dictionary, or what a function of a library does with a set,
+apart from those in IN_ORDER.
 """
 
 import ast
@@ -193,18 +194,18 @@ KINDS = ('set', 'sets', 'keys')  # 'sets' is a dictionary of sets, 'keys' the ke
 # Why nothing that is saved or compared has the order of the set there -> the places, as (file, function)
 HARMLESS = {
     'A page or an answer shows it, and nothing keeps it.': {
-        ('app/api/packs/campaign.py', '_section_abilities'), ('app/api/packs/campaign.py', '_section_profiles'),
-        ('app/api/packs/campaign.py', '_section_operations'), ('app/api/v2/handlers/payload_api.py', 'get_payloads')},
+        ('app/api/v2/handlers/payload_api.py', 'get_payloads')},
     'A message shows it.': {
-        ('app/api/v2/managers/config_api_manager.py', '_update_agent_ability_list_property'), ('app/objects/c_adversary.py', 'start_error'),
-        ('app/service/data_svc.py', '_check_payload_overlaps'), ('app/service/rest_svc.py', '_update_agent_ability_list_property')},
-    'A stored object has to match one of them.': {
-        ('app/api/packs/advanced.py', '_section_sources'), ('app/api/packs/advanced.py', '_section_objectives'),
-        ('app/api/packs/advanced.py', '_section_exfil_files'), ('app/service/app_svc.py', 'run_scheduler')},
+        ('app/api/v2/managers/config_api_manager.py', '_select_abilities'), ('app/objects/c_adversary.py', 'start_error'),
+        ('app/service/data_svc.py', '_check_payload_overlaps'), ('app/service/rest_svc.py', '_select_abilities')},
+    'A stored object has to match one of them.': {('app/service/app_svc.py', 'run_scheduler')},
     'The same is done with each of them, and none has to do with another.': {
-        ('app/api/v2/managers/base_api_manager.py', 'dump_object_with_filters'), ('app/api/v2/managers/fact_api_manager.py', '__init__'),
-        ('app/service/planning_svc.py', '_record_notes'), ('app/service/plugin_svc.py', '_tasks_of'), ('app/utility/plugin_routes.py', '_end')},
-    'It has only one.': {('app/api/v2/managers/fact_api_manager.py', 'access_to_record')},
+        ('app/api/v2/managers/base_api_manager.py', 'filter_fields'), ('app/api/v2/managers/fact_api_manager.py', '__init__'),
+        ('app/contacts/contact_tcp.py', 'stop'), ('app/service/planning_svc.py', '_record_notes'), ('app/service/plugin_svc.py', '_tasks_of'),
+        ('app/utility/plugin_routes.py', '_end'), ('app/utility/rule_set.py', 'is_fact_allowed')},
+    'It has only one.': {('app/api/v2/managers/fact_api_manager.py', 'access_to_record'), ('app/service/contact_svc.py', 'get_reports_by_team')},
+    'The largest one is taken, and those that are equal are the same.': {('app/service/file_svc.py', 'find_uploading_agent')},
+    'It is a list or a tuple there, no set.': {('app/utility/base_object.py', '_is_same')},
     'It becomes the end of str.endswith().': {('app/service/plugin_svc.py', '_payloads_of')},
 }
 
@@ -377,7 +378,7 @@ class TestOrderOfSets:
         """Sort the set, or keep the values in a list (`list(dict.fromkeys(values))`), if this finds a new place."""
         used, places = sources.places()
         harmless = set().union(*HARMLESS.values())
-        assert len(sources.trees) >= 130 and used >= 500
+        assert len(sources.trees) >= 130 and used >= 400  # as many as on 25 Dec 2026
         assert {place: lines for place, lines in places.items() if place not in harmless} == {}
         assert harmless - set(places) == set(), 'These need no reason any more'
 

@@ -714,18 +714,21 @@ class TestStepsReport:
     async def test_a_value_that_came_into_the_source_later_was_not_known_at_the_start(self, world, planning_svc, data_svc, known, origin):
         operation = await world(['copy'], facts=known)
         operation.steps_at_start = await operation._describe_steps(data_svc)
-        facts = [dict(trait='file.name', value='late'), dict(trait='file.target', value='known')]
-        await data_svc.store(Source.load(dict(id=operation.source.id, name='source', facts=facts)))
-        await run_atomic(operation, planning_svc)
-        values = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
-        expected = {('late', 'imported'), ('known', origin)}
-        assert {(value['value'], value['from']) for value in values} == expected
-        await data_svc.remove('sources', dict(id=operation.source.id))
-        for _ in range(2):  # the second time as after a restart, when the operation stores its copy
-            operation.chain[0].used = await operation.all_facts()
-            values = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
-            assert {(value['value'], value['from']) for value in values} == expected, 'the operation goes on without the fact source'
-            await operation._init_source()
+        expected = {('known', origin)}
+        for late in ('late', 'later'):  # the second time the fact source is made again, and has one more
+            expected.add((late, 'imported'))
+            facts = [*(dict(trait='file.name', value=value) for value, _ in sorted(expected) if value != 'known'), dict(trait='file.target', value='known')]
+            await data_svc.store(Source.load(dict(id=operation.source.id, name='source', facts=facts)))
+            if not operation.chain:
+                await run_atomic(operation, planning_svc)
+                values = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
+                assert {(value['value'], value['from']) for value in values} == expected
+            await data_svc.remove('sources', dict(id=operation.source.id))
+            for _ in range(2):  # the second time as after a restart, when the operation stores its copy
+                operation.chain[0].used = await operation.all_facts()
+                values = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
+                assert {(value['value'], value['from']) for value in values} == expected, 'the operation goes on without the fact source'
+                await operation._init_source()
         operation.chain[0].used = [Fact('file.target', 'known', source=operation.id, origin_type=OriginType.USER)]
         value, = (await report_of(operation, data_svc))['steps'][0]['runs'][0]['values']
         assert value['from'] == 'user', 'typed into the operation, although the source has the same value'
