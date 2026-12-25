@@ -213,7 +213,8 @@ class TestRequirements:
 
     @pytest.mark.parametrize('way', ways_to_install())
     def test_the_steps_install_what_the_plugins_that_are_on_need(self, way):
-        needed = {(plugin, name) for plugin in ENABLED for name in plugin_lists()[plugin]}
+        plugins = plugin_lists()
+        needed = {(plugin, name) for plugin in ENABLED for name in plugins[plugin]}
         assert len(needed) >= 7 and set(LEFT_OUT) <= needed  # as many as on 24 Dec 2026
         lists, packages = named_by(ways_to_install()[way])
         found = {canonicalize_name(entry.name) for entry in packages}.union(*map(listed, lists))
