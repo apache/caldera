@@ -19,8 +19,7 @@
 
 module.exports = {
     plugins: [
-        "html",
-        "jinja2"
+        "html"
     ],
     extends: "airbnb-base",
     env: {
