@@ -42,6 +42,7 @@ from app.service.data_svc import DataService, OWNER_STORE
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.service.rest_svc import RestService
+from app.utility.base_object import ChangeClock
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -194,6 +195,11 @@ class TestObjectWithoutAFile:
 
 class TestChangeThatFails:
     """A change that is refused, or that the disk does not take, leaves all of the stored objects as it was, also what is not shown."""
+
+    @pytest.fixture(autouse=True)
+    def no_notes_of_changes(self, monkeypatch):
+        """A value that is set and put back is noted as a change, and is the same value."""
+        monkeypatch.setattr(ChangeClock, 'next_moment', lambda: 0)
 
     @staticmethod
     def _state(stored):

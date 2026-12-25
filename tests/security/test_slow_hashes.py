@@ -78,7 +78,7 @@ def methods_for_a_request(api_v2_client, auth_svc):
     key and the login form of a caller who is not signed in, and returns the refusal, if any."""
     async def _call(method, parameters, key, form):
         policy = mock.AsyncMock(identify=mock.AsyncMock(return_value=None))
-        request = mock.Mock(headers=key, post=mock.AsyncMock(return_value=form), app=api_v2_client.app,
+        request = mock.Mock(headers=key, cookies={}, post=mock.AsyncMock(return_value=form), app=api_v2_client.app,
                             config_dict=ChainMap({IDENTITY_KEY: policy}, api_v2_client.app))
         try:
             await method(**{name: request if name == 'request' else 'app' for name in parameters})

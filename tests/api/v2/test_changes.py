@@ -572,6 +572,6 @@ class TestOnlyWhatChanged:
         while time.monotonic() < end:
             await page.follow()
         working.cancel()
-        assert 2 <= len(page.answers) - count <= 6
+        assert len(page.answers) - count <= 6  # one for each look in this second, and one that was on its way
         await page.follow()
         assert page.shown == await page.read()

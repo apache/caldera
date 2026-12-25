@@ -62,13 +62,19 @@ class TestConfigValidator(unittest.TestCase):
             self.assertEqual(self.check(VALID.replace('port: 8888', f'port: {value}')), [])
 
     def test_positive_integer_settings(self):
-        for field in ('client_max_size_mb', 'api_upload_max_size_mb'):
+        for field in ('client_max_size_mb', 'api_upload_max_size_mb', 'live_updates_wait_seconds'):
             for value in ('0', '-1', 'false', '1.2'):
                 with self.subTest(field=field, value=value):
                     self.assertEqual(self.check(VALID + f'{field}: {value}\n')[0].field, field)
         for value in ('0', '-1', 'false', '1.2'):
             with self.subTest(field='ability_refresh', value=value):
                 self.assertEqual(self.check(VALID.replace('ability_refresh: 60', f'ability_refresh: {value}'))[0].field, 'ability_refresh')
+
+    def test_a_limit_that_may_be_nothing(self):
+        self.assertEqual(self.check(VALID + 'live_updates_max_waiting: 0\n'), [])
+        for value in ('-1', 'false', '1.2'):
+            with self.subTest(value=value):
+                self.assertEqual(self.check(VALID + f'live_updates_max_waiting: {value}\n')[0].field, 'live_updates_max_waiting')
 
     def test_fractional_session_expiration_days(self):
         for value in ('0.5', '1', '1.2'):

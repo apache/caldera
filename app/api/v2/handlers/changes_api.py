@@ -58,13 +58,15 @@ class ChangesApi(BaseApi):
         loop = asyncio.get_running_loop()
         end = loop.time() + self._api_manager.wait_seconds
         seconds = self._api_manager.get_seconds_to_next_look(question['since'])
-        while True:
-            if seconds:
-                await asyncio.sleep(seconds)
-                access = dict(access=tuple(await self._auth_svc.get_current_permissions(request)))
-                if not access['access']:
-                    raise web.HTTPUnauthorized()
-            look = self._api_manager.look(access, **question)
-            if look.has_news or loop.time() >= end or request.transport is None:
-                return look
-            seconds = LOOK_SECONDS
+        look = await self._look_after(seconds, request, question) if seconds else self._api_manager.look(access, **question)
+        while not (look.has_news or loop.time() >= end or request.transport is None):
+            look = await self._look_after(LOOK_SECONDS, request, question)
+        return look
+
+    async def _look_after(self, seconds, request, question):
+        """Look with the access that the caller has by then."""
+        await asyncio.sleep(seconds)
+        access = tuple(await self._auth_svc.get_current_permissions(request))
+        if not access:
+            raise web.HTTPUnauthorized()
+        return self._api_manager.look(dict(access=access), **question)

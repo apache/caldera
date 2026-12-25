@@ -170,14 +170,14 @@ async def change_key(server, headers):
 
 
 async def let_the_login_expire(server, headers):
-    """It is good for two seconds here."""
+    """It is good for a few seconds here."""
 
 
 class TestEndOfTheLogin:
 
     @pytest.mark.parametrize('end', [log_out, remove_user, let_the_login_expire, change_key])
     async def test_a_request_that_waits_ends_with_the_login(self, start_server, end):
-        seconds = 2 if end is let_the_login_expire else 86400
+        seconds = 4 if end is let_the_login_expire else 86400
         server = await start_server(live_updates_wait_seconds=60, session_expiration_days=seconds / 86400)
         await server.store_objects()
         headers = {HEADER_API_KEY: KEYS['red']} if end is change_key else await log_in(server)

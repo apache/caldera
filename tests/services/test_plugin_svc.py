@@ -1926,8 +1926,9 @@ class TestWhatIsNotOfThePlugin:
             settings = {name: value for name, value in BaseWorld.get_config().items() if name not in ('plugins', 'demo.steps')}
             found = {**contents(kept), **contents(learned, 'learned'), **contents(settings, 'main'),
                      **contents(BaseWorld.get_config(name='agents'), 'agents'), **files}
-            # A schedule gets a new copy of a fact source that goes away: the same values, made at another time
-            return {place: value for place, value in found.items() if not re.search(r'\.task\.source\b.*\._created$', place)}
+            # A schedule gets a new copy of a fact source that goes away: the same values, made at another time. To set a value
+            # again is noted as a change
+            return {place: value for place, value in found.items() if not re.search(r'\.task\.source\b.*\._created$|\._changed_at$', place)}
 
         async def fails():
             BaseWorld.set_config('main', 'demo.steps', 12)
@@ -2146,7 +2147,7 @@ class _Planned(Exception):
 class TestErrorInAnyStep:
     """An error in any step that the service takes is never called a success, and what the plugin's state says is true
     after it. The steps are the calls that the service makes into core's code, found by watching a change. An error that the
-    called code keeps to itself is not one of them: TestFilesThatCannotBeRead has those."""
+    called code keeps to itself is not one of them: TestFilesThatCannotBeRead has those. Nor is it a step to set an attribute."""
 
     CHANGES = {'on': (False, lambda svc, plugin: svc.switch(plugin, True)), 'off': (True, lambda svc, plugin: svc.switch(plugin, False)),
                'reload': (True, lambda svc, plugin: svc.reload(plugin))}
@@ -2161,7 +2162,7 @@ class TestErrorInAnyStep:
             code, caller = frame.f_code, frame.f_back
             if event != 'call' or not code.co_filename.startswith(self.APP) or not caller or caller.f_code.co_filename != service:
                 return
-            if code.co_name.startswith('<') or (code.co_filename == service and code.co_name in ('run', 'switch', 'reload', '_one_at_a_time')):
+            if code.co_name.startswith('<') or code.co_name == '__setattr__' or (code.co_filename == service and code.co_name in ('run', 'switch', 'reload', '_one_at_a_time')):
                 return
             if any(frame is started for started in frames):  # it goes on after a wait
                 return
