@@ -15,10 +15,32 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import time
+from functools import cache
 from typing import Any
+
+import marshmallow as ma
 
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import CONTACT_SECRETS
+
+
+class ChangeClock:
+    """Gives the moment of each change: the time in microseconds, but always later than the moment before it, also when the
+    clock of the system is set back."""
+
+    _last = 0
+
+    @classmethod
+    def next_moment(cls) -> int:
+        now = time.time_ns() // 1000
+        cls._last = now if now > cls._last else cls._last + 1
+        return cls._last
+
+    @classmethod
+    def go_past(cls, moment: int) -> None:
+        """Later moments come after this one."""
+        cls._last = max(cls._last, moment)
 
 
 class BaseObject(BaseWorld):
@@ -27,9 +49,46 @@ class BaseObject(BaseWorld):
     display_schema = None
     load_schema = None
 
+    # Attributes that the schema shows, but whose own changes are none of this object: see last_change()
+    PARTS_APART = ()
+
+    # Attributes that change without being news: setting one is no change of the object
+    UNNOTED = ()
+
+    # The moment of the last change. Class default, for objects restored from an older version.
+    _changed_at = 0
+
     def __init__(self):
         self._access = self.Access.APP
         self._created = self.get_current_timestamp()
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        if name not in self.UNNOTED:
+            self.__dict__['_changed_at'] = ChangeClock.next_moment()
+
+    def mark_changed(self) -> None:
+        """Note a change that sets no attribute, such as a new entry in a list of this object."""
+        self.__dict__['_changed_at'] = ChangeClock.next_moment()
+
+    def last_change(self) -> int:
+        """The moment of the last change of this object or of a part that its schema shows. The parts of a part do not count."""
+        latest = self._changed_at
+        for name in self._get_shown_parts():
+            part = getattr(self, name, None)
+            for item in part if isinstance(part, (list, tuple)) else (part,):
+                changed_at = getattr(item, '_changed_at', 0)
+                if changed_at > latest:
+                    latest = changed_at
+        return latest
+
+    @classmethod
+    @cache
+    def _get_shown_parts(cls) -> tuple:
+        """The attributes that hold other objects, from the schema."""
+        fields = cls.schema.fields.items() if cls.schema else ()
+        return tuple(field.attribute or name for name, field in fields
+                     if isinstance(getattr(field, 'inner', field), ma.fields.Nested) and (field.attribute or name) not in cls.PARTS_APART)
 
     def match(self, criteria):
         """Return this object if every criterion holds, else None. A tuple holds if one of its values is the value of the field."""

@@ -93,6 +93,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
 
     schema = AgentSchema()
     load_schema = AgentSchema(partial=['paw', 'origin_link_id'])
+    PARTS_APART = ('links',)
 
     RESERVED = dict(server='#{server}', group='#{group}', agent_paw='#{paw}', location='#{location}',
                     exe_name='#{exe_name}', upstream_dest='#{upstream_dest}',
@@ -104,6 +105,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
     # An agent restored from a data/object_store saved before these attributes existed has neither.
     _marked_for_stop = False
     _stop_delivered = False
+    _noted_status = None
 
     @property
     def unique(self):
@@ -126,6 +128,12 @@ class Agent(FirstClassObjectInterface, BaseObject):
         else:
             # If agent hasn't beaconed in since max beacon time + untrusted timer, mark as dead
             return 'dead' if expired else 'alive'
+
+    def note_status(self) -> None:
+        """Make a new status a change of the agent, also when only time has passed."""
+        status = self.status
+        if status != self._noted_status:
+            self._noted_status = status
 
     @classmethod
     def is_global_variable(cls, variable):
@@ -192,6 +200,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
         existing = self.retrieve(ram['agents'], self.unique)
         if not existing:
             ram['agents'].append(self)
+            self.mark_changed()  # it is new to everybody, however long ago it was made
             return self.retrieve(ram['agents'], self.unique)
         for name in self.SETTINGS:
             existing.update(name, getattr(self, name))

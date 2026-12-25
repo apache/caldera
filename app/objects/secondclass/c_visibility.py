@@ -58,3 +58,4 @@ class Visibility(BaseObject):
 
     def apply(self, adjustment):
         self.adjustments.append(adjustment)
+        self.mark_changed()

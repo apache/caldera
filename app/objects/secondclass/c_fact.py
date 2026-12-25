@@ -162,6 +162,8 @@ class Fact(BaseObject):
     schema = FactSchema()
     load_schema = FactSchema(exclude=['unique'])
     SET_BY_USERS = ('score', 'limit_count', 'technique_id')  # what a fact source says about a fact, beside its trait and value
+    # Each result changes these of the facts that its link has used or found, and many links share a fact: it is no news about the others.
+    UNNOTED = ('score', 'links', 'relationships', 'collected_by')
 
     @property
     def unique(self):

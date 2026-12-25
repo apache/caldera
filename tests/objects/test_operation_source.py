@@ -182,7 +182,8 @@ class Server:
 
     def stored(self):
         """Everything that is stored, in memory and on disk, as text."""
-        found = {(kind, obj.unique): yaml.dump(vars(obj)) for kind, objects in self.data_svc.ram.items() for obj in objects}
+        found = {(kind, obj.unique): yaml.dump({name: value for name, value in vars(obj).items() if name != '_changed_at'})  # a restart notes that anew
+                 for kind, objects in self.data_svc.ram.items() for obj in objects}
         for folder in FOLDERS:
             for path in glob.glob(os.path.join(folder, '*', '*.yml')):
                 with open(path) as f:

@@ -30,7 +30,7 @@ from app.objects.secondclass.c_fact import Fact, FactSchema, OriginType
 from app.objects.secondclass.c_relationship import RelationshipSchema
 from app.objects.secondclass.c_visibility import Visibility, VisibilitySchema
 from app.utility.background_task import run_in_background
-from app.utility.base_object import BaseObject
+from app.utility.base_object import BaseObject, ChangeClock
 from app.utility.base_parser import PARSER_SIGNALS_FAILURE
 from app.utility.base_service import BaseService
 
@@ -166,6 +166,7 @@ class Link(BaseObject):
     decision = None
     added_at = None  # when it was put into the chain of an operation
     detections = ()  # oldest first, the last one counts
+    _chained_at = 0  # the moment, as of a change, at which an operation took the link into its chain
 
     @property
     def raw_command(self):
@@ -303,6 +304,14 @@ class Link(BaseObject):
         self.host = host
         self.replace_origin_link_id()
 
+    @property
+    def chained_at(self) -> int:
+        """The moment, as of a change, at which an operation took the link into its chain; 0 if that is not known."""
+        return self._chained_at
+
+    def note_chained(self) -> None:
+        self._chained_at = ChangeClock.next_moment()
+
     def can_ignore(self):
         return self.status in [self.states['DISCARD'], self.states['HIGH_VIZ']]
 
@@ -433,6 +442,7 @@ class Link(BaseObject):
                 knowledge_svc_handle = BaseService.get_service('knowledge_svc')
                 await knowledge_svc_handle.add_relationship(relationship)
                 self.relationships.append(relationship)
+                self.mark_changed()
 
     async def _access_of_findings(self, operation):
         """The access of the operation, or of the agent if it got the link directly. The facts and relationships of
@@ -479,6 +489,7 @@ class Link(BaseObject):
                              origin_type=OriginType.LEARNED)
                 f_gen.access = access
                 self.facts.append(f_gen)
+                self.mark_changed()
                 await knowledge_svc_handle.add_fact(f_gen)
             else:
                 criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
@@ -495,6 +506,7 @@ class Link(BaseObject):
                 existing_local_record = [x for x in self.facts if x.trait == fact.trait and x.value == fact.value]
                 if not existing_local_record:
                     self.facts.append(existing_fact)
+                    self.mark_changed()
                 elif own_facts and existing_local_record[0].access == access:
                     existing_local_record[0].links = existing_fact.links
 

@@ -123,6 +123,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     EVENT_QUEUE_COMPLETED = 'completed'
 
     schema = OperationSchema()
+    PARTS_APART = ('agents',)
 
     # The id of the fact source that the operation has saved. An operation restored from a data/object_store saved before
     # this attribute existed does not have it.
@@ -240,6 +241,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         existing = self.retrieve(ram['operations'], self.unique)
         if not existing:
             ram['operations'].append(self)
+            self.mark_changed()  # it is new to everybody, however long ago it was made
             return self.retrieve(ram['operations'], self.unique)
         existing.update('state', self.state)
         existing.update('autonomous', self.autonomous)
@@ -254,6 +256,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
         link.added_at = self.get_current_timestamp()
         self.chain.append(link)
         self._remember_agents({link.paw})
+        link.note_chained()
+        self.mark_changed()
 
     def has_link(self, link_id):
         return any(lnk.id == link_id for lnk in self.potential_links + self.chain)
@@ -572,11 +576,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
         now = self.get_current_timestamp()
         first_at = notes[paw]['first_at'] if paw in notes and notes[paw]['code'] == code else now
         notes[paw] = dict(code=code, text=text, first_at=first_at, last_at=now)
+        self.mark_changed()
 
     def clear_step_note(self, step_id: str | None, ability_id: str, paw: str) -> None:
         """Forget the reason, because the step now has a command for the agent."""
-        if self.step_notes:
-            self.step_notes.get(self._step_key(step_id, ability_id), {}).pop(paw, None)
+        if self.step_notes and self.step_notes.get(self._step_key(step_id, ability_id), {}).pop(paw, None):
+            self.mark_changed()
 
     async def active_agents(self):
         active = []
@@ -1159,10 +1164,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
         """Take the agents of the group from the server. An agent that is not among them any more stays as long as the
         operation waits for one of its commands."""
         self._remember_agents({link.paw for link in self.chain})  # An older version did not do it with each link.
+        known = self.agents
         agents = await services.get('rest_svc').construct_agents_for_group(self.group, access=self.access)
         paws = {agent.paw for agent in agents}
-        self.agents = agents + [agent for agent in self.agents if agent.paw not in paws and agent.trusted and
+        self.agents = agents + [agent for agent in known if agent.paw not in paws and agent.trusted and
                                 await self._unfinished_links_for_agent(agent.paw)]
+        for agent in self.agents:
+            if not any(agent is other for other in known):
+                agent.mark_changed()  # it is new here, however long the server knows it
 
     async def _unfinished_links_for_agent(self, paw):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
