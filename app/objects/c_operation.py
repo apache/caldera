@@ -1072,6 +1072,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 self.source = deepcopy(self.source)
                 for item in (*self.source.facts, *self.source.relationships):
                     item.access = self.access
+            if self.has_stored_given and not self.has_own_relationships:
+                return  # they are in the store since the first start, as the users have left them
             for f in self.source.facts:
                 if self.given_at_start is None or f.unique in self.given_at_start:
                     f.origin_type = OriginType.SEEDED

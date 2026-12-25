@@ -445,10 +445,10 @@ class AppService(AppServiceInterface, BaseService):
         self._gives_commands = False
         with self._log_failure('save the settings', saves=True):
             await self._save_configurations(main_config_file=main_config_file)
+        with self._log_failure('save the facts', saves=True):  # first, as in save_state(): a saved operation does not store its facts again
+            await self._services.get('knowledge_svc').save_state()
         with self._log_failure('save the objects', saves=True):
             await self._save_objects()
-        with self._log_failure('save the facts', saves=True):
-            await self._services.get('knowledge_svc').save_state()
         with self._log_failure('write the reports'):
             await self._write_reports()
         self.log.debug('[!] shutting down server...good-bye')

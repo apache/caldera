@@ -553,20 +553,27 @@ class TestEndAtAnyMoment:
         assert problems == {}
 
     def test_a_kill_at_any_moment_loses_nothing(self, saved_server):
-        """The files that are there at each call are those that a kill at this moment would leave."""
+        """The files that are there at each call are those that a kill at this moment would leave. An operation that is new since then is
+        there only together with its facts and relationships: it does not store those of its fact source again."""
         def watch(call):
             files = {path: content for path, content in saved_server.read_files().items() if path.parent.name == 'data'}
             if not states or files != states[-1][1]:
                 states.append((call, files))
 
-        states, problems = [], {}
+        states, problems, with_new = [], {}, set()
         saved_server.run(watch)
         assert len(states) >= 5
         for moment, files in states:
             saved_server.write_files(files)
-            lost = saved_server.lost()
+            lost, found = saved_server.lost(), saved_server.found()
+            for name in NEW:
+                missing = {('facts', Fact(name, name).unique), ('relationships', name)} - set(found)
+                if ('operations', Operation(name, id=name).unique) in found:
+                    with_new.add(name)
+                    lost += missing
             if lost:
                 problems[moment] = lost
+        assert with_new == set(NEW)
         assert problems == {}
 
     @pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')

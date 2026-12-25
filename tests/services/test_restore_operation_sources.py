@@ -592,6 +592,55 @@ class TestFactSourceThatGoesAway:
             assert _shown(copy_of_it) == own, name
 
 
+# What a user changes in the store alone. The facts that an operation uses are those of its fact source
+STORED_CHANGES = {
+    'a stored fact is gone': lambda knowledge_svc, source_id: knowledge_svc.delete_fact(dict(source=source_id, value='changed')),
+    'every stored fact is gone': lambda knowledge_svc, source_id: knowledge_svc.delete_fact(dict(source=source_id)),
+    'the value of a stored fact': lambda knowledge_svc, source_id: knowledge_svc.update_fact(dict(source=source_id, value='changed'), dict(value='new')),
+}
+
+
+class TestWhatIsStoredForAFactSource:
+    """An operation stores the facts and relationships of its fact source once. From then on they are as the users have left them, also after
+    a start of the server."""
+
+    @staticmethod
+    async def _stored(data_svc):
+        knowledge_svc = data_svc.get_service('knowledge_svc')
+        items = [*await knowledge_svc.get_facts({}), *await knowledge_svc.get_relationships({})]
+        return sorted(re.sub(' at 0x[0-9a-f]+', '', str(item.schema.dump(item))) for item in items)
+
+    @pytest.mark.parametrize('form', ('stored', 'copy'))
+    @pytest.mark.parametrize('off', (False, True), ids=('its plugin is on', 'its plugin is off'))
+    async def test_a_start_changes_nothing(self, start, off, form):
+        wrong = {}
+        for (name, change), starts_before in product({**CHANGES, **STORED_CHANGES}.items(), (False, True)):
+            data_svc, source = start(), _with_two_facts(Access.RED)
+            await data_svc.store(source)
+            operation = await data_svc.store(_saved(Operation, ('source',), source, form, (Access.RED,)))
+            await operation._init_source()
+            if starts_before:
+                data_svc = await _restart(data_svc, start)
+                [operation], [source] = await data_svc.locate('operations'), await data_svc.locate('sources')
+                await operation._init_source()
+            if name in STORED_CHANGES:
+                await change(data_svc.get_service('knowledge_svc'), source.id)
+            else:
+                await change(data_svc, source)
+            if off:
+                await _goes_away(data_svc, source, 'remove_plugin_data')
+            found = [(await self._stored(data_svc), await _values(operation))]
+            for _ in range(2):
+                data_svc = await _restart(data_svc, start)
+                [operation] = await data_svc.locate('operations')
+                await operation._init_source()
+                found.append((await self._stored(data_svc), await _values(operation)))
+            if found != found[:1] * 3:
+                wrong[name, starts_before] = found
+        assert len({**CHANGES, **STORED_CHANGES}) == len(CHANGES) + len(STORED_CHANGES)
+        assert wrong == {}
+
+
 class TestValueThatIsFoundAgain:
     """An agent finds the values that the operation has, or has had, from its fact source. They are no new ones: the operation gives no
     command twice, whatever a user has changed and wherever the fact source is by then. One that the user has turned off stays off."""
