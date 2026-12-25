@@ -43,7 +43,7 @@ from app.objects.c_source import Source, SourceSchema
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.secondclass.c_fact import Fact, FactSchema, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
-from app.objects.secondclass.c_relationship import Relationship
+from app.objects.secondclass.c_relationship import Relationship, RelationshipSchema
 from app.objects.secondclass.c_rule import Rule
 from app.service.app_svc import AppService
 from app.service.data_svc import DataService
@@ -300,6 +300,14 @@ async def _set_for_a_fact(data_svc, source, **values):
     await _change_facts(data_svc, source, facts)
 
 
+# What a user sets for a relationship -> another value than it has
+SET_FOR_A_RELATIONSHIP = dict(edge='new', score=9, target=dict(value='new'))
+
+
+async def _set_for_a_relationship(data_svc, source, **values):
+    await data_svc.get_service('knowledge_svc').update_relationship(dict(origin=source.id, source=dict(value='changed')), values)
+
+
 # What a user changes while the operation runs. The fact source has two facts, `kept` and `changed`, and a relationship from each
 CHANGES = {
     'nothing': lambda data_svc, source: data_svc.locate('sources'),
@@ -308,8 +316,7 @@ CHANGES = {
     'a fact is off': functools.partial(_set_for_a_fact, score=0),
     'a fact is gone': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept')]),
     'every fact is gone': lambda data_svc, source: _change_facts(data_svc, source, []),
-    'the edge of a relationship': lambda data_svc, source: data_svc.get_service('knowledge_svc').update_relationship(
-        dict(origin=source.id, source=dict(value='changed')), dict(edge='new')),
+    **{'the %s of a relationship' % name: functools.partial(_set_for_a_relationship, **{name: value}) for name, value in SET_FOR_A_RELATIONSHIP.items()},
     'a relationship is there': _add_relationship,
     'a relationship of no origin is there': functools.partial(_add_relationship, origin=WILDCARD_STRING),
     'a relationship is gone': lambda data_svc, source: data_svc.get_service('knowledge_svc').delete_relationship(
@@ -331,7 +338,7 @@ def _with_two_facts(access):
 async def _values(operation):
     """The facts and the relationships that it uses."""
     return ([(fact.trait, fact.value, *(getattr(fact, name) for name in SET_FOR_A_FACT)) for fact in await operation.all_facts()],
-            sorted((item.source.value, item.edge, item.target.value) for item in await operation.all_relationships()))
+            sorted((item.source.value, item.edge, item.target.value, item.score) for item in await operation.all_relationships()))
 
 
 class TestFactSourceThatGoesAway:
@@ -356,18 +363,24 @@ class TestFactSourceThatGoesAway:
 
     def test_what_a_user_sets_is_known(self):
         assert set(FactSchema().load_fields) == {'trait', 'value', *SET_FOR_A_FACT, *KNOWN_ABOUT_A_FACT}
+        assert set(RelationshipSchema().load_fields) == {'source', 'origin', *SET_FOR_A_RELATIONSHIP}
 
     @pytest.mark.parametrize('form', ('stored', 'copy'))
     @pytest.mark.parametrize('way', WAYS_TO_GO)
     async def test_an_operation(self, start, way, form):
+        """Also when the server starts before the change: from then on, what the operation has and what is stored are different objects."""
         wrong = {}
-        for (name, change), team, owner in product(CHANGES.items(), TEAMS, Access):
+        for (name, change), team, owner, server_starts in product(CHANGES.items(), TEAMS, Access, (False, True)):
             if owner in TEAMS and owner != team:
                 continue  # see test_the_other_team
             data_svc, source = start(), _with_two_facts(owner)
             await data_svc.store(source)
             operation = await data_svc.store(_saved(Operation, ('source',), source, form, (team,)))
             await operation._init_source()
+            if server_starts:
+                data_svc = await _restart(data_svc, start)
+                [operation], [source] = await data_svc.locate('operations'), await data_svc.locate('sources')
+                await operation._init_source()
             at_start = await _values(operation)
             await change(data_svc, source)
             values = [await _values(operation)]
@@ -381,7 +394,7 @@ class TestFactSourceThatGoesAway:
                 await operation._init_source()
                 values.append(await _values(operation))
             if values != values[:1] * 4:
-                wrong[name, team.name, owner.name] = values
+                wrong[name, team.name, owner.name, server_starts] = values
         assert wrong == {}
 
     @pytest.mark.parametrize('way', WAYS_TO_GO)
@@ -439,9 +452,9 @@ class TestFactSourceThatGoesAway:
             data_svc = await _restart(data_svc, start)
             [operation] = await data_svc.locate('operations')
             await operation._init_source()
-        for name, expected in {'nothing': [('changed', 'has', 'changed'), ('kept', 'has', 'kept')],
-                               'the edge of a relationship': [('changed', 'new', 'changed'), ('kept', 'has', 'kept')],
-                               'a relationship is gone': [('kept', 'has', 'kept')], 'every relationship is gone': []}.items():
+        for name, expected in {'nothing': [('changed', 'has', 'changed', 1), ('kept', 'has', 'kept', 1)],
+                               'the edge of a relationship': [('changed', 'new', 'changed', 1), ('kept', 'has', 'kept', 1)],
+                               'a relationship is gone': [('kept', 'has', 'kept', 1)], 'every relationship is gone': []}.items():
             await CHANGES[name](data_svc, source)
             assert (await _values(operation))[1] == expected, name
 
@@ -455,6 +468,7 @@ class TestFactSourceThatGoesAway:
             await data_svc.store(source)
             operation = await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,)))
             await operation._init_source()
+            await CHANGES['the score of a relationship'](data_svc, source)
             given = await _values(operation)
             values, expected = [], []
             for number, way in enumerate(ways):
@@ -490,7 +504,30 @@ class TestFactSourceThatGoesAway:
             await self._goes_away(data_svc, source, way)
             assert len(operation.source.relationships) == 2, 'its copy, which the API shows'
             await operation._init_source()
-            assert (await _values(operation))[1] == [('changed', 'has', 'changed'), ('kept', 'has', 'kept')], other_starts
+            assert (await _values(operation))[1] == [('changed', 'has', 'changed', 1), ('kept', 'has', 'kept', 1)], other_starts
+
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_an_operation_that_an_earlier_version_saved(self, start, way):
+        """It does not note what it has stored. Its fact source goes away before it goes on, as when the plugin is off at that start."""
+        wrong = {}
+        for name, change in CHANGES.items():
+            data_svc, source = start(), _with_two_facts(Access.RED)
+            await data_svc.store(source)
+            operation = await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,)))
+            await operation._init_source()
+            data_svc = await _restart(data_svc, start)
+            [operation], [source] = await data_svc.locate('operations'), await data_svc.locate('sources')
+            await change(data_svc, source)
+            values = [await _values(operation)]
+            for noted in ('has_stored_given', 'has_own_relationships'):
+                del vars(operation)[noted]
+            await self._goes_away(data_svc, source, way)
+            values.append(await _values(operation))
+            await operation._init_source()
+            values.append(await _values(operation))
+            if values != values[:1] * 3:
+                wrong[name] = values
+        assert wrong == {}
 
     @pytest.mark.parametrize('way', WAYS_TO_GO)
     async def test_an_operation_of_a_schedule(self, start, stop_scheduler, monkeypatch, way):

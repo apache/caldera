@@ -307,7 +307,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                             await BaseService.get_service('data_svc').locate('sources', match=dict(id=self.source.id))):
             seeded_relationships = await self._stored_relationships(self.source.id)
         if self.has_own_relationships:
-            seeded_relationships = self._with_missing(seeded_relationships, self.source.relationships)
+            seeded_relationships = self._with_missing(self.source.relationships, seeded_relationships)
         return seeded_relationships + await self._stored_relationships(self.id)
 
     async def _stored_relationships(self, source_id):
@@ -346,9 +346,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         relationships = [item for item in self.source.relationships if self.has_own_relationships or
                          not self.has_stored_given and item.origin != source.id]
         stored = [item for item in await self._stored_relationships(source.id) if item.origin == source.id]
-        relationships = self._with_missing(relationships, stored)
-        if self._ends(relationships) != self._ends(self.source.relationships):
-            kept.relationships = deepcopy(relationships)
+        kept.relationships = deepcopy(self._with_missing(relationships, stored))
         self.source = kept
         if deleted:
             self.has_own_relationships = True
