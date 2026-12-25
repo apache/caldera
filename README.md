@@ -146,7 +146,7 @@ LDAP login is optional. To use it, also install the LDAP requirements, which are
 pip3 install -r requirements-ldap.txt
 ```
 
-Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief below. The fieldmanual plugin is enabled by default and builds the documentation with its requirements:
+Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief and stockpile below. The fieldmanual plugin is enabled by default and builds the documentation with its requirements:
 ```Bash
 pip3 install -r plugins/fieldmanual/requirements.txt
 ```
@@ -162,8 +162,9 @@ The debrief plugin's `requirements.txt` also lists `svglib`, which draws the gra
 ```Bash
 pip3 install -r plugins/debrief/requirements.txt
 ```
+The stockpile plugin, also enabled by default, loads without its `requirements.txt`. Only its `.donut` payloads need `donut-shellcode`, which does not install on ARM Macs, and only its `steganography` obfuscator needs `requests`.
 
-These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image.
+These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image. They do not include `donut-shellcode` either, so stockpile's `.donut` payloads do not work there.
 
 The classic plugin pages draw their icons with the Font Awesome Free 5.15.3 web fonts; the VueJS interface does not need them. The fonts are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
 ```Bash
@@ -176,6 +177,8 @@ Finally, start the server.
 python3 server.py --insecure --build
 ```
 
+The first start takes longer. The atomic plugin, enabled by default, downloads the Atomic Red Team library from github.com (about 140 MB, more than 500 MB on disk) and imports it. The log does not show this, and the web interface answers only when the log says `All systems ready`. Without network access, Caldera starts without the atomic abilities and tries again at the next start.
+
 The `--build` flag automatically installs any VueJS UI dependencies, bundles the UI into a dist directory and is served by the Caldera server. Use the `--build` flag again after you update Caldera, add a plugin or change the UI; without it, the server keeps showing the UI that was built last. Once started, log into http://localhost:8888 using the default credentials red/admin. Then go into Plugins -> Training and complete the capture-the-flag style training course to learn how to use Caldera.
 
 With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again. Data that was saved with `--insecure` cannot be read without it: the first start without it then ends, so start again with `--fresh`, which moves that data to `data/backup`. The passwords and keys that were shown stay valid.
@@ -184,7 +187,7 @@ To update an installation, see [Update an installation](#update-an-installation)
 
 If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondingly, do not use the `--build` flag for earlier versions as not required.
 
-**Additionally, please note [security recommendations](#Security) for deploying Caldera.**
+**Additionally, please note [security recommendations](#security) for deploying Caldera.**
 
 ### Install packages only for the plugins you use
 
@@ -423,7 +426,7 @@ The `FROM` line names the image built above (`caldera`); use your own image name
 - If you wish to modify data used by the `atomic` plugin, clone the `Atomic Red Team` repository outside the container, apply your modifications and bind-mount it (`-v`) to `/usr/src/app/plugins/atomic/data/atomic-red-team` within the container.
 - If you wish to modify data used by `emu`, clone the `adversary_emulation_library` repository locally and bind-mount it (`-v`) to `/usr/src/app/plugins/emu/data/adversary-emulation-plans`.
 
-**Additionally, please note [security recommendations](#Security) for deploying Caldera.**
+**Additionally, please note [security recommendations](#security) for deploying Caldera.**
 
 ### User Interface Development
 
@@ -443,6 +446,8 @@ Your Caldera server is available at http://localhost:8888 as usual, but there wi
 ## Security
 
 The Caldera team highly recommends standing up the Caldera server on a secure environment/network, and not exposing it to the internet. The Caldera server does not have a hardened and thoroughly pentested web application interface, but only basic authentication and security features. Run Caldera only on secure environments and do not rely on Caldera's own security protocols for proper cyber security.
+
+Every new agent first runs the "Bootstrap Abilities" of the agent settings (agents page, Configuration). By default this is "Avoid logs" of the stockpile plugin: on Linux and macOS it empties the `~/.bash_history` of the user who runs the agent, and nothing brings it back. To keep that file, remove the ability there before you start an agent.
 
 ### Vulnerability Disclosures
 
