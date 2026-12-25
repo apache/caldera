@@ -1,0 +1,77 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+import marshmallow as ma
+
+from app.objects.c_agent import AgentSchema
+from app.objects.c_operation import OperationSchema
+from app.objects.secondclass.c_link import LinkSchema
+
+KINDS = ('operations', 'agents')
+
+# What an answer leaves out of an object, because it sends these parts by themselves
+OPERATION_PARTS = ('chain', 'host_group')
+AGENT_PARTS = ('links',)
+
+
+class ChangesRequestSchema(ma.Schema):
+    since = ma.fields.String(load_default=None, allow_none=True, validate=ma.validate.Length(max=200), metadata=dict(
+        description='The `cursor` of the last answer. Without it the answer is only a new one, to ask with after everything was loaded.'))
+    kinds = ma.fields.List(ma.fields.String(validate=ma.validate.OneOf(KINDS)), load_default=list(KINDS),
+                           validate=ma.validate.Length(min=1, max=len(KINDS)), metadata=dict(description='What to tell the changes of.'))
+    operation = ma.fields.String(load_default=None, allow_none=True, metadata=dict(
+        description='The id of an operation, to get the changes of its links and agents too.'))
+
+
+class ChangedOperationSchema(OperationSchema):
+
+    class Meta:
+        exclude = OPERATION_PARTS
+
+    links_total = ma.fields.Integer(dump_only=True, metadata=dict(description='The number of links that the operation has now.'))
+
+
+class ChangedAgentSchema(AgentSchema):
+
+    class Meta:
+        exclude = AGENT_PARTS
+
+
+class ChangedIdsSchema(ma.Schema):
+    operations = ma.fields.List(ma.fields.String())
+    agents = ma.fields.List(ma.fields.String(), metadata=dict(description='The paws of the agents that the caller may see.'))
+    host_group = ma.fields.List(ma.fields.String(), metadata=dict(description='The paws of the agents of the named operation.'))
+
+
+class ChangesSchema(ma.Schema):
+    cursor = ma.fields.String(metadata=dict(description='To send as `since` with the next request.'))
+    reset = ma.fields.Boolean(metadata=dict(
+        description='True if `since` was missing or is of an earlier start of the server: load everything again, then go on with `cursor`.'))
+    more = ma.fields.Boolean(metadata=dict(description='True if there are more changes than one answer holds: ask again at once.'))
+    pause = ma.fields.Integer(metadata=dict(description='Seconds to wait before the next request, because too many callers wait here.'))
+    operations = ma.fields.List(ma.fields.Nested(ChangedOperationSchema), metadata=dict(
+        description='The operations that have changed, and always the named one. The `progress` of another one, and which of its '
+                    'goals are achieved, are as of its last change: a result of a link is no change of the operation.'))
+    links = ma.fields.List(ma.fields.Nested(LinkSchema), metadata=dict(description='The links of the named operation that have changed.'))
+    host_group = ma.fields.List(ma.fields.Nested(ChangedAgentSchema), metadata=dict(
+        description='The agents of the named operation that have changed.'))
+    agents = ma.fields.List(ma.fields.Nested(ChangedAgentSchema), metadata=dict(
+        description='The agents that have changed, of those that the caller may see.'))
+    ids = ma.fields.Nested(ChangedIdsSchema, metadata=dict(
+        description='Everything that is there now, if that is not the same as at `since` or if the named operation is not among it. '
+                    'When `more` is false and the caller does not know one of these, or has not as many links as `links_total`, it '
+                    'loads everything again.'))

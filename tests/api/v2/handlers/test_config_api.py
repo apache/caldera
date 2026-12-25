@@ -58,10 +58,13 @@ KEYS = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
 ACCESS = dict(red=(BaseWorld.Access.RED, BaseWorld.Access.APP), blue=(BaseWorld.Access.BLUE, BaseWorld.Access.APP))
 
 FOLDER_OR_FILE = 'names a folder or file that the server reads or writes'
+BEHIND_A_PROXY = 'has to fit the limits of a proxy before the server'
 FILE_ONLY = {
     'app.contact.ftp.server.dir': FOLDER_OR_FILE,
     'app.contact.tunnel.ssh.host_key_file': FOLDER_OR_FILE,
     'exfil_dir': FOLDER_OR_FILE,
+    'live_updates_max_waiting': BEHIND_A_PROXY,
+    'live_updates_wait_seconds': BEHIND_A_PROXY,
     'plugins': 'changed through its own address, /api/v2/plugins',
     'reports_dir': FOLDER_OR_FILE,
 }

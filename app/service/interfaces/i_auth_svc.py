@@ -32,9 +32,8 @@ class AuthServiceInterface(abc.ABC):
         """
         raise NotImplementedError
 
-    @staticmethod
     @abc.abstractmethod
-    def logout_user(request):
+    def logout_user(self, request):
         """
         Log the user out
         :param request:
@@ -69,6 +68,16 @@ class AuthServiceInterface(abc.ABC):
         The access of the user or API key of a request
         :param request:
         :return: its access values, none for an unknown caller
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_current_permissions(self, request: web.Request) -> tuple | list:
+        """
+        The access of a request that has waited, as it is now
+        :param request:
+        :return: its access values, none if the login or the API key is no longer valid
         :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
         """
         raise NotImplementedError

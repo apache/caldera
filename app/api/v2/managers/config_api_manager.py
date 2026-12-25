@@ -45,6 +45,7 @@ SENSITIVE_CONFIG_PROPS = frozenset([
 # changed in the configuration file while the server is stopped. These are shown, but not changed here:
 # - exfil_dir, reports_dir, app.contact.ftp.server.dir and app.contact.tunnel.ssh.host_key_file name a folder or file that
 #   the server reads or writes.
+# - live_updates_max_waiting and live_updates_wait_seconds have to fit the limits of a proxy before the server.
 # - plugins is changed through its own address, /api/v2/plugins.
 CHANGEABLE_CONFIG_PROPS = {
     'ability_refresh': partial(validation.check_whole_number, maximum=86400),  # seconds, up to a day

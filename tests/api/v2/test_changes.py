@@ -1,0 +1,577 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""A page that takes over the changes from /api/v2/changes shows what it would show after loading everything again.
+
+The routes, the legacy requests, the objects and their attributes are found in the app, so a new one is tested without a
+change here. REQUESTS and LEGACY_REQUESTS hold valid bodies, which the app cannot tell, and the tables of exemptions what is not sent and why.
+"""
+
+import asyncio
+import inspect
+import json
+import re
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from app.api.rest_api import RestApi
+from app.api.v2 import make_app
+from app.api.v2.managers import changes_api_manager
+from app.objects.c_ability import Ability
+from app.objects.c_adversary import Adversary
+from app.objects.c_operation import Operation
+from app.objects.secondclass.c_executor import Executor
+from app.utility.base_object import BaseObject, ChangeClock
+from app.utility.base_world import BaseWorld
+from tests.api.v2.changes_page import NAME, Page, until
+
+RUN = Operation.run  # the fixtures replace it
+TEAM = 'red'  # the operation, its agent and its link have this name too
+EXECUTOR = dict(name='sh', platform='linux', command='id')
+ABILITY = dict(name='new', tactic='discovery', technique_id='T1', technique_name='new', executors=[EXECUTOR])
+ADVERSARY = dict(name='new', description='new', atomic_ordering=[NAME])
+FACT = dict(trait='new', value='new')
+OBJECTIVE = dict(name='new', description='new', goals=[dict(target='new', value='new')])
+SOURCE = dict(id=NAME, name='new', facts=[FACT])
+OPERATION = dict(name='new', planner=dict(id=NAME), adversary=dict(adversary_id=NAME), source=dict(id=NAME), group=TEAM)
+SCHEDULE = dict(schedule='1 1 1 1 *', task=OPERATION)
+REQUESTS = {
+    'POST /abilities': ABILITY,
+    'PATCH /abilities/{ability_id}': dict(name='new'),
+    'PUT /abilities/{ability_id}': ABILITY,
+    'DELETE /abilities/{ability_id}': None,
+    'POST /adversaries': ADVERSARY,
+    'PATCH /adversaries/{adversary_id}': dict(name='new'),
+    'PUT /adversaries/{adversary_id}': ADVERSARY,
+    'DELETE /adversaries/{adversary_id}': None,
+    'POST /agents': dict(paw='new', group=TEAM, platform='linux', executors=['sh']),
+    'POST /agents/kill/{paw}': None,
+    'PATCH /agents/{paw}': dict(group='new'),
+    'PUT /agents/{paw}': dict(sleep_min=1, sleep_max=1),
+    'DELETE /agents/{paw}': None,
+    'PATCH /config/agents': dict(untrusted_timer=1),
+    'PATCH /config/main': dict(prop='ability_refresh', value='1'),
+    'POST /facts': FACT,
+    'PATCH /facts': dict(criteria=dict(trait=NAME), updates=dict(value='new')),
+    'DELETE /facts': dict(trait=NAME),
+    'POST /objectives': OBJECTIVE,
+    'PATCH /objectives/{id}': dict(name='new'),
+    'PUT /objectives/{id}': OBJECTIVE,
+    'POST /operations': OPERATION,
+    'PATCH /operations/{id}': dict(state='paused'),
+    'DELETE /operations/{id}': None,
+    'PATCH /operations/{id}/links/{link_id}': dict(status=-2),
+    'PUT /operations/{id}/links/{link_id}/detection': dict(state='detected'),
+    'POST /operations/{id}/potential-links': dict(paw=TEAM, executor=EXECUTOR),
+    'PATCH /planners/{planner_id}': dict(description='new'),
+    'POST /relationships': dict(source=FACT, edge='new'),
+    'PATCH /relationships': dict(criteria=dict(edge=NAME), updates=dict(edge='new')),
+    'DELETE /relationships': dict(edge=NAME),
+    'POST /schedules': SCHEDULE,
+    'PATCH /schedules/{id}': dict(schedule='1 1 1 1 *'),
+    'PUT /schedules/{id}': SCHEDULE,
+    'DELETE /schedules/{id}': None,
+    'POST /sources': dict(SOURCE, id='new'),
+    'PATCH /sources/{id}': dict(name='new'),
+    'PUT /sources/{id}': SOURCE,
+    'DELETE /sources/{id}': None,
+}
+EXEMPT = {
+    'POST /changes': 'is what is tested here',
+    'POST /operations/{id}/event-logs': 'only reads',
+    'POST /operations/{id}/report': 'only reads',
+    'POST /payloads': 'an operation or an agent shows no payload file',
+    'DELETE /payloads/{name}': 'an operation or an agent shows no payload file',
+    'PATCH /plugins/{name}': 'an operation or an agent shows no plugin',
+    'POST /plugins/{name}/reload': 'an operation or an agent shows no plugin',
+}
+LEGACY_REQUESTS = {
+    'DELETE agents': dict(paw=TEAM),
+    'DELETE operations': dict(id=TEAM),
+    'DELETE abilities': dict(ability_id=NAME),
+    'DELETE adversaries': dict(adversary_id=NAME),
+    'PUT adversaries': dict(id=NAME, name='new', description='new', atomic_ordering=[dict(id=NAME)]),
+    'PUT abilities': dict(id=NAME, name='new', tactic='discovery', technique=dict(attack_id='T1', name='new'),
+                          platforms=dict(linux=dict(sh=dict(command='id')))),
+    'PUT sources': SOURCE,
+    'PUT objectives': dict(OBJECTIVE, id=NAME),
+    'PUT planners': dict(name=NAME, stopping_conditions=[FACT]),
+    'PUT agents': dict(paw=TEAM, group='new'),
+    'PUT chain': dict(link_id=TEAM, status=-2),
+    'PUT operations': dict(name='new', planner=NAME, source=NAME, group=TEAM),
+    'PUT schedule': dict(schedule=dict(hour=1, minute=1), operation=dict(name='new', planner=NAME, source=NAME)),
+    'PUT link': dict(id='potential-' + TEAM, paw=TEAM, command='aWQ=', ability=dict(ability_id=NAME), executor=EXECUTOR),
+    'PUT manual_command': dict(operation=TEAM, agent=TEAM, executor='sh', command='id'),
+    'POST operation': dict(op_id=TEAM, state='paused'),
+}
+LEGACY_EXEMPT = {
+    'POST agent_configuration': 'only reads',
+    'POST contact': 'only reads',
+    'POST exfil_files': 'only reads',
+    'POST link': 'only reads',
+    'POST operation_report': 'only reads',
+    'POST result': 'only reads',
+    'POST task': 'gives a command to an agent without an operation, which no answer about changes shows',
+}
+BELOW = ('/steps', '/hosts', '/links', '/links/{link_id}', '/links/{link_id}/result')  # what else a page shows of an operation
+
+
+def changing_routes():
+    return {'%s %s' % (route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()
+            if route.method not in ('GET', 'HEAD')}
+
+
+def legacy_requests():
+    """What the legacy API can do, from the table in its code."""
+    groups = re.findall(r'(DELETE|PUT|POST)=dict\((.*?)\n {16}\)', Path(inspect.getfile(RestApi)).read_text(), flags=re.DOTALL)
+    return {'%s %s' % (method, name) for method, table in groups for name in re.findall(r'(\w+)=lambda d', table)}
+
+
+def path_of(route):
+    """The path with the id of a team for what belongs to one, else the name of everything."""
+    kind = route.split('/')[1]
+    return '/api/v2' + re.sub('{.*?}', TEAM if kind in ('operations', 'agents') else NAME, route.split()[1])
+
+
+async def send(server, request_line):
+    method, target = request_line.split()
+    if request_line in REQUESTS:
+        return await server.request(method, path_of(request_line), json=REQUESTS[request_line])
+    return await server.request(method, '/api/rest', json=dict(LEGACY_REQUESTS[request_line], index=target))
+
+
+async def read_below(server):
+    return {path: await server.request('GET', path_of('GET /operations/{id}' + path)) for path in BELOW}
+
+
+async def is_told(page):
+    """Whether the page gets an answer long before the server would send one without a change."""
+    try:
+        async with asyncio.timeout(10):
+            await page.follow()
+    except TimeoutError:
+        return False
+    return True
+
+
+async def make_page(server, operation=TEAM):
+    page = Page(server, TEAM, operation=operation)
+    await page.load()
+    return page
+
+
+def add_links(server, count, start=0):
+    operation = server.get('operations', TEAM)
+    for number in range(start, start + count):
+        operation.add_link(server.make_link('link-%d' % number, TEAM))
+    return operation
+
+
+@pytest.fixture(autouse=True)
+def use_minutes_that_stand_still(minutes_stand_still):
+    """The minutes are part of what an operation shows."""
+
+
+@pytest.fixture
+def patient_server(start_server):
+    """A server that sends an answer without a change only after a minute."""
+    async def _start():
+        server = await start_server(live_updates_wait_seconds=60)
+        await server.store_objects()
+        return server
+    return _start
+
+
+class TestEveryChange:
+
+    def test_tables_match_the_app(self):
+        assert set(REQUESTS) | set(EXEMPT) == changing_routes()
+        assert set(REQUESTS).isdisjoint(EXEMPT)
+        assert set(LEGACY_REQUESTS) | set(LEGACY_EXEMPT) == legacy_requests()
+        assert len(REQUESTS) >= 39 and len(LEGACY_REQUESTS) >= 16
+
+    async def test_requests(self, patient_server):
+        """Each request in a server of its own. What it changes on a page of the operation or in the lists is announced."""
+        changing, wrong = set(), []
+        for request_line in (*REQUESTS, *LEGACY_REQUESTS):
+            server = await patient_server()
+            pages, below = [await make_page(server), await make_page(server, operation=None)], await read_below(server)
+            status, answer = await send(server, request_line)
+            assert status < 300, (request_line, answer)
+            for page, shown in [(page, await page.read()) for page in pages]:
+                if shown != page.shown or page.operation and await read_below(server) != below:
+                    changing.add(request_line)
+                    if not await is_told(page) or page.shown != shown or page.loaded > 1:
+                        wrong.append((request_line, page.operation))
+        assert wrong == []
+        assert len(changing) >= 29, changing
+
+    async def test_attributes(self, patient_server):
+        """Each attribute of an operation, a link and an agent, and of the objects that they hold, gets another value."""
+        server = await patient_server()
+        operation = server.get('operations', TEAM)
+        pages = [await make_page(server), await make_page(server, operation=None)]
+        shown_attributes, wrong = set(), []
+        for obj in (operation, operation.chain[0], operation.agents[0]):
+            for holder, name in list(attributes(obj)):
+                where = '%s: %s.%s' % (type(obj).__name__, type(holder).__name__, name)
+                for value in other_values(getattr(holder, name)):
+                    old = getattr(holder, name)
+                    for new in (value, old):
+                        setattr(holder, name, new)
+                        for page in pages:
+                            shown = await read_or_none(page)
+                            if shown not in (None, page.shown):
+                                shown_attributes.add(where)
+                                if not await is_told(page) or page.shown != shown:
+                                    wrong.append((where, page.operation))
+                                    await page.load()
+        assert wrong == []
+        assert len(shown_attributes) >= 131, shown_attributes
+
+
+def attributes(obj):
+    """Every attribute of an object and of the objects that it holds -> (its holder, its name). Those with a value for the
+    whole class count too."""
+    for name in names_of(obj):
+        yield obj, name
+        value = getattr(obj, name)
+        for part in value if isinstance(value, (list, tuple)) else (value,):
+            if isinstance(part, BaseObject) and name not in obj.PARTS_APART:
+                yield from ((part, below) for below in names_of(part))
+
+
+def names_of(obj):
+    of_class = {name for cls in type(obj).__mro__ if issubclass(cls, BaseObject) for name, value in vars(cls).items()
+                if name.islower() and (value is None or isinstance(value, (bool, int, str, tuple))) and not name.startswith('__')}
+    return sorted({*vars(obj), *of_class} - {'chain', '_changed_at', *obj.UNNOTED, *('_%s' % name for name in obj.UNNOTED)})
+
+
+def other_values(value):
+    """Another value of the same type."""
+    if isinstance(value, BaseWorld.Access):
+        return [access for access in BaseWorld.Access if access != value]
+    if isinstance(value, bool):
+        return [not value]
+    if isinstance(value, (int, float)):
+        return [value + 1]
+    if isinstance(value, datetime):
+        return [value - timedelta(days=1), value + timedelta(days=1)]
+    if isinstance(value, (list, tuple)):
+        return [type(value)()] if value else [['new']]
+    if isinstance(value, dict):
+        return [{}] if value else [dict(new='new')]
+    return ['new'] if value is None or isinstance(value, str) else []
+
+
+async def read_or_none(page):
+    """What a page shows, or None if a value is none that the API can show."""
+    try:
+        return json.loads(json.dumps(await page.read()))
+    except (AssertionError, TypeError, AttributeError, KeyError):
+        return None
+
+
+@pytest.fixture
+async def start_operation(server, monkeypatch):
+    """Starts an operation of three steps on one agent, which really runs -> it, and what lets an agent call and answer."""
+    running = []
+
+    async def run(*args):
+        running.append(asyncio.current_task())
+        await RUN(*args)
+
+    monkeypatch.setattr(Operation, 'run', run)
+    monkeypatch.setattr('app.objects.c_operation.asyncio', mock.Mock(wraps=asyncio, sleep=lambda seconds: asyncio.sleep(0.01)))
+    contact_svc, group = server.services['contact_svc'], dict(group='life', platform='linux', executors=['sh'], host='host')
+
+    async def call(paw):
+        _, instructions = await contact_svc.handle_heartbeat(paw=paw, **group)
+        for instruction in instructions:
+            await asyncio.sleep(0.02)
+            await contact_svc.handle_heartbeat(paw=paw, results=[
+                dict(id=instruction.id, output=BaseWorld.encode_string('done'), status=0, exit_code=0, pid=1, stderr='')], **group)
+
+    async def _start(**fields):
+        for number in range(3):
+            await server.data_svc.store(Ability(ability_id='step-%d' % number, name='step', tactic='discovery', access=BaseWorld.Access.APP, executors=[
+                Executor(name='sh', platform='linux', command='echo %d' % number, cleanup=['echo undo'])]))
+        await server.data_svc.store(Adversary(adversary_id='steps', name='steps', atomic_ordering=['step-%d' % n for n in range(3)]))
+        await contact_svc.handle_heartbeat(paw='first', **group)
+        status, answer = await server.request('POST', '/api/v2/operations', json=dict(
+            OPERATION, adversary=dict(adversary_id='steps'), group='life', auto_close=True, **fields))
+        assert status == 200, answer
+        return server.data_svc.ram['operations'][-1], call
+
+    yield _start
+    for task in running:
+        task.cancel()
+
+
+class TestLife:
+
+    async def test_an_operation_from_its_start_to_its_end(self, server, start_operation):
+        """Agents call and answer, one of them comes later, and pages that were open all the time agree with the other routes
+        after each call. Each step is sent when it changes, not with every other step."""
+        operation, call = await start_operation()
+        pages = [await make_page(server, operation.id), await make_page(server, operation=None)]
+        calls = 0
+        async with asyncio.timeout(60):
+            while not operation.finish:
+                for paw in ('first', 'second') if calls else ('first',):
+                    await call(paw)
+                calls += 1
+                for page in pages:
+                    await agrees(page)
+        assert operation.state == 'finished' and {link.paw for link in operation.chain} == {'first', 'second'}
+        for page in pages:
+            await page.follow()
+            assert page.shown == await page.read()
+        assert len(pages[0].shown['host_group']) == 2
+        sent = [link['id'] for answer in pages[0].answers for link in answer['links']]
+        assert set(sent) == {link.id for link in operation.chain}
+        assert len(sent) <= 6 * len(operation.chain)  # it is planned, collected and answered, and its facts are stored
+
+    async def test_an_agent_that_is_silent_too_long(self, patient_server, monkeypatch):
+        """Only time passes, and later the agent calls again."""
+        server = await patient_server()
+        page = await make_page(server)
+        assert page.shown['agents'][TEAM]['status'] == 'alive'
+        waiting = asyncio.create_task(is_told(page))
+        await asyncio.sleep(0.1)
+        assert not waiting.done()
+        with mock.patch('app.objects.c_agent.datetime', mock.Mock(wraps=datetime, now=lambda zone: datetime.now(zone) + timedelta(days=1))):
+            assert await waiting
+            assert page.shown['agents'][TEAM]['status'] == page.shown['host_group'][TEAM]['status'] == 'dead'
+            assert page.shown == await page.read()
+            await server.services['contact_svc'].handle_heartbeat(paw=TEAM)
+            assert await is_told(page)
+            assert page.shown['agents'][TEAM]['status'] == 'alive'
+        BaseWorld.set_config('agents', 'untrusted_timer', -200000)
+        assert await is_told(page)
+        assert page.shown['agents'][TEAM]['status'] == 'dead'
+
+
+async def agrees(page):
+    """The page follows until it shows what the other routes show. Other tasks may change something between two answers."""
+    async with asyncio.timeout(20):
+        while True:
+            await page.follow()
+            if page.shown == await page.read():
+                return
+
+
+class TestNothingIsLost:
+
+    @pytest.mark.parametrize('moment', range(4))
+    async def test_a_change_while_the_page_loads(self, patient_server, moment):
+        """Before the first answer, after it, after the content is loaded, and in all these moments."""
+        server = await patient_server()
+        operation, page = server.get('operations', TEAM), Page(server, TEAM, operation=TEAM)
+
+        def change(now):
+            if moment in (now, 3):
+                add_links(server, 1, start=now)
+                operation.chain[0].status = now
+                operation.name = 'moment %d' % now
+
+        change(0)
+        page.cursor = (await page.ask(since=None))['cursor']
+        change(1)
+        page.shown = await page.read()
+        change(2)
+        if moment:
+            assert await is_told(page)
+        assert page.shown == await page.read()
+        assert page.shown['operations'][TEAM]['name'] == operation.name
+
+    async def test_a_break_in_the_connection(self, patient_server):
+        """The page has not got the answer, or has given up waiting, and asks with the same marker again."""
+        server = await patient_server()
+        page = await make_page(server)
+        waiting = asyncio.create_task(page.ask())
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        add_links(server, 2)
+        lost = await page.ask()
+        server.get('operations', TEAM).chain[1].status = 0
+        again = await page.ask()
+        assert [link['id'] for link in lost['links']] == [link['id'] for link in again['links']] == ['link-0', 'link-1']
+        assert await is_told(page)
+        assert page.shown == await page.read()
+
+    @pytest.mark.parametrize('since', ['', 'x', 'a-b-c-d', '1-2--3', '%s-x--', '%s-1', '%s-99999999999999999999--', '%s-\u0661--', '%s--1--', '-'])
+    async def test_a_marker_that_the_server_has_not_given(self, server, since):
+        """It gets a new one and is told to load everything."""
+        page = Page(server, TEAM, operation=TEAM)
+        since = since.replace('%s', (await page.ask())['cursor'].split('-')[0])
+        answer = await page.ask(since=since)
+        assert answer['reset'] and not (answer['operations'] or answer['links'] or answer['agents'])
+        assert not (await page.ask(since=answer['cursor']))['reset']
+
+    async def test_a_restart_of_the_server(self, start_server):
+        """The state is saved and restored, and meanwhile the clock of the system was set back."""
+        first = await start_server(live_updates_wait_seconds=60)
+        await first.store_objects()
+        page = await make_page(first)
+        add_links(first, 3)
+        await first.data_svc.save_state()
+        with mock.patch.object(ChangeClock, '_last', 0), mock.patch('app.utility.base_object.time.time_ns', lambda: 10 ** 18):
+            page.server = second = await start_server(live_updates_wait_seconds=60)
+            await second.data_svc.restore_state()
+            assert await is_told(page)
+            assert page.answers[-2]['reset']
+            assert len(page.shown['links']) == 4 and page.shown == await page.read()
+            await page.follow()  # the objects are newer than the marker
+            for name in ('one', 'two'):
+                second.get('operations', TEAM).chain[1].output = name
+                assert await is_told(page)
+                assert [link['id'] for link in page.answers[-1]['links']] == ['link-0']
+            assert page.shown == await page.read()
+
+    async def test_a_clock_that_is_set_back(self, patient_server):
+        server = await patient_server()
+        page = await make_page(server)
+        with mock.patch('app.utility.base_object.time.time_ns', lambda: 0):
+            for name in ('one', 'two'):
+                server.get('operations', TEAM).chain[0].output = name
+                assert await is_told(page)
+                assert page.shown == await page.read()
+
+    @pytest.mark.parametrize('operation', [TEAM, None])
+    async def test_objects_that_go_and_come(self, patient_server, operation):
+        """A page that waits hears of it, and shows nothing of a deleted operation any more."""
+        server = await patient_server()
+        page = await make_page(server, operation)
+        for kind in ('operations', 'agents'):
+            gone = server.get(kind, TEAM)
+            for change in (server.data_svc.ram[kind].remove, lambda obj: obj.store(server.data_svc.ram)):
+                waiting = asyncio.create_task(is_told(page))
+                await asyncio.sleep(0.05)
+                change(gone)
+                assert await waiting
+                assert page.shown == await page.read()
+            assert page.shown[kind][TEAM]
+        assert page.loaded == (2 if operation else 1)  # the steps of an operation that comes back are not new
+
+    async def test_more_changes_than_one_answer_holds(self, server):
+        """All of them come, the new links in the order of the chain, also if there are more changes meanwhile."""
+        operation, page = add_links(server, 120), await make_page(server)
+        for link in operation.chain[::-1]:
+            link.status = 0
+        add_links(server, 130, start=200)
+        for link in operation.chain[50:200]:
+            link.output = 'changed again, but it is as new as before'
+        seen = []
+        while True:
+            answer = await page.ask()
+            page.cursor = answer['cursor']
+            seen += [link['id'] for link in answer['links'] if link['id'] not in page.shown['links']]
+            page._take_over(answer)
+            assert 0 < sum(len(answer[kind]) for kind in ('links', 'agents', 'host_group')) <= changes_api_manager.MAX_OBJECTS
+            assert list(page.shown['links']) == [link.id for link in operation.chain][:len(page.shown['links'])]
+            if not answer['more']:
+                break
+            operation.chain[len(seen)].output = 'changed between two answers'
+        assert seen == ['link-%d' % number for number in range(200, 330)]
+        await page.follow()
+        assert page.shown == await page.read()
+
+    async def test_changes_in_the_same_moment(self, server, monkeypatch):
+        monkeypatch.setattr(changes_api_manager, 'MAX_OBJECTS', 7)
+        operation, page = add_links(server, 40), await make_page(server)
+        moment = ChangeClock.next_moment()
+        for obj in (*operation.chain, *operation.agents):
+            obj.name = 'changed'
+            obj.__dict__['_changed_at'] = moment
+        while (answer := await page.ask())['more']:
+            page.cursor = answer['cursor']
+        assert {link['id'] for answer in page.answers for link in answer['links']} == {link.id for link in operation.chain}
+
+
+class TestOnlyWhatChanged:
+
+    async def test_one_result_among_many_steps(self, server):
+        operation, page = add_links(server, 500), await make_page(server)
+        operation.chain[250].set_result(0, 0)
+        answer = await page.ask()
+        assert [link['id'] for link in answer['links']] == [operation.chain[250].id]
+        assert len(json.dumps(answer)) < 20000
+
+    async def test_facts_that_many_steps_have_used(self, server):
+        """A result changes the score of the facts that its step has used. That is no news about the other steps."""
+        operation = add_links(server, 50)
+        fact, = (await server.services['knowledge_svc'].get_facts({}))[:1]
+        for link in operation.chain:
+            link.used = [fact]
+        page = await make_page(server)
+        fact.score += 1
+        operation.chain[3].set_result(0, 0)
+        assert [link['id'] for link in (await page.ask())['links']] == [operation.chain[3].id]
+        page.cursor = page.answers[-1]['cursor']
+        fact.value = 'corrected by hand'
+        assert len((await page.ask())['links']) == len(operation.chain)
+
+    @pytest.mark.parametrize('state', ['running', 'paused', 'finished'])
+    async def test_nothing_at_rest(self, server, state):
+        """Without a change the page gets one small answer, after the time in the settings."""
+        operation = add_links(server, 500)
+        operation.state = state
+        page = await make_page(server)
+        await page.follow()
+        started = time.monotonic()
+        answer = await page.ask()
+        assert time.monotonic() - started >= 0.9
+        assert [operation['id'] for operation in answer['operations']] == [TEAM]
+        assert not (answer['links'] or answer['agents'] or answer['host_group'] or 'ids' in answer)
+        assert len(json.dumps(answer)) < 5000
+
+    @pytest.mark.parametrize('fields', [{}, dict(state='paused'), dict(autonomous=0)], ids=str)
+    async def test_nothing_while_an_operation_waits(self, server, start_operation, fields):
+        """For an agent that does not answer, for its user, or for the approval of a step. The server looks after it all the time."""
+        operation, _ = await start_operation(**fields)
+        await until(lambda: operation.chain or operation.state == 'paused')
+        page = await make_page(server, operation.id)
+        await page.follow()
+        started = time.monotonic()
+        answer = await page.ask()
+        assert time.monotonic() - started >= 0.9
+        assert not (answer['links'] or answer['agents'] or answer['host_group'] or 'ids' in answer)
+
+    async def test_many_changes_in_a_row_make_few_answers(self, server, monkeypatch):
+        """A caller that comes back at once waits for the next look."""
+        for module in ('handlers.changes_api', 'managers.changes_api_manager'):
+            monkeypatch.setattr('app.api.v2.%s.LOOK_SECONDS' % module, 0.2)
+        operation, page = add_links(server, 100), await make_page(server)
+
+        async def work():
+            for link in operation.chain * 100:
+                link.output = str(time.monotonic())
+                await asyncio.sleep(0.01)
+
+        working, count = asyncio.create_task(work()), len(page.answers)
+        end = time.monotonic() + 1
+        while time.monotonic() < end:
+            await page.follow()
+        working.cancel()
+        assert 2 <= len(page.answers) - count <= 6
+        await page.follow()
+        assert page.shown == await page.read()

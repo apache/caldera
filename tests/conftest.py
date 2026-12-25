@@ -52,6 +52,7 @@ from app.api.v2.handlers.planner_api import PlannerApi
 from app.api.v2.handlers.health_api import HealthApi
 from app.api.v2.handlers.schedule_api import ScheduleApi
 from app.api.v2.handlers.payload_api import PayloadApi
+from app.api.v2.handlers.changes_api import ChangesApi
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_objective import Objective
 from app.objects.c_planner import PlannerSchema, PlannerLoadSchema
@@ -414,6 +415,7 @@ async def api_v2_client(aiohttp_client, contact_svc):
         HealthApi(svcs).add_routes(app)
         ScheduleApi(svcs).add_routes(app)
         PayloadApi(svcs).add_routes(app)
+        ChangesApi(svcs).add_routes(app)
         return app
 
     async def initialize():

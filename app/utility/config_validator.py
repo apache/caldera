@@ -113,7 +113,8 @@ class _Validator:
                 self.invalid(field, isinstance(value, str) and bool(value.strip()), 'Expected a non-empty string.', 'Provide a non-empty YAML string.')
 
     def integers(self, config):
-        integers = {'port': (1, 65535), 'ability_refresh': (1, None), 'client_max_size_mb': (1, None), 'api_upload_max_size_mb': (1, None)}
+        integers = {'port': (1, 65535), 'ability_refresh': (1, None), 'client_max_size_mb': (1, None), 'api_upload_max_size_mb': (1, None),
+                    'live_updates_max_waiting': (0, None), 'live_updates_wait_seconds': (1, None)}
         for field, (minimum, maximum) in integers.items():
             if field in config:
                 value = config[field]

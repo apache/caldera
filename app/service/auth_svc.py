@@ -21,6 +21,7 @@ import hmac
 from importlib import import_module
 import json
 import os
+import time
 from urllib.parse import urlsplit
 
 from aiohttp import web, web_request
@@ -29,7 +30,7 @@ from aiohttp_security import api as aiohttp_security_api
 from aiohttp_security import SessionIdentityPolicy, check_permission, remember, forget
 from aiohttp_security import setup as setup_security
 from aiohttp_security.abc import AbstractAuthorizationPolicy
-from aiohttp_session import get_session, setup as setup_session
+from aiohttp_session import SESSION_KEY, get_session, setup as setup_session
 from aiohttp_session.cookie_storage import EncryptedCookieStorage
 
 from app.service.interfaces.i_auth_svc import AuthServiceInterface
@@ -53,6 +54,7 @@ FROM_OWN_PAGE = 'from_own_page'  # in a request that has a login: it was found t
 NOT_FROM_OWN_PAGE = dict(error='The request does not come from a page of this server', details=dict(reasons=[
     'When Caldera is behind a proxy, set the proxy to pass on the `Host` header of the browser unchanged, port included',
     'Log in again on the page that you use']))
+LOGOUT_SECONDS = 60  # for which a logout is remembered: a request that waits looks much more often
 
 
 def for_all_public_methods(decorator):
@@ -108,6 +110,7 @@ class AuthService(AuthServiceInterface, BaseService):
         self.ui_dev_address = None  # of the web pages that `--uidev` serves
         self._digest_key = os.urandom(32)
         self._known_api_keys = dict()  # name of the setting -> (its hash, a digest of the key that was found to fit it)
+        self._logouts = dict()  # a digest of the login -> the time until which its logout is remembered
 
     @property
     def default_login_handler(self):
@@ -169,8 +172,11 @@ class AuthService(AuthServiceInterface, BaseService):
         permissions = ('app',) if str(group).lower() == 'app' else (group, 'app')
         self.user_map[username] = self.User(username, password, permissions)
 
-    @staticmethod
-    async def logout_user(request):
+    async def logout_user(self, request):
+        if await self.request_has_valid_user_session(request):
+            now = time.monotonic()
+            self._logouts = {login: end for login, end in self._logouts.items() if end > now}
+            self._logouts[self._get_login_digest(request)] = now + LOGOUT_SECONDS
         await forget(request, web.Response())
         raise web.HTTPFound('/')
 
@@ -343,6 +349,20 @@ class AuthService(AuthServiceInterface, BaseService):
         elif api_key_name == CONFIG_API_KEY_BLUE:
             return self.Access.BLUE, self.Access.APP
         return ()
+
+    async def get_current_permissions(self, request: web.Request) -> tuple | list:
+        """The access of a request that has waited, as it is now. It has none any more if its login has ended meanwhile, by a
+        logout, by its age or because the user is gone, or if its API key has.
+
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
+        if self._get_login_digest(request) in self._logouts:
+            return ()
+        request.pop(SESSION_KEY, None)  # the login, as it was read when the request came
+        return await self.get_permissions(request)
+
+    def _get_login_digest(self, request):
+        return hmac.digest(self._digest_key, request.cookies.get(COOKIE_SESSION, '').encode(errors='surrogateescape'), 'sha256')
 
     async def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
         """Who sends a request, as (name, type): the account, or the group of the API key that was used.

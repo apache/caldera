@@ -47,6 +47,8 @@ encryption_key: ADMIN123
 session_expiration_days: 7
 exfil_dir: /tmp/caldera
 host: 0.0.0.0
+live_updates_max_waiting: 10
+live_updates_wait_seconds: 20
 objects.planners.default: atomic
 plugins:
 - access

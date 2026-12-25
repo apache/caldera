@@ -93,6 +93,9 @@ def make_app(services, upload_max_size_mb=DEFAULT_UPLOAD_MAX_SIZE_MB):
     from .handlers.operation_api import OperationApi
     OperationApi(services).add_routes(app)
 
+    from .handlers.changes_api import ChangesApi
+    ChangesApi(services).add_routes(app)
+
     from .handlers.obfuscator_api import ObfuscatorApi
     ObfuscatorApi(services).add_routes(app)
 
