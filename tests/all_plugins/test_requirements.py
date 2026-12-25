@@ -224,7 +224,7 @@ class TestRequirements:
         plugin_files()  # skips when the plugins are not checked out
         named = {module for path in ROOT.glob('plugins/*/data/**/*.yml')
                  for module in re.findall(r'\bmodule: *[\'"]?(plugins\.[\w.]+)', path.read_text(encoding='utf-8'))}
-        assert len(named) >= 0
+        assert len(named) >= 9  # the planners, parsers and requirements the plugins name on 24 Dec 2026
         needed = {(plugin_of(module), package): module for module in named for package in pip_names(packages_of(module))}
         assert {each: module for each, module in needed.items() if each in LEFT_OUT} == {}
 
