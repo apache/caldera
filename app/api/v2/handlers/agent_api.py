@@ -103,12 +103,7 @@ class AgentApi(BaseObjectApi):
                               'required': 'true',
                               'description': 'ID of the Agent to update'
                           }])
-    @aiohttp_apispec.request_schema(AgentSchema(partial=True, only=['group',
-                                                                    'trusted',
-                                                                    'sleep_min',
-                                                                    'sleep_max',
-                                                                    'watchdog',
-                                                                    'pending_contact']))
+    @aiohttp_apispec.request_schema(AgentSchema(partial=True, only=Agent.SETTINGS))
     @aiohttp_apispec.response_schema(AgentSchema, description="Returns JSON response with updated Agent fields")
     async def update_agent(self, request: web.Request):
         agent = await self.update_object(request)
@@ -119,7 +114,9 @@ class AgentApi(BaseObjectApi):
                           description="Update an agent, or if a existing agent match cannot be found, "
                                       "create one. Use the paw field in the URL to specify matching "
                                       "criteria and the fields from the AgentSchema in the request body"
-                                      " to specify new field values.",
+                                      " to specify new field values. Of an agent that exists only "
+                                      f"{', '.join(Agent.SETTINGS[:-1])} and {Agent.SETTINGS[-1]} are saved. The other "
+                                      "fields are ignored, because the agent reports them itself.",
                           parameters=[{
                               'in': 'path',
                               'name': 'paw',

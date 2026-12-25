@@ -98,6 +98,9 @@ class Agent(FirstClassObjectInterface, BaseObject):
                     exe_name='#{exe_name}', upstream_dest='#{upstream_dest}',
                     payload=re.compile('#{payload:(.*?)}', flags=re.DOTALL))
 
+    # What an update can change. An agent reports the rest about itself.
+    SETTINGS = ('group', 'trusted', 'sleep_min', 'sleep_max', 'watchdog', 'pending_contact')
+
     # An agent restored from a data/object_store saved before these attributes existed has neither.
     _marked_for_stop = False
     _stop_delivered = False
@@ -190,12 +193,8 @@ class Agent(FirstClassObjectInterface, BaseObject):
         if not existing:
             ram['agents'].append(self)
             return self.retrieve(ram['agents'], self.unique)
-        existing.update('group', self.group)
-        existing.update('trusted', self.trusted)
-        existing.update('sleep_min', self.sleep_min)
-        existing.update('sleep_max', self.sleep_max)
-        existing.update('watchdog', self.watchdog)
-        existing.update('pending_contact', self.pending_contact)
+        for name in self.SETTINGS:
+            existing.update(name, getattr(self, name))
         return existing
 
     async def calculate_sleep(self):

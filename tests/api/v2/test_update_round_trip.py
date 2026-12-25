@@ -27,6 +27,8 @@ without a change here. The tables below hold what the app cannot tell:
 - LEFT_OUT: fields that keep an object from being made or sent back, left out of the objects of the tests.
 - KNOWN_ISSUES: cases that do not work yet. An entry has to go when its case works.
 - EXEMPT_ROUTES: routes that are not tested.
+
+A route that saves only some of the fields it accepts names them in its description.
 """
 
 import asyncio
@@ -122,9 +124,6 @@ ALSO_CHANGED = {
 KNOWN_ISSUES = {
     r'PUT /(sources/{id}:(facts|rules|relationships)|adversaries/{adversary_id}:atomic_ordering) left out': (
         OtherType, 'the class has an empty tuple as default for these lists'),
-    r'PUT /agents/{paw}:(architecture|platform|server|upstream_dest|username|location|pid|ppid|executors|privilege=Elevated|'
-    r'exe_name|host|contact|proxy_receivers|proxy_chain|origin_link_id|deadman_enabled|available_contacts|host_ip_addrs) .*': (
-        NotStored, 'Agent.store takes over the settings of an agent, not what the agent reports'),
     r'PUT /schedules/{id}:task\.(id|name|adversary|jitter=3/9|planner|auto_close|visibility|objective|use_learning_parsers|'
     r'group|source) .*': (
         NotStored, 'Schedule.store takes over the state, autonomous and obfuscator of the task'),
@@ -215,6 +214,11 @@ class Api:
         by_criteria = set(schema.fields) == {'criteria', 'updates'}
         schema = schema.fields['updates'].schema if by_criteria else schema
         return Target(route, *route.split(), type(schema)(), schema.load_fields, by_criteria)
+
+    def saved_fields(self, route):
+        """The fields that a route saves: all that it accepts, unless its description says that only some are saved."""
+        found = re.search(r'\bonly ([\w, ]+) are saved', self.routes[route].__apispec__['description'])
+        return set(re.findall(r'\w+', found[1])) - {'and'} if found else {_key(f) for f in self.targets[route].accepted.values()}
 
     def cases(self):
         """One case for each field, each value of an enumeration and each way to send it:
@@ -747,6 +751,8 @@ class TestUpdateRoundTrip:
         for name in (*EXAMPLES, *SET_BY_SERVER, *ALSO_CHANGED, *LEFT_OUT):
             owner, *path = name.split('.')
             assert API.field(API.classes[owner].schema, path), name
+        for route, target in API.targets.items():
+            assert API.saved_fields(route) <= {_key(f) for f in target.accepted.values()}, route
         for pattern in KNOWN_ISSUES:
             assert any(re.fullmatch(pattern, case_id) for case_id in CASES), pattern
 
@@ -800,6 +806,8 @@ class TestUpdateRoundTrip:
             return _check(outcome, not_stored=outcome.not_stored)
         name = '%s.%s' % (getattr(API.owner(schema), '__name__', ''), '.'.join((*case.path, *item_path)))
         not_stored = [n.split('.', 1)[1] for n in SET_BY_SERVER if (n + '.').startswith(name + '.')]
+        if case.path[0] not in API.saved_fields(case.route) and value != API.example(field, 1):
+            not_stored = ['.'.join(case.path)]
         own = API.collection_of(schema)
         if own and field.name == API.collections[own].id_property and len(case.path) == 1:
             not_stored = case.path  # the id in the url decides
