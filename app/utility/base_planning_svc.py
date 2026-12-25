@@ -22,6 +22,7 @@ import pickle
 import re
 from base64 import b64decode
 
+from app.objects.secondclass.c_fact import stands_in_quotes
 from app.utility.base_service import BaseService
 from app.utility.rule_set import RuleSet
 
@@ -336,20 +337,23 @@ class BasePlanningService(BaseService):
         """
         Replace all variables with facts from the combo to build a single test variant
         """
-        score, used = 0, list()
+        score, used, facts = 0, list(), dict()
         for var in combo:
             score += (score + var.score)
             used.append(var)
+            facts.setdefault(var.trait, var)
 
-            # Matches a complete fact with a given trait
+        def fill_in(variable):
+            in_quotes = stands_in_quotes(copy_test[:variable.start()], executor, [fact.value for fact in facts.values()])
+            return facts[variable.group(1)].escaped(executor, in_quotes)
+
+        if facts:
+            # Matches a complete fact with one of the given traits
             # Ex: Matches ${a}
             # Ex: Matches ${a.b.c}
             # Ex: Matches ${a.b.c[filters(max=3)]}
-            pattern = r'#{(%s(?=[\[}]).*?)}' % re.escape(var.trait)
-            re_variable = re.compile(pattern, flags=re.DOTALL)
-            value = str(var.escaped(executor)).strip()
-            # A function, because re.sub() would read a backslash in a replacement text as an escape sequence.
-            copy_test = re.sub(re_variable, lambda _, value=value: value, copy_test)
+            pattern = r'#{(%s)(?=[\[}]).*?}' % '|'.join(map(re.escape, facts))
+            copy_test = re.sub(pattern, fill_in, copy_test, flags=re.DOTALL)
         return copy_test, score, used
 
     @staticmethod

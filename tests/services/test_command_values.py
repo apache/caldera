@@ -41,7 +41,7 @@ from app.utility.base_world import BaseWorld
 APP = Path(__file__).parents[2] / 'app'
 EXECUTORS = [*escape_ref, 'proc']  # the last one stands for every executor without an escape character
 SPECIAL = ['"double"', "it's", '$&', '$1', '\\1', '\\g<0>', '\\n', '\\x41', 'back\\slash', '\\', 'two\nlines', 'more\r\nlines',
-           'a\tb', '%s', '{0}', '`x`', '^', 'a b']
+           'a\tb', '%s', '{0}', '`x`', '^', 'a b', 'a;b', '(a)', 'a=b']
 
 
 def words_in_every_script():
@@ -178,7 +178,8 @@ class TestCommandValues:
     async def test_a_value_is_not_changed_where_it_replaces_a_variable(self, place, executor):
         fill_in, wrong = PLACES[place], []
         for value in VALUES:
-            expected = '<%s>' % (in_one_line(value) if fill_in is fill_in_known_facts else value)
+            in_shell = fill_in is fill_in_facts and executor in escape_ref  # a command is one line
+            expected = '<%s>' % (in_one_line(value) if in_shell or fill_in is fill_in_known_facts else value)
             try:
                 texts = await fill_in(executor, value)
             except Exception as e:

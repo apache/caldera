@@ -84,6 +84,8 @@ NOT_WHILE_RUNNING = {
     'service/learning_svc.py:add_parsers': 'at the start of the server',
     'service/plugin_svc.py:_start': 'at the start of a plugin',
     'service/plugin_svc.py:enable': 'at the start of a plugin',
+    'utility/base_planning_svc.py:_build_single_test_variant': 'the table has facts of core',
+    'utility/base_planning_svc.py:fill_in': 'the table has facts of core',
     'utility/base_world.py:check_module_version': 'at the start of the server',
     'utility/base_world.py:check_requirement': 'at the start of the server',
 }

@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
+import sys
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -22,22 +24,60 @@ import marshmallow as ma
 
 from app.utility.base_object import BaseObject
 
+# PowerShell ends a word at each of these.
+WHITE_SPACE = ''.join(filter(str.isspace, map(chr, range(sys.maxunicode + 1))))
+PLAIN_QUOTES = {'"': '"', "'": "'"}
+# PowerShell reads typographic quotes like the plain ones.
+POWERSHELL_QUOTES = {**PLAIN_QUOTES, **dict.fromkeys('\u201c\u201d\u201e', '"'), **dict.fromkeys('\u2018\u2019\u201a\u201b', "'")}
+
+# How a shell reads a command:
+# special: characters that are escaped everywhere
+# bare: characters that are escaped only outside quotes, because the shell reads them in quotes as they are
+# quotes: each quote mark, with the plain one that it stands for
+# verbatim: the quotes in which the escape prefix is a character like any other
+# variable: what stands before and after the name of a variable, if the shell looks for it before it reads the escape prefix
 escape_ref = {
     'sh': {
         'special': ['\\', ' ', '$', '#', '^', '&', '*', '|', '`', '>',
                     '<', '"', '\'', '[', ']', '{', '}', '?', '~', '%'],
-        'escape_prefix': '\\'
+        'bare': [';', '(', ')', '\t'],
+        'escape_prefix': '\\',
+        'quotes': PLAIN_QUOTES,
+        'verbatim': "'"
     },
     'psh': {
         'special': ['`', '^', '(', ')', '[', ']', '|', '+', '%',
                     '?', '$', '#', '&', '@', '>', '<', '\'', '"', ' '],
-        'escape_prefix': '`'
+        'bare': [';', '{', '}', *(set(WHITE_SPACE) - {' '}), *(set(POWERSHELL_QUOTES) - set(PLAIN_QUOTES))],
+        'escape_prefix': '`',
+        'quotes': POWERSHELL_QUOTES,
+        'verbatim': "'"
     },
     'cmd': {
         'special': ['^', '&', '<', '>', '|', ' ', '?', '\'', '"'],
-        'escape_prefix': '^'
+        'bare': ['(', ')'],
+        'escape_prefix': '^',
+        'quotes': {'"': '"'},
+        'verbatim': '"',
+        'variable': '%'
     }
 }
+MEANT_IN_QUOTES = '\\`$'
+
+
+def _escape_less_in_quotes(shell):
+    """
+    How another name of a shell is escaped: in quotes only what has a meaning there
+
+    The names above escape more in quotes, and commands count on it.
+    """
+    special = [char for char in shell['special'] if char in MEANT_IN_QUOTES]
+    return {**shell, 'special': special, 'bare': [char for char in shell['special'] + shell['bare'] if char not in special]}
+
+
+escape_ref.update(dict.fromkeys(('pwsh', 'powershell'), _escape_less_in_quotes(escape_ref['psh'])))
+escape_ref.update(dict.fromkeys(('bash', 'dash'), _escape_less_in_quotes(escape_ref['sh'])))
+escape_ref['zsh'] = {**escape_ref['bash'], 'bare': [*escape_ref['bash']['bare'], '=']}  # a word that begins with = is the path of a program
 
 
 class OriginType(Enum):
@@ -59,6 +99,33 @@ class OriginTypeField(ma.fields.Enum):
 
     def _deserialize(self, value, attr, data, **kwargs):
         return None if value == '' else super()._deserialize(value, attr, data, **kwargs)
+
+
+def stands_in_quotes(command: str, executor: str, values: list) -> bool:
+    """
+    Tell whether the shell of an executor reads what comes next in a command as text in quotes
+
+    :param command: the command up to there
+    :param values: all values of the command; a quote mark in one of them can end the quotes, so that the answer is False
+    """
+    shell = escape_ref.get(executor)
+    if not shell or any(mark in str(value) for value in values for mark in shell['quotes']):
+        return False
+    closers, before = [''], ''  # what closes each part of the command that is open, and the character before if it has a meaning
+    for char in command:
+        char, inside = shell['quotes'].get(char, char), closers[-1]
+        if before == shell['escape_prefix'] or (inside == shell['verbatim'] != char):
+            char = ''
+        elif char == inside:
+            closers.pop()
+        elif char in shell['quotes'] and inside != '"':
+            closers.append(char)
+        elif char == '(' and (inside != '"' or before == '$'):
+            closers.append(')')
+        elif char == '`' != shell['escape_prefix']:
+            closers.append(char)
+        before = char
+    return closers[-1] in shell['quotes'] and before != '$'
 
 
 class FactSchema(ma.Schema):
@@ -118,12 +185,24 @@ class Fact(BaseObject):
         # Keep both values in sync if changed. (backwards compatibility)
         self._trait = value
 
-    def escaped(self, executor):
+    def escaped(self, executor, in_quotes=False):
+        """
+        The value for a command, so that the shell of the executor reads it as one text
+
+        A command is one line, so line breaks are left out. So is white space at the ends, but a shell keeps a space there.
+
+        :param in_quotes: True if the value stands in quotes, see stands_in_quotes()
+        """
         if executor not in escape_ref:
-            return self.value
-        escaped_value = str(self.value)
-        for char in escape_ref[executor]['special']:
-            escaped_value = escaped_value.replace(char, (escape_ref[executor]['escape_prefix'] + char))
+            return str(self.value).strip()
+        shell = escape_ref[executor]
+        escaped_value = re.sub('[\r\n]', '', str(self.value)).strip(WHITE_SPACE.replace(' ', ''))
+        for char in shell['special'] + ([] if in_quotes else shell['bare']):
+            escaped_value = escaped_value.replace(char, (shell['escape_prefix'] + char))
+        if 'variable' in shell and self.origin_type is OriginType.LEARNED:
+            # No variable has a name that begins with the prefix. A user can name one on purpose, such as %temp%.
+            escaped_value = re.sub('%s(?=[^%s])' % (shell['variable'], re.escape(shell['escape_prefix'])),
+                                   lambda sign: sign.group() + shell['escape_prefix'], escaped_value)
         return escaped_value
 
     def __eq__(self, other):

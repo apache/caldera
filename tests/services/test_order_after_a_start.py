@@ -201,8 +201,8 @@ HARMLESS = {
     'A stored object has to match one of them.': {('app/service/app_svc.py', 'run_scheduler')},
     'The same is done with each of them, and none has to do with another.': {
         ('app/api/v2/managers/base_api_manager.py', 'filter_fields'), ('app/api/v2/managers/fact_api_manager.py', '__init__'),
-        ('app/contacts/contact_tcp.py', 'stop'), ('app/service/planning_svc.py', '_record_notes'), ('app/service/plugin_svc.py', '_tasks_of'),
-        ('app/utility/plugin_routes.py', '_end'), ('app/utility/rule_set.py', 'is_fact_allowed')},
+        ('app/contacts/contact_tcp.py', 'stop'), ('app/objects/secondclass/c_fact.py', ''), ('app/service/planning_svc.py', '_record_notes'),
+        ('app/service/plugin_svc.py', '_tasks_of'), ('app/utility/plugin_routes.py', '_end'), ('app/utility/rule_set.py', 'is_fact_allowed')},
     'It has only one.': {('app/api/v2/managers/fact_api_manager.py', 'access_to_record'), ('app/service/contact_svc.py', 'get_reports_by_team')},
     'The largest one is taken, and those that are equal are the same.': {('app/service/file_svc.py', 'find_uploading_agent')},
     'It is a list or a tuple there, no set.': {('app/utility/base_object.py', '_is_same')},

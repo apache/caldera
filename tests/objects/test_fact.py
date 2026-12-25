@@ -39,6 +39,23 @@ class TestFact:
         assert test_fact.escaped('psh') == 'test` value`|` `&'
         assert test_fact.escaped('psh') != 'test value| &'
 
+    def test_escaped_what_ends_a_command(self):
+        test_fact = Fact('test', '(a);\t{b}\r\nc')
+        assert test_fact.escaped('sh') == test_fact.escaped('bash') == '\\(a\\)\\;\\\t\\{b\\}c'
+        assert test_fact.escaped('psh') == test_fact.escaped('pwsh') == '`(a`)`;`\t`{b`}c'
+        assert test_fact.escaped('cmd') == '^(a^);\t{b}c'
+        assert test_fact.escaped('proc') == test_fact.value == '(a);\t{b}\r\nc'
+
+    def test_escaped_in_quotes(self):
+        test_fact = Fact('test', '(a);{b}')
+        assert test_fact.escaped('sh', in_quotes=True) == '(a);\\{b\\}'
+        assert test_fact.escaped('psh', in_quotes=True) == '`(a`);{b}'
+        assert test_fact.escaped('bash', in_quotes=True) == test_fact.escaped('pwsh', in_quotes=True) == test_fact.escaped('cmd', in_quotes=True) == '(a);{b}'
+
+    def test_escaped_space_at_the_ends(self):
+        assert Fact('test', '\t a \t').escaped('sh') == '\\ a\\ '
+        assert Fact('test', '\t a \t').escaped('proc') == 'a'
+
     def test_fact_trait_and_name_equals(self):
         test_fact = Fact('test', 'test value')
         assert test_fact.trait == test_fact.name
