@@ -70,7 +70,6 @@
   height: 23px;
   width: 23px;
   padding-bottom: 5px;
-  -webkit-filter: invert(1);
   filter: invert(1);
 }
 
@@ -636,7 +635,7 @@
 
 .op-control-text {
   text-transform: uppercase;
-  padding: 5px 5px 5px 5px;
+  padding: 5px;
   height: 30px;
   text-align: center;
   vertical-align: center;
@@ -812,13 +811,12 @@
 }
 
 .infolist-contents p {
-  margin-block-start: 0;
-  margin-block-end: 0;
+  margin-block: 0;
   color: white;
 }
 
 .dark-select {
-  background: rgba(0, 0, 0, 0.3);
+  background: rgb(0 0 0 / 30%);
   color: #fff;
   border-radius: 25px;
   border: none;
@@ -940,5 +938,5 @@
 
 .op-control-info-entry {
   width: fit-content;
-  padding: 0 20px 0 20px;
+  padding: 0 20px;
 }
