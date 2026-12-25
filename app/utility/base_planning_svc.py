@@ -154,7 +154,11 @@ class BasePlanningService(BaseService):
                     self._note(notes, link, link.ability, agent, 'condition_not_met',
                                'Condition not met: %s' % ', '.join(sorted(set(missing))))
 
+            different = {}  # the same value can be known twice, given and found by an agent: that makes one command
             for combo in combos:
+                different.setdefault(tuple(fact.unique for fact in combo), combo)
+
+            for combo in different.values():
                 try:
                     copy_test = copy.copy(decoded_test)
                     variant, score, used = await self._build_single_test_variant(copy_test, combo, link.executor.name)

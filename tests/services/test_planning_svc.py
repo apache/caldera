@@ -495,6 +495,27 @@ class TestPlanningService:
         assert encoded_command in found_commands
         assert BaseWorld.encode_string('1') in found_commands
 
+    @pytest.mark.parametrize('finder, commands', [('paw', ['x 1']), ('another', [])])
+    async def test_value_that_is_known_twice(self, setup_planning_test, planning_svc, monkeypatch, finder, commands):
+        """It makes one command. A requirement sees both facts, because only one of them tells who has found the value."""
+        class FoundByAgent:
+            async def enforce(self, link, operation):
+                return any(link.paw in fact.collected_by for fact in link.used)
+
+        _, agent, operation, ability = setup_planning_test
+        operation.planner = MagicMock(ignore_enforcement_modules=[])
+        facts = [Fact('a', '1', source='given'), Fact('a', '1', source='found', collected_by=[finder]), Fact('a', '1', source='found later', collected_by=[finder])]
+
+        async def get_commands(requirements):
+            ability.requirements = requirements
+            link = Link(command=BaseWorld.encode_string('x #{a}'), paw='paw', ability=ability, executor=next(ability.executors))
+            return [BaseWorld.decode_bytes(link.command) for link in await planning_svc.add_test_variants(
+                [link], agent, facts=facts, operation=operation, trim_unset_variables=True, trim_missing_requirements=True)]
+
+        monkeypatch.setattr(planning_svc, 'load_module', AsyncMock(return_value=FoundByAgent()))
+        assert await get_commands([]) == ['x 1']
+        assert await get_commands([Requirement(module='found by agent', relationship_match=[dict(source='a')])]) == commands
+
     async def test_trait_with_two_parts(self, setup_planning_test, planning_svc):
         _, agent, operation, ability = setup_planning_test
         encoded_command = BaseWorld.encode_string('#{a.b}')

@@ -611,7 +611,8 @@ class TestValueThatIsFoundAgain:
 
     @staticmethod
     async def _find_values(operation, commands):
-        for value in sorted({command.split()[1] for command in commands}):
+        """Those of the commands, and one that a user gives too in some of the changes, before or after this."""
+        for value in sorted({'new', *(command.split()[1] for command in commands)}):
             await Link(command='', paw='paw', ability=Ability(ability_id='finds')).save_fact(operation, Fact(trait='host', value=value), 1, None)
 
     async def _commands_of_a_run(self, start, form, way, change, found, with_step_ids):

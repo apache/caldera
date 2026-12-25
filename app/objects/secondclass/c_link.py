@@ -467,14 +467,13 @@ class Link(BaseObject):
         rl = [relationship] if relationship else []
         if all([fact.trait, fact.value]):
             if operation and operation.source:
-                # A user can delete the stored facts of the fact source, or add a fact to it, while the operation runs
                 if any([(fact.trait, fact.value) == (x.trait, x.value) for x in
-                        [*await operation.given_facts(), *await _get_facts_for_team(dict(source=operation.source.id), access)]]):
+                        await _get_facts_for_team(dict(source=operation.source.id), access)]):
                     source = operation.source.id
+                elif any(x.unique == fact.unique and x.score <= 0 for x in operation.source.facts):
+                    score = 0  # a user has turned this value off, and the fact source is not stored any more
             fact.source = source  # Manual addition to ensure the check works correctly
-            criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
-            existing_facts = await _get_facts_for_team(criteria, access)
-            if not existing_facts or not await knowledge_svc_handle.check_fact_exists(fact, all_facts):
+            if not await knowledge_svc_handle.check_fact_exists(fact, all_facts):
                 f_gen = Fact(trait=fact.trait, value=fact.value, source=source, score=score, collected_by=[self.paw],
                              technique_id=self.ability.technique_id, links=[self.id], relationships=rl,
                              origin_type=OriginType.LEARNED)
@@ -482,6 +481,8 @@ class Link(BaseObject):
                 self.facts.append(f_gen)
                 await knowledge_svc_handle.add_fact(f_gen)
             else:
+                criteria = dict(trait=fact.trait, value=fact.value, source=fact.source)
+                existing_facts = await _get_facts_for_team(criteria, access)
                 own_facts = [x for x in existing_facts if await self._may_describe(x, operation, access)]
                 existing_fact = (own_facts or existing_facts)[0]
                 if own_facts:
