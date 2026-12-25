@@ -91,6 +91,7 @@ NOT_WHILE_RUNNING = {
     'utility/base_planning_svc.py:fill_in': 'the table has facts of core',
     'utility/base_world.py:check_module_version': 'at the start of the server',
     'utility/base_world.py:check_requirement': 'at the start of the server',
+    'utility/doctor.py:meets_comparator': 'the table has functions of Python',
 }
 
 
