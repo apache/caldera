@@ -1938,19 +1938,43 @@ class TestWhatIsNotOfThePlugin:
             after = mine()
             assert {place: (before.get(place), after.get(place)) for place in {**before, **after} if before.get(place) != after.get(place)} == {}, name
 
-    async def test_a_start_that_fails_changes_no_value_of_an_operation(self, plugin_svc, demo):
-        """The operation has other values than the files of the plugin: a user has changed the fact source while the plugin was on."""
-        ram, parts, used = BaseService.get_service('data_svc').ram, sys.modules['plugins.demo.app.parts'], operation()
+    async def test_a_start_that_fails_changes_no_value_of_an_operation(self, plugin_svc, add_plugin):
+        """The operation has other values than the plugin: a user has changed the fact source while the plugin was on. The plugin brings its
+        values with its files, and once more when its task ends, after core has taken them away."""
+        at_the_end = '''
+ADDED_AT_THE_END = []
+
+
+async def add_source_at_the_end(services):
+    try:
+        await asyncio.Event().wait()
+    finally:
+        source = Source(id='demo-source', name='Demo source', facts=[Fact(trait='a.b', value='of its task')], plugin='demo')
+        ADDED_AT_THE_END.append(await services.get('data_svc').store(source))
+
+
+async def add_task_with_source(services):
+    TASKS.append(asyncio.get_running_loop().create_task(add_source_at_the_end(services)))
+    await asyncio.sleep(0)
+
+
+'''
+        code = PARTS.replace('ENABLE = [', at_the_end + 'ENABLE = [').replace(' add_task,', ' add_task_with_source,')
+        imports = 'from app.objects.c_source import Source\nfrom app.objects.secondclass.c_fact import Fact\n'
+        demo = await add_plugin(**dict(FILES, **{'app/parts.py': code.replace('from app.utility.base_service', imports + 'from app.utility.base_service')}))
+        ram, parts, used = BaseService.get_service('data_svc').ram, demo_parts(), operation()
         used.source = copy.deepcopy(what_the_plugin_stores(ram)['sources'])
         await plugin_svc.switch(demo, False)
         used.source.facts = [Fact(trait='a.b', value='newer')]
         used.store(ram)
-        before = contents(used)
+        before, added = contents(used), 0
         for number in range(1, len(parts.ENABLE + parts.EXPAND) + 1):
             BaseWorld.set_config('main', 'demo.steps', number)
             with pytest.raises(PluginChangeFailed):
                 await plugin_svc.switch(demo, True)
             assert contents(used) == before, number
+            added += bool(demo_parts().ADDED_AT_THE_END)
+        assert added >= 10
         BaseWorld.set_config('main', 'demo.steps', 0)
         await plugin_svc.switch(demo, True)
         await plugin_svc.switch(demo, False)
