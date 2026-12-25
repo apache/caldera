@@ -27,7 +27,7 @@ import uuid
 from collections import namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, time as dt_time, timezone
+from datetime import datetime, time as dt_time, timedelta, timezone
 from importlib import import_module
 from itertools import islice
 
@@ -160,8 +160,9 @@ class AppService(AppServiceInterface, BaseService):
         return op
 
     async def run_scheduler(self):
+        interval = timedelta(seconds=60)
+        look, began = self._read_clocks()
         while True:
-            interval = 60
             for s in await self.get_service('data_svc').locate('schedules'):
                 try:
                     if isinstance(s.schedule, dt_time):
@@ -181,11 +182,11 @@ class AppService(AppServiceInterface, BaseService):
                             self.log.warning(f"The schedule {s.id} with the format `{s.schedule}` is incompatible with cron!")
                             continue
 
-                    now = datetime.now()
-                    cron = croniter.croniter(s.cron, now)
+                    now = look.astimezone().replace(tzinfo=None)
+                    cron = croniter.croniter(s.cron, now + datetime.resolution)  # so that get_prev finds a time that is now
                     diff = now - cron.get_prev(datetime)
-                    due = now.astimezone(timezone.utc) - diff  # in UTC, because an hour of local time comes twice in autumn
-                    if interval > diff.total_seconds() > 0 and s.last_run != due:
+                    due = look - diff  # in UTC, because an hour of local time comes twice in autumn
+                    if interval > diff and s.last_run != due:
                         self.log.debug('Pulling %s off the scheduler' % s.id)
                         sop = copy.deepcopy(s.task)
                         if sop.access == self.Access.APP:
@@ -223,7 +224,23 @@ class AppService(AppServiceInterface, BaseService):
                     # one schedule that cannot be run (its time or its task) must not stop the scheduler
                     self.log.error(f"The schedule {getattr(s, 'id', s)} could not be run and was skipped: {e!r}",
                                    exc_info=True)
-            await asyncio.sleep(interval)
+            # The next look is at the beginning of the next minute. After a slow one the next ones follow at once: no time is left out.
+            next_look = (look + interval).replace(second=0, microsecond=0)
+            wait = next_look - datetime.now(timezone.utc)
+            await asyncio.sleep(min(max(wait, timedelta(0)), interval).total_seconds())
+            began_before, (now, began) = began, self._read_clocks()
+            if abs(began - began_before) < interval:
+                look = min(next_look, now)
+            else:
+                self.log.warning('The machine slept or its clock was set. The scheduler went from %s to %s and starts nothing that was due in between.', look, now)
+                look = now
+
+    @staticmethod
+    def _read_clocks() -> tuple[datetime, datetime]:
+        """The time, and the time at which the monotonic clock began. On Linux and macOS that one stands still while the machine
+        sleeps, so the second value changes only if the machine slept or its time was set."""
+        now = datetime.now(timezone.utc)
+        return now, now - timedelta(seconds=time.monotonic())
 
     async def resume_operations(self):
         data_svc = self.get_service('data_svc')
