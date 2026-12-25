@@ -17,8 +17,9 @@
 
 """A file that the server writes and reads again is whole at any moment: old or new. So write_file writes them all.
 
-The places that write a file are found in the code. One that does not use write_file is in ELSEWHERE, with the reason why
-no half file can take the place of a whole one there. How the API saves objects is tested in tests/api/v2/test_object_files.py,
+The places that write a file or move one are found in the code. One that does not use write_file is in ELSEWHERE, with the number
+of its calls and the reason why no half file can take the place of a whole one there. A library that gets only a path, and writes
+to it, is not found. How the API saves objects is tested in tests/api/v2/test_object_files.py,
 the settings in test_config_files.py.
 """
 
@@ -28,6 +29,7 @@ import os
 import re
 import resource
 import sys
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -37,52 +39,61 @@ import app
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from app.utility.config_util import MAX_NAME_BYTES, write_file
+from app.utility.config_util import MAX_NAME_BYTES, put_in_place, write_file
+from tests.watched_swaps import watched_swaps
 
 ROOT = Path(app.__file__).resolve().parents[1]
-APP = str(ROOT / 'app')
 ELSEWHERE = {
-    'app/api/v2/handlers/payload_api.py _save_file': 'a new file with a name of its own, which is renamed when it is complete',
-    'app/api/v2/managers/ability_api_manager.py _make_abilities': 'new files in a folder of their own, which are moved when all are complete',
-    'app/contacts/contact_ftp.py stor_worker': 'the file stays empty, what an agent sends is not read from it',
-    'app/contacts/contact_ftp.py write_file': 'an answer to an agent, which the server does not load',
-    'app/contacts/contact_tcp.py _exchange': 'no file: a connection',
-    'app/contacts/contact_tcp.py _greet': 'no file: a connection',
-    'app/contacts/contact_tcp.py refresh': 'no file: a connection',
-    'app/service/app_svc.py note_commands_given': 'it is empty, only its name counts',
-    'app/service/data_svc.py _back_up': 'a new file, which is deleted if it is not complete',
-    'app/service/data_svc.py _save_owners': 'written beside the old one, which it replaces when it is complete',
-    'app/service/file_svc.py append_record': 'it only adds a record, and one that is cut off spoils no other',
-    'app/service/plugin_svc.py _held_by_saved_state': 'nothing is kept',
-    'app/utility/config_util.py _open_for_owner': 'a part of write_file',
-    'app/utility/config_util.py _write_beside': 'a part of write_file',
-    'app/utility/config_util.py write_file': 'write_file itself',
-    'app/utility/file_decryptor.py decrypt': 'a tool for the command line: the server does not read the file',
-    'app/utility/payload_encoder.py xor_file': 'a tool for the command line: the server does not read the file',
-    'app/utility/support_bundle.py write_bundle': 'a new file for the user',
+    'app/api/v2/handlers/payload_api.py _save_file': (1, 'a new file with a name of its own, which is renamed when it is complete'),
+    'app/api/v2/handlers/payload_api.py post_payloads': (1, 'the complete new file gets a name that no other file has'),
+    'app/api/v2/managers/ability_api_manager.py _make_abilities': (1, 'new files in a folder of their own, which are moved when all are complete'),
+    'app/api/v2/managers/ability_api_manager.py _store_all_or_none': (1, 'complete new files, which never take the place of another one'),
+    'app/contacts/contact_ftp.py stor_worker': (1, 'the file stays empty, what an agent sends is not read from it'),
+    'app/contacts/contact_ftp.py write_file': (1, 'an answer to an agent, which the server does not load'),
+    'app/contacts/contact_tcp.py _exchange': (1, 'no file: a connection'),
+    'app/contacts/contact_tcp.py _greet': (1, 'no file: a connection'),
+    'app/contacts/contact_tcp.py refresh': (1, 'no file: a connection'),
+    'app/service/app_svc.py note_commands_given': (1, 'it is empty, only its name counts'),
+    'app/service/data_svc.py _back_up': (1, 'a new file, which is deleted if it is not complete'),
+    'app/service/data_svc.py _save_owners': (1, 'written beside the old one, which it replaces when it is complete'),
+    'app/service/file_svc.py append_record': (1, 'it only adds a record, and one that is cut off spoils no other'),
+    'app/service/plugin_svc.py _held_by_saved_state': (1, 'nothing is kept'),
+    'app/utility/config_util.py _open_for_owner': (1, 'a part of write_file'),
+    'app/utility/config_util.py _write_beside': (1, 'a part of write_file'),
+    'app/utility/config_util.py put_in_place': (2, 'a complete file takes the place of another one'),
+    'app/utility/config_util.py write_file': (2, 'write_file itself'),
+    'app/utility/file_decryptor.py decrypt': (1, 'a tool for the command line: the server does not read the file'),
+    'app/utility/payload_encoder.py xor_file': (1, 'a tool for the command line: the server does not read the file'),
+    'app/utility/support_bundle.py write_bundle': (3, 'a new file for the user'),
 }
-WRITING = {'write_text', 'write_bytes', 'copyfile', 'copyfileobj', 'copy2', 'copytree', 'move'}
+WRITING = {'write_text', 'write_bytes', 'copyfile', 'copyfileobj', 'copy2', 'copytree', 'move', 'rename', 'touch', 'truncate', 'extractall',
+           'NamedTemporaryFile', 'TemporaryFile', 'mkstemp', 'FileHandler', 'RotatingFileHandler', 'TimedRotatingFileHandler'}
+WRITING_CALLS = {'os.replace', 'sqlite3.connect'}  # other things have methods of these names
 
 
 def _writes(call):
-    """Whether a call can write a file. A mode or a flag that is not a plain text counts as one that writes."""
+    """Whether a call can write or move a file. A mode or a flag that is not a plain text counts as one that writes."""
     name = getattr(call.func, 'attr', getattr(call.func, 'id', None))
-    if name in ('open', 'fdopen'):
-        is_method = isinstance(call.func, ast.Attribute) and getattr(call.func.value, 'id', None) not in ('io', 'os', 'codecs', 'tarfile', 'gzip')
+    given = len(call.args) + len(call.keywords)
+    if name in ('open', 'fdopen', 'ZipFile'):
+        if any(isinstance(arg, ast.Starred) for arg in call.args) or any(keyword.arg is None for keyword in call.keywords):
+            return True
+        is_method = isinstance(call.func, ast.Attribute) and getattr(call.func.value, 'id', None) not in ('io', 'os', 'codecs', 'tarfile', 'gzip', 'zipfile')
         modes = call.args[0 if is_method else 1:][:1] + [keyword.value for keyword in call.keywords if keyword.arg in ('mode', 'flags')]
         return any(not isinstance(mode, ast.Constant) or re.search('[wax+]', str(mode.value)) for mode in modes)
-    return name in WRITING or ast.unparse(call.func) == 'shutil.copy'
+    # copy.copy and Path.replace take one value, shutil.copy and the replace of a text take two
+    return name in WRITING or ast.unparse(call.func) in WRITING_CALLS or (name == 'copy' and given > 1) or (name == 'replace' and given == len(call.args) == 1)
 
 
 def _writers(source):
-    """The functions of a module that can write a file."""
+    """The functions of a module that can write a file, and how many of their calls can."""
     def search(node, function):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.Call) and _writes(child):
-                found.add(function)
+                found[function] += 1
             search(child, child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function)
 
-    found = set()
+    found = Counter()
     search(ast.parse(source), 'the module')
     return found
 
@@ -90,24 +101,29 @@ def _writers(source):
 def test_every_place_that_writes_a_file_is_known():
     """Use write_file for a file that the server reads again. Anything else needs its reason in ELSEWHERE."""
     files = [ROOT / 'server.py', *sorted((ROOT / 'app').rglob('*.py'))]
-    found = {'%s %s' % (path.relative_to(ROOT).as_posix(), name) for path in files for name in _writers(path.read_text(encoding='utf-8'))}
-    assert found == set(ELSEWHERE)
+    found = {'%s %s' % (path.relative_to(ROOT).as_posix(), name): calls
+             for path in files for name, calls in _writers(path.read_text(encoding='utf-8')).items()}
+    assert found == {place: calls for place, (calls, reason) in ELSEWHERE.items()}
 
 
 @pytest.mark.parametrize('code', [
     'open(p, "w")', 'open(p, mode="wb")', 'open(p, "r+")', 'open(p, "a")', 'open(p, "x")', 'open(p, mode)', 'io.open(p, "w")', 'os.open(p, flags)',
     'os.fdopen(d, "wb")', 'p.open("w")', 'Path(p).open(mode="w")', 'p.write_text(t)', 'Path(p).write_bytes(b)', 'shutil.copyfile(a, b)',
-    'shutil.copy(a, b)', 'shutil.move(a, b)', 'tarfile.open(p, "w:gz")'])
+    'shutil.copy(a, b)', 'shutil.move(a, b)', 'tarfile.open(p, "w:gz")',
+    'open(p, **options)', 'open(*values)', 'copy(a, b)', 'copy(a, dst=b)', 'zipfile.ZipFile(p, "w")', 'ZipFile(p, mode="a")', 'archive.extractall(p)',
+    'tempfile.NamedTemporaryFile("w")', 'NamedTemporaryFile()', 'tempfile.mkstemp()', 'logging.FileHandler(p)', 'os.truncate(p, 0)', 'f.truncate()',
+    'sqlite3.connect(p)', 'p.touch()', 'os.replace(a, b)', 'os.rename(a, b)', 'p.rename(q)', 'p.replace(q)'])
 def test_a_place_that_writes_is_found(code):
     for source in (code, 'with %s as f:\n  pass' % code, 'def g():\n  return [%s for p in q]' % code):
-        assert len(_writers(source)) == 1
+        assert list(_writers(source).values()) == [1]
 
 
 @pytest.mark.parametrize('code', [
     'open(p)', 'open(p, "r")', 'open(p, "rb")', 'open("w")', 'open(p, encoding="utf-8")', 'open(p, mode="rb")', 'p.open()', 'p.open("rb")',
-    'tarfile.open(p)', 'tarfile.open(p, "r:gz")', 'write_file(p, t)', 'copy.copy(p)', 'shutil.copymode(a, b)'])
+    'tarfile.open(p)', 'tarfile.open(p, "r:gz")', 'write_file(p, t)', 'copy.copy(p)', 'shutil.copymode(a, b)',
+    'text.replace("a", "b")', 'time.replace(tzinfo=zone)', 'agent.replace(text, file_svc=service)', 'zipfile.ZipFile(p)', 'ZipFile(p, "r")', 'values.copy()', 'server.connect(p)'])
 def test_a_place_that_reads_is_not(code):
-    assert _writers(code) == set()
+    assert not _writers(code)
 
 
 WRITERS = {
@@ -138,9 +154,9 @@ def _names(path):
 
 
 def _watched(look, write, path):
-    """Writes the file, and looks at each call of the app: what is there then is what a kill at that moment leaves."""
+    """Writes the file, and looks at each call, also in a library: what is there then is what a kill at that moment leaves."""
     def watch(frame, event, called):
-        if event != 'return' and frame.f_code.co_filename.startswith(APP):
+        if event != 'return':
             look()
 
     sys.setprofile(watch)
@@ -161,6 +177,25 @@ def test_killed_at_any_moment(write, path):
     assert len(seen) == 2 and seen == {b'old', path.read_bytes()}
     unfinished, = names - {path.name}
     assert unfinished.startswith('.new_') and not unfinished.endswith(path.suffix)
+    assert _names(path) == [path.name]
+
+
+def test_the_disk_has_it_before_the_old_file_goes(write, path):
+    with watched_swaps() as swaps:
+        write(path, 'new')
+    assert swaps == [(os.path.relpath(path), True)]
+
+
+@pytest.mark.parametrize('rights', [0o400, 0o600, 0o664])
+def test_a_finished_file_is_put_in_place(write, path, rights):
+    """The caller has written it beside the old one, which can be another one's or read-only."""
+    new_path = path.with_name('new_saved')
+    write(new_path, 'new')
+    path.chmod(rights)
+    with watched_swaps() as swaps:
+        put_in_place(new_path, path)
+    assert swaps == [(os.path.relpath(path), True)]
+    assert path.read_text() != 'old' and path.stat().st_mode & 0o777 == rights
     assert _names(path) == [path.name]
 
 

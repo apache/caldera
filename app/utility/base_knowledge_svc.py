@@ -19,13 +19,13 @@ import copy
 import operator
 import os
 import pickle
-import shutil
 import uuid
 from datetime import datetime
 from enum import Enum
 
 import app.service.data_svc
 from app.utility.base_service import BaseService
+from app.utility.config_util import put_in_place
 from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_relationship import Relationship
 
@@ -318,9 +318,7 @@ class BaseKnowledgeService(BaseService):
         folder, name = os.path.split(FACT_STORE_PATH)
         new_path = os.path.join(folder, 'new_' + name)
         await self.get_service('file_svc').save_file('new_' + name, pickle.dumps(self.fact_ram), folder)
-        if os.path.exists(FACT_STORE_PATH):
-            shutil.copymode(FACT_STORE_PATH, new_path)
-        os.replace(new_path, FACT_STORE_PATH)
+        put_in_place(new_path, FACT_STORE_PATH)
 
     async def _restore_state(self):
         """

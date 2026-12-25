@@ -63,7 +63,9 @@ CONTACT_SECRETS = ('app.contact.ftp.pword', 'app.contact.gist', 'app.contact.sla
 # A file cannot be replaced if the server may not change its folder or its owner, or if it is mounted into a
 # container as a single file. A full disk is not among these errors: the file has to stay as it is then.
 IRREPLACEABLE_ERRORS = (errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY, errno.EXDEV)
-NEW_FILE_NAME = '.new_%s.%s'  # of a file that is not finished; .gitignore, .dockerignore and DATA_FILE_GLOBS name it too
+# Of a file that is not finished; .gitignore, .dockerignore and DATA_FILE_GLOBS name it too. If the server is killed, it stays: a
+# fresh start removes it from data/ only, not from the folders of the plugins or of the files that agents send.
+NEW_FILE_NAME = '.new_%s.%s'
 MAX_NAME_BYTES = 255  # the longest file name that the usual file systems take
 
 
@@ -241,6 +243,22 @@ def write_file(path: Union[str, os.PathLike], content: Union[str, bytes], for_ow
             raise
 
 
+def put_in_place(new_path: Union[str, os.PathLike], path: Union[str, os.PathLike]) -> None:
+    """
+    Puts a complete file in the place of another one, with the rights of that one. The disk has all of the new file before the
+    old one goes, so that a power cut leaves one of them.
+
+    :param new_path: The complete file, in the same folder
+    :param path: The file that it replaces, if there is one
+    :raises OSError: the old file is still there
+    """
+    with open(new_path, 'r+b') as fle:  # Windows waits only for a file that may be written
+        os.fsync(fle.fileno())
+    if os.path.exists(path):
+        shutil.copymode(path, new_path)
+    os.replace(new_path, path)
+
+
 def _path_beside(path):
     """A name that no other file has. It does not end as that of the file, so that nothing loads what a killed server left."""
     folder, name = os.path.split(path)
@@ -259,7 +277,7 @@ def _write_beside(path, new_path, mode, content, for_owner):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
     with open(new_path, mode, opener=_open_for_owner if exists or for_owner else None) as fle:
         fle.write(content)
-        if exists or for_owner:  # any other new file replaces nothing, and waiting for the disk would hold up the server
+        if exists or for_owner:  # any other new file replaces nothing yet: put_in_place waits when it does
             fle.flush()
             os.fsync(fle.fileno())
     if exists:

@@ -43,7 +43,7 @@ from app.service.data_svc import COMMANDS_GIVEN, SERVED_AGENTS
 from app.service.interfaces.i_app_svc import AppServiceInterface
 from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
-from app.utility.config_util import write_config_file
+from app.utility.config_util import put_in_place, write_config_file
 from app.utility.plugin_routes import PluginRoutes
 
 # The web application of the plugin whose hook is running in the current task
@@ -384,7 +384,7 @@ class AppService(AppServiceInterface, BaseService):
             if self._served_before:
                 record = json.dumps([sorted(self._served_before), []]).encode('utf-8')
                 await self.get_service('file_svc').save_file('new_served_agents_store', record, 'data')
-                os.replace('data/new_served_agents_store', SERVED_AGENTS)
+                put_in_place('data/new_served_agents_store', SERVED_AGENTS)
             elif os.path.exists(SERVED_AGENTS):
                 os.remove(SERVED_AGENTS)
         except OSError as e:

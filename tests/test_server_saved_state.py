@@ -67,13 +67,14 @@ from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
-from app.service.data_svc import DataService, OWNER_STORE
+from app.service.data_svc import DataService, OWNER_STORE, SERVED_AGENTS
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
 from app.utility.base_knowledge_svc import BaseKnowledgeService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.rule_set import RuleAction
+from tests.watched_swaps import watched_swaps
 
 ROOT = Path(server.__file__).resolve().parent
 SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -81,6 +82,7 @@ SETTINGS = dict(main='default', agents='agents', payloads='payloads')
 NAMES = ('one', 'two', 'three')
 NEW = ('new', 'newest')  # the names of the objects that a running server gets
 COMPREHENSION = re.compile(r'(\.<locals>)?\.<(list|dict|set)comp>')  # before Python 3.12 one has a name of its own
+SWAP = re.compile(r'(?<!def )(?:os\.replace|put_in_place)\(')  # what puts a file in the place of another one
 PATIENCE = 20  # seconds, after which a test goes on that would have to wait forever
 MADE_AT_EACH_START = {'plugins', 'obfuscators', 'data_encoders'}  # kinds of objects that need not be saved
 
@@ -600,9 +602,9 @@ class TestEndAtAnyMoment:
 
 class TestFreshStart:
     @pytest.fixture(scope='class')
-    def all_contents(self, saved_server):
+    def used(self, saved_server):
         """The files of a server that ended while it saved its state or the team of a file, with one more in each folder that data/
-        has."""
+        has, and what took the place of another file until then."""
         def give_a_command():
             BaseService.get_service('app_svc').note_commands_given(SimpleNamespace(unique='agent'), [SimpleNamespace(id='command')])
 
@@ -612,21 +614,30 @@ class TestFreshStart:
 
         replace_file, folder, name = os.replace, saved_server.folder, 'data/sources/one.yml'  # of an object that was saved without a team
         files = {**saved_server.files, folder / name: b'{id: one, name: one}', folder / OWNER_STORE: json.dumps({name: 'RED'}).encode()}
-        with mock.patch.object(os, 'replace', side_effect=note_and_replace) as replace:
+        with mock.patch.object(os, 'replace', side_effect=note_and_replace) as replace, watched_swaps() as swaps:
             for in_request in (give_a_command, lambda: None):  # the second start finds what a kill has left of the first one
                 saved_server.run(lambda call: files.update(saved_server.read_files()), dict(files), in_request=in_request)
         written_first = {folder / call.args[0] for call in replace.mock_calls}  # each of them then takes the place of another file
         assert written_first <= files.keys()
-        assert len(written_first) >= sum(path.read_text(encoding='utf-8').count('os.replace(') for path in (ROOT / 'app').rglob('*.py')) >= 5
+        assert len(written_first) >= sum(len(SWAP.findall(path.read_text(encoding='utf-8'))) for path in (ROOT / 'app').rglob('*.py')) >= 7
         folders = [path for path in (ROOT / 'data').iterdir() if path.is_dir() and path.name != 'backup']
         assert len(folders) >= 7
         files.update({folder / 'data' / path.name / 'of a user.txt': path.name.encode() for path in folders})
-        return {path: content for path, content in files.items() if path.is_relative_to(folder / 'data')}
+        return {path: content for path, content in files.items() if path.is_relative_to(folder / 'data')}, swaps
+
+    @pytest.fixture(scope='class')
+    def all_contents(self, used):
+        return used[0]
 
     @pytest.fixture
     def all_files(self, saved_server, all_contents):
         saved_server.write_files(all_contents)
         return dict(all_contents)
+
+    def test_the_disk_has_a_new_state_before_the_old_one_goes(self, used):
+        """This holds for every file that is replaced, among them all that the server saves its state in."""
+        assert {'data/object_store', 'data/fact_store', OWNER_STORE, SERVED_AGENTS} <= {path for path, _ in used[1]}
+        assert {path for path, on_disk in used[1] if not on_disk} == set()
 
     def test_one_backup_holds_all_that_is_deleted(self, saved_server, all_files):
         saved_server.start_afresh()

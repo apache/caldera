@@ -68,8 +68,7 @@ from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 Access = BaseWorld.Access
-APP = str(Path(inspect.getfile(BaseWorld)).resolve().parents[1])
-CONF = os.path.join(APP, '..', 'conf')
+CONF = os.path.join(os.path.dirname(os.path.abspath(inspect.getfile(BaseWorld))), '..', '..', 'conf')
 
 TECHNIQUE = dict(tactic='discovery', technique_id='T1033', technique_name='discovery')
 FILES = {
@@ -279,13 +278,13 @@ class TestTheFileStaysWhole:
     """The file of an object that is saved again holds all of the old content or all of the new one."""
 
     def test_the_ways_to_save_are_found(self):
-        assert len(SAVES) >= 11 and set(SAVES.values()) == KINDS
+        assert len(SAVES) >= 14 and set(SAVES.values()) == KINDS
 
     @staticmethod
     async def _contents(path, save):
-        """What the file holds at each call of the app while something is saved: this is what a kill at that moment leaves."""
+        """What the file holds at each call while something is saved, also in a library: this is what a kill at that moment leaves."""
         def watch(frame, event, called):
-            if event != 'return' and frame.f_code.co_filename.startswith(APP):
+            if event != 'return':
                 seen.add(path.read_bytes() if path.exists() else None)
 
         seen = set()

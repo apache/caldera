@@ -51,6 +51,7 @@ from app.utility.background_task import run_in_background
 from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import put_in_place
 
 MIN_MODULE_LEN = 1
 EVERYTHING_ADVERSARY_ID = '785baa02-df5d-450a-ab3a-1a863f22b4b0'
@@ -208,9 +209,7 @@ class DataService(DataServiceInterface, BaseService):
         ram = {kind: objects for kind, objects in self.ram.items() if kind not in self.NOT_SAVED}
         # Written beside the last saved state, which stays complete until the new one is
         await self.get_service('file_svc').save_file('new_object_store', pickle.dumps(ram), 'data')
-        if os.path.exists('data/object_store'):
-            shutil.copymode('data/object_store', 'data/new_object_store')
-        os.replace('data/new_object_store', 'data/object_store')
+        put_in_place('data/new_object_store', 'data/object_store')
 
     async def restore_state(self):
         """
@@ -701,7 +700,7 @@ class DataService(DataServiceInterface, BaseService):
         try:
             with open(NEW_OWNER_STORE, 'w', encoding='utf-8') as f:
                 json.dump({path: access.name for path, access in self._owners.items() if access != self.Access.APP}, f, indent=1)
-            os.replace(NEW_OWNER_STORE, OWNER_STORE)
+            put_in_place(NEW_OWNER_STORE, OWNER_STORE)
         except OSError as e:
             self.log.error('Failed to save the teams of the files in data/: %s' % e)
 
