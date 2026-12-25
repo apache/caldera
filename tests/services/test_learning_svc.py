@@ -6,7 +6,7 @@ from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
-async def setup_learning_service(data_svc, ability, operation, link):
+async def setup_learning_service(data_svc, knowledge_svc, fire_event_mock, ability, operation, link):
     texecutor = Executor(name='sh', platform='darwin', command='whoami', payloads=['wifi.sh'])
     tability = ability(tactic='discovery', technique_id='T1033', technique_name='Find', name='test',
                        description='find active user', privilege=None, executors=[texecutor])

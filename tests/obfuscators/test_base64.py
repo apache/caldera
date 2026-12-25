@@ -59,6 +59,7 @@ def finished_windows_link(test_windows_executor, test_windows_agent, test_window
     }
 
 
+@pytest.mark.usefixtures('data_svc')
 class TestBase64BasicObfuscator:
     def test_b64basic_obfuscator(self, b64basic_obfuscator, test_agent, test_windows_agent, finished_link, finished_windows_link):
         # sh
