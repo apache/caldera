@@ -21,6 +21,8 @@ saved with. Everything else is as it was saved. When the fact source goes away, 
 What can have a fact source is found in the schemas of the stored objects, so a new kind is tested without a change here.
 """
 
+import copy
+import functools
 import inspect
 import json
 import pkgutil
@@ -33,12 +35,13 @@ import marshmallow as ma
 import pytest
 
 import app.objects
+from app.api.v2.managers.fact_api_manager import FactApiManager
 from app.objects.c_operation import Operation
 from app.objects.c_plugin import Plugin
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source, SourceSchema
 from app.objects.interfaces.i_object import FirstClassObjectInterface
-from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_fact import Fact, WILDCARD_STRING
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
@@ -269,23 +272,37 @@ async def _change_facts(data_svc, source, facts):
     await data_svc.store(Source.load(dict(id=source.id, name=source.name, facts=facts)))
 
 
-async def _add_relationship(data_svc, source):
+async def _add_relationship(data_svc, source, origin=None):
     ends = [Fact(trait='host', value=value, source=source.id) for value in ('kept', 'added')]
-    await data_svc.get_service('knowledge_svc').add_relationship(Relationship(source=ends[0], edge='has', target=ends[1], origin=source.id))
+    relationship = Relationship(source=ends[0], edge='has', target=ends[1], origin=origin or source.id)
+    if source.access in TEAMS:
+        relationship.access = source.access  # one of no origin belongs to the team of the user
+    await data_svc.get_service('knowledge_svc').add_relationship(relationship)
+
+
+# What a user sets for a fact of a fact source, beside its trait and value -> another value than the fact has
+SET_FOR_A_FACT = dict(score=7)
+
+
+async def _set_for_a_fact(data_svc, source, **values):
+    """First with one fact more: a stored fact source takes the values of its facts for sure when it gets another list of facts."""
+    facts = [dict(trait='host', value='kept'), dict(trait='host', value='changed', **values)]
+    await _change_facts(data_svc, source, [*copy.deepcopy(facts), dict(trait='host', value='new')])
+    await _change_facts(data_svc, source, facts)
 
 
 # What a user changes while the operation runs. The fact source has two facts, `kept` and `changed`, and a relationship from each
 CHANGES = {
     'nothing': lambda data_svc, source: data_svc.locate('sources'),
     'the value of a fact': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept'), dict(trait='host', value='new')]),
-    'the score of a fact': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept'),
-                                                                                     dict(trait='host', value='changed', score=7)]),
-    'a fact is off': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept'), dict(trait='host', value='changed', score=0)]),
+    **{'the %s of a fact' % name: functools.partial(_set_for_a_fact, **{name: value}) for name, value in SET_FOR_A_FACT.items()},
+    'a fact is off': functools.partial(_set_for_a_fact, score=0),
     'a fact is gone': lambda data_svc, source: _change_facts(data_svc, source, [dict(trait='host', value='kept')]),
     'every fact is gone': lambda data_svc, source: _change_facts(data_svc, source, []),
     'the edge of a relationship': lambda data_svc, source: data_svc.get_service('knowledge_svc').update_relationship(
         dict(origin=source.id, source=dict(value='changed')), dict(edge='new')),
     'a relationship is there': _add_relationship,
+    'a relationship of no origin is there': functools.partial(_add_relationship, origin=WILDCARD_STRING),
     'a relationship is gone': lambda data_svc, source: data_svc.get_service('knowledge_svc').delete_relationship(
         dict(origin=source.id, source=dict(value='changed'))),
     'every relationship is gone': lambda data_svc, source: data_svc.get_service('knowledge_svc').delete_relationship(dict(origin=source.id)),
@@ -301,7 +318,7 @@ def _with_two_facts(access):
 
 async def _values(operation):
     """The facts and the relationships that it uses."""
-    return ([(fact.trait, fact.value, fact.score) for fact in await operation.all_facts()],
+    return ([(fact.trait, fact.value, *(getattr(fact, name) for name in SET_FOR_A_FACT)) for fact in await operation.all_facts()],
             sorted((item.source.value, item.edge, item.target.value) for item in await operation.all_relationships()))
 
 
@@ -312,9 +329,14 @@ class TestFactSourceThatGoesAway:
     @staticmethod
     async def _delete_what_is_left(data_svc, source):
         """What the API does after it: the facts and relationships that are stored for the fact source go too."""
-        knowledge_svc = data_svc.get_service('knowledge_svc')
-        await knowledge_svc.delete_fact(dict(source=source.id))
-        await knowledge_svc.delete_relationship(dict(origin=source.id))
+        manager = FactApiManager(data_svc=data_svc, file_svc=None, knowledge_svc=data_svc.get_service('knowledge_svc'))
+        await manager.delete_facts(dict(source=source.id), dict(access=tuple(Access)))
+        await manager.delete_relationships(dict(origin=source.id), dict(access=tuple(Access)))
+
+    async def _goes_away(self, data_svc, source, way):
+        await WAYS_TO_GO[way](data_svc, source)
+        if way == 'remove':
+            await self._delete_what_is_left(data_svc, source)
 
     def test_the_ways_to_go_are_known(self):
         assert {name for name in vars(DataService) if name.startswith('remove')} == set(WAYS_TO_GO)
@@ -331,12 +353,12 @@ class TestFactSourceThatGoesAway:
             await data_svc.store(source)
             operation = await data_svc.store(_saved(Operation, ('source',), source, form, (team,)))
             await operation._init_source()
+            at_start = await _values(operation)
             await change(data_svc, source)
             values = [await _values(operation)]
-            await WAYS_TO_GO[way](data_svc, source)
+            assert (values[0] == at_start) == (name == 'nothing'), name
+            await self._goes_away(data_svc, source, way)
             assert data_svc.ram['sources'] == []
-            if way == 'remove':
-                await self._delete_what_is_left(data_svc, source)
             values.append(await _values(operation))
             for _ in range(2):
                 data_svc = await _restart(data_svc, start)
@@ -355,10 +377,15 @@ class TestFactSourceThatGoesAway:
             await data_svc.store(source)
             operation = await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,)))
             await operation._init_source()
-            known = _shown(operation.source.facts[0])
+            for fact in operation.source.facts:
+                fact.links, fact.relationships, fact.collected_by = ['a step'], ['kept : has : other'], ['paw']
+            known = {fact.value: _shown(fact) for fact in operation.source.facts}
             await change(data_svc, source)
             await WAYS_TO_GO[way](data_svc, source)
-            assert [_shown(fact) for fact in operation.source.facts if fact.value == 'kept'] == [known] * (name != 'every fact is gone'), name
+            now = {fact.value: _shown(fact) for fact in operation.source.facts}
+            assert now.get('kept') == (None if name == 'every fact is gone' else known['kept']), name
+            if 'changed' in now:
+                assert {field for field in known['changed'] if now['changed'][field] != known['changed'][field]} <= set(SET_FOR_A_FACT), name
 
     @pytest.mark.parametrize('way', WAYS_TO_GO)
     async def test_operations_that_hold_the_same_object(self, start, way):
@@ -376,9 +403,7 @@ class TestFactSourceThatGoesAway:
             return {operation.access.name: await _values(operation) for operation in await data_svc.locate('operations')}
         before = await values()
         assert {team: [other.name for other in TEAMS if other.name in str(found)] for team, found in before.items()} == {team.name: [team.name] for team in TEAMS}
-        await WAYS_TO_GO[way](data_svc, source)
-        if way == 'remove':
-            await self._delete_what_is_left(data_svc, source)
+        await self._goes_away(data_svc, source, way)
         assert await values() == before
         data_svc = await _restart(data_svc, start)
         for operation in await data_svc.locate('operations'):
@@ -404,6 +429,53 @@ class TestFactSourceThatGoesAway:
                                'a relationship is gone': [('kept', 'has', 'kept')], 'every relationship is gone': []}.items():
             await CHANGES[name](data_svc, source)
             assert (await _values(operation))[1] == expected, name
+
+    @pytest.mark.parametrize('ways', product(WAYS_TO_GO, repeat=2), ids='-'.join)
+    async def test_one_that_comes_back(self, start, ways):
+        """It is made again with the same id and another fact, and goes away again. The operation has the facts that it could use last,
+        and each relationship once, whether another operation starts with the new one, or the server starts again, meanwhile."""
+        wrong = {}
+        for other_starts, server_starts in product((False, True), repeat=2):
+            data_svc, source = start(), _with_two_facts(Access.RED)
+            await data_svc.store(source)
+            operation = await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,)))
+            await operation._init_source()
+            given = await _values(operation)
+            values, expected = [], []
+            for number, way in enumerate(ways):
+                await self._goes_away(data_svc, source, way)
+                values.append(await _values(operation))
+                expected.append(given)
+                if server_starts:
+                    data_svc = await _restart(data_svc, start)
+                    [operation] = [restored for restored in await data_svc.locate('operations') if restored.id == operation.id]
+                    await operation._init_source()
+                source = _with_two_facts(Access.RED)
+                source.facts.append(Fact(trait='host', value='new %d' % number, source=source.id))
+                given = [*given[0][:2], ('host', 'new %d' % number, 1)], given[1]
+                await data_svc.store(source)
+                if other_starts:
+                    await (await data_svc.store(_saved(Operation, ('source',), source, 'copy', (Access.RED,))))._init_source()
+                values.append(await _values(operation))
+                expected.append(given)
+            if values != expected:
+                wrong[other_starts, server_starts] = values
+        assert wrong == {}
+
+    @pytest.mark.parametrize('form', ('stored', 'copy'))
+    @pytest.mark.parametrize('way', WAYS_TO_GO)
+    async def test_an_operation_that_is_about_to_start(self, start, way, form):
+        """It has stored nothing of the fact source yet. Another operation that uses the fact source may have done that."""
+        for other_starts in (False, True):
+            data_svc, source = start(), _with_two_facts(Access.RED)
+            await data_svc.store(source)
+            running, operation = [await data_svc.store(_saved(Operation, ('source',), source, form, (Access.RED,))) for _ in range(2)]
+            if other_starts:
+                await running._init_source()
+            await self._goes_away(data_svc, source, way)
+            assert len(operation.source.relationships) == 2, 'its copy, which the API shows'
+            await operation._init_source()
+            assert (await _values(operation))[1] == [('changed', 'has', 'changed'), ('kept', 'has', 'kept')], other_starts
 
     @pytest.mark.parametrize('way', WAYS_TO_GO)
     async def test_an_operation_of_a_schedule(self, start, stop_scheduler, monkeypatch, way):

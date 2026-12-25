@@ -138,7 +138,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
     is_closing = False  # True once close() waits for no command any more. Class default, for restored operations.
     is_deleted = False  # True once the operation is removed from the data service. Class default, for restored operations.
     given_at_start = None  # which facts the copy of the fact source had at the start, once it has got newer ones
-    has_own_relationships = False  # the fact source was deleted, and its stored relationships too: the operation uses those in its copy
+    # The fact source was deleted, and its stored relationships too: the operation uses those in its copy until the server starts again.
+    # When a fact source with the same id is made again, it uses the facts of that one, but still these relationships.
+    has_own_relationships = False
 
     @property
     def unique(self):
@@ -304,13 +306,20 @@ class Operation(FirstClassObjectInterface, BaseObject):
                             await BaseService.get_service('data_svc').locate('sources', match=dict(id=self.source.id))):
             seeded_relationships = await self._stored_relationships(self.source.id)
         if self.has_own_relationships:
-            known = [(item.source, item.edge, item.target) for item in seeded_relationships]
-            seeded_relationships += [item for item in self.source.relationships if (item.source, item.edge, item.target) not in known]
+            seeded_relationships = self._with_missing(seeded_relationships, self.source.relationships)
         return seeded_relationships + await self._stored_relationships(self.id)
 
     async def _stored_relationships(self, source_id):
         found = await BaseService.get_service('knowledge_svc').get_relationships(criteria=dict(origin=source_id))
         return await self._without_other_team(found, source_id)
+
+    @staticmethod
+    def _ends(relationships):
+        return [(item.source, item.edge, item.target) for item in relationships]
+
+    def _with_missing(self, relationships, others):
+        known = self._ends(relationships)
+        return relationships + [item for item, ends in zip(others, self._ends(others)) if ends not in known]
 
     async def keep_values_of(self, source: Source, deleted: bool = False) -> None:
         """The stored fact source goes away, so from now on the operation uses its own copy: that gets the values that the operation
@@ -322,9 +331,6 @@ class Operation(FirstClassObjectInterface, BaseObject):
         def content(facts):
             return [(fact.trait, fact.value, fact.score) for fact in facts]
 
-        def ends(relationships):
-            return [(item.source, item.edge, item.target) for item in relationships]
-
         kept = copy(self.source)  # others may hold the same object
         if content(source.facts) != content(self.source.facts):
             if self.given_at_start is None:
@@ -333,10 +339,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
             kept.facts = [deepcopy(own.get((fact.trait, fact.value), fact)) for fact in source.facts]
             for fact, newest in zip(kept.facts, source.facts):
                 fact.score = newest.score
-        # What the copy has of another origin is not stored yet: the operation is about to start
-        relationships = [item for item in self.source.relationships if item.origin != source.id]
-        relationships += [item for item in await self._stored_relationships(source.id) if item.origin == source.id]
-        if ends(relationships) != ends(self.source.relationships):
+        # Only the copy has them when the stored ones were deleted before, or when the operation is about to start: then they have no origin yet
+        relationships = [item for item in self.source.relationships if self.has_own_relationships or item.origin != source.id]
+        stored = [item for item in await self._stored_relationships(source.id) if item.origin == source.id]
+        relationships = self._with_missing(relationships, stored)
+        if self._ends(relationships) != self._ends(self.source.relationships):
             kept.relationships = deepcopy(relationships)
         self.source = kept
         if deleted:
