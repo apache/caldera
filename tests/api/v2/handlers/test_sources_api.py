@@ -16,7 +16,6 @@
 # under the License.
 
 import pytest
-import unittest.mock as mock
 
 from http import HTTPStatus
 
@@ -58,7 +57,6 @@ def expected_new_source_dump(new_source_payload, mocker, mock_time):
         mock_datetime.now.return_value = mock_time
         source = SourceSchema().load(new_source_payload)
         dumped_obj = source.display_schema.dump(source)
-        dumped_obj['relationships'][0]['unique'] = mock.ANY
         return dumped_obj
 
 
@@ -91,7 +89,6 @@ def expected_updated_source_dump(updated_source_payload, mocker, mock_time):
         mock_datetime.now.return_value = mock_time
         source = SourceSchema().load(updated_source_payload)
         dumped_obj = source.display_schema.dump(source)
-        dumped_obj['relationships'][0]['unique'] = mock.ANY
         dumped_obj['plugin'] = ''
         return dumped_obj
 
@@ -124,7 +121,6 @@ def expected_replaced_source_dump(replaced_source_payload, mocker, mock_time):
         mock_datetime.now.return_value = mock_time
         source = SourceSchema().load(replaced_source_payload)
         dumped_obj = source.display_schema.dump(source)
-        dumped_obj['relationships'][0]['unique'] = mock.ANY
         return dumped_obj
 
 

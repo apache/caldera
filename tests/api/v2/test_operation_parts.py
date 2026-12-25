@@ -88,10 +88,10 @@ def make_parts():
 
 
 def shown(part, field):
-    """The field as the schema shows it, without what is different for every copy: its time and, in `unique`, its address."""
+    """The field as the schema shows it, without what is different for every copy: its time."""
     def plain(value):
         if isinstance(value, dict):
-            return {key: plain(entry) for key, entry in value.items() if key not in ('created', 'unique')}
+            return {key: plain(entry) for key, entry in value.items() if key != 'created'}
         return [plain(entry) for entry in value] if isinstance(value, (list, tuple, set)) else value
     return plain(type(part.schema)(only=[field]).dump(part))
 

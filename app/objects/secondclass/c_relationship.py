@@ -53,7 +53,7 @@ class Relationship(BaseObject):
 
     @property
     def unique(self):
-        return '%s%s%s' % (self.source, self.edge, self.target)
+        return self.hash('%s%s%s' % (self.source.unique, self.edge, getattr(self.target, 'unique', None)))
 
     @classmethod
     def from_json(cls, json):

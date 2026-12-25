@@ -759,6 +759,14 @@ class TestUpdateRoundTrip:
         places = [places for obj, places in seeded_server.objects() if type(obj).__name__ == 'Fact']
         assert any({'facts[]', 'operations[operations-1].source.facts[]'} <= set(p) for p in places)
 
+    def test_every_object_is_named_and_shown_the_same_after_a_restart(self, seeded_server):
+        def shown(obj):
+            return getattr(obj, 'unique', None), obj.schema and seeded_server.shown(obj)
+
+        objects = [obj for obj, _ in seeded_server.objects()]
+        assert [shown(obj) for obj in pickle.loads(pickle.dumps(objects))] == [shown(obj) for obj in objects]
+        assert len({type(obj) for obj in objects}) >= 21
+
     @pytest.mark.parametrize('route', API.targets)
     def test_send_the_object_back_unchanged(self, update, route):
         outcome = update(route)
