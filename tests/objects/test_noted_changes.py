@@ -62,16 +62,32 @@ def names_of_lists():
 
 
 def changes_in_place(code, names):
-    """-> For each function that changes one of these lists in place: its name with that of the list, and whether it notes it."""
+    """-> For each change of one of these lists in place: the names of the function and the list, and whether it is noted after that."""
     for function in ast.walk(ast.parse(code)):
         if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            nodes = list(ast.walk(function))
-            for changed in filter(None, (_changed_list(node) for node in nodes)):
-                while isinstance(changed, (ast.Subscript, ast.Call)):  # an entry of the list
-                    changed = changed.value if isinstance(changed, ast.Subscript) else getattr(changed.func, 'value', None)
-                if isinstance(changed, ast.Attribute) and changed.attr in names:
-                    holder = ast.unparse(changed.value)
-                    yield '%s %s' % (function.name, changed.attr), any(_notes(node, holder, changed.attr) for node in nodes)
+            for nodes, later in _steps(function.body):
+                for changed in filter(None, map(_changed_list, nodes)):
+                    while isinstance(changed, (ast.Subscript, ast.Call)):  # an entry of the list
+                        changed = changed.value if isinstance(changed, ast.Subscript) else getattr(changed.func, 'value', None)
+                    if isinstance(changed, ast.Attribute) and changed.attr in names:
+                        holder = ast.unparse(changed.value)
+                        yield '%s %s' % (function.name, changed.attr), any(
+                            _notes(node, holder, changed.attr) for statement in later for node in ast.walk(statement))
+
+
+def _steps(block, after=()):
+    """-> What each statement does by itself, without the statements in it, and the statements that can come after that. Those
+    of another branch cannot."""
+    for number, statement in enumerate(block):
+        rest = [*block[number + 1:], *after]
+        body, orelse, last = (getattr(statement, name, None) or [] for name in ('body', 'orelse', 'finalbody'))
+        others = [part.body for name in ('handlers', 'cases') for part in getattr(statement, name, ())]
+        alone = [node for node in ast.iter_child_nodes(statement) if isinstance(node, (ast.expr, ast.withitem))] if body or others else [statement]
+        yield [node for part in alone for node in ast.walk(part)], [statement, *rest]
+        yield from _steps(body, [*([] if isinstance(statement, ast.If) else orelse), *last, *rest])
+        for branch in (orelse, *others):
+            yield from _steps(branch, [*last, *rest])
+        yield from _steps(last, rest)
 
 
 def _changed_list(node):
@@ -102,13 +118,17 @@ class TestChangesInPlace:
     @pytest.mark.parametrize('code', [
         'self.facts.append(1)', 'link.facts += [1]; link.facts[0] = 2', 'del self.facts[0]', 'self.facts[0]["x"] = 1', 'self.facts[0].pop("x")',
         'self.facts.setdefault("x", []).append(1)', 'link.facts.clear(); other.mark_changed()', 'a = self.facts.pop()',
-        'for x in y:\n  if x:\n   self.facts.insert(0, x)', 'self.facts.sort(); self.used = []'])
+        'for x in y:\n  if x:\n   self.facts.insert(0, x)', 'self.facts.sort(); self.used = []',
+        'if not self.facts:\n  self.facts = {}\n self.facts["x"] = 1', 'if x:\n  self.facts.pop()\n else:\n  self.mark_changed()',
+        'try:\n  x()\n except E:\n  self.facts.pop()\n else:\n  self.mark_changed()', 'self.mark_changed(); self.facts.pop()'])
     def test_a_missing_note_is_found(self, code):
         assert (('f facts', False) in changes_in_place('def f():\n ' + code, {'facts'}))
 
     @pytest.mark.parametrize('code', [
         'self.facts.append(1); self.mark_changed()', 'link.facts = [1]', 'link.facts.append(1)\n if x:\n  link.mark_changed()', 'facts.append(1)',
-        'self.facts.index(1)', 'x = self.facts[0]', 'self.other.append(1)', 'self.facts.remove(1); self.facts = self.facts', 'x = {**self.facts}'])
+        'self.facts.index(1)', 'x = self.facts[0]', 'self.other.append(1)', 'self.facts.remove(1); self.facts = self.facts', 'x = {**self.facts}',
+        'if self.facts.pop():\n  self.mark_changed()', 'for x in y:\n  if x:\n   self.facts.pop()\n self.mark_changed()',
+        'with x:\n  self.facts.pop()\n  self.mark_changed()', 'try:\n  self.facts.pop()\n finally:\n  self.mark_changed()'])
     def test_other_code_is_not(self, code):
         assert all(noted for _, noted in changes_in_place('def f():\n ' + code, {'facts'}))
 

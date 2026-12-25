@@ -62,6 +62,13 @@ KEYS = dict(red='example-red', blue='example-blue')  # the API key of each team,
 USERS = {team: {team: KEYS[team]} for team in KEYS}
 
 
+class WebServer(test_utils.TestServer):
+    """Like the one that server.py starts, it does not end the work on a request when the caller has gone."""
+
+    async def _make_runner(self, **options):
+        return await super()._make_runner(**dict(options, handler_cancellation=False))
+
+
 class Server:
     """Both APIs and the login, with everything that one operation of each team needs, in the current folder."""
 
@@ -80,7 +87,7 @@ class Server:
         await RestApi(self.services).enable()
         self.services['app_svc'].register_subapp('/api/v2', make_app(self.services))
         server.init_swagger_documentation(app)
-        self.client = test_utils.TestClient(test_utils.TestServer(app))
+        self.client = test_utils.TestClient(WebServer(app))
         await self.client.start_server()
 
     async def stop(self):

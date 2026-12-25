@@ -31,12 +31,14 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from aiohttp import FormData
 
 from app.api.rest_api import RestApi
 from app.api.v2 import make_app
 from app.api.v2.managers import changes_api_manager
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
+from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.objects.secondclass.c_executor import Executor
 from app.utility.base_object import BaseObject, ChangeClock
@@ -53,7 +55,9 @@ OBJECTIVE = dict(name='new', description='new', goals=[dict(target='new', value=
 SOURCE = dict(id=NAME, name='new', facts=[FACT])
 OPERATION = dict(name='new', planner=dict(id=NAME), adversary=dict(adversary_id=NAME), source=dict(id=NAME), group=TEAM)
 SCHEDULE = dict(schedule='1 1 1 1 *', task=OPERATION)
+FILES = {'POST /abilities/upload': '- {id: new, name: new, tactic: discovery, platforms: {linux: {sh: {command: id}}}}'}
 REQUESTS = {
+    **FILES,
     'POST /abilities': ABILITY,
     'PATCH /abilities/{ability_id}': dict(name='new'),
     'PUT /abilities/{ability_id}': ABILITY,
@@ -153,6 +157,10 @@ def path_of(route):
 
 async def send(server, request_line):
     method, target = request_line.split()
+    if request_line in FILES:
+        form = FormData()
+        form.add_field('file', FILES[request_line], filename='new.yml')
+        return await server.request(method, path_of(request_line), data=form)
     if request_line in REQUESTS:
         return await server.request(method, path_of(request_line), json=REQUESTS[request_line])
     return await server.request(method, '/api/rest', json=dict(LEGACY_REQUESTS[request_line], index=target))
@@ -160,6 +168,11 @@ async def send(server, request_line):
 
 async def read_below(server):
     return {path: await server.request('GET', path_of('GET /operations/{id}' + path)) for path in BELOW}
+
+
+def later(**time):
+    """For the status of an agent it is later."""
+    return mock.patch('app.objects.c_agent.datetime', mock.Mock(wraps=datetime, now=lambda zone: datetime.now(zone) + timedelta(**time)))
 
 
 async def is_told(page):
@@ -358,16 +371,17 @@ class TestLife:
         waiting = asyncio.create_task(is_told(page))
         await asyncio.sleep(0.1)
         assert not waiting.done()
-        with mock.patch('app.objects.c_agent.datetime', mock.Mock(wraps=datetime, now=lambda zone: datetime.now(zone) + timedelta(days=1))):
+        with later(days=1):
             assert await waiting
             assert page.shown['agents'][TEAM]['status'] == page.shown['host_group'][TEAM]['status'] == 'dead'
             assert page.shown == await page.read()
             await server.services['contact_svc'].handle_heartbeat(paw=TEAM)
             assert await is_told(page)
             assert page.shown['agents'][TEAM]['status'] == 'alive'
-        BaseWorld.set_config('agents', 'untrusted_timer', -200000)
-        assert await is_told(page)
-        assert page.shown['agents'][TEAM]['status'] == 'dead'
+        with later(days=1, seconds=server.get('agents', TEAM).sleep_max + 5):
+            BaseWorld.set_config('agents', 'untrusted_timer', 0)
+            assert await is_told(page)
+            assert page.shown['agents'][TEAM]['status'] == 'dead'
 
 
 async def agrees(page):
@@ -471,6 +485,17 @@ class TestNothingIsLost:
                 assert page.shown == await page.read()
             assert page.shown[kind][TEAM]
         assert page.loaded == (2 if operation else 1)  # the steps of an operation that comes back are not new
+
+    async def test_an_agent_that_an_operation_finds_later(self, patient_server):
+        """The server knew it already. The page gets it without loading everything again."""
+        server = await patient_server()
+        agent = Agent(paw='late', group=TEAM, host='late', platform='linux', executors=['sh'])
+        agent.access = BaseWorld.Access.RED
+        await server.data_svc.store(agent)
+        page = await make_page(server)
+        await server.get('operations', TEAM).update_operation_agents(server.services)
+        assert await is_told(page)
+        assert page.loaded == 1 and 'late' in page.shown['host_group'] and page.shown == await page.read()
 
     async def test_more_changes_than_one_answer_holds(self, server):
         """All of them come, the new links in the order of the chain, also if there are more changes meanwhile."""
