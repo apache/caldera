@@ -271,7 +271,8 @@ class TestRestSvc:
         assert 'Delete action completed' == response
         assert not os.path.exists('data/adversaries/123.yml')
 
-    def test_delete_adversary_keeps_other_object_with_same_id(self, event_loop, rest_svc, file_svc):
+    @pytest.mark.parametrize('adversary_file_exists', [True, False])
+    def test_delete_adversary_keeps_other_object_with_same_id(self, event_loop, rest_svc, file_svc, adversary_file_exists):
         internal_rest_svc = rest_svc(event_loop)
         object_id = str(uuid.uuid4())
         adversary_file = 'data/adversaries/%s.yml' % object_id
@@ -279,8 +280,9 @@ class TestRestSvc:
         try:
             with open(source_file, 'w') as f:
                 f.write('id: %s\nname: source with the same id\nfacts: []\n' % object_id)
-            with open(adversary_file, 'w') as f:
-                f.write('id: %s\nname: test\ndescription: test\natomic_ordering: []\n' % object_id)
+            if adversary_file_exists:
+                with open(adversary_file, 'w') as f:
+                    f.write('id: %s\nname: test\ndescription: test\natomic_ordering: []\n' % object_id)
             event_loop.run_until_complete(internal_rest_svc.delete_adversary(data=dict(adversary_id=object_id)))
             assert not os.path.exists(adversary_file)
             assert os.path.exists(source_file)
