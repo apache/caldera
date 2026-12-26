@@ -377,3 +377,11 @@ class TestDataService:
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities')
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities/collection/123.yml')
         assert '' == data_svc._get_plugin_name('/full/path/to/plugin/test/data/abilities/collection/123.yml')
+
+
+async def test_get_facts_from_source_logs_duplicate_id(caplog):
+    svc = mock.MagicMock()
+    svc.log = logging.getLogger('test_duplicate_source')
+    svc.locate = mock.AsyncMock(return_value=[1, 2])
+    assert await DataService.get_facts_from_source(svc, 'abc') == []
+    assert 'abc' in caplog.records[-1].getMessage()
