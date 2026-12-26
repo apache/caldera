@@ -18,3 +18,8 @@ class TestFile:
         assert len(results) == 2
         assert '/some/file/path/one.txt' in [r.value for r in results]
         assert '/Users/tricky/rsc.io_quote_v1.5.1.txt' in [r.value for r in results]
+
+
+def test_path_with_one_character_extension():
+    results = p_path().parse('built /tmp/main.c and /tmp/main.o')
+    assert [r.value for r in results] == ['/tmp/main.c', '/tmp/main.o']
