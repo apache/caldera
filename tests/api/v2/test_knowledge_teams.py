@@ -765,17 +765,23 @@ class TestTwoTeamsAtWork:
             assert {place: owners for place, owners in shown.items() if other in dict(owners)} == {}
 
     def test_fact_source_of_a_new_operation(self, world):
-        """A new operation gets the fact source that it names, or the default one if the team may not use it."""
+        """The v2 path gets the fact source a new operation names, or the default one if the team may not use it. The
+        legacy path attaches a source the team may use, and refuses one it may not (it has no 'basic' fallback), rather
+        than silently making an operation with no source."""
         services = world.data_svc.get_services()
         sources = [(source.id, source.name, source.access) for source in world.data_svc.ram['sources']]
         for (team, access), (id, name, source_access) in itertools.product(TEAMS.items(), sources):
             status, answer = world.run(world.request('%s user' % team, 'POST /operations', dict(name='new', source=dict(id=id))))
             assert status == HTTPStatus.OK, answer
-            legacy = world.run(services['rest_svc']._build_operation_object(dict(access=(access, Access.APP)),
-                                                                            dict(name='new', source=name)))
             expected = id if source_access in (access, Access.APP) else 'basic'
             assert json.loads(answer)['source']['id'] == expected
-            assert legacy.source.id == expected if expected == id else legacy.source is None
+            legacy = services['rest_svc']._build_operation_object(dict(access=(access, Access.APP)),
+                                                                  dict(name='new', source=name))
+            if source_access in (access, Access.APP):
+                assert world.run(legacy).source.id == id
+            else:
+                with pytest.raises(web.HTTPBadRequest):
+                    world.run(legacy)
 
     def test_default_fact_source(self, world):
         """A request that names no fact source gets the default one, and is refused if the team may not use it."""

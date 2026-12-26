@@ -1315,9 +1315,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     technique_name=ability.technique_name,
                     technique_id=ability.technique_id)
 
-    @staticmethod
-    async def _get_agent_info_for_event_log(agent_paw, data_svc):
+    async def _get_agent_info_for_event_log(self, agent_paw, data_svc):
         agent_search_results = await data_svc.locate('agents', match=dict(paw=agent_paw))
+        if not agent_search_results:
+            # The agent was deleted: the operation keeps its own copy of it, with the details it recorded.
+            agent_search_results = [agent for agent in self.agents if agent.paw == agent_paw]
         if not agent_search_results:
             return {}
         else:

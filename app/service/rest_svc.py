@@ -640,8 +640,12 @@ class RestService(RestServiceInterface, BaseService):
         if start_error:
             raise ma.ValidationError(start_error)
         agents = await self.construct_agents_for_group(group, access=allowed)
+        named_source = data.get('source')  # what the caller gave, if any; absent or empty means no particular source
         sources = await self.get_service('data_svc').locate('sources', match=dict(name=data.pop('source', 'basic'),
                                                                                   access=usable))
+        if named_source and not sources and \
+                not await self.get_service('data_svc').locate('sources', match=dict(id=named_source, access=usable)):
+            raise web.HTTPBadRequest(body='Choose a fact source: there is none called "%s"' % named_source)
 
         if 'obfuscator' in data:
             await self._check_obfuscator(data['obfuscator'])

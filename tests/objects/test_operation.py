@@ -1080,3 +1080,42 @@ class TestTheEndAfterARestart:
         got = await self._run(operation, planning_svc, lambda: setattr(operation, 'state', 'cleanup'))
         assert operation.finish
         assert sorted(got) == ['undo 0', 'undo 1']
+
+
+class TestEventLogAfterAgentIsDeleted:
+    """The event log must still carry what the operation recorded about an agent after that agent is deleted: the
+    operation keeps its own copy of its agents, so a report does not go empty because a referenced object is gone."""
+
+    def test_event_log_keeps_a_deleted_agents_details(self, event_loop, op_for_event_logs, operation_agent,
+                                                      data_svc, fire_event_mock):
+        # event_logs(output=False) does not read files, so a stub file_svc keeps the test independent of shared config.
+        file_svc = MagicMock()
+        # The agent is not in the data service any more (deleted), but the operation still holds it in its own list.
+        event_loop.run_until_complete(data_svc.remove('agents', match=dict(paw=operation_agent.paw)))
+        assert event_loop.run_until_complete(data_svc.locate('agents', match=dict(paw=operation_agent.paw))) == []
+        logs = event_loop.run_until_complete(op_for_event_logs.event_logs(file_svc, data_svc))
+        assert logs
+        for entry in logs:
+            assert entry['agent_metadata'], 'the deleted agent left an empty record in the event log'
+            assert entry['agent_metadata']['paw'] == operation_agent.paw
+            assert entry['agent_metadata']['host'] == operation_agent.host
+
+    def test_every_run_step_keeps_its_agents_details_after_the_agent_is_deleted(self, event_loop, op_for_event_logs,
+                                                                                data_svc, fire_event_mock):
+        """Type test: it finds its own subjects (the steps that ran and the agents the operation holds) and checks that
+        deleting every agent from the data service empties no step's agent record. Floor: one record per step that ran."""
+        file_svc = MagicMock()  # event_logs(output=False) does not read files
+        for agent in event_loop.run_until_complete(data_svc.locate('agents')):
+            event_loop.run_until_complete(data_svc.remove('agents', match=dict(paw=agent.paw)))
+        assert event_loop.run_until_complete(data_svc.locate('agents')) == []
+        held_by_paw = {agent.paw: agent for agent in op_for_event_logs.agents}
+        ran = [link for link in op_for_event_logs.chain if not link.can_ignore()]
+        assert ran, 'the operation must have steps that ran for this to prove anything'
+        logs = event_loop.run_until_complete(op_for_event_logs.event_logs(file_svc, data_svc))
+        assert len(logs) == len(ran)  # floor: the log has one entry for each step that ran
+        for entry, link in zip(logs, ran):
+            held = held_by_paw[link.paw]
+            assert entry['agent_metadata'], 'a deleted agent left an empty record in the event log'
+            assert entry['agent_metadata']['paw'] == held.paw
+            assert entry['agent_metadata']['host'] == held.host
+            assert entry['agent_metadata']['created'] == held.created.strftime(BaseObject.TIME_FORMAT)

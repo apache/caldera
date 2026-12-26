@@ -475,7 +475,7 @@ class Link(BaseObject):
         all_facts = await operation.all_facts() if operation else self.facts
         source = operation.id if operation else self.id
         rl = [relationship] if relationship else []
-        if all([fact.trait, fact.value]):
+        if fact.trait and fact.value is not None:  # a value of 0, 0.0, False or '' is a finding, not an absence
             if operation and operation.source:
                 if any([(fact.trait, fact.value) == (x.trait, x.value) for x in
                         await _get_facts_for_team(dict(source=operation.source.id), access)]):

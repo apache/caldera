@@ -64,8 +64,10 @@ ROUTES = sorted({(route.method, route.resource.canonical) for route in make_app(
                 - {('POST', '/operations')})
 UNKNOWN = ('unknown', '')
 # Known issues: the routes that name less of an agent once it was deleted.
-LESS_ALWAYS = {('POST', '/operations/{id}/event-logs')}  # It describes only agents that are on the server.
-LESS_WHILE_IT_RUNS = {('POST', '/operations/{id}/report')}  # It has the host as long as the agent is in the list.
+LESS_ALWAYS = set()
+# The event log and the report describe the agents the operation itself holds. A finished operation keeps its agents,
+# so both still name a deleted one; while it runs it takes its list anew and then can no longer name a deleted agent.
+LESS_WHILE_IT_RUNS = {('POST', '/operations/{id}/event-logs'), ('POST', '/operations/{id}/report')}
 
 
 def _text_fields(schema, path=()):
