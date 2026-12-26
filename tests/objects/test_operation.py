@@ -3,7 +3,7 @@ import json
 import os
 from base64 import b64encode
 from unittest import mock
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -731,3 +731,22 @@ class TestOperation:
         assert seeded_rel.target.value == 's3cr3t', (
             'Relationship target fact value should be resolved from the source fact list, not None'
         )
+
+    async def test_save_new_source_keeps_seed_source_with_same_name(self, adversary):
+        """An operation may have the same name as the source it was started with. That source must not be overwritten."""
+        seed = Source(id='seed-id', name='lab', facts=[Fact(trait='seed.one', value='keep')])
+        op = Operation(name='lab', agents=[], adversary=adversary, source=seed)
+        data_svc, rest_svc = AsyncMock(), AsyncMock()
+        data_svc.locate.return_value = [seed]
+        await op._save_new_source(dict(data_svc=data_svc, rest_svc=rest_svc))
+        assert rest_svc.persist_source.call_args.args[1]['id'] != 'seed-id'
+
+    async def test_save_new_source_reuses_learned_source(self, adversary):
+        """Running an operation again still updates the source that the first run saved (#3261)."""
+        seed = Source(id='seed-id', name='basic', facts=[])
+        learned = Source(id='learned-id', name='lab', facts=[])
+        op = Operation(name='lab', agents=[], adversary=adversary, source=seed)
+        data_svc, rest_svc = AsyncMock(), AsyncMock()
+        data_svc.locate.return_value = [learned]
+        await op._save_new_source(dict(data_svc=data_svc, rest_svc=rest_svc))
+        assert rest_svc.persist_source.call_args.args[1]['id'] == 'learned-id'
