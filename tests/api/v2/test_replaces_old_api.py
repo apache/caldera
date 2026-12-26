@@ -21,8 +21,7 @@ old_api_routes.json has every address and every action of the last release, so e
 old_api_answers.json has what the old API answers and changes. A difference to it is a failure unless the case says why it is right. The
 explanations are checked too: one that explains nothing has to go.
 
-- waits: the case fails until something is built. It has to work then, and its mark has to go.
-- UPDATE_ANSWERS=1 writes the answers again, for a change of the objects or the cases. Read what has changed in them.
+UPDATE_ANSWERS=1 writes the answers again, for a change of the objects or the cases. Read what has changed in them.
 """
 
 import ast
@@ -41,8 +40,7 @@ from tests.api.v2.old_api import ANSWERS, ROUTES, Clock, Recorder, add_objects, 
 from tests.api.v2.old_api_cases import CASES, REFUSED, Request
 
 LAST_RELEASE, RECORDED = read(ROUTES), read(ANSWERS)
-HAS_COUNTERPART = [pytest.param(name, id=name, marks=[pytest.mark.xfail(strict=True, raises=AssertionError, reason='Waits for ' + case.waits)] * bool(case.waits))
-                   for name, case in CASES.items() if case.new]
+HAS_COUNTERPART = [name for name, case in CASES.items() if case.new]
 
 # Addresses of the last release that no case has and that are not in the app of a test, and why.
 GONE = {'/campaign/': 'a page of the older web interface', '/advanced/': 'a page of the older web interface',
@@ -135,7 +133,7 @@ async def test_the_lists_have_two_addresses(recorder):
 
 @pytest.mark.parametrize('name, number, path', [
     pytest.param(name, number, path, id='%s without %s' % (name, '.'.join(path)))
-    for name, case in CASES.items() if not case.waits and case.different.get('status') != REFUSED['status']
+    for name, case in CASES.items() if case.different.get('status') != REFUSED['status']
     for number, request in enumerate(case.new) for path in leaves(request.body or {}) if path])
 async def test_a_value_that_v2_loses_is_noticed(name, number, path, recorder):
     """Each value of each request is left out once, as if v2 did not know its field."""

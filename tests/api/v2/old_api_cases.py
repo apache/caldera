@@ -62,7 +62,6 @@ class Case:
     :param new: What does it now, more than one request if one can do only a part of it
     :param moved: {path of a value in the old result: its path in the new one}
     :param different: {pattern of paths in the new result: why they are not as before}. See old_api.compare()
-    :param waits: What has to be built before the new request works
     :param ends: Why no request of /api/v2 itself does it
     :param gone: The old API of the last release could do it, the one of today cannot
     """
@@ -71,7 +70,6 @@ class Case:
     new: tuple = ()
     moved: dict = field(default_factory=dict)
     different: dict = field(default_factory=dict)
-    waits: str = ''
     ends: str = ''
     gone: bool = False
 
@@ -116,8 +114,6 @@ CHANGED_LINK = {**WHAT_IT_DID, 'objects/operations/red/chain/red/ability/descrip
                 **{'objects/operations/red/chain/red/ability/' + name: reason for name, reason in EMPTY.items()},
                 **{'objects/operations/red/chain/red/%s/command' % place: 'v2 also changes the command where the step shows its executor'
                    for place in ('executor', 'ability/executors/sh')}}
-COLLECTED_FILES = 'the routes for collected files'
-AGENT_LINKS = 'the routes for commands that an agent gets without an operation'
 
 FACTS, GOALS = [dict(trait='a.b', value='1')], [dict(target='a.b', value='1', count=2, operator='>=')]
 RULES = [dict(action='DENY', trait='a.b', match='x')]
@@ -138,9 +134,7 @@ NEW_FILE, CHANGED_FILE = ability_file('new', 'discovery', 'discovery'), ability_
 
 CASES = {
     'delete an agent': Case(old('DELETE', 'agents', paw='red'), (v2('DELETE', '/agents/red'),), different=DELETED),
-    'delete an operation': Case(
-        old('DELETE', 'operations', id='red'), (v2('DELETE', '/operations/red'),), different=DELETED,
-        waits='the change that makes v2 delete all that belongs to an operation'),
+    'delete an operation': Case(old('DELETE', 'operations', id='red'), (v2('DELETE', '/operations/red'),), different=DELETED),
     'delete an ability': Case(old('DELETE', 'abilities', ability_id=NAME), (v2('DELETE', '/abilities/' + NAME),), different={**DELETED, **ALL_ABILITIES}),
     'delete an adversary': Case(old('DELETE', 'adversaries', adversary_id=NAME), (v2('DELETE', '/adversaries/' + NAME),), different=DELETED),
     'delete something that is not there': Case(
@@ -197,13 +191,11 @@ CASES = {
     'start an operation with nothing but a name': Case(
         old('PUT', 'operations', name='new'), (v2('POST', '/operations', dict(name='new')),), one(NEW_ID), DEFAULTS),
     'start an operation with an unknown planner': Case(
-        old('PUT', 'operations', name='new', group='nobody', planner='nobody'),
-        (v2('POST', '/operations', dict(name='new', group='nobody', planner=dict(id='nobody'))),), different={'answer': REFUSED['answer']},
-        waits='the change that makes v2 refuse an unknown planner'),
+        old('PUT', 'operations', name='new', planner='nobody'),
+        (v2('POST', '/operations', dict(name='new', planner=dict(id='nobody'))),), different={'answer': REFUSED['answer']}),
     'start an operation with an unknown fact source': Case(
-        old('PUT', 'operations', name='new', group='nobody', source='nobody'),
-        (v2('POST', '/operations', dict(name='new', group='nobody', source=dict(id='nobody'))),), different={'answer': REFUSED['answer']},
-        waits='the change that makes v2 refuse an unknown fact source'),
+        old('PUT', 'operations', name='new', source='nobody'),
+        (v2('POST', '/operations', dict(name='new', source=dict(id='nobody'))),), different={'answer': REFUSED['answer']}),
     'start an operation with an unknown adversary': Case(
         old('PUT', 'operations', name='new', group='nobody', adversary_id='nobody'),
         (v2('POST', '/operations', dict(name='new', group='nobody', adversary=dict(adversary_id='nobody'))),),
@@ -267,11 +259,11 @@ CASES = {
         old('POST', 'result', link_id='red'), (v2('GET', '/operations/red/links/red/result'),), {'answer/output': 'answer/result'}),
     'give an agent a command': Case(
         old('POST', 'task', paw='red', ability_id=NAME, obfuscator='base64', facts=FACTS),
-        (v2('POST', '/agents/red/links', dict(ability_id=NAME, obfuscator='base64', facts=FACTS)),), waits=AGENT_LINKS),
+        (v2('POST', '/agents/red/links', dict(ability_id=NAME, obfuscator='base64', facts=FACTS)),)),
     'change a command of an agent': Case(
-        old('PUT', 'chain', link_id=DIRECT, status=-2), (v2('PATCH', '/agents/red/links/' + DIRECT, dict(status=-2)),), different=WHAT_IT_DID, waits=AGENT_LINKS),
+        old('PUT', 'chain', link_id=DIRECT, status=-2), (v2('PATCH', '/agents/red/links/' + DIRECT, dict(status=-2)),), different=WHAT_IT_DID),
     'result of a command of an agent': Case(
-        old('POST', 'result', link_id=DIRECT), (v2('GET', '/agents/red/links/%s/result' % DIRECT),), {'answer/output': 'answer/result'}, waits=AGENT_LINKS),
+        old('POST', 'result', link_id=DIRECT), (v2('GET', '/agents/red/links/%s/result' % DIRECT),), {'answer/output': 'answer/result'}),
 
     'calls of the agents of a contact': Case(old('POST', 'contact', contact='HTTP'), (v2('GET', '/contacts/HTTP'),), {'answer/contacts': 'answer'}),
     'calls of a contact that nobody used': Case(old('POST', 'contact', contact='nobody'), (v2('GET', '/contacts/nobody'),), different=REFUSED),
@@ -284,12 +276,13 @@ CASES = {
 
     'collected files': Case(
         old('POST', 'exfil_files'), (v2('GET', '/exfil_files'),),
-        {'answer/exfil/red': 'answer/red'},  # the old API takes the folder of all collected files for an agent
-        waits=COLLECTED_FILES),
-    'collected files of an operation': Case(old('POST', 'exfil_files', operation_id='red'), (v2('GET', '/exfil_files?operation_id=red'),), waits=COLLECTED_FILES),
+        {'answer/exfil/red': 'answer/red'}),  # the old API takes the folder of all collected files for an agent
+    'collected files of an operation': Case(
+        old('POST', 'exfil_files', operation_id='red'), (v2('GET', '/exfil_files?operation_id=red'),),
+        different={'answer/' + COLLECTED[1]: 'the old API leaves out a file of an agent of the operation that its contact puts into no folder of an operation'}),
     **{'a collected file %s' % name.partition('/')[2]: Case(
-        Request('GET', '/file/download_exfil?file=' + base64.b64encode(('exfil/' + name).encode()).decode()), (v2('GET', '/exfil_files/' + name),),
-        waits=COLLECTED_FILES) for name in COLLECTED},
+        Request('GET', '/file/download_exfil?file=' + base64.b64encode(('exfil/' + name).encode()).decode()), (v2('GET', '/exfil_files/' + name),))
+        for name in COLLECTED},
     'upload a payload': Case(
         Request('POST', '/file/upload', file=('new.txt', b'content'), headers=dict(Directory='payloads')),
         (Request('POST', '/api/v2/payloads', file=('new.txt', b'content')),), different={
