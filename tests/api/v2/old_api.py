@@ -158,8 +158,13 @@ class Recorder:
         monkeypatch.setattr(AppService, 'save_state', self.saves)
         Clock.advance(minutes=1)  # what a request marks with the time is not what was there before
 
-    async def ask(self, *requests):
-        """Send one or more requests -> {path: value} of the status, the answer and everything that is not as it was before."""
+    async def ask(self, *requests, first=None):
+        """Send one or more requests -> {path: value} of the status, the answer and everything that is not as it was before.
+        What `first` changes, a request that comes before these, is not told."""
+        if first:
+            async with self.server.client.request(first.method, first.path, **first.content()) as response:
+                assert response.ok, await response.text()
+            self.saves.reset_mock()
         self.before = await self._look()
         self.known_ids = set(match.group() for match in UUID.finditer(json.dumps(self.before)))
         status, answers = [], []

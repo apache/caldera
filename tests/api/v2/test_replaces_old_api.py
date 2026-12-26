@@ -80,7 +80,7 @@ def leaves(value, path=()):
 
 @pytest.mark.parametrize('name', [name for name, case in CASES.items() if not case.gone])
 async def test_the_old_api_does_what_is_recorded(name, recorder):
-    did = await recorder.ask(CASES[name].old)
+    did = await recorder.ask(CASES[name].old, first=CASES[name].first)
     if os.getenv('UPDATE_ANSWERS'):
         RECORDED[name] = did
         ANSWERS.write_text(json.dumps({name: RECORDED[name] for name in CASES if name in RECORDED}, indent=1) + '\n')
@@ -89,7 +89,7 @@ async def test_the_old_api_does_what_is_recorded(name, recorder):
 
 @pytest.mark.parametrize('name', HAS_COUNTERPART)
 async def test_v2_does_the_same(name, recorder):
-    assert differences(name, await recorder.ask(*CASES[name].new)) == dict(unexplained={}, explains_nothing=set())
+    assert differences(name, await recorder.ask(*CASES[name].new, first=CASES[name].first)) == dict(unexplained={}, explains_nothing=set())
 
 
 def test_every_action_has_a_case():
@@ -143,11 +143,11 @@ async def test_a_value_that_v2_loses_is_noticed(name, number, path, recorder):
         holder = holder[key]
     del holder[path[-1]]
     requests[number] = replace(requests[number], body=body)
-    assert differences(name, await recorder.ask(*requests)) != dict(unexplained={}, explains_nothing=set())
+    assert differences(name, await recorder.ask(*requests, first=CASES[name].first)) != dict(unexplained={}, explains_nothing=set())
 
 
 @pytest.mark.parametrize('name', [name for name, case in CASES.items() if any('?' in request.path for request in case.new)])
 async def test_a_condition_that_v2_loses_is_noticed(name, recorder):
     """The same for a condition in the address."""
     requests = [replace(request, path=request.path.partition('?')[0]) for request in CASES[name].new]
-    assert differences(name, await recorder.ask(*requests)) != dict(unexplained={}, explains_nothing=set())
+    assert differences(name, await recorder.ask(*requests, first=CASES[name].first)) != dict(unexplained={}, explains_nothing=set())

@@ -258,6 +258,18 @@ class TestCommandsAddedByHand:
             operation.chain = links
             assert [link.raw_command for link in await BaseService.get_service('planning_svc').get_cleanup_links(operation, test_agent)] == ['rm /tmp/a\\ b']
 
+    async def test_the_obfuscator_of_the_operation_changes_a_step_and_no_typed_command(self, api_v2_client, api_cookies, test_agent):
+        """The agent gets a step as a planner gives it. What it was before is shown too."""
+        operation, = await BaseService.get_service('data_svc').locate('operations', dict(id='123'))
+        operation.obfuscator = 'base64'
+        ability = Ability(ability_id='made', name='made', executors=[Executor(name='sh', platform='linux', command='id #{paw}')])
+        planned, = await BaseService.get_service('planning_svc').generate_and_trim_links(test_agent, operation, [ability])
+        status, answer, (added,) = await self._add(api_v2_client, api_cookies, dict(command='id #{paw}'))
+        assert (status, answer['command'], answer['plaintext_command']) == (HTTPStatus.OK, planned.raw_command, 'id 123')
+        assert added.raw_command == planned.raw_command != 'id 123'
+        status, answer, _ = await self._add(api_v2_client, api_cookies, dict(command='id #{paw}'), of_ability=None)
+        assert (status, answer['command'], answer['plaintext_command']) == (HTTPStatus.OK, 'id 123', 'id 123')
+
     @pytest.mark.parametrize('platform', ['linux', 'Linux'])
     async def test_a_command_without_an_ability_runs_as_it_was_typed(self, api_v2_client, api_cookies, test_agent, platform):
         """tmux has variables that look like those of Caldera. The platform is that of the agent, whatever the request says and

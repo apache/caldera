@@ -178,8 +178,9 @@ class OperationApiManager(BaseApiManager):
 
     async def create_potential_link(self, operation_id: str, data: dict, access: BaseWorld.Access):
         """Add a command by hand. With an ability it is a step that a planner could give too, so it is refused for the same
-        reasons; only conditions and the choice of the values are left to the user: values stand in the command, or in the facts
-        of `used`, as in a step that a planner gave. Without an ability it is a command that the user typed."""
+        reasons, and the obfuscator of the operation changes its command; only conditions and the choice of the values are left to the
+        user: values stand in the command, or in the facts of `used`, as in a step that a planner gave. Without an ability it is a
+        command that the user typed."""
         self.validate_link_data(data)
         planning_svc = self.services['planning_svc']
         is_step = self._is_step(data.get('ability'))
@@ -210,6 +211,7 @@ class OperationApiManager(BaseApiManager):
         link.plaintext_command = link.command
         if is_step:
             self._require_values(link.command)
+            await self._hide_command(operation, agent, link)
         refusal = operation.get_refusal(link)
         if refusal:
             raise JsonHttpForbidden(refusal)
@@ -368,6 +370,12 @@ class OperationApiManager(BaseApiManager):
         unset = set(planning_svc.re_variable.findall(planning_svc.decode_bytes(encoded_command)))
         if unset:
             raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command, or add the facts to 'used'.")
+
+    async def _hide_command(self, operation: Operation, agent: Agent, link: Link) -> None:
+        """Change the command with the obfuscator of the operation, as in a step that a planner gave. A command that a user typed stays as it is."""
+        notes = []
+        if not await self.services['planning_svc']._obfuscate_links(agent, operation.obfuscator, [link], notes):
+            raise JsonHttpBadRequest(f'Agent {agent.paw} cannot run this step: {notes[0][-1]}')
 
     async def get_agent(self, operation: Operation, data: dict):
         paw = data['paw']

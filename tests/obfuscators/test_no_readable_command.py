@@ -37,6 +37,7 @@ import pytest
 import yaml
 from aiohttp import web
 
+from app.api.v2.managers.operation_api_manager import OperationApiManager
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import STEP_PLATFORMS, Adversary
 from app.objects.c_agent import Agent
@@ -49,6 +50,7 @@ from app.objects.secondclass.c_fact import Fact, escape_ref
 from app.objects.secondclass.c_link import Link
 from app.service.rest_svc import RestService
 from app.utility.base_obfuscator import BaseObfuscator, CannotObfuscateError
+from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 ROOT = Path(__file__).parents[2]
@@ -58,10 +60,22 @@ UNKNOWN = 'nobody-named-this'
 NO_NETWORK = 'no network in this test'
 SEE_LOG = '%s, see the server log'
 NUMBERS = itertools.count()  # each fact gets a name of its own, because the tests of a class share the store of facts
-LIST, BY_HAND = 'the list of possible steps', 'one ability by hand'
+LIST, BY_HAND, ADDED_STEP = 'the list of possible steps', 'one ability by hand', 'a step that is added to an operation'
+WAYS = {'a planner', 'an agent', LIST, BY_HAND, ADDED_STEP}
+SAID = len(WAYS - {LIST})  # the ways that say why there is no command, the list leaves it out
 CLASS = 'Obfuscation'  # the name that core looks up in the module of an obfuscator
 PLAIN = 'app.obfuscators.plain_text'  # the one that is meant to change nothing
 RUNNERS = ('obfuscate_commands', '_obfuscate_links')  # the functions of core that run an obfuscator for others
+# The functions of core that make a command, and why no agent gets it as it is made there, or why it is not hidden.
+MAKERS = {
+    ('app/objects/c_agent.py', 'task'): 'hides it',
+    ('app/service/planning_svc.py', '_generate_new_links'): 'trim_links() hides it',
+    ('app/service/planning_svc.py', '_generate_cleanup_links'): 'a clean-up command is not hidden',
+    ('app/service/rest_svc.py', 'add_manual_command'): 'a user has typed it',
+    ('app/api/v2/managers/operation_api_manager.py', 'create_potential_link'): '_hide_command() hides it, unless a user has typed it',
+    ('app/api/v2/managers/agent_api_manager.py', '_explain_refusal'): 'only to see whether there is one, no agent gets it',
+    ('app/api/rest_api.py', 'rest_core'): 'comes from the list of possible steps, which are hidden',
+}
 PLUGINS = re.findall(r'path = (plugins/\S+)', (ROOT / '.gitmodules').read_text())
 FOUND_TODAY = dict(core=(2, 2, 4), plugins=(6, 6, 15))  # classes, modules that are added, shells: without and with all plugins of Caldera
 
@@ -166,6 +180,16 @@ def find_users(tree):
             yield name
 
 
+def find_makers():
+    """The functions of core that make a link, which is a command for an agent: (file, function). The file of the class itself is left out."""
+    for path in sorted((ROOT / 'app').rglob('*.py')):
+        for function in ast.walk(ast.parse(path.read_text())):
+            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and path.name != 'c_link.py':
+                calls = {ast.unparse(node.func) for node in ast.walk(function) if isinstance(node, ast.Call)}
+                if calls & {Link.__name__, Link.__name__ + '.load'}:
+                    yield path.relative_to(ROOT).as_posix(), function.name
+
+
 def find_shells():
     """The shells that core or an ability names."""
     shells = {UNKNOWN, *escape_ref}
@@ -242,6 +266,13 @@ async def ask(init_base_world, data_svc, knowledge_svc, planning_svc, file_svc, 
             links, reasons = [], [json.loads(refusal.text)['error']]
         assert (agent.links, len(await knowledge_svc.get_facts(dict(trait=fact.trait)))) == (before + links, len(links)), 'What is refused leaves nothing.'
         yield BY_HAND, links, reasons
+        step, count = dict(paw='one', executor=dict(name=shell, platform=platform, command=command), ability=dict(ability_id='one', name='one')), len(operation.chain)
+        reasons = []
+        try:
+            await OperationApiManager(BaseService.get_services()).create_potential_link(operation.id, step, dict(access=(BaseWorld.Access.RED,)))
+        except web.HTTPBadRequest as refusal:
+            reasons = [json.loads(refusal.text)['error'].removeprefix('Agent one cannot run this step: ')]
+        yield ADDED_STEP, operation.chain[count:], reasons
     monkeypatch.chdir(tmp_path)
     return _ask
 
@@ -252,10 +283,10 @@ def check(ask, caplog):
     async def _check(module, platform, shell, expected=None):
         """`expected` is the reason. Without it there must be a command, unless the obfuscator needs the network or names no shells."""
         for command in COMMANDS:
-            ways = 0
+            ways = set()
             caplog.clear()
             async for way, links, reasons in ask(module, platform, shell, command):
-                ways += 1
+                ways.add(way)
                 case = (way, module, platform, shell, command, reasons)
                 sent = [BaseWorld.decode_bytes(link.command) for link in links]
                 assert not any(is_readable(text) for text in sent + reasons), case
@@ -266,7 +297,7 @@ def check(ask, caplog):
                     assert sent == [] and all(reason == start + expected for reason in reasons), case
                 else:
                     assert sent or NO_NETWORK in caplog.text or not shells_of(load(module)), case
-            assert ways == 4
+            assert ways == WAYS
     return _check
 
 
@@ -359,8 +390,13 @@ class TestWhoUsesThem:
         users = {(path.as_posix(), name) for path, tree in CODE.items() if not makes_one(tree) for name in find_users(tree)}
         assert users == {('app/objects/c_obfuscator.py', 'load'),
                          ('app/utility/base_planning_svc.py', 'obfuscate_commands'), ('app/utility/base_planning_svc.py', '_obfuscate_links'),
-                         ('app/utility/base_planning_svc.py', 'trim_links'), ('app/objects/c_agent.py', 'task')}, \
+                         ('app/utility/base_planning_svc.py', 'trim_links'), ('app/objects/c_agent.py', 'task'),
+                         ('app/api/v2/managers/operation_api_manager.py', '_hide_command')}, \
             'Let a new place call _obfuscate_links, add a way through it to the fixture `ask`, and then name it here.'
+
+    def test_every_place_that_makes_a_command_is_known(self):
+        """A place that forgets the obfuscator is in no list of those that run one."""
+        assert set(find_makers()) == set(MAKERS), 'Hide the command, or say in MAKERS why not.'
 
     @pytest.mark.parametrize('line', [
         'await svc.obfuscate_commands(agent, name, links)',
@@ -419,19 +455,19 @@ class TestReason:
         return _outcome
 
     async def test_an_obfuscator_with_its_own_run_needs_no_list_of_shells(self, make, outcome):
-        assert await outcome(make(run=lambda self, link, **_: 'hidden')) == [(['hidden'], [])] * 4
+        assert await outcome(make(run=lambda self, link, **_: 'hidden')) == [(['hidden'], [])] * len(WAYS)
 
     async def test_an_obfuscator_can_prepare_the_command_in_its_own_run(self, make, outcome):
         def _run(self, link, **_):
             return BaseObfuscator.run(self, link, extra='den')
         module = make(run=_run, sh=lambda self, link, extra: 'hid' + extra, supported_platforms=dict(linux=['sh']))
-        assert await outcome(module) == [(['hidden'], [])] * 4
+        assert await outcome(module) == [(['hidden'], [])] * len(WAYS)
 
     async def test_an_obfuscator_can_say_the_reason_itself(self, make, outcome):
         def _sh(self, link):
             raise CannotObfuscateError('the picture is too small')
         assert await outcome(make(sh=_sh, supported_platforms=dict(linux=['sh']))) == [
-            ([], ['The obfuscator stand_in_obfuscator could not change the command: the picture is too small'])] * 3
+            ([], ['The obfuscator stand_in_obfuscator could not change the command: the picture is too small'])] * SAID
 
     @pytest.mark.parametrize('parts, reason', [
         (dict(supported_platforms=dict(linux=['bash'])), 'it does not know the shell sh on linux'),
@@ -440,7 +476,7 @@ class TestReason:
         (dict(sh=lambda self, link: None, supported_platforms=dict(linux=['sh'])), SEE_LOG % 'AttributeError'),
     ], ids=['not listed', 'no method', 'no list', 'no command'])
     async def test_a_plugin_that_forgot_something(self, make, outcome, parts, reason):
-        assert await outcome(make(**parts)) == [([], ['The obfuscator stand_in_obfuscator could not change the command: ' + reason])] * 3
+        assert await outcome(make(**parts)) == [([], ['The obfuscator stand_in_obfuscator could not change the command: ' + reason])] * SAID
 
     @pytest.mark.parametrize('command', COMMANDS, ids=['plain', 'signs'])
     @pytest.mark.parametrize('quote', [
@@ -451,7 +487,7 @@ class TestReason:
         def _sh(self, link):
             raise ValueError(quote(command))
         reason = 'The obfuscator stand_in_obfuscator could not change the command: ValueError, see the server log'
-        assert await outcome(make(sh=_sh, supported_platforms=dict(linux=['sh'])), command) == [([], [reason])] * 3
+        assert await outcome(make(sh=_sh, supported_platforms=dict(linux=['sh'])), command) == [([], [reason])] * SAID
         assert repr(ValueError(quote(command))) in caplog.text
 
     async def test_an_obfuscator_that_is_not_on_the_server(self, init_base_world, data_svc, planning_svc):

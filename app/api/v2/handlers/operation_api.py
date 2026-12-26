@@ -404,8 +404,9 @@ class OperationApi(BaseObjectApi):
                                       'the format provided in the `LinkSchema`. The request body requires `paw`, '
                                       '`executor`, and `ability`. The `executor` needs a `command`, or a `language` '
                                       'for which a plugin makes the command. The values of the facts in `used` replace the '
-                                      'variables in the command of an ability. In a command without an ability, only the '
-                                      'variables of the agent are replaced, such as `#{paw}`.',
+                                      'variables in the command of an ability, and the obfuscator of the operation changes it. '
+                                      'In a command without an ability, only the variables of the agent are replaced, such as '
+                                      '`#{paw}`.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',

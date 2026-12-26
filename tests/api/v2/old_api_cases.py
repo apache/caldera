@@ -28,6 +28,8 @@ from unittest import mock
 import aiohttp
 
 from app.api.v2 import make_app
+from app.obfuscators.base64_basic import Obfuscation
+from app.objects.secondclass.c_link import Link
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.data_svc import EVERYTHING_ADVERSARY_ID
 from app.utility.base_world import BaseWorld
@@ -60,6 +62,7 @@ class Case:
 
     :param old: The request that did it
     :param new: What does it now, more than one request if one can do only a part of it
+    :param first: What a server gets before either of them
     :param moved: {path of a value in the old result: its path in the new one}
     :param different: {pattern of paths in the new result: why they are not as before}. See old_api.compare()
     :param ends: Why no request of /api/v2 itself does it
@@ -72,6 +75,7 @@ class Case:
     different: dict = field(default_factory=dict)
     ends: str = ''
     gone: bool = False
+    first: Request | None = None
 
 
 def old(method, index, **fields):
@@ -114,6 +118,12 @@ CHANGED_LINK = {**WHAT_IT_DID, 'objects/operations/red/chain/red/ability/descrip
                 **{'objects/operations/red/chain/red/ability/' + name: reason for name, reason in EMPTY.items()},
                 **{'objects/operations/red/chain/red/%s/command' % place: 'v2 also changes the command where the step shows its executor'
                    for place in ('executor', 'ability/executors/sh')}}
+ADDED = (  # what is in another place and what differs when a possible step is added
+    {'objects/operations/red/chain/potential-red': 'objects/operations/red/chain/' + NEW_ID},
+    {'answer': 'v2 shows the whole command, the old API only its id',
+     **{'objects/operations/red/chain/' + place: 'v2 gives the command an id of its own' for place in ('(order)', NEW_ID + '/id', NEW_ID + '/unique')},
+     'objects/operations/red/chain/%s/ability/description' % NEW_ID: FILLED_IN,
+     'objects/operations/red/chain/%s/ability/executors' % NEW_ID: 'v2 also has the command where the ability shows its executors'})
 
 FACTS, GOALS = [dict(trait='a.b', value='1')], [dict(target='a.b', value='1', count=2, operator='>=')]
 RULES = [dict(action='DENY', trait='a.b', match='x')]
@@ -226,12 +236,12 @@ CASES = {
         old('POST', 'link', op_id='red', paw=OUTSIDE), (v2('GET', '/operations/red/potential-links/' + OUTSIDE),), different=REFUSED),
     'add a possible step': Case(
         old('PUT', 'link', id='potential-red', status=-3, command=IN_BASE64, plaintext_command=IN_BASE64, executor=HAND, host='red', **POSSIBLE),
-        (v2('POST', '/operations/red/potential-links', dict(POSSIBLE, executor=HAND)),),
-        {'objects/operations/red/chain/potential-red': 'objects/operations/red/chain/' + NEW_ID},
-        {'answer': 'v2 shows the whole command, the old API only its id',
-         **{'objects/operations/red/chain/' + place: 'v2 gives the command an id of its own' for place in ('(order)', NEW_ID + '/id', NEW_ID + '/unique')},
-         'objects/operations/red/chain/%s/ability/description' % NEW_ID: FILLED_IN,
-         'objects/operations/red/chain/%s/ability/executors' % NEW_ID: 'v2 also has the command where the ability shows its executors'}),
+        (v2('POST', '/operations/red/potential-links', dict(POSSIBLE, executor=HAND)),), *ADDED),
+    'add a possible step to an operation that hides its commands': Case(
+        old('PUT', 'link', id='potential-red', status=-3, command=BaseWorld.encode_string(Obfuscation.sh(Link(command=IN_BASE64))),
+            plaintext_command=IN_BASE64, executor=HAND, host='red', **POSSIBLE),
+        (v2('POST', '/operations/red/potential-links', dict(POSSIBLE, executor=HAND)),), *ADDED,
+        first=v2('PATCH', '/operations/red', dict(obfuscator='base64'))),
     'add a command by hand': Case(
         old('PUT', 'manual_command', operation='red', agent='red', executor='sh', command='whoami'),
         (v2('POST', '/operations/red/potential-links', dict(paw='red', executor=HAND)),),
