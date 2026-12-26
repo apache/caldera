@@ -22,7 +22,7 @@ from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.managers.fact_api_manager import FactApiManager
-from app.api.v2.managers.operation_api_manager import OperationApiManager
+from app.api.v2.managers.operation_api_manager import DEFAULT_PLANNER, DEFAULT_SOURCE, NO_ADVERSARY, OperationApiManager
 from app.api.v2.responses import JsonHttpNotFound
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.api.v2.schemas.link_result_schema import LinkResultSchema
@@ -116,8 +116,10 @@ class OperationApi(BaseObjectApi):
                                       '`OperationSchema`. Required schema fields are as follows: "name", '
                                       '"adversary.adversary_id", "planner.id", and "source.id". An operation is '
                                       'refused if its adversary does not exist, or if the objective of the adversary '
-                                      'does not exist or cannot be read. Without an id of an adversary, or with '
-                                      '"ad-hoc", it starts with an empty profile.')
+                                      'does not exist or cannot be read. Without an adversary, or with the id '
+                                      f'"{NO_ADVERSARY}", it starts with an empty profile. Without a planner or a source '
+                                      f'it takes the one named {DEFAULT_PLANNER} or {DEFAULT_SOURCE}. One that is given '
+                                      'without an id, or with an id that does not exist, is refused.')
     @aiohttp_apispec.request_schema(OperationSchema)
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='The response is the newly-created operation report.')
