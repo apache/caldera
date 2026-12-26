@@ -1,4 +1,5 @@
 import os
+import shutil
 import pytest
 
 from http import HTTPStatus
@@ -128,6 +129,20 @@ class TestAbilitiesApi:
         assert resp.status == HTTPStatus.OK
         ability = (await BaseService.get_service('data_svc').locate('abilities', {'ability_id': '123'}))[0]
         assert ability.schema.dump(ability) == updated_ability_payload
+
+    async def test_update_ability_outside_tactic_folder(self, api_v2_client, api_cookies, test_ability):
+        folder = os.path.join('data', 'abilities', 'othertactic')
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, '123.yml'), 'w') as f:
+            f.write('[]')
+        try:
+            resp = await api_v2_client.patch('/api/v2/abilities/123', cookies=api_cookies, json=dict(name='renamed'))
+            assert resp.status == HTTPStatus.OK
+            assert os.path.exists(os.path.join('data', 'abilities', 'discovery', '123.yml'))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+            if os.path.exists(os.path.join('data', 'abilities', 'discovery', '123.yml')):
+                os.remove(os.path.join('data', 'abilities', 'discovery', '123.yml'))
 
     async def test_unauthorized_update_ability(self, api_v2_client, test_ability, updated_ability_payload):
         resp = await api_v2_client.patch('/api/v2/abilities/123', json=updated_ability_payload)
