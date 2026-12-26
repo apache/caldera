@@ -1,3 +1,4 @@
+from app.utility.base_planning_svc import BasePlanningService
 import pytest
 import asyncio
 import base64
@@ -554,3 +555,9 @@ class TestPlanningService:
         gen = await planning_svc.add_test_variants(handle, agent, facts=[f0, f1, f2, f3])
 
         assert gen[0].host == handle[0].host
+
+
+async def test_trim_by_limit_ignores_brackets_that_are_not_filters():
+    facts = [Fact(trait='host.dir', value='/tmp')]
+    command = "ls #{host.dir} | % {$_.Split('.')[0]}"
+    assert await BasePlanningService._trim_by_limit(BasePlanningService, command, facts) == facts
