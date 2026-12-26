@@ -270,7 +270,8 @@ def get_missing_fields(schema):
 
 
 def get_unknown_values(schema):
-    """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it."""
+    """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it, or a text that
+    JSON can write and UTF-8 cannot."""
     example = make_example(schema)
 
     def find(value, path=()):
@@ -278,7 +279,8 @@ def get_unknown_values(schema):
         for key, inner in items:
             yield from find(inner, (*path, key))
         if type(value) in (str, int) and path:
-            yield path, 'unknown text' if isinstance(value, str) else 7777
+            for unknown in ('unknown text', 'half a pair \ud800') if isinstance(value, str) else (7777,):
+                yield path, unknown
 
     for path, value in find(example):
         yield Place(path[-1], _put(example, path, value), False, path)

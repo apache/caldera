@@ -289,7 +289,7 @@ class TestWrongKindsInRequests:
                 if after != before:
                     await api.reset()
                     before = api.get_state()
-        assert places >= 821 and refusals >= 72, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
+        assert places >= 1503 and refusals >= 150, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
 
     async def test_an_object_without_an_id_gets_one(self, api):
