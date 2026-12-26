@@ -5,6 +5,7 @@ import os
 import uuid
 
 import pytest
+from aiohttp import web
 
 from unittest.mock import AsyncMock, MagicMock
 
@@ -507,3 +508,17 @@ class TestRestSvc:
         good_request = make_request('/tmp/caldera/somefile')
         event_loop.run_until_complete(rest_api.download_exfil_file(good_request))
         mock_file_svc.read_file.assert_called_once()
+
+    def test_update_operation_rejects_finished_operation(self, event_loop, rest_svc, data_svc,
+                                                         fire_event_mock):
+        internal_rest_svc = rest_svc(event_loop)
+        operation = event_loop.run_until_complete(data_svc.locate('operations', dict(id='123')))[0]
+        operation.state = operation.states['FINISHED']
+        with pytest.raises(web.HTTPBadRequest):
+            event_loop.run_until_complete(internal_rest_svc.update_operation('123', state='running'))
+        assert operation.state == operation.states['FINISHED']
+
+    def test_update_operation_rejects_unknown_operation(self, event_loop, rest_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        with pytest.raises(web.HTTPNotFound):
+            event_loop.run_until_complete(internal_rest_svc.update_operation('nope', autonomous=1))
