@@ -6,6 +6,7 @@ from unittest import mock
 from app.objects.c_operation import OperationSchema
 from app.objects.c_schedule import ScheduleSchema
 from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
@@ -171,6 +172,12 @@ class TestSchedulesApi:
         assert returned_task['planner']['id'] == replaced_schedule_payload['task']['planner']['id']
         assert returned_task['adversary']['name'] == replaced_schedule_payload['task']['adversary']['name']
         assert returned_task['source']['id'] == replaced_schedule_payload['task']['source']['id']
+
+    async def test_replace_schedule_without_permission(self, api_v2_client, api_cookies, test_schedule,
+                                                       replaced_schedule_payload):
+        test_schedule.access = BaseWorld.Access.BLUE
+        resp = await api_v2_client.put('/api/v2/schedules/123', cookies=api_cookies, json=replaced_schedule_payload)
+        assert resp.status == HTTPStatus.FORBIDDEN
 
     async def test_unauthorized_replace_schedule(self, api_v2_client, test_schedule, updated_schedule_payload):
         resp = await api_v2_client.put('/api/v2/schedules/123', json=updated_schedule_payload)
