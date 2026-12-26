@@ -239,7 +239,7 @@ class BasePlanningService(BaseService):
             pattern = r'#{(%s(?=[\[}]).*?)}' % re.escape(var.trait)
             re_variable = re.compile(pattern, flags=re.DOTALL)
             value = str(var.escaped(executor)).strip()
-            copy_test = re.sub(re_variable, lambda _: value, copy_test)
+            copy_test = re.sub(re_variable, lambda _, v=value: v, copy_test)
         return copy_test, score, used
 
     @staticmethod
