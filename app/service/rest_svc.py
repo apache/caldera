@@ -19,6 +19,7 @@ import contextlib
 import copy
 import glob
 import itertools
+import json
 import os
 import pathlib
 import tempfile
@@ -524,7 +525,7 @@ class RestService(RestServiceInterface, BaseService):
         if self._names_no_group(access):
             return []
         await self._check_obfuscator(obfuscator)
-        new_links = []
+        new_links, notes = [], []
         agent_search = {'paw': paw, **(access or {})}
         ability_search = {'ability_id': ability_id, **(access or {})}
         for agent in await self.get_service('data_svc').locate('agents', agent_search):
@@ -534,9 +535,12 @@ class RestService(RestServiceInterface, BaseService):
             links = await agent.task(
                 abilities=await self.get_service('data_svc').locate('abilities', match=ability_search),
                 obfuscator=obfuscator,
-                facts=facts
+                facts=facts,
+                notes=notes
             )
             new_links.extend(links)
+        if notes and not new_links:
+            raise web.HTTPBadRequest(text=json.dumps(dict(error=notes[0][-1])), content_type='application/json')
         return new_links
 
     async def get_link_pin(self, json_data):

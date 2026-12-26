@@ -23,6 +23,7 @@ import re
 from base64 import b64decode
 
 from app.objects.secondclass.c_fact import stands_in_quotes
+from app.utility.base_obfuscator import CannotObfuscateError
 from app.utility.base_service import BaseService
 from app.utility.rule_set import RuleSet
 
@@ -285,16 +286,33 @@ class BasePlanningService(BaseService):
         """
         obfuscated = []
         for link in links:
+            command = link.command
             try:
                 obfuscated += await self.obfuscate_commands(agent, obfuscator, [link])
             except Exception as ex:
                 logging.error('The obfuscator %s could not change the command of the ability %s: %r' % (obfuscator, link.ability.ability_id, ex))
-                self._note(notes, link, link.ability, agent, 'no_command', 'The obfuscator %s could not change the command: %s' % (obfuscator, self.describe_error(ex)))
+                self._note(notes, link, link.ability, agent, 'no_command', 'The obfuscator %s could not change the command: %s' % (
+                    obfuscator, self._explain_obfuscator_error(ex, command, link.command)))
         return obfuscated
 
+    @classmethod
+    def _explain_obfuscator_error(cls, error, command, changed_command):
+        """
+        The reason for a report. An error that quotes the command, or a part of it, is only named: the command must not be readable there.
+        """
+        if isinstance(error, CannotObfuscateError):
+            return str(error)
+        commands = {command, changed_command, cls.decode_bytes(command)}
+        texts = [text for text in (str(error), *error.args) if text and isinstance(text, str)]
+        if any(text in known or known in text for text in texts for known in commands):
+            return '%s, see the server log' % type(error).__name__
+        return cls.describe_error(error)
+
     async def obfuscate_commands(self, agent, obfuscator, links):
-        o = (await self.get_service('data_svc').locate('obfuscators', match=dict(name=obfuscator)))[0]
-        mod = o.load(agent)
+        found = await self.get_service('data_svc').locate('obfuscators', match=dict(name=obfuscator))
+        if not found:
+            raise CannotObfuscateError('it is not on the server')
+        mod = found[0].load(agent)
         for s_link in links:
             s_link.plaintext_command = s_link.command
             s_link.command = self.encode_string(mod.run(s_link))

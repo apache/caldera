@@ -15,10 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import logging
 import hashlib
 
 from app.utility.base_world import BaseWorld
+
+
+class CannotObfuscateError(Exception):
+    """No obfuscator of core or of a plugin can change this command. The text says why, for the user."""
 
 
 class BaseObfuscator(BaseWorld):
@@ -27,14 +30,12 @@ class BaseObfuscator(BaseWorld):
         self.agent = agent
 
     def run(self, link, **kwargs):
-        agent = self.__getattribute__('agent')
-        supported_platforms = self.__getattribute__('supported_platforms')
-        try:
-            if agent.platform in supported_platforms and link.executor.name in agent.executors:
-                link.command_hash = hashlib.sha256(str.encode(link.command)).hexdigest()
-                o = self.__getattribute__(link.executor.name)
-                return o(link, **kwargs)
-        except Exception:
-            logging.error('Failed to run BaseObfuscator, returning default decoded bytes')
+        """Change the command of a link with the method for its shell.
 
-        return self.decode_bytes(link.command)
+        :raises CannotObfuscateError: if `supported_platforms` does not have the platform of the agent, or not this shell for it.
+        """
+        platform, shell = self.agent.platform, link.executor.name
+        if shell not in self.supported_platforms.get(platform, ()):
+            raise CannotObfuscateError('it does not know the shell %s on %s' % (shell, platform))
+        link.command_hash = hashlib.sha256(str.encode(link.command)).hexdigest()
+        return getattr(self, shell)(link, **kwargs)

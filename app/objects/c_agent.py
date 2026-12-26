@@ -298,7 +298,9 @@ class Agent(FirstClassObjectInterface, BaseObject):
     async def deadman(self, data_svc):
         await self._task_configured_abilities(data_svc, 'deadman_abilities', deadman=True)
 
-    async def task(self, abilities, obfuscator, facts=(), deadman=False):
+    async def task(self, abilities, obfuscator, facts=(), deadman=False, notes=None):
+        """Give the agent the commands of abilities. One that cannot be obfuscated is left out, and `notes` gets the reason, see
+        BasePlanningService.trim_links()."""
         if not self.executors:
             return []
 
@@ -318,7 +320,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
                     links.extend(valid_links)
                     break
 
-        links = await bps.obfuscate_commands(self, obfuscator, links)
+        links = await bps._obfuscate_links(self, obfuscator, links, notes)
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         for fact in facts:
             fact.source = self.paw

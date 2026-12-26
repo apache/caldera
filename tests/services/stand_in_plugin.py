@@ -20,6 +20,7 @@ import sys
 from app.objects.c_data_encoder import DataEncoder
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_relationship import Relationship
+from app.utility.base_obfuscator import BaseObfuscator
 
 NAME = 'stand-in'
 
@@ -45,11 +46,13 @@ class Requirement:
         return True
 
 
-class Obfuscation:
-    def __init__(self, agent):
-        pass
+class Obfuscation(BaseObfuscator):
+    supported_platforms = dict(linux=['sh'])
 
-    def run(self, link, **_):
+    def __init__(self, agent):
+        super().__init__(agent)
+
+    def sh(self, link, **_):
         return 'hidden %s' % link.raw_command
 
 

@@ -23,6 +23,7 @@ import ast
 import asyncio
 import inspect
 import logging
+import pickle
 import sys
 import textwrap
 import uuid
@@ -449,6 +450,78 @@ class TestOneStepThatAPluginCannotJudge:
         text = "The obfuscator stand-in could not change the command: RuntimeError('broken')"
         assert (await look(operation, services)).reported == dict(skipped_steps={'checked': text}, skipped_abilities={'checked': text})
         assert 'checked' in caplog.text and 'broken' in caplog.text
+
+
+def find_planners():
+    """Every planner of core and of the plugins that are here, by its module."""
+    paths = [path for pattern in ('app/**/*.py', 'plugins/*/app/**/*.py') for path in APP.parent.glob(pattern)]
+    return sorted('.'.join(path.relative_to(APP.parent).with_suffix('').parts) for path in paths if 'class LogicalPlanner' in path.read_text())
+
+
+class TestStepsThatTheObfuscatorDoesNotKnow:
+    """They are left out. The operation ends all the same, and says why."""
+    REASON = 'The obfuscator stand-in could not change the command: it does not know the shell sh on linux'
+    # The step "checked" has a value that another part of Caldera fills in later. Some planners never ask for it, so it is not used here.
+    STEPS = ['first', 'made', 'last']
+
+    @pytest.fixture
+    def knows_nothing(self, monkeypatch):
+        monkeypatch.setattr(plugin.Obfuscation, 'supported_platforms', {})
+
+    async def assert_that_all_were_left_out(self, operation, services, commands, reason=REASON):
+        seen = await look(operation, services)
+        assert (commands, operation.chain, seen.ended, seen.stopped_because) == ([], [], True, '')
+        assert seen.reported == {name: dict.fromkeys(self.STEPS, reason) for name in ('skipped_steps', 'skipped_abilities')}
+
+    def test_the_planners_are_found(self):
+        assert 'app.planners.atomic' in find_planners()
+
+    @pytest.mark.parametrize('module', [plugin.__name__, *find_planners()])
+    async def test_an_operation_without_any_command_ends(self, services, make_operation, run, knows_nothing, module):
+        pytest.importorskip(module)
+        operation = await make_operation(steps=self.STEPS, planner=Planner(planner_id='p', name='any', module=module, params={}))
+        await self.assert_that_all_were_left_out(operation, services, await run(operation))
+
+    async def test_all_at_once(self, services, make_operation, run, knows_nothing, monkeypatch):
+        async def _discovery(planner):
+            await planner.planning_svc.exhaust_bucket(planner, 'discovery', planner.operation, batch=True)
+            planner.next_bucket = None
+        monkeypatch.setattr(plugin.LogicalPlanner, 'discovery', _discovery)
+        operation = await make_operation(steps=self.STEPS)
+        await self.assert_that_all_were_left_out(operation, services, await run(operation))
+
+    async def test_an_operation_that_asks_a_user_first(self, services, make_operation, run, knows_nothing):
+        operation = await make_operation(steps=self.STEPS, autonomous=False)
+        await self.assert_that_all_were_left_out(operation, services, await run(operation))
+
+    async def test_a_command_that_waits_for_a_user_is_changed_already(self, services, make_operation, monkeypatch):
+        operation = await make_operation(steps=['first'], autonomous=False)
+        running = asyncio.ensure_future(operation.run(services))
+        await run_until(lambda: operation.chain)
+        [link] = operation.chain
+        assert (link.status, BaseWorld.decode_bytes(link.command)) == (link.states['PAUSE'], 'hidden run first')
+        running.cancel()
+
+    async def test_after_a_restart_without_the_plugin(self, services, make_operation, run):
+        operation = await make_operation(steps=self.STEPS)
+        restored, data_svc = pickle.loads(pickle.dumps(operation)), services['data_svc']
+        data_svc.ram['operations'][:], data_svc.ram['agents'][:], data_svc.ram['obfuscators'][:] = [restored], restored.agents, []
+        reason = 'The obfuscator stand-in could not change the command: it is not on the server'
+        await self.assert_that_all_were_left_out(restored, services, await run(restored), reason)
+
+    async def test_the_other_steps_run_and_what_they_did_is_cleaned_up(self, services, make_operation, run, monkeypatch):
+        """Clean-up commands do not go through the obfuscator, so none of them is lost."""
+        operation = await make_operation(steps=self.STEPS)
+        for ability in services['data_svc'].ram['abilities']:
+            for executor in ability.executors:
+                executor.cleanup = ['undo %s' % ability.name]
+                executor.name = 'bash' if ability.name == 'made' else 'sh'
+        for agent in operation.agents:
+            agent.executors = ['sh', 'bash']
+        monkeypatch.setitem(BEACON, 'executors', ['sh', 'bash'])
+        assert sorted(await run(operation)) == ['hidden run first', 'hidden run last', 'undo first', 'undo last']
+        text = 'The obfuscator stand-in could not change the command: it does not know the shell bash on linux'
+        assert (await look(operation, services)).reported == dict(skipped_steps={'made': text}, skipped_abilities={'made': text})
 
 
 class TestPlannerThatFails:
