@@ -149,8 +149,9 @@ class OperationApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['operations'],
                           summary='Delete an operation by operation id',
-                          description='Delete one Caldera operation from memory based on the operation id (String '
-                                      'UUID).',
+                          description='Delete one Caldera operation based on the operation id (String UUID), with the '
+                                      'results of its commands, the facts that it has learned, and a fact source '
+                                      'with the id of the operation.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',
@@ -161,10 +162,11 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='There is an empty response from a successful delete request.')
     async def delete_operation(self, request: web.Request):
-        await self.delete_object(request)
+        operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
-        await self._fact_api_manager.delete_facts(dict(source=request.match_info.get('id')), access)
-        await self._fact_api_manager.delete_relationships(dict(origin=request.match_info.get('id')), access)
+        await self._api_manager.delete_operation(operation_id, access)
+        await self._fact_api_manager.delete_facts(dict(source=operation_id), access)
+        await self._fact_api_manager.delete_relationships(dict(origin=operation_id), access)
         await self.save_state()
         return web.HTTPNoContent()
 

@@ -74,6 +74,12 @@ class OperationApiManager(BaseApiManager):
         run_in_background(operation.run(self.services), 'The operation %s' % operation.name)
         return operation
 
+    async def delete_operation(self, operation_id: str, access: dict) -> None:
+        """Delete an operation and what belongs only to it: the results of its commands, its facts, and the file and the fact source that have its id."""
+        if not self.find_object('operations', {'id': operation_id, **access}):
+            raise JsonHttpNotFound(f'Operation not found: {operation_id}')
+        await self.services['rest_svc'].delete_operation(dict(id=operation_id), access)
+
     async def find_and_update_object(self, ram_key: str, data: dict, search: dict = None):
         for obj in self.find_objects(ram_key, search):
             new_obj = await self.update_object(obj, data)
