@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import ast
 import base64
 import itertools
 import json
@@ -29,6 +30,7 @@ from base64 import b64encode
 from asyncio import Future
 from unittest.mock import AsyncMock, MagicMock
 
+import app
 from app.data_encoders.base64_basic import Base64Encoder
 from app.data_encoders.plain_text import PlainTextEncoder
 from app.utility.file_decryptor import decrypt
@@ -489,6 +491,54 @@ class TestFileService:
                 file_svc.sanitize_ldflag_value('socket', value)
             assert str(e_info.value) == 'Invalid characters in socket LDFLAG value: {}'.format(value)
 
+    def test_compile_go_does_not_leak_build_env_into_server(self, event_loop, file_svc, monkeypatch):
+        """compile_go must build with a private copy of the environment: the Go
+        build variables it sets (GOARCH, GOOS and any cflags) reach the build
+        subprocess, but the running server's own os.environ is left untouched.
+        This is the case that was reported.
+        """
+        # Start from a known state so the values below are genuinely new.
+        for key in ('GOARCH', 'GOOS', 'CGO_ENABLED', 'CC'):
+            monkeypatch.delenv(key, raising=False)
+
+        captured = {}
+
+        def fake_check_output(args, cwd=None, env=None):
+            captured['args'] = list(args)
+            captured['cwd'] = cwd
+            captured['env'] = env
+            return b''
+
+        monkeypatch.setattr('subprocess.check_output', fake_check_output)
+
+        before = dict(os.environ)
+        try:
+            event_loop.run_until_complete(
+                file_svc.compile_go('windows', 'agent.exe', 'main.go', arch='386',
+                                    cflags='CGO_ENABLED=1 CC=clang', loop=event_loop)
+            )
+
+            # The reporter's exact condition, plus the siblings compile_go sets.
+            assert 'GOARCH' not in os.environ
+            assert 'GOOS' not in os.environ
+            assert 'CGO_ENABLED' not in os.environ
+            assert 'CC' not in os.environ
+            # Nothing else changed either: the server environment is identical.
+            assert dict(os.environ) == before
+            # The build still received its settings, through a private mapping.
+            assert captured['env'] is not os.environ
+            assert captured['env']['GOARCH'] == '386'
+            assert captured['env']['GOOS'] == 'windows'
+            assert captured['env']['CGO_ENABLED'] == '1'
+            assert captured['env']['CC'] == 'clang'
+        finally:
+            # Undo any leak so a failing run here cannot contaminate later tests.
+            for key in set(os.environ) - set(before):
+                del os.environ[key]
+            for key, value in before.items():
+                if os.environ.get(key) != value:
+                    os.environ[key] = value
+
     @staticmethod
     def _test_download_file_with_encoding(event_loop, file_svc, data_svc, encoding, original_content, encoded_content):
         filename = 'testencodedpayload.txt'
@@ -515,3 +565,83 @@ class TestFileService:
         assert written_data == decoded_content
         os.remove(uploaded_file_path)
         os.rmdir(upload_dir)
+
+
+def _app_source_files():
+    """Every .py file of the installed app package, discovered at run time."""
+    root = os.path.dirname(os.path.abspath(app.__file__))
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != '__pycache__']
+        for filename in filenames:
+            if filename.endswith('.py'):
+                yield os.path.join(dirpath, filename)
+
+
+class _ProcessEnvironmentLeakFinder(ast.NodeVisitor):
+    """Flags source that aliases or mutates the live process environment.
+
+    The only safe way to build a child-process environment is a plain-dict
+    copy -- dict(os.environ) or os.environ.copy(). A shallow copy
+    (copy.copy / copy.deepcopy), a bare name bound to os.environ, or an
+    in-place mutation of os.environ all stay tied to the running server and
+    leak settings into it.
+    """
+
+    _MUTATING_METHODS = frozenset({'update', 'pop', 'popitem', 'setdefault', 'clear'})
+
+    def __init__(self):
+        self.findings = []
+
+    @staticmethod
+    def _is_os_environ(node):
+        return (isinstance(node, ast.Attribute) and node.attr == 'environ'
+                and isinstance(node.value, ast.Name) and node.value.id == 'os')
+
+    def visit_Call(self, node):
+        func = node.func
+        if (isinstance(func, ast.Attribute) and func.attr in ('copy', 'deepcopy')
+                and isinstance(func.value, ast.Name) and func.value.id == 'copy'
+                and node.args and self._is_os_environ(node.args[0])):
+            self.findings.append((node.lineno, 'copy.%s(os.environ) stays bound to the process environment' % func.attr))
+        if (isinstance(func, ast.Attribute) and func.attr in self._MUTATING_METHODS
+                and self._is_os_environ(func.value)):
+            self.findings.append((node.lineno, 'os.environ.%s(...) mutates the process environment' % func.attr))
+        self.generic_visit(node)
+
+    def visit_Assign(self, node):
+        for target in node.targets:
+            if isinstance(target, ast.Subscript) and self._is_os_environ(target.value):
+                self.findings.append((node.lineno, 'os.environ[...] = ... mutates the process environment'))
+            if isinstance(target, ast.Name) and self._is_os_environ(node.value):
+                self.findings.append((node.lineno, 'binding os.environ to a name aliases the process environment'))
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node):
+        if isinstance(node.target, ast.Subscript) and self._is_os_environ(node.target.value):
+            self.findings.append((node.lineno, 'os.environ[...] <op>= ... mutates the process environment'))
+        self.generic_visit(node)
+
+    def visit_Delete(self, node):
+        for target in node.targets:
+            if isinstance(target, ast.Subscript) and self._is_os_environ(target.value):
+                self.findings.append((node.lineno, 'del os.environ[...] mutates the process environment'))
+        self.generic_visit(node)
+
+
+class TestProcessEnvironmentIsolation:
+    """Type-level guard for a class of bug: core code that
+    spawns a build or child process must copy os.environ into a private mapping,
+    never alias or mutate the live process environment (which would leak build
+    settings into the running server). Discovers every app module at run time
+    and scans its syntax tree, so it also covers code added later.
+    """
+
+    def test_no_core_module_aliases_or_mutates_process_environment(self):
+        offenders = []
+        for path in _app_source_files():
+            with open(path, encoding='utf-8') as handle:
+                tree = ast.parse(handle.read(), filename=path)
+            finder = _ProcessEnvironmentLeakFinder()
+            finder.visit(tree)
+            offenders.extend('%s:%d: %s' % (path, lineno, reason) for lineno, reason in finder.findings)
+        assert not offenders, 'process-environment leak(s) found:\n' + '\n'.join(offenders)
