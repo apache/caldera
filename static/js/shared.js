@@ -17,7 +17,6 @@
  * under the License.
  */
 
-/* eslint-disable */
 /* HELPFUL functions to call */
 
 function restRequest(requestType, data, callback = (r) => {
@@ -215,7 +214,7 @@ function downloadJson(filename, data) {
 
 function downloadReport(endpoint, filename, data = {}, jsonifyData = false) {
     restRequest('POST', data, (report) => {
-        stream('Downloading report: ' + filename);
+        toast('Downloading report: ' + filename, true);
         startDownload(jsonBlob(jsonifyData ? JSON.stringify(report, null, 2) : report), `${filename}.json`);
     }, endpoint);
 }
