@@ -18,8 +18,10 @@
 import asyncio
 import itertools
 import logging
+import os
 import re
 
+from collections import namedtuple
 from pathlib import Path
 from unittest import mock
 
@@ -30,7 +32,7 @@ import yaml
 
 from rich.text import Text
 
-from app.contacts.tunnels.tunnel_ssh import Contacts, SSHServerTunnel
+from app.contacts.tunnels.tunnel_ssh import Contacts, SSHServerTunnel, TEMPORARY_HOST_KEY
 from app.contacts.tunnels.tunnel_ssh import Tunnel as SshTunnel
 from app.utility.base_world import BaseWorld
 from tests.contacts.contact_settings import AGENTS_AT_ONCE, free_port
@@ -401,3 +403,95 @@ class TestTunnelContacts:
     async def test_missing_setting_leaves_the_web_server_reachable(self, tunnel_side, missing):
         side = await tunnel_side(**{missing: None})
         assert side.connection_requested('localhost', 8888, '0.0.0.0', 0) == ('localhost', 8888)
+
+
+# The server falls back to a temporary host key when it cannot read the configured one. An operator must be able to see
+# WHY from the log, so the reason asyncssh raised for the configured key belongs in that warning line, not a bare notice.
+HOST_KEY_FILE = 'host_key'  # the file these cases point the setting at, under conf/ssh_keys/
+
+
+def _unreadable_key_inputs():
+    """Independent ways a configured host key cannot be read, each (bytes to write, or None for no file; passphrase).
+    The expected log reason is deliberately NOT written here: every test asks asyncssh itself what it raises."""
+    # pkcs8-pem encrypts with PBKDF2; the openssh default needs bcrypt, which is an optional dependency we do not add.
+    encrypted = asyncssh.generate_private_key('ssh-ed25519').export_private_key(passphrase='right',
+                                                                                format_name='pkcs8-pem')
+    good = asyncssh.generate_private_key('ssh-ed25519').export_private_key()
+    return {
+        'missing-file': (None, None),
+        'empty-file': (b'', None),
+        'not-a-key': (b'this is not an SSH key\n' * 4, None),
+        'truncated-pem': (good[:len(good) // 2], None),
+        'wrong-passphrase': (encrypted, 'wrong'),
+    }
+
+
+FallbackResult = namedtuple('FallbackResult', ['reason', 'warnings', 'host_key'])
+
+
+@pytest.fixture
+def start_with_unreadable_key(tmp_path, monkeypatch, caplog):
+    """Runs the tunnel's start() under a config whose host key file cannot be read, without binding a real port, and
+    reports the real reason asyncssh raised for that same file next to the warnings the tunnel logged."""
+    folder = tmp_path / 'conf' / 'ssh_keys'
+    folder.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+
+    async def start(key_bytes, passphrase):
+        key_path = os.path.join('conf', 'ssh_keys', HOST_KEY_FILE)
+        if key_bytes is None:
+            if os.path.exists(key_path):
+                os.remove(key_path)
+        else:
+            with open(key_path, 'wb') as handle:
+                handle.write(key_bytes)
+        # the reason the real code will hit, caught the same way (bare Exception) through the same relative path
+        try:
+            asyncssh.read_private_key(key_path, passphrase=passphrase)
+        except Exception as e:  # matches the bare-Exception catch in Tunnel.start on purpose
+            reason = str(e)
+        else:
+            raise AssertionError('the input was readable; it is not an unreadable-key case')
+        settings = {**DEFAULT_CONFIG, 'app.contact.tunnel.ssh.socket': '127.0.0.1:%d' % free_port(),
+                    'app.contact.tunnel.ssh.host_key_file': HOST_KEY_FILE,
+                    'app.contact.tunnel.ssh.host_key_passphrase': passphrase}
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', settings)
+        caplog.clear()
+        # AsyncMock so start() can await the server without binding a real port, and so the only error path left is the
+        # host-key fallback itself (a plain MagicMock is not awaitable and would log an unrelated start error).
+        with caplog.at_level(logging.WARNING, logger='tunnel_ssh'), \
+                mock.patch.object(asyncssh, 'create_server', new=mock.AsyncMock()) as create_server:
+            await SshTunnel({}).start()
+        create_server.assert_called_once()
+        host_key = create_server.call_args.kwargs['server_host_keys'][0]
+        warnings = [record.getMessage() for record in caplog.records
+                    if record.name == 'tunnel_ssh' and record.levelno == logging.WARNING]
+        return FallbackResult(reason, warnings, host_key)
+
+    return start
+
+
+class TestTemporaryHostKeyFallback:
+    async def test_unreadable_host_key_is_replaced_and_the_reason_is_logged(self, start_with_unreadable_key):
+        """The one bug: a key the library cannot read must be replaced AND the reason must appear, as a warning."""
+        key_bytes, passphrase = _unreadable_key_inputs()['not-a-key']
+        result = await start_with_unreadable_key(key_bytes, passphrase)
+        assert result.host_key.algorithm.decode() == TEMPORARY_HOST_KEY  # a temporary key took over
+        assert len(result.warnings) == 1, result.warnings              # logged once, at warning level
+        assert result.reason and result.reason in result.warnings[0]   # carrying the real reason, not a bare notice
+
+    async def test_every_unreadable_key_logs_its_own_reason(self, start_with_unreadable_key):
+        """The type: whatever reason asyncssh raises for a bad key, that exact reason reaches the warning, so the log
+        varies with the cause instead of carrying one fixed sentence. Subjects are every way a key can be unreadable;
+        the expected text is asked from asyncssh at run time, never written here."""
+        cases = _unreadable_key_inputs()
+        reasons = {}
+        for name, (key_bytes, passphrase) in cases.items():
+            result = await start_with_unreadable_key(key_bytes, passphrase)
+            assert result.reason, '%s: the input was readable' % name
+            assert result.host_key.algorithm.decode() == TEMPORARY_HOST_KEY, '%s: no temporary key' % name
+            assert len(result.warnings) == 1, '%s: %r' % (name, result.warnings)
+            assert result.reason in result.warnings[0], '%s: reason missing from %r' % (name, result.warnings[0])
+            reasons[name] = result.reason
+        assert len(cases) >= 4, 'floor: too few unreadable-key cases'
+        assert len(set(reasons.values())) >= 3, 'the log reason does not vary with the cause: %s' % reasons
