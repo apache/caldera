@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import io
 import pytest
 import os
+import re
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
@@ -24,6 +26,8 @@ from app.api.v2 import security
 from app.api.v2.responses import JsonHttpForbidden
 from app.service.auth_svc import AuthService, HEADER_API_KEY, CONFIG_API_KEY_RED, COOKIE_SESSION
 from app.utility.base_world import BaseWorld
+from tests.api.v2.changes_page import NAME
+from tests.wrong_kinds import make_example
 
 
 @pytest.fixture
@@ -207,3 +211,23 @@ def test_require_same_site(same_site, headers):
     else:
         with pytest.raises(JsonHttpForbidden):
             security.require_same_site(request)
+
+
+async def test_every_address_needs_a_login(server):
+    """Also one that comes later. The body is right, so nothing refuses the request before the login is checked."""
+    v2, = [resource.get_info()['app'] for resource in server.client.app.router.resources() if resource.canonical == '/api/v2']
+    routes = {(route.method, route.resource.canonical): getattr(route.handler, '__schemas__', []) for route in v2.router.routes()
+              if route.method not in ('HEAD', '*')}
+    assert len(routes) >= 92
+    not_refused = {}
+    for (method, path), schemas in routes.items():
+        body, content = {s['location']: s['schema'] for s in schemas}, {}
+        for headers in ({}, {HEADER_API_KEY: 'wrong'}, {'Cookie': '%s=made-up' % COOKIE_SESSION}):
+            if 'json' in body:
+                content = dict(json=make_example(body['json']))
+            elif 'form' in body:
+                content = dict(data={name: io.BytesIO() for name in body['form'].fields})
+            async with server.client.request(method, re.sub(r'{\w+}', NAME, path), headers=headers, **content) as response:
+                if response.status != 401:
+                    not_refused[method, path] = response.status
+    assert not_refused == {}
