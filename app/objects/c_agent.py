@@ -300,7 +300,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
 
     async def task(self, abilities, obfuscator, facts=(), deadman=False, notes=None):
         """Give the agent the commands of abilities. One that cannot be obfuscated is left out, and `notes` gets the reason, see
-        BasePlanningService.trim_links()."""
+        BasePlanningService.trim_links(). If that leaves none, the facts are not kept either."""
         if not self.executors:
             return []
 
@@ -320,14 +320,16 @@ class Agent(FirstClassObjectInterface, BaseObject):
                     links.extend(valid_links)
                     break
 
-        links = await bps._obfuscate_links(self, obfuscator, links, notes)
+        obfuscated = await bps._obfuscate_links(self, obfuscator, links, notes)
+        if links and not obfuscated:
+            return []
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         for fact in facts:
             fact.source = self.paw
             fact.origin_type = OriginType.SEEDED
             await knowledge_svc_handle.add_fact(fact)
-        self.links.extend(links)
-        return links
+        self.links.extend(obfuscated)
+        return obfuscated
 
     async def all_facts(self):
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
