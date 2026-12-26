@@ -334,14 +334,17 @@ class BaseKnowledgeService(BaseService):
             # Pickle is only used to load a local file that caldera creates. Pickled data is not
             # received over the network.
             ram = pickle.loads(store)  # nosec
+            # Start from the schema's own empty shape so each part has the right type (the object
+            # lists and the constraints map), then re-add every stored object with its constraints.
+            # The constraints map is keyed by _knowledge_id, so it is not a list of objects to load.
+            saved_constraints = ram.get('constraints', {})
+            self.fact_ram = copy.deepcopy(self.schema)
             for key in ram.keys():
-                self.fact_ram[key] = []
+                handle = self._load_wrapper(key)
+                if handle is None:  # a part that is not a stored object type, e.g. the constraints map
+                    continue
                 for c_object in ram[key]:
-                    handle = self._load_wrapper(key)
-                    constraints = []
-                    if c_object._knowledge_id in ram[key]:
-                        constraints = ram[key][c_object._knowledge_id]
-                    await handle(c_object, constraints=constraints)
+                    await handle(c_object, constraints=saved_constraints.get(c_object._knowledge_id))
             self.log.debug('Restored data from persistent storage')
 
     def _load_wrapper(self, key):

@@ -15,7 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import json
+import os
 from unittest import mock
 
 import pytest
@@ -203,3 +205,73 @@ class TestKnowledgeService:
         assert type_1 == OriginType.LEARNED
         assert type_2 == OriginType.LEARNED
         assert type_3 == OriginType.SEEDED
+
+    async def test_restore_state_keeps_a_fact_constraint(self, data_svc, file_svc, knowledge_svc, fire_event_mock,
+                                                         tmp_path, monkeypatch):
+        """Fix test for the fact store failing to restore once any object has a constraint."""
+        module = knowledge_svc._KnowledgeService__loaded_knowledge_module
+        saved = module.fact_ram
+        monkeypatch.chdir(tmp_path)
+        os.mkdir('data')
+        monkeypatch.setattr('app.utility.base_knowledge_svc.FACT_STORE_PATH', os.path.join('data', 'fact_store'))
+        try:
+            module.fact_ram = copy.deepcopy(module.schema)
+            await knowledge_svc.add_fact(Fact(trait='restored', value='demo'), constraints=dict(limit='value'))
+            await knowledge_svc.save_state()
+            module.fact_ram = copy.deepcopy(module.schema)  # forget everything, as a fresh server would
+            await knowledge_svc.restore_state()
+            facts = await knowledge_svc.get_facts(dict(trait='restored'))
+            assert len(facts) == 1
+            assert module.fact_ram['constraints'] == {facts[0]._knowledge_id: dict(limit='value')}
+        finally:
+            module.fact_ram = saved
+
+    async def test_restore_state_round_trips_every_object_kind_with_constraints(self, data_svc, file_svc, knowledge_svc,
+                                                                                fire_event_mock, tmp_path, monkeypatch):
+        """Type test: restoring the store must reload every object kind it can load, each with its own constraint.
+
+        The class of bug is a part of the store being reloaded wrongly (the id-keyed constraints map read as
+        objects, or a kind's constraints silently dropped). The loadable kinds are discovered from the store's
+        own loader, so a new kind added without restore coverage fails here instead of losing data at a restart.
+        """
+        module = knowledge_svc._KnowledgeService__loaded_knowledge_module
+        marker = 'kind_round_trip'
+        # The code cannot invent a valid sample object, so a builder for each kind is given here; the test fails
+        # below if the store learns a loadable kind this table does not cover.
+        builders = {
+            'facts': dict(
+                add=lambda c: knowledge_svc.add_fact(Fact(trait=marker, value='facts'), constraints=c),
+                get=lambda: knowledge_svc.get_facts(dict(trait=marker))),
+            'relationships': dict(
+                add=lambda c: knowledge_svc.add_relationship(
+                    Relationship(source=Fact(marker, 'relationships'), edge=marker, target=Fact('t', '1')),
+                    constraints=c),
+                get=lambda: knowledge_svc.get_relationships(dict(edge=marker))),
+            'rules': dict(
+                add=lambda c: knowledge_svc.add_rule(Rule(action='BLOCK', trait=marker, match='.*'), constraints=c),
+                get=lambda: knowledge_svc.get_rules(dict(trait=marker))),
+        }
+        loadable = {key for key in module.schema if module._load_wrapper(key) is not None}
+        assert loadable == set(builders), \
+            'the fact store has a loadable object kind with no restore coverage: %s' % (loadable ^ set(builders))
+        assert len(loadable) >= 3  # floor: found 3 on 2026-12-26; lower only with a written reason
+
+        saved = module.fact_ram
+        monkeypatch.chdir(tmp_path)
+        os.mkdir('data')
+        monkeypatch.setattr('app.utility.base_knowledge_svc.FACT_STORE_PATH', os.path.join('data', 'fact_store'))
+        try:
+            module.fact_ram = copy.deepcopy(module.schema)
+            for kind, builder in builders.items():
+                await builder['add'](dict(kind=kind))
+            await knowledge_svc.save_state()
+            module.fact_ram = copy.deepcopy(module.schema)  # forget everything, as a fresh server would
+            await knowledge_svc.restore_state()
+            expected_constraints = {}
+            for kind, builder in builders.items():
+                found = await builder['get']()
+                assert len(found) == 1, 'expected one restored %s, got %d' % (kind, len(found))
+                expected_constraints[found[0]._knowledge_id] = dict(kind=kind)
+            assert module.fact_ram['constraints'] == expected_constraints
+        finally:
+            module.fact_ram = saved
