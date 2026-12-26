@@ -21,7 +21,8 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :type bucket: string
         :param operation: Operation to run links on
         :type operation: Operation
-        :param agent: Agent to run links on, defaults to None
+        :param agent: Agent to run links on, defaults to None. The bucket
+            ends when this agent is no longer part of the operation.
         :type agent: Agent, optional
         :param batch: Push all bucket links immediately. Will check if
             operation has been stopped (by user) after all bucket links
@@ -37,11 +38,15 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         :type condition_stop: bool, optional
         """
         l_ids = []
-        while True:
+        # links of an agent that left the operation never finish, so the bucket would never run out of them
+        while not agent or any(member.paw == agent.paw for member in operation.agents):
             links = await self.get_links(operation, [bucket], agent)
             if len(links) == 0:
                 break
             for s_link in links:
+                # the agent can leave while an earlier link of this round runs
+                if not any(member.paw == s_link.paw for member in operation.agents):
+                    continue
                 l_id = await operation.apply(s_link)
                 if batch:
                     l_ids.append(l_id)
@@ -360,7 +365,8 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         return links
 
     async def _generate_cleanup_links(self, operation, agent, link_status):
-        """Generate cleanup links with given status
+        """Generate cleanup links with given status. What a deleted
+        agent with the same paw had collected gets no cleanup.
 
         :param operation: Operation to generate cleanup links for
         :type operation: Operation
@@ -374,7 +380,7 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         links = []
         cleanup_commands = set()
         for link in operation.chain:
-            if link.paw != agent.paw:
+            if link.paw != agent.paw or link.was_for_deleted_agent(agent):
                 continue
 
             for cleanup in link.executor.cleanup:

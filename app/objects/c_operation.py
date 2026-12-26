@@ -214,14 +214,19 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return ability_id in [link.ability.ability_id for link in self.chain if link.finish]
 
     async def apply(self, link):
-        while self.state != self.states['RUNNING']:
-            if self.state == self.states['RUN_ONE_LINK']:
-                self.add_link(link)
-                self.state = self.states['PAUSED']
-                return link.id
-            else:
-                await asyncio.sleep(15)
+        """
+        Add a link as soon as the state of the operation allows it.
+        :param link:
+        :return: id of the link, or None if its agent was deleted. The link is not added then.
+        """
+        while self.state not in (self.states['RUNNING'], self.states['RUN_ONE_LINK']):
+            await asyncio.sleep(15)
+        # checked after the wait, because the agent can be deleted while the operation is paused
+        if not await self._get_agent(link.paw):
+            return None
         self.add_link(link)
+        if self.state == self.states['RUN_ONE_LINK']:
+            self.state = self.states['PAUSED']
         return link.id
 
     async def close(self, services):
@@ -239,30 +244,35 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def wait_for_completion(self):
         for member in self.agents:
-            if not member.trusted:
-                for link in await self._unfinished_links_for_agent(member.paw):
+            agent = await self._get_agent(member.paw) or member
+            for link in await self._unfinished_links_for_agent(member.paw):
+                if not self._can_still_finish(link, agent):
                     link.status = link.states['UNTRUSTED']
-                continue
-            while len(await self._unfinished_links_for_agent(member.paw)) > 0:
+            while any(self._can_still_finish(link, agent) for link in await self._unfinished_links_for_agent(member.paw)):
                 await asyncio.sleep(3)
-                if not member.trusted:
-                    break
+                # the agent can be deleted, and call again as a new agent, while its links run, so look it up on each round
+                agent = await self._get_agent(member.paw) or member
 
     async def wait_for_links_completion(self, link_ids):
         """
-        Wait for started links to be completed
+        Wait for started links to be completed. Waiting for a link also ends when its agent
+        is no longer trusted, is no longer part of the operation, or was deleted and came back as a new agent.
+        An id that is not in the chain, because apply() did not add the link, is not waited for.
         :param link_ids:
         :return: None
         """
         for link_id in link_ids:
-            link = [link for link in self.chain if link.id == link_id][0]
+            link = next((link for link in self.chain if link.id == link_id), None)
+            if not link:
+                continue
             if link.can_ignore():
                 self.add_ignored_link(link.id)
-            member = [member for member in self.agents if member.paw == link.paw][0]
             while not (link.finish or link.can_ignore()):
-                await asyncio.sleep(5)
-                if not member.trusted:
+                # self.agents can change while the link runs, so look the agent up on each round
+                member = next((member for member in self.agents if member.paw == link.paw), None)
+                if not member or not self._can_still_finish(link, member):
                     break
+                await asyncio.sleep(5)
 
     async def is_closeable(self):
         return await self.is_finished() or self.auto_close
@@ -311,12 +321,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     async def report(self, file_svc, data_svc, output=False):
         try:
-            report = dict(name=self.name, host_group=[a.display for a in self.agents],
+            agent_paw_map = {a.paw: a for a in self.agents}
+            # current agents first, then deleted ones in the order they appear in the chain
+            all_paws = dict.fromkeys([*agent_paw_map, *(link.paw for link in self.chain)])
+            host_group = [agent_paw_map[p].display if p in agent_paw_map else dict(paw=p)
+                          for p in all_paws]
+            report = dict(name=self.name, host_group=host_group,
                           start=self.start.strftime(self.TIME_FORMAT),
                           steps=[], finish=self.finish, planner=self.planner.name, adversary=self.adversary.display,
                           jitter=self.jitter, objectives=self.objective.display,
                           facts=[f.display for f in await self.all_facts()])
-            agents_steps = {a.paw: {'steps': []} for a in self.agents}
+            agents_steps = {paw: {'steps': []} for paw in all_paws}
             for step in self.chain:
                 step_report = dict(link_id=step.id,
                                    ability_id=step.ability.ability_id,
@@ -485,10 +500,33 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await services.get('rest_svc').persist_source(dict(access=[self.access]), data)
 
     async def update_operation_agents(self, services):
-        self.agents = await services.get('rest_svc').construct_agents_for_group(self.group)
+        """
+        Make the list of agents again from the agents on the server. A deleted agent that has a link in the chain stays listed for the
+        report. It has no trust, so no link is planned for it.
+        """
+        agents = await services.get('rest_svc').construct_agents_for_group(self.group)
+        missing_paws = {link.paw for link in self.chain} - {agent.paw for agent in agents}
+        on_the_server = await BaseService.get_service('data_svc').locate('agents')
+        self.agents = agents + [agent for agent in self.agents if agent.paw in missing_paws and agent not in on_the_server]
 
     async def _unfinished_links_for_agent(self, paw):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
+
+    async def _get_agent(self, paw):
+        """
+        Get an agent as it is now, or None if it was deleted. The operation can still list a deleted agent, but only
+        without trust. An agent that called again is on the server, although the operation may not list it.
+        """
+        member = next((member for member in self.agents if member.paw == paw and member.trusted), None)
+        return member or next(iter(await BaseService.get_service('data_svc').locate('agents', match=dict(paw=paw))), None)
+
+    @staticmethod
+    def _can_still_finish(link, agent):
+        """
+        Whether to wait for an unfinished link. A link that a deleted agent had collected may never finish, because the server does
+        not save a result that comes with the first call of a new agent.
+        """
+        return bool(agent.trusted) and not link.was_for_deleted_agent(agent)
 
     async def _get_all_possible_abilities_by_agent(self, data_svc):
         abilities = {'all_abilities': [ab for ab_id in self.adversary.atomic_ordering

@@ -1,6 +1,7 @@
 import pytest
 import asyncio
 import base64
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, AsyncMock
 
 from app.objects.c_adversary import Adversary
@@ -10,6 +11,7 @@ from app.objects.c_agent import Agent
 from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_requirement import Requirement
+from app.planners.atomic import LogicalPlanner
 from app.utility.base_world import BaseWorld
 
 
@@ -179,6 +181,79 @@ class TestPlanningService:
             timeout = True
         assert timeout is True
 
+    @pytest.mark.parametrize('batch', [False, True])
+    @pytest.mark.parametrize('deleted_while_waiting', [False, True])
+    async def test_exhaust_bucket_ends_when_agent_is_deleted(self, deleted_while_waiting, batch, setup_planning_test,
+                                                             planning_svc, knowledge_svc, mocker):
+        """The bucket of a deleted agent must end, not queue the same links again and again."""
+        ability, agent, operation, _ = setup_planning_test
+        operation.adversary.atomic_ordering = [ability.ability_id]
+        assert await planning_svc.get_links(operation, ['test'], agent), 'no links, so the bucket would end anyway'
+        if not deleted_while_waiting:
+            operation.agents = []
+
+        async def delete_agent(_):
+            assert operation.agents, 'still waiting for a deleted agent'
+            operation.agents = []
+
+        def add_link(link):
+            assert not operation.chain, 'queued another link for a deleted agent'
+            operation.chain.append(link)
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent), \
+                mocker.patch.object(operation, 'add_link', side_effect=add_link):
+            await planning_svc.exhaust_bucket(PlannerFake(operation), 'test', operation, agent, batch=batch)
+        assert len(operation.chain) == int(deleted_while_waiting)
+
+    @pytest.mark.parametrize('for_one_agent', [False, True])
+    async def test_exhaust_bucket_skips_remaining_links_of_deleted_agent(self, for_one_agent, setup_planning_test, planning_svc, mocker):
+        """Links not yet applied when their agent leaves the operation must not be added."""
+        ability, agent, operation, _ = setup_planning_test
+        links = [Link.load(dict(command='', paw=agent.paw, ability=ability, executor=next(ability.executors), status=0))
+                 for _ in range(3)]
+
+        async def get_links(*_):
+            return links if operation.agents else []
+
+        async def delete_agent(*_):
+            operation.agents = []
+            return False
+
+        with mocker.patch.object(planning_svc, 'get_links', side_effect=get_links), \
+                mocker.patch.object(planning_svc, 'wait_for_links_and_monitor', side_effect=delete_agent):
+            await planning_svc.exhaust_bucket(PlannerFake(operation), 'test', operation, agent if for_one_agent else None)
+        assert operation.chain == links[:1]
+
+    @pytest.mark.parametrize('plan', [
+        lambda planning_svc, op, agent: planning_svc.exhaust_bucket(PlannerFake(op), 'test', op, agent),
+        lambda planning_svc, op, agent: planning_svc.exhaust_bucket(PlannerFake(op), 'test', op, batch=True),
+        lambda planning_svc, op, agent: planning_svc.execute_planner(LogicalPlanner(op, planning_svc), publish_transitions=False)
+    ], ids=['bucket_of_agent', 'batch', 'atomic_planner'])
+    async def test_nothing_is_added_when_agent_is_deleted_while_paused(self, plan, setup_planning_test, data_svc, planning_svc,
+                                                                       knowledge_svc, fire_event_mock, mocker):
+        """A planner whose link waits for a paused operation ends when the agent was deleted in the meantime."""
+        ability, agent, operation, _ = setup_planning_test
+        operation.adversary.atomic_ordering = [ability.ability_id]
+        await data_svc.store(agent)
+        operation.state = operation.states['PAUSED']
+
+        async def delete_agent_and_go_on(_):
+            assert operation.state == operation.states['PAUSED'], 'still waiting for a deleted agent'
+            await data_svc.remove('agents', match=dict(paw=agent.paw))
+            operation.state = operation.states['RUNNING']
+
+        apply, rounds = operation.apply, iter(range(10))
+
+        async def apply_with_a_limit(link):
+            assert next(rounds, None) is not None, 'plans one link after the other for a deleted agent'
+            return await apply(link)
+
+        with mocker.patch('asyncio.sleep', side_effect=delete_agent_and_go_on) as mock_sleep, \
+                mocker.patch.object(operation, 'apply', apply_with_a_limit):
+            await plan(planning_svc, operation, agent)
+            assert mock_sleep.await_count == 1
+        assert not operation.chain
+
     async def test_add_ability_to_bucket(self, setup_planning_test, planning_svc):
         b1 = 'salvador'
         b2 = 'hardin'
@@ -307,6 +382,27 @@ class TestPlanningService:
         link_list = list(links)
         assert len(link_list) == 1
         assert BaseWorld.decode_bytes(link_list[0].command) == executor.cleanup[0]
+
+    @pytest.mark.parametrize('trusted', [True, False])
+    @pytest.mark.parametrize('deleted, calls_again', [(False, False), (True, False), (True, True)], ids=['on_server', 'deleted', 'deleted_and_back'])
+    async def test_no_cleanup_is_planned_for_a_deleted_agent(
+            self, trusted, deleted, calls_again, setup_planning_test, data_svc, planning_svc):
+        """That does not depend on whether it was trusted before, or calls again. The operation may not list it then, because it can have
+        another group."""
+        ability, agent, operation, _ = setup_planning_test
+        await data_svc.store(agent)
+        agent.trusted = trusted
+        operation.add_link(Link.load(dict(command='', paw=agent.paw, ability=ability, executor=next(ability.executors), status=0)))
+        operation.chain[-1].collect = datetime.now(timezone.utc)
+        members = [agent]
+        if deleted:
+            await data_svc.remove('agents', match=dict(paw=agent.paw))
+        if calls_again:
+            members.append(await data_svc.store(Agent(paw=agent.paw, group='another group', platform=agent.platform, executors=agent.executors)))
+        for member in members:
+            links = list(await planning_svc.get_cleanup_links(operation=operation, agent=member))
+            assert len(links) == (trusted and not deleted)
+        await data_svc.remove('agents', match=dict(paw=agent.paw))
 
     async def test_generate_and_trim_links(self, setup_planning_test, planning_svc):
         ability, agent, operation, _ = setup_planning_test

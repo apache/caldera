@@ -90,6 +90,9 @@ class ContactService(ContactServiceInterface, BaseService):
                            agent.paw)
             await agent.deadman(data_svc)
         await self.get_service('event_svc').fire_event(exchange='agent', queue='added', agent=agent.display)
+        if results:
+            # an agent does not read the answer to a call that brings results, so its commands wait for the next call
+            return agent, []
         return agent, await self._get_instructions(agent)
 
     async def build_filename(self):
@@ -176,7 +179,7 @@ class ContactService(ContactServiceInterface, BaseService):
         ops = await self.get_service('data_svc').locate('operations', match=dict(finish=None))
         instructions = []
         for link in [c for op in ops for c in op.chain
-                     if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE']]:
+                     if c.paw == agent.paw and not c.collect and c.status == c.states['EXECUTE'] and not c.was_for_deleted_agent(agent)]:
             instructions.append(self._convert_link_to_instruction(link))
         for link in [s_link for s_link in agent.links if not s_link.collect]:
             instructions.append(self._convert_link_to_instruction(link))
