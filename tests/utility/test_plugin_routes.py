@@ -18,6 +18,7 @@
 import asyncio
 import itertools
 import re
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientConnectionError, WSCloseCode, WSMsgType, hdrs, web
@@ -25,7 +26,7 @@ from yarl import URL
 
 from app.service.auth_svc import check_authorization
 from app.utility.base_service import BaseService
-from app.utility.plugin_routes import PluginRoutes
+from app.utility.plugin_routes import PluginApiRoutes, PluginRoutes
 
 
 class DemoPages:
@@ -322,65 +323,93 @@ class _View(web.View):
         return await _echo(self.request)
 
 
-def _sub_application():
+def _sub_application(place=''):
     application = web.Application()
-    application.router.add_get('/page/{name}', _echo)
+    application.router.add_get(place + '/page/{name}', _echo)
     return application
 
 
-# Every way in which aiohttp lets an application add pages. The names are the methods of aiohttp.
+# Every way in which aiohttp lets an application add pages, here all below one address. The names are the methods of aiohttp.
 WAYS_TO_ADD = {
-    'add_delete': lambda app: app.router.add_delete('/delete/{name}', _echo),
-    'add_get': lambda app: app.router.add_get(r'/get/{number:\d+}', _echo),
-    'add_head': lambda app: app.router.add_head('/head', _echo),
-    'add_options': lambda app: app.router.add_options('/options', _echo),
-    'add_patch': lambda app: app.router.add_patch('/patch', _echo),
-    'add_post': lambda app: app.router.add_post('/several', _echo),
-    'add_put': lambda app: app.router.add_put('/several', _echo),
-    'add_resource': lambda app: app.router.add_resource('/resource/{rest:.*}', name='resource').add_route('GET', _echo),
-    'add_route': lambda app: app.router.add_route('*', '/any', _echo),
-    'add_routes': lambda app: app.router.add_routes([web.get('/listed', _echo), web.view('/listed-view', _View)]),
-    'add_static': lambda app: app.router.add_static('/static-files', 'static', name='static-files', append_version=True),
-    'add_view': lambda app: app.router.add_view('/view', _View),
-    'add_subapp': lambda app: app.add_subapp('/sub/', _sub_application()),
-    'add_domain': lambda app: app.add_domain('other.example', _sub_application()),
+    'add_delete': lambda app, place: app.router.add_delete(place + '/delete/{name}', _echo),
+    'add_get': lambda app, place: app.router.add_get(place + r'/get/{number:\d+}', _echo),
+    'add_head': lambda app, place: app.router.add_head(place + '/head', _echo),
+    'add_options': lambda app, place: app.router.add_options(place + '/options', _echo),
+    'add_patch': lambda app, place: app.router.add_patch(place + '/patch', _echo),
+    'add_post': lambda app, place: app.router.add_post(place + '/several', _echo),
+    'add_put': lambda app, place: app.router.add_put(place + '/several', _echo),
+    'add_resource': lambda app, place: app.router.add_resource(place + '/resource/{rest:.*}', name='resource').add_route('GET', _echo),
+    'add_route': lambda app, place: app.router.add_route('*', place + '/any', _echo),
+    'add_routes': lambda app, place: app.router.add_routes([web.get(place + '/listed', _echo), web.view(place + '/listed-view', _View)]),
+    'add_static': lambda app, place: app.router.add_static(place + '/static-files', 'static', name='static-files', append_version=True),
+    'add_view': lambda app, place: app.router.add_view(place + '/view', _View),
+    'add_subapp': lambda app, place: app.add_subapp(place + '/sub/', _sub_application()),
+    'add_domain': lambda app, place: app.add_domain('other.example', _sub_application(place)),
 }
 METHODS = sorted(hdrs.METH_ALL - {hdrs.METH_CONNECT})
 VALUES = {'name': 'a%20b', 'number': '12', 'rest': 'deep/er%2Fpath', 'filename': 'a.js'}
+API = '/api/v2'
 
 
-def _addresses(application):
+def _addresses(application, place):
     """Addresses of every page of the application, and some beside them."""
     found = set()
     for resource in application.router.resources():
         path = re.sub(r'\{(\w+)[^}]*\}', lambda name: VALUES[name[1]], resource.canonical)
         path += '/a.js' if isinstance(resource, web.StaticResource) else 'page/a%20b' if path.endswith('/') else ''
-        path = path if path.startswith('/') else '/page/a%20b'  # a domain
-        path = '/sub/page/a%20b' if path == '/sub' else path
+        path = path if path.startswith('/') else place + '/page/a%20b'  # a domain
+        path = place + '/sub/page/a%20b' if path == place + '/sub' else path
         found |= {path, path + '/', path + '/more', path.rsplit('/', 1)[0] or '/', path.replace('12', 'twelve'), path.replace('%2F', '/')}
     return sorted(found)
 
 
-async def test_pages_answer_as_if_they_were_core_pages(aiohttp_client, tmp_path, monkeypatch):
-    """A page that a plugin adds in any way answers every request as it does when it stands on the root router itself."""
+@web.middleware
+async def _mark(request, handler):
+    """In the place of what the API does for each of its routes, such as asking for a login."""
+    try:
+        answer = await handler(request)
+    except web.HTTPException as e:
+        e.headers['X-Api'] = API
+        raise
+    answer.headers['X-Api'] = API
+    return answer
+
+
+@pytest.mark.parametrize('in_api', [False, True], ids=['page', 'route of the API'])
+async def test_pages_answer_as_if_they_were_core_pages(aiohttp_client, tmp_path, monkeypatch, in_api):
+    """A page that a plugin adds in any way answers every request as it does when core itself has it there."""
     names = {name for owner in (web.UrlDispatcher, web.Application) for name in dir(owner) if name.startswith('add_')}
     assert set(WAYS_TO_ADD) == names, 'Add each way in which aiohttp can add a page.'
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'static').mkdir()
     (tmp_path / 'static' / 'a.js').write_text('js')
     direct, of_plugin, root, routes = web.Application(), web.Application(), web.Application(), PluginRoutes()
-    for application in (direct, of_plugin):
+    place = API + '/plugins/demo' if in_api else ''
+    for add in WAYS_TO_ADD.values():
+        add(of_plugin, place)
+    if in_api:
+        in_core, api, domain = [web.Application(middlewares=[_mark]) for _ in range(3)]
+        for name, add in WAYS_TO_ADD.items():
+            if name != 'add_domain':  # aiohttp does not take it in an application that gets an address
+                add(in_core, place.removeprefix(API))
+        domain.add_subapp(place, _sub_application())
+        direct.add_domain('other.example', domain)
+        api.router.register_resource(PluginApiRoutes('/plugins', SimpleNamespace(plugin_routes=routes)))
+        direct.add_subapp(API, in_core)
+        root.add_subapp(API, api)
+    else:
         for add in WAYS_TO_ADD.values():
-            add(application)
+            add(direct, place)
     root.router.register_resource(routes)
     clients = [await aiohttp_client(application) for application in (direct, root)]
     await routes.swap('demo', of_plugin)
 
     async def ask(client, method, path, host):
         async with client.request(method, URL(path, encoded=True), headers=dict(Host=host), allow_redirects=False) as answer:
-            return answer.status, {name: answer.headers.get(name) for name in ('Allow', 'Content-Type', 'Location', 'X-Page')}, await answer.text()
+            return (answer.status, {name: answer.headers.get(name) for name in ('Allow', 'Content-Type', 'Location', 'X-Api', 'X-Page')},
+                    await answer.text())
 
-    different, statuses, addresses = {}, set(), _addresses(direct)
+    different, statuses, addresses = {}, set(), _addresses(of_plugin, place)
     for path, method, host in itertools.product(addresses, METHODS, ('caldera.example', 'other.example')):
         expected, actual = [await ask(client, method, path, host) for client in clients]
         statuses.add(expected[0])

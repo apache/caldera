@@ -17,6 +17,8 @@
 
 from aiohttp import web
 
+from app.utility.plugin_routes import PluginApiRoutes
+
 DEFAULT_UPLOAD_MAX_SIZE_MB = 25
 
 # Request body limit, in bytes, for the routes of a sub-application.
@@ -107,5 +109,7 @@ def make_app(services, upload_max_size_mb=DEFAULT_UPLOAD_MAX_SIZE_MB):
 
     from .handlers.payload_api import PayloadApi
     PayloadApi(services).add_routes(app)
+
+    app.router.register_resource(PluginApiRoutes('/plugins', services['app_svc']))
 
     return app
