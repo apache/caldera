@@ -1182,6 +1182,7 @@ class TestOperation:
         await data_svc.store(Objective(id='default', name='default', goals=[Goal()]))
         services = dict(data_svc=data_svc, event_svc=fake_event_svc, planning_svc=planning_svc,
                         file_svc=mock.MagicMock(spec=FileSvc), rest_svc=mock.MagicMock(spec=RestService))
+        services['file_svc'].read_result_file.return_value = BaseWorld.encode_string('{}')
 
         def make_operation():
             op = Operation(name='test', agents=[operation_agent, test_agent], adversary=operation_adversary,
