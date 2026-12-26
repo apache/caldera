@@ -21,7 +21,7 @@ from app.utility.base_world import BaseWorld
 
 
 class CannotObfuscateError(Exception):
-    """No obfuscator of core or of a plugin can change this command. The text says why, for the user."""
+    """An obfuscator cannot change a command. The text goes on from "could not change the command:" and is for the user."""
 
 
 class BaseObfuscator(BaseWorld):
