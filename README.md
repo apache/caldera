@@ -241,8 +241,9 @@ python3 -B -m app.utility.doctor -E default --json
 
 The doctor checks the server platform, Python version, installed Python package
 versions, plugin entrypoints, the built Magma interface, and access to the local
-`conf` and data directories. It reports Go availability and, when the interface
-needs building, Node.js and npm availability.
+`conf` and data directories. It names required settings that the configuration
+lacks. It reports Go availability and, when the interface needs building, Node.js
+and npm availability.
 
 Node.js is compared with the versions that Magma and its locked Vite accept, and
 Go with the `go` line in Sandcat's `gocat/go.mod`. A version that does not fit is
