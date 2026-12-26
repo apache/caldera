@@ -448,7 +448,7 @@ class TestOneStepThatAPluginCannotJudge:
         monkeypatch.setattr(plugin.Obfuscation, 'run', _run)
         operation = await make_operation()
         assert await run(operation) == ['hidden'] * 3
-        text = "The obfuscator stand-in could not change the command: RuntimeError('broken')"
+        text = "The obfuscator stand-in could not change the command: RuntimeError, see the server log"
         assert (await look(operation, services)).reported == dict(skipped_steps={'checked': text}, skipped_abilities={'checked': text})
         assert 'checked' in caplog.text and 'broken' in caplog.text
 

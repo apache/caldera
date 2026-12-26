@@ -21,7 +21,8 @@ from app.utility.base_world import BaseWorld
 
 
 class CannotObfuscateError(Exception):
-    """An obfuscator cannot change a command. The text goes on from "could not change the command:" and is for the user."""
+    """An obfuscator cannot change a command. The text goes on from "could not change the command:". The user reads it, so it must not hold
+    any part of the command. Of every other error the user sees only the kind."""
 
 
 class BaseObfuscator(BaseWorld):

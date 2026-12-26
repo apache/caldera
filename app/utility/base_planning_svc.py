@@ -286,27 +286,14 @@ class BasePlanningService(BaseService):
         """
         obfuscated = []
         for link in links:
-            command = link.command
             try:
                 obfuscated += await self.obfuscate_commands(agent, obfuscator, [link])
             except Exception as ex:
                 logging.error('The obfuscator %s could not change the command of the ability %s: %r' % (obfuscator, link.ability.ability_id, ex))
-                self._note(notes, link, link.ability, agent, 'no_command', 'The obfuscator %s could not change the command: %s' % (
-                    obfuscator, self._explain_obfuscator_error(ex, command, link.command)))
+                # The text of any other error can hold the command, whole or in part, and must not make it readable.
+                reason = str(ex) if isinstance(ex, CannotObfuscateError) else '%s, see the server log' % type(ex).__name__
+                self._note(notes, link, link.ability, agent, 'no_command', 'The obfuscator %s could not change the command: %s' % (obfuscator, reason))
         return obfuscated
-
-    @classmethod
-    def _explain_obfuscator_error(cls, error, command, changed_command):
-        """
-        The reason for a report. An error that quotes the command, or a part of it, is only named: the command must not be readable there.
-        """
-        if isinstance(error, CannotObfuscateError):
-            return str(error)
-        commands = {command, changed_command, cls.decode_bytes(command)}
-        texts = [text for text in (str(error), *error.args) if text and isinstance(text, str)]
-        if any(text in known or known in text for text in texts for known in commands):
-            return '%s, see the server log' % type(error).__name__
-        return cls.describe_error(error)
 
     async def obfuscate_commands(self, agent, obfuscator, links):
         found = await self.get_service('data_svc').locate('obfuscators', match=dict(name=obfuscator))
