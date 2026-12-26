@@ -1,7 +1,6 @@
 import asyncio
 import base64
 import binascii
-import copy
 import json
 import os
 import re
@@ -196,7 +195,7 @@ class FileSvc(FileServiceInterface, BaseService):
 
     async def compile_go(self, platform, output, src_fle, arch='amd64', ldflags='-s -w', cflags='', buildmode='',
                          build_dir='.', loop=None):
-        env = copy.copy(os.environ)
+        env = os.environ.copy()
         env['GOARCH'] = arch
         env['GOOS'] = platform
         if cflags:

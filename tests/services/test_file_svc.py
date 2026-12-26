@@ -403,3 +403,10 @@ class TestFileService:
         assert written_data == decoded_content
         os.remove(uploaded_file_path)
         os.rmdir(upload_dir)
+
+
+async def test_compile_go_does_not_change_environment(file_svc, monkeypatch):
+    monkeypatch.delenv('GOARCH', raising=False)
+    monkeypatch.setattr('subprocess.check_output', MagicMock())
+    await file_svc.compile_go('linux', 'out', 'main.go', arch='arm64')
+    assert 'GOARCH' not in os.environ
