@@ -1,3 +1,4 @@
+from app.utility.base_planning_svc import BasePlanningService
 import pytest
 import asyncio
 import base64
@@ -554,3 +555,10 @@ class TestPlanningService:
         gen = await planning_svc.add_test_variants(handle, agent, facts=[f0, f1, f2, f3])
 
         assert gen[0].host == handle[0].host
+
+
+@pytest.mark.parametrize('value', ['Jos\u00e9', '\u65e5\u672c', 'two\nlines'])
+async def test_build_single_test_variant_keeps_fact_value(value):
+    variant, _, _ = await BasePlanningService._build_single_test_variant(
+        'echo #{a.b}', [Fact(trait='a.b', value=value)], 'sh')
+    assert variant == 'echo %s' % value

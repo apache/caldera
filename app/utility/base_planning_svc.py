@@ -238,8 +238,8 @@ class BasePlanningService(BaseService):
             # Ex: Matches ${a.b.c[filters(max=3)]}
             pattern = r'#{(%s(?=[\[}]).*?)}' % re.escape(var.trait)
             re_variable = re.compile(pattern, flags=re.DOTALL)
-            copy_test = re.sub(re_variable, str(var.escaped(executor)).strip().encode('unicode-escape').decode('utf-8'),
-                               copy_test)
+            value = str(var.escaped(executor)).strip()
+            copy_test = re.sub(re_variable, lambda _, v=value: v, copy_test)
         return copy_test, score, used
 
     @staticmethod
