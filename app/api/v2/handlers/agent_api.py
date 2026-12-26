@@ -36,7 +36,7 @@ class AgentApi(BaseObjectApi):
         super().__init__(description='agent', obj_class=Agent, schema=AgentSchema, ram_key='agents',
                          id_property='paw', auth_svc=services['auth_svc'])
         self._api_manager = AgentApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'],
-                                            rest_svc=services['rest_svc'], planning_svc=services['planning_svc'])
+                                            rest_svc=services.get('rest_svc'), planning_svc=services.get('planning_svc'))
 
     def add_routes(self, app: web.Application):
         router = app.router
