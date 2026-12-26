@@ -272,19 +272,14 @@ class RestService(RestServiceInterface, BaseService):
         return await self.get_service('data_svc').locate('agents')
 
     async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None):
-        async def validate(op):
-            try:
-                if not len(op):
-                    raise web.HTTPNotFound
-                elif await op[0].is_finished():
-                    raise web.HTTPBadRequest(body='This operation has already finished.')
-                elif state not in op[0].states.values():
-                    raise web.HTTPBadRequest(body='state must be one of {}'.format(op[0].states.values()))
-            except Exception as e:
-                self.log.error(repr(e))
         operation = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
+        if not operation:
+            raise web.HTTPNotFound
         if state:
-            await validate(operation)
+            if await operation[0].is_finished():
+                raise web.HTTPBadRequest(body='This operation has already finished.')
+            if state not in operation[0].states.values():
+                raise web.HTTPBadRequest(body='state must be one of {}'.format(operation[0].states.values()))
             operation[0].state = state
             if state == operation[0].states['FINISHED']:
                 operation[0].finish = self.get_current_timestamp()
