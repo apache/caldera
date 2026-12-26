@@ -18,12 +18,15 @@
 """No obfuscator lets a command go out that anybody can read, except the one that is meant to.
 
 The obfuscators and the shells are found: in the code and the abilities of core and of each plugin that is here. Each obfuscator
-gets commands for each shell on each platform, first as it is, then with each of its methods failing.
+gets commands for each shell on each platform, first as it is, then with each of its methods failing. The code of a plugin is looked for
+beside its hook.py and in its folder app.
 """
 import ast
 import importlib
+import inspect
 import itertools
 import json
+import re
 import socket
 import sys
 from pathlib import Path
@@ -58,6 +61,9 @@ NUMBERS = itertools.count()  # each fact gets a name of its own, because the tes
 LIST, BY_HAND = 'the list of possible steps', 'one ability by hand'
 CLASS = 'Obfuscation'  # the name that core looks up in the module of an obfuscator
 PLAIN = 'app.obfuscators.plain_text'  # the one that is meant to change nothing
+RUNNERS = ('obfuscate_commands', '_obfuscate_links')  # the functions of core that run an obfuscator for others
+PLUGINS = re.findall(r'path = (plugins/\S+)', (ROOT / '.gitmodules').read_text())
+FOUND_TODAY = dict(core=(2, 2, 4), plugins=(6, 6, 15))  # classes, modules that are added, shells: without and with all plugins of Caldera
 
 
 def find_code():
@@ -73,12 +79,55 @@ def makes_one(tree):
                for node in ast.walk(tree))
 
 
-def find_modules(code):
-    """The modules that make an obfuscator, and those that core or a plugin names when it adds one."""
-    yield from ('.'.join(path.with_suffix('').parts) for path, tree in code.items() if makes_one(tree))
-    for call in [node for tree in code.values() for node in ast.walk(tree) if isinstance(node, ast.Call)]:
-        if Obfuscator.__name__ in get_words(call.func):
-            yield from (word.value.value for word in call.keywords if word.arg == 'module' and isinstance(word.value, ast.Constant))
+def find_made(code):
+    """The modules that make an obfuscator."""
+    return {'.'.join(path.with_suffix('').parts) for path, tree in code.items() if makes_one(tree)}
+
+
+def find_added(code):
+    """The modules that core or a plugin names when it adds an obfuscator, and the places where the module cannot be read."""
+    modules, unread = set(), []
+    for path, tree in code.items():
+        if any(isinstance(node, ast.ClassDef) and node.name == Obfuscator.__name__ for node in ast.walk(tree)):
+            continue  # there the module is whatever the caller gives
+        names = {Obfuscator.__name__, *(alias.asname for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names
+                                        if alias.name == Obfuscator.__name__)}
+        for call in [node for node in ast.walk(tree) if isinstance(node, ast.Call)]:
+            words = ast.unparse(call.func).split('.')
+            if words[-1] in names or words[-1] == 'load' and names.intersection(words):
+                found = read_module(call, get_given(ast.walk(tree)))
+                modules |= found
+                unread += [] if found else ['%s:%s' % (path.as_posix(), call.lineno)]
+    return modules, unread
+
+
+def read_module(call, given):
+    """The module in this call: the text itself, or the texts that a name got in the same file, also as a table. Empty if it is put together
+    or comes from somewhere else. A parameter of a function counts as somewhere else, unless the file gives a value to the same name.
+    Not noticed: a row of a table whose module a function makes, if another row has a text."""
+    place = list(inspect.signature(Obfuscator).parameters).index('module')
+    in_order = [] if any(isinstance(arg, ast.Starred) for arg in call.args[:place + 1]) else call.args[place:place + 1]
+    todo, done, texts = [word.value for word in call.keywords if word.arg == 'module'] or in_order, set(), set()
+    if todo and isinstance(getattr(todo[0], 'value', None), str):
+        return {todo[0].value}
+    for value in todo:  # the list grows by what the names in it stand for
+        for part in ast.walk(value):
+            if isinstance(part, (ast.BinOp, ast.JoinedStr)):
+                return set()
+            if isinstance(part, ast.Constant) and re.fullmatch(r'[^\W\d]\w*(\.[^\W\d]\w*)+', str(part.value)):
+                texts.add(part.value)
+            name = getattr(part, 'id', getattr(part, 'attr', None))
+            if name and name not in done:
+                done.add(name)
+                todo += [other for other, targets in given if name in get_words(*targets)]
+    return texts
+
+
+def get_given(nodes):
+    """What gets a name in this code: (value, names)."""
+    given = [(getattr(node, 'value', None) or getattr(node, 'iter', None), getattr(node, 'targets', None) or [node.target]) for node in nodes
+             if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor, ast.comprehension))]
+    return [(value, targets) for value, targets in given if value]
 
 
 def get_words(*nodes):
@@ -96,22 +145,25 @@ def is_obfuscator(node, known):
 
 
 def find_users(tree):
-    """The functions that load an obfuscator, run one or call the function of core that does. An obfuscator is what comes from the
-    list of all, what is called one, and what a function makes of these. Not found: one that got another name in another function."""
+    """The functions that load an obfuscator, run one or call a function of core that does, and `<file>` if code outside of them does. An
+    obfuscator is what comes from the list of all, what is called one, and what a function makes of these. Not found: one that got another
+    name in another function."""
     imported = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names
                 if 'obfuscator' in '%s %s' % (getattr(node, 'module', ''), alias.name)}
-    for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-        nodes, known = list(ast.walk(function)), {CLASS, *imported}
-        given = [(getattr(node, 'value', None) or getattr(node, 'iter', None), getattr(node, 'targets', None) or [node.target]) for node in nodes
-                 if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor, ast.comprehension))]
+    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    outside = [line for node in ast.walk(tree) if isinstance(node, (ast.Module, ast.ClassDef)) for line in node.body
+               if not isinstance(line, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    for name, body in [('<file>', outside), *((function.name, [function]) for function in functions)]:
+        nodes, known = [node for line in body for node in ast.walk(line)], {CLASS, *imported}
+        given = get_given(nodes)
         for _ in given:  # as often as there are names, because one can be made of another that stands further down
             for value, targets in given:
-                if value and is_obfuscator(value, known):
-                    known |= {name.id for target in targets for name in ast.walk(target) if isinstance(name, ast.Name)}
+                if is_obfuscator(value, known):
+                    known |= {part.id for target in targets for part in ast.walk(target) if isinstance(part, ast.Name)}
         used = [node.attr for node in nodes if isinstance(node, ast.Attribute)
-                and (node.attr == 'obfuscate_commands' or node.attr in ('load', 'run') and is_obfuscator(node.value, known))]
-        if used or CLASS in get_words(*function.body):
-            yield function.name
+                and (node.attr in RUNNERS or node.attr in ('load', 'run') and is_obfuscator(node.value, known))]
+        if used or {CLASS, *RUNNERS}.intersection(get_words(*body)):
+            yield name
 
 
 def find_shells():
@@ -125,7 +177,8 @@ def find_shells():
 
 
 CODE = find_code()
-MODULES = sorted(set(find_modules(CODE)))
+MADE, (ADDED, UNREAD) = find_made(CODE), find_added(CODE)
+MODULES = sorted(MADE | ADDED)
 SHELLS, PLATFORMS = find_shells(), (*STEP_PLATFORMS, UNKNOWN)
 
 
@@ -220,14 +273,52 @@ def check(ask, caplog):
 class TestEveryObfuscator:
 
     def test_they_are_found(self):
-        assert PLAIN in MODULES and len(MODULES) >= 2 and len(SHELLS) >= 4 and len(PLATFORMS) >= 4
+        found = (len(MADE), len(ADDED), len(SHELLS))
+        floor = FOUND_TODAY['plugins' if all((ROOT / plugin / 'hook.py').is_file() for plugin in PLUGINS) else 'core']
+        assert all(number >= least for number, least in zip(found, floor)), 'Found %s, but there were %s.' % (found, floor)
+        assert PLAIN in MADE & ADDED and len(PLUGINS) >= 16 and len(PLATFORMS) >= 4
+
+    def test_each_one_that_is_added_can_be_tried(self):
+        assert UNREAD == [], 'Write the whole module as a text in the call of Obfuscator(), or in a name or a table of the same file.'
 
     @pytest.mark.parametrize('code', ['class Obfuscation:\n    pass', 'class Obfuscation(Base):\n    pass', 'class Obfuscation(a.Base, B):\n    pass', 'Obfuscation = make()'])
     def test_each_way_to_write_one_is_found(self, code):
-        assert list(find_modules({Path('plugins/new/app/file.py'): ast.parse(code)})) == ['plugins.new.app.file']
+        assert find_made({Path('plugins/new/app/file.py'): ast.parse(code)}) == {'plugins.new.app.file'}
 
-    def test_one_that_is_only_added_is_found(self):
-        assert list(find_modules({Path('hook.py'): ast.parse("Obfuscator(name='new', description='', module='any.file')")})) == ['any.file']
+    @pytest.mark.parametrize('code', [
+        "Obfuscator(name='new', description='', module='any.file')",
+        "Obfuscator('new', '', 'any.file')",
+        "Obfuscator('new', '', module='any.file')",
+        "objects.Obfuscator('new', '', 'any.file')",
+        "from app.objects.c_obfuscator import Obfuscator as Other\nOther('new', '', 'any.file')",
+        "NAME = 'any.file'\nObfuscator(name='new', description='', module=NAME)",
+        "class Any:\n    NAME = 'any.file'\n    def add(self):\n        return Obfuscator('new', '', self.NAME)",
+        "for name, module in (('new', 'any.file'), ):\n    Obfuscator(name, '', module)",
+        "TABLE = dict(new='any.file')\nfound = [Obfuscator(name, 'Any text.', module) for name, module in TABLE.items()]",
+        "TABLE = dict(new=('any.file', 1.5))\nObfuscator('new', '', TABLE['new'][0])",
+    ])
+    def test_one_that_is_added_is_found(self, code):
+        assert find_added({Path('hook.py'): ast.parse(code)}) == ({'any.file'}, [])
+
+    @pytest.mark.parametrize('code', [
+        "Obfuscator(name='new', description='', module='any.%s' % name)",
+        "Obfuscator('new', '', f'any.{name}')",
+        "Obfuscator('new', '', '.'.join(('any', 'file')))",
+        "Obfuscator('new', '', __name__)",
+        "TABLE = dict(one='any.one', two='any.' + name)\nObfuscator('new', '', TABLE[name])",
+        "def add(name, module):\n    return Obfuscator(name, '', module)",
+        "Obfuscator(*row)",
+        "Obfuscator('new', *row)",
+        "Obfuscator(**row)",
+        "Obfuscator.load(row)",
+        "Obfuscator.schema.load(dict(name='new', module='any.file'))",
+    ])
+    def test_one_whose_module_cannot_be_read_is_refused(self, code):
+        assert find_added({Path('hook.py'): ast.parse(code)}) == (set(), ['hook.py:%s' % len(code.splitlines())])
+
+    @pytest.mark.parametrize('code', ["store.locate('obfuscators', dict(name=name))", 'BaseObfuscator(agent)', "Obfuscator(name, '', 'any.file').load(agent)"])
+    def test_nothing_else_is_refused(self, code):
+        assert find_added({Path('hook.py'): ast.parse(code)})[1] == []
 
     @pytest.mark.parametrize('module', MODULES)
     async def test_a_shell_it_knows_and_one_it_does_not_know(self, check, module):
@@ -263,10 +354,13 @@ class TestEveryObfuscator:
 class TestWhoUsesThem:
 
     def test_one_place_in_the_code_runs_them(self):
-        """It is the one that leaves out a command and says why. A second one could forget that. (The code of an obfuscator may use another.)"""
+        """It is `_obfuscate_links`, which leaves out a command and says why. A second one could forget that, and who calls it could send the
+        plain command when it gives back none. (The code of an obfuscator may use another.)"""
         users = {(path.as_posix(), name) for path, tree in CODE.items() if not makes_one(tree) for name in find_users(tree)}
         assert users == {('app/objects/c_obfuscator.py', 'load'),
-                         ('app/utility/base_planning_svc.py', 'obfuscate_commands'), ('app/utility/base_planning_svc.py', '_obfuscate_links')}
+                         ('app/utility/base_planning_svc.py', 'obfuscate_commands'), ('app/utility/base_planning_svc.py', '_obfuscate_links'),
+                         ('app/utility/base_planning_svc.py', 'trim_links'), ('app/objects/c_agent.py', 'task')}, \
+            'Let a new place call _obfuscate_links, add a way through it to the fixture `ask`, and then name it here.'
 
     @pytest.mark.parametrize('line', [
         'await svc.obfuscate_commands(agent, name, links)',
@@ -279,10 +373,17 @@ class TestWhoUsesThem:
         "x = getattr(any, 'Obfuscation')",
         'Imported(agent).run(link)',
         'file.Other(agent).run(link)',
+        '[link] = await svc._obfuscate_links(agent, name, [link]) or [link]',
+        "links = await getattr(svc, '_obfuscate_links')(agent, name, links)",
     ])
     def test_a_new_place_is_found(self, line):
         code = 'from app.obfuscators.any import Obfuscation as Imported\nfrom plugins.any.app.obfuscators import file\nasync def new(self):\n    '
         assert list(find_users(ast.parse(code + line))) == ['new']
+
+    @pytest.mark.parametrize('code', ['HIDE = lambda agent, link: Obfuscation(agent).run(link)', 'if any:\n    HIDE = Imported(agent).run',
+                                      'class New:\n    hide = lambda self, link: Imported(self.agent).run(link)'])
+    def test_a_new_place_outside_of_a_function_is_found(self, code):
+        assert list(find_users(ast.parse('from app.obfuscators.any import Obfuscation, Obfuscation as Imported\n' + code))) == ['<file>']
 
     @pytest.mark.parametrize('line', [
         'operation = Operation(name=name, obfuscator=obfuscator); operation.run(services)',
