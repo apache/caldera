@@ -184,6 +184,7 @@ class TestGiveACommand:
                 tried += 1
                 agents.data_svc.ram['agents'].clear()
                 agents.data_svc.ram['abilities'].clear()
+                await agents.services['knowledge_svc'].delete_fact(criteria=dict(source='red'))
                 agent = Agent(paw='red', platform=computer[0], executors=list(computer[1]), privilege=rights)
                 ability = Ability(ability_id='chosen', name='chosen', tactic='discovery', privilege=needed,
                                   executors=[Executor(name, platform, command=command) for platform, name in places])
@@ -250,7 +251,7 @@ class TestChangeACommand:
         link = agents.get('agents', 'red').links[0]
         assert (await ask(agents, 'PATCH', self.PATH, status=STATES['DISCARD']))[0] == HTTPStatus.OK
         assert link.status == STATES['DISCARD'] and await beacon(agents, 'red') == []
-        assert link.decision['state'] == 'discarded' and link.decision.keys() > {'state'}
+        assert {name: link.decision[name] for name in ('state', 'set_by', 'set_by_type')} == dict(state='discarded', set_by='red', set_by_type='api_key')
 
     @pytest.mark.parametrize('name', STATES)
     async def test_every_status(self, agents, name):
