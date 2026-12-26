@@ -18,7 +18,6 @@
 import asyncio
 import base64
 import binascii
-import copy
 import itertools
 import json
 import os
@@ -270,7 +269,11 @@ class FileSvc(FileServiceInterface, BaseService):
 
     async def compile_go(self, platform, output, src_fle, arch='amd64', ldflags='-s -w', cflags='', buildmode='',
                          build_dir='.', loop=None):
-        env = copy.copy(os.environ)
+        # Build with a private copy of the environment. A shallow copy of
+        # os.environ (copy.copy) stays bound to the process, so setting GOARCH,
+        # GOOS or cflags on it would leak those into the running server; a plain
+        # dict is detached from the process environment.
+        env = dict(os.environ)
         env['GOARCH'] = arch
         env['GOOS'] = platform
         if cflags:
