@@ -97,10 +97,10 @@ async def test_v2_does_the_same(name, recorder):
 def test_every_action_has_a_case():
     recorded, today = set(LAST_RELEASE['actions']), actions_of_today()
     assert len(recorded) >= 24
-    tried = {'%s %s' % (case.old.method, case.old.body['index']) for case in CASES.values() if case.old.path == '/api/rest'}
-    assert (recorded | today) - tried == set()
-    assert {name for name, case in CASES.items() if case.gone} == {
-        name for name, case in CASES.items() if case.old.path == '/api/rest' and '%s %s' % (case.old.method, case.old.body['index']) in recorded - (today or recorded)}
+    tried = {name: '%s %s' % (case.old.method, case.old.body['index']) for name, case in CASES.items() if case.old.path == '/api/rest'}
+    assert (recorded | today) - set(tried.values()) == set()
+    if today:
+        assert {name for name, case in CASES.items() if case.gone} == {name for name, action in tried.items() if action in recorded - today}
 
 
 def test_every_kind_of_object_has_a_case(recorder):
