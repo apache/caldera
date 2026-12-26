@@ -3699,6 +3699,7 @@
  },
  "collected files": {
   "answer/exfil/red/of a contact without them.txt": "exfil/red/of a contact without them.txt",
+  "answer/outside-outside/other/of an agent that is in no operation.txt": "exfil/outside-outside/other/of an agent that is in no operation.txt",
   "answer/red-red/red/of a contact with folders for operations.txt": "exfil/red-red/red/of a contact with folders for operations.txt",
   "status": 200
  },
@@ -3711,6 +3712,10 @@
   "status": 200
  },
  "a collected file of a contact without them.txt": {
+  "answer": "uid=0(root)",
+  "status": 200
+ },
+ "a collected file other/of an agent that is in no operation.txt": {
   "answer": "uid=0(root)",
   "status": 200
  },

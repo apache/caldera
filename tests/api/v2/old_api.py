@@ -60,7 +60,8 @@ IDS = ('id', 'paw', 'ability_id', 'adversary_id', 'planner_id', 'unique', 'name'
 OUTSIDE = 'outside'  # an agent that is in no operation
 DIRECT = 'direct'  # a command that the agent red got without an operation
 OUTPUT = 'uid=0(root)'
-COLLECTED = ('red-red/red/of a contact with folders for operations.txt', 'red/of a contact without them.txt')
+COLLECTED = ('red-red/red/of a contact with folders for operations.txt', 'red/of a contact without them.txt',
+             f'{OUTSIDE}-{OUTSIDE}/other/of an agent that is in no operation.txt')
 
 
 def read(path):

@@ -144,3 +144,10 @@ async def test_a_value_that_v2_loses_is_noticed(name, number, path, recorder):
     del holder[path[-1]]
     requests[number] = replace(requests[number], body=body)
     assert differences(name, await recorder.ask(*requests)) != dict(unexplained={}, explains_nothing=set())
+
+
+@pytest.mark.parametrize('name', [name for name, case in CASES.items() if any('?' in request.path for request in case.new)])
+async def test_a_condition_that_v2_loses_is_noticed(name, recorder):
+    """The same for a condition in the address."""
+    requests = [replace(request, path=request.path.partition('?')[0]) for request in CASES[name].new]
+    assert differences(name, await recorder.ask(*requests)) != dict(unexplained={}, explains_nothing=set())
