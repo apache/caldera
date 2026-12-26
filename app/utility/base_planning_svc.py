@@ -394,13 +394,17 @@ class BasePlanningService(BaseService):
     async def _trim_by_limit(self, decoded_test, facts):
         limited_facts = []
         for limit in re.findall(self.re_limited, decoded_test):
+            trait_match = re.search(self.re_trait, limit)
+            limit_definitions = re.search(self.re_index, limit)
+            if not (trait_match and limit_definitions):
+                # The loose matcher caught a '#{...]}' region that is not a
+                # '#{trait[filters(...)]}' limit (e.g. a bracket in the command itself):
+                # there is nothing to trim, so leave the command alone.
+                continue
             limited = pickle.loads(pickle.dumps(facts))     # nosec
-            trait = re.search(self.re_trait, limit).group(0).split('#{')[-1]
-
-            limit_definitions = re.search(self.re_index, limit).group(0)
-            if limit_definitions:
-                for limiter in limit_definitions.split(','):
-                    limited = self._apply_limiter(trait=trait, limiter=limiter.split('='), facts=limited)
+            trait = trait_match.group(0).split('#{')[-1]
+            for limiter in limit_definitions.group(0).split(','):
+                limited = self._apply_limiter(trait=trait, limiter=limiter.split('='), facts=limited)
             if limited:
                 limited_facts.extend(limited)
         if limited_facts:

@@ -19,6 +19,7 @@ import pytest
 import asyncio
 import base64
 import inspect
+import re
 from unittest.mock import MagicMock, AsyncMock
 
 from app.objects.c_adversary import Adversary
@@ -29,6 +30,7 @@ from app.objects.secondclass.c_link import Link
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_requirement import Requirement
 from app.service.interfaces.i_planning_svc import PlanningServiceInterface
+from app.utility.base_planning_svc import BasePlanningService
 from app.utility.base_world import BaseWorld
 
 
@@ -646,3 +648,74 @@ class TestPlanningService:
         gen = await planning_svc.add_test_variants(handle, agent, facts=[f0, f1, f2, f3])
 
         assert gen[0].host == handle[0].host
+
+    async def test_planner_builds_variant_for_command_with_non_filter_brackets(self, setup_planning_test, planning_svc):
+        """Fix test for a command that contains ']}' but no '[filters(...)]' fact limit.
+
+        Such a command crashed the planner while building test variants; it must now be
+        filled in like any other command.
+        """
+        _, agent, operation, ability = setup_planning_test
+        command = "ls #{host.dir} | % {$_.Split('.')[0]}"
+        link = Link.load(dict(command=BaseWorld.encode_string(command), paw=agent.paw, ability=ability,
+                              executor=next(ability.executors), status=0))
+
+        new_links = await planning_svc.add_test_variants([link], agent, facts=[Fact(trait='host.dir', value='/tmp')])
+
+        filled = [BaseWorld.decode_bytes(x.command) for x in new_links]
+        variants = [c for c in filled if c != command]
+        assert variants, 'the planner produced no filled-in variant'
+        assert all('#{host.dir}' not in c for c in variants), 'the fact was not substituted'
+        assert any('/tmp' in c and c.endswith(']}') for c in variants), 'the trailing brackets were lost'
+
+    async def test_trim_by_limit_never_crashes_on_non_filter_brackets(self):
+        """Type test: a '#{...]}' region that the loose matcher catches but that is NOT a
+        well-formed '#{trait[filters(...)]}' limit must be left alone, with no regex group()
+        dereferenced before its match is confirmed.
+
+        Subjects are derived from the planner's own regexes (re_limited / re_trait / re_index),
+        not from the one reported command, so the rule covers both dereference sites.
+        """
+        svc = BasePlanningService()
+        facts = [Fact(trait='host.file.path', value='/tmp/x'), Fact(trait='host.dir', value='/tmp')]
+
+        def is_valid_filter(span):
+            return bool(re.search(BasePlanningService.re_trait, span)
+                        and re.search(BasePlanningService.re_index, span))
+
+        def spans_of(command):
+            return re.findall(BasePlanningService.re_limited, command)
+
+        # Structural pieces the parser cares about: traits, a stray bracket from the command
+        # itself, malformed/empty filter blocks, and a real '[filters(...)]' block with no
+        # trait in front of it. Each template ends in ']}' so the loose matcher catches it,
+        # but none of these is a well-formed fact limit.
+        inner = ['', 'host.dir', 'host.file.path', "$_.Split('.')[0]", '[0]',
+                 '[filters()]', '[notfilters(max=3)]', '[max=3]',
+                 '[filters(max=3)', '[filters(technique=T1005)']
+        templates = ['#{%s]}', 'ls #{%s} | tail]}', 'cmd #{%s}; echo done]}', 'a #{%s} b]}']
+
+        subjects, seen = [], set()
+        for template in templates:
+            for piece in inner:
+                command = template % piece
+                spans = spans_of(command)
+                if spans and not any(is_valid_filter(s) for s in spans) and command not in seen:
+                    seen.add(command)
+                    subjects.append(command)
+
+        # Floor: the battery yields 40 shapes today; fail if it ever finds far fewer.
+        assert len(subjects) >= 32, 'the generated battery stopped covering the class'
+
+        # The battery must exercise BOTH group() dereference sites independently, so the rule
+        # covers the whole class and not just the reported command:
+        #  - a trait with no real '[filters(...)]' block  (the re_index dereference)
+        #  - a real '[filters(...)]' block with no trait   (the re_trait dereference)
+        assert any(re.search(BasePlanningService.re_trait, s) and re.search(BasePlanningService.re_index, s) is None
+                   for c in subjects for s in spans_of(c)), 'no trait-without-filter subject generated'
+        assert any(re.search(BasePlanningService.re_trait, s) is None and re.search(BasePlanningService.re_index, s)
+                   for c in subjects for s in spans_of(c)), 'no filter-without-trait subject generated'
+
+        for command in subjects:
+            trimmed = await svc._trim_by_limit(command, facts)  # must not raise
+            assert trimmed == facts, 'a command with no valid fact limit must be left alone: %r' % command
