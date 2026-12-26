@@ -110,6 +110,9 @@ async def test_a_file_of_another_encryption_key_is_not_found_and_says_why(server
 
 @pytest.mark.parametrize('setting', ['exfil', '', None])
 async def test_without_a_folder_there_are_no_files(server, monkeypatch, setting):
+    """Also not those of the folder in which the server was started."""
+    Path('red').mkdir()
+    Path('red/file').write_text('of the server')
     monkeypatch.setitem(BaseWorld._app_configuration['main'], 'exfil_dir', setting)
     assert await server.request('GET', LIST) == (HTTPStatus.OK, {})
     assert (await server.request('GET', LIST + '/red/file'))[0] == HTTPStatus.NOT_FOUND
