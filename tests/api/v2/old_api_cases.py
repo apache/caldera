@@ -89,12 +89,25 @@ def one(name):
     return {'answer/' + name: 'answer'}
 
 
+def ability_file(name, old_folder, folder):
+    """Where the parts of the file of an ability went, and what differs in them."""
+    before, after = ('files/data/abilities/%s/%s.yml/%s/' % (place, name, name) for place in (old_folder, folder))
+    moved = {before + part: after + in_v2 for part, in_v2 in (
+        ('platforms/linux/sh', 'executors/sh'), ('technique/attack_id', 'technique_id'), ('technique/name', 'technique_name'))}
+    return moved, {after + 'executors/sh/' + part: FILE_FORM for part in ('cleanup', 'name', 'platform')}
+
+
+def own_facts(place):
+    return {'%s/source/%s' % (place, part): 'an operation of v2 has copies of the facts of its source, which say that they are imported'
+            for part in ('facts/*/created', 'facts/*/origin_type', 'relationships/*/created', 'relationships/*/origin_type', 'relationships/*/target/source')}
+
+
 WHAT_IT_DID = {'answer': 'v2 shows the object, the old API says nothing'}
 REFUSED = {'status': 'v2 says that it cannot be done', 'answer': 'the reason of v2 in place of a result'}
 DELETED = {'status': 'v2 has the status for "done, nothing to show"', 'answer': 'the old API had a text for it'}
 FILE_FORM = 'v2 writes the names of its own fields into the file, a start reads both forms'
+
 ALL_ABILITIES = {'objects/adversaries/%s' % EVERYTHING_ADVERSARY_ID: 'v2 brings the profile that has all abilities up to date'}
-OWN_FACTS = 'an operation of v2 has copies of the facts of its source, which say that they are imported'
 DEFAULTS = {'%s/%s' % (place, name): 'without a value it is on in v2 and off in the old API' for place in ('answer', 'objects/operations/' + NEW_ID)
             for name in ('auto_close', 'use_learning_parsers')}
 EMPTY = {name: 'v2 leaves settings of the ability empty that the request does not name' for name in ('delete_payload', 'plugin', 'repeatable', 'singleton')}
@@ -121,6 +134,7 @@ AGENT = dict(TIMES, group='new', trusted=False, pending_contact='tcp')
 HAND = dict(name='sh', platform='linux', command='whoami')
 IN_BASE64 = BaseWorld.encode_string('whoami')
 POSSIBLE = dict(paw='red', ability=dict(ability_id=NAME, name=NAME, tactic='discovery', technique_id='T0', technique_name=NAME))
+NEW_FILE, CHANGED_FILE = ability_file('new', 'discovery', 'discovery'), ability_file(NAME, 'discovery', 'collection')
 
 CASES = {
     'delete an agent': Case(old('DELETE', 'agents', paw='red'), (v2('DELETE', '/agents/red'),), different=DELETED),
@@ -133,12 +147,15 @@ CASES = {
         old('DELETE', 'agents', paw='nobody'), (v2('DELETE', '/agents/nobody'),),
         different={**REFUSED, 'work/state_saved': 'v2 saves nothing when nothing has changed'}),
 
-    'save a new ability': Case(old('PUT', 'abilities', id='new', **OLD_ABILITY), (v2('POST', '/abilities', dict(V2_ABILITY, ability_id='new')),), one('new'),
-                               {'files/data/abilities/discovery/new.yml': FILE_FORM, **ALL_ABILITIES}),
+    'save a new ability': Case(
+        old('PUT', 'abilities', id='new', **OLD_ABILITY), (v2('POST', '/abilities', dict(V2_ABILITY, ability_id='new')),),
+        {**one('new'), **NEW_FILE[0]}, {**NEW_FILE[1], **ALL_ABILITIES}),
     'change an ability': Case(
-        old('PUT', 'abilities', id=NAME, **dict(OLD_ABILITY, tactic='collection')), (v2('PATCH', '/abilities/' + NAME, dict(V2_ABILITY, tactic='collection')),), one(NAME),
-        {'files/data/abilities/collection/example.yml': FILE_FORM,
-         'files/data/abilities/discovery': 'v2 moves the file to the folder of the new tactic, the old API leaves it where it was'}),
+        old('PUT', 'abilities', id=NAME, **dict(OLD_ABILITY, tactic='collection')), (v2('PATCH', '/abilities/' + NAME, dict(V2_ABILITY, tactic='collection')),),
+        {**one(NAME), **CHANGED_FILE[0], 'files/data/abilities/discovery': 'files/data/abilities/collection'},
+        {**CHANGED_FILE[1], 'files/data/abilities/discovery': 'v2 moves the file to the folder of the new tactic, the old API leaves it where it was',
+         **{'files/data/abilities/collection/%s.yml/%s/%s' % (NAME, NAME, part): 'v2 also writes what is empty'
+            for part in ('access', 'additional_info', 'buckets', 'id', 'plugin', 'requirements')}}),
     'save a new adversary': Case(
         old('PUT', 'adversaries', id='new', name='new', description='of a test', atomic_ordering=[dict(id=NAME)], objective=NAME, tags=['tag']),
         (v2('POST', '/adversaries', dict(adversary_id='new', name='new', description='of a test', atomic_ordering=[NAME], objective=NAME, tags=['tag'])),),
@@ -161,7 +178,8 @@ CASES = {
     'change an objective': Case(
         old('PUT', 'objectives', id=NAME, name='new', description='of a test', goals=GOALS),
         (v2('PATCH', '/objectives/' + NAME, dict(name='new', description='of a test', goals=GOALS)),), one(NAME),
-        {'files/data/objectives/example.yml': 'the old API leaves only what was sent in the file, v2 also what was there'}),
+        {'files/data/objectives/%s.yml/%s' % (NAME, part): 'v2 leaves in the file what the request does not name, the old API takes it out'
+         for part in ('limits', 'percentage', 'run_every_step')}),
     'change a planner': Case(old('PUT', 'planners', name=NAME, stopping_conditions=FACTS), (v2('PATCH', '/planners/' + NAME, dict(stopping_conditions=FACTS)),),
                              different={**WHAT_IT_DID, 'work/state_saved': 'v2 also saves the state'}),
 
@@ -175,7 +193,7 @@ CASES = {
 
     'start an operation': Case(
         old('PUT', 'operations', **OLD_RUN), (v2('POST', '/operations', V2_RUN),), one(NEW_ID),
-        {'%s/source/%s' % (place, facts): OWN_FACTS for place in ('answer', 'objects/operations/' + NEW_ID) for facts in ('facts', 'relationships')}),
+        {**own_facts('answer'), **own_facts('objects/operations/' + NEW_ID)}),
     'start an operation with nothing but a name': Case(
         old('PUT', 'operations', name='new'), (v2('POST', '/operations', dict(name='new')),), one(NEW_ID), DEFAULTS),
     'start an operation with an unknown planner': Case(
@@ -192,7 +210,7 @@ CASES = {
         different={**REFUSED, 'objects/operations/' + NEW_ID: 'the old API starts an operation with an empty profile', 'work': 'v2 starts nothing'}),
     'start an operation every day': Case(
         old('PUT', 'schedule', operation=OLD_RUN, schedule=dict(hour=4, minute=5)), (v2('POST', '/schedules', dict(schedule='5 4 * * *', task=V2_RUN)),),
-        different={**WHAT_IT_DID, **{'objects/schedules/%s/task/source/%s' % (NEW_ID, facts): OWN_FACTS for facts in ('facts', 'relationships')},
+        different={**WHAT_IT_DID, **own_facts('objects/schedules/%s/task' % NEW_ID),
                    'objects/schedules/%s/task/host_group' % NEW_ID: 'the old API shows the agents of now, but each start looks for the agents of its time'}),
     'pause an operation': Case(old('POST', 'operation', op_id='red', state='paused'), (v2('PATCH', '/operations/red', dict(state='paused')),), different=WHAT_IT_DID),
     'finish an operation': Case(

@@ -228,7 +228,11 @@ def compare(old, new, moved, different):
         if not found:
             unused.add(source)
         for path, place in found.items():
-            old[place] = old.pop(path)
+            value = old.pop(path)
+            if value != GONE or place not in old:
+                old[place] = value
+    # What has other values below it now is not gone.
+    old, new = ({path: value for path, value in result.items() if value != GONE or not any(other.startswith(path + '/') for other in result)} for result in (old, new))
     for path in sorted({**old, **new}):
         pair = old.get(path, '(not there)'), new.get(path, '(not there)')
         if pair[0] != pair[1]:
