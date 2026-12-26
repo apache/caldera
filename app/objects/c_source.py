@@ -37,9 +37,10 @@ class SourceSchema(ma.Schema):
 
     @ma.pre_load
     def fix_adjustments(self, in_data, **_):
-        x = []
         raw_adjustments = in_data.pop('adjustments', {})
-        if raw_adjustments and isinstance(raw_adjustments, dict):
+        # A list is what dump() produces, so keep it as it is
+        x = list(raw_adjustments) if isinstance(raw_adjustments, list) else []
+        if isinstance(raw_adjustments, dict):
             for ability_id, adjustments in raw_adjustments.items():
                 for trait, block in adjustments.items():
                     for change in block:
@@ -98,6 +99,7 @@ class Source(FirstClassObjectInterface, BaseObject):
         existing.update('name', self.name)
         existing.update('facts', self.facts)
         existing.update('rules', self.rules)
+        existing.update('adjustments', self.adjustments)
         existing.update('relationships', self.relationships)
         existing.update('plugin', self.plugin)
         return existing
