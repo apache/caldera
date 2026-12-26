@@ -27,7 +27,8 @@ from typing import Any, List
 from base64 import b64encode, b64decode
 
 from app.api.v2.errors import DataValidationError
-from app.api.v2.responses import JsonHttpBadRequest
+from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden
+from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
 from app.utility.object_files import find_object_file, holds_object
 
@@ -216,6 +217,19 @@ class BaseApiManager(BaseWorld):
         obj_type.load(copy.deepcopy(data))
         await self._file_svc.save_file(file_path, yaml.dump(data, encoding='utf-8', sort_keys=False), '', encrypt=False)
         await self._data_svc.load_yaml_file(obj_type, file_path, access)
+
+    @staticmethod
+    def _read_new_command(link: Link, data: dict) -> str | None:
+        """The command in a request to change a link, None if it has none or the one that the link has. Once an agent has collected the
+        command, another text would not be what runs, so it is refused."""
+        command = data.get('command', link.raw_command)
+        if command == link.raw_command:
+            return None
+        if not command:
+            raise JsonHttpBadRequest(f'Cannot update link {link.id}: the command is empty.')
+        if link.collect:
+            raise JsonHttpForbidden(f'Cannot change the command of link {link.id}: the agent has collected it already.')
+        return command
 
     @staticmethod
     def _create_default_logger():

@@ -339,7 +339,9 @@ class OperationApi(BaseObjectApi):
                           summary='Update the specified link within an operation',
                           description='Update the `command` (String) or `status` (Integer) field within the link with '
                                       'the provided  `link_id` (String UUID) from the operation with the given '
-                                      'operation `id` (String UUID).',
+                                      'operation `id` (String UUID). The `command` is plain text and can be changed '
+                                      'until an agent has collected it. The link keeps its ability, unless an '
+                                      '`ability` comes with the new command.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',

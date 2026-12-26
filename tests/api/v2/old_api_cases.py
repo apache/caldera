@@ -114,10 +114,11 @@ DEFAULTS = {'%s/%s' % (place, name): 'without a value it is on in v2 and off in 
             for name in ('auto_close', 'use_learning_parsers')}
 EMPTY = {name: 'v2 leaves settings of the ability empty that the request does not name' for name in ('delete_payload', 'plugin', 'repeatable', 'singleton')}
 FILLED_IN = 'v2 writes its own text when the request has none'
-CHANGED_LINK = {**WHAT_IT_DID, 'objects/operations/red/chain/red/ability/description': FILLED_IN,
-                **{'objects/operations/red/chain/red/ability/' + name: reason for name, reason in EMPTY.items()},
-                **{'objects/operations/red/chain/red/%s/command' % place: 'v2 also changes the command where the step shows its executor'
-                   for place in ('executor', 'ability/executors/sh')}}
+CHANGED_COMMAND = {**WHAT_IT_DID, 'objects/operations/red/chain/red/plaintext_command': 'v2 also changes the text that a page shows as the command',
+                   **{'objects/operations/red/chain/red/%s/command' % place: 'v2 also changes the command where the step shows its executor'
+                      for place in ('executor', 'ability/executors/sh')}}
+CHANGED_ABILITY = {**CHANGED_COMMAND, 'objects/operations/red/chain/red/ability/description': FILLED_IN,
+                   **{'objects/operations/red/chain/red/ability/' + name: reason for name, reason in EMPTY.items()}}
 ADDED = (  # what is in another place and what differs when a possible step is added
     {'objects/operations/red/chain/potential-red': 'objects/operations/red/chain/' + NEW_ID},
     {'answer': 'v2 shows the whole command, the old API only its id',
@@ -255,14 +256,14 @@ CASES = {
 
     'change a command of an operation': Case(
         old('PUT', 'chain', link_id='red', status=-1, command=IN_BASE64),
-        (v2('PATCH', '/operations/red/links/red', dict(status=-1, command='whoami', ability=POSSIBLE['ability'])),), different=CHANGED_LINK),
+        (v2('PATCH', '/operations/red/links/red', dict(status=-1, command='whoami', ability=POSSIBLE['ability'])),), different=CHANGED_ABILITY),
     'change a command of an operation without naming its ability': Case(
         old('PUT', 'chain', link_id='red', status=-1, command=IN_BASE64), (v2('PATCH', '/operations/red/links/red', dict(status=-1, command='whoami')),),
-        different={**CHANGED_LINK, 'objects/operations/red/chain/red/ability': 'without the ability v2 takes it for a command that somebody typed'}),
+        different=CHANGED_COMMAND),
     'change a command of an operation with base64 as in the old API': Case(
         old('PUT', 'chain', link_id='red', status=-1, command=IN_BASE64),
         (v2('PATCH', '/operations/red/links/red', dict(status=-1, command=IN_BASE64, ability=POSSIBLE['ability'])),),
-        different={**CHANGED_LINK, 'objects/operations/red/chain/red/command': 'v2 takes the command as plain text, so the agent would get the base64'}),
+        different={**CHANGED_ABILITY, 'objects/operations/red/chain/red/command': 'v2 takes the command as plain text, so the agent would get the base64'}),
     'discard a command of an operation': Case(
         old('PUT', 'chain', link_id='red', status=-2), (v2('PATCH', '/operations/red/links/red', dict(status=-2)),), different=WHAT_IT_DID),
     'result of a command of an operation': Case(

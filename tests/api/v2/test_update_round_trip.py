@@ -97,7 +97,7 @@ EXEMPT_ROUTES = {
 EXAMPLES = {
     'Link.cleanup': [0],  # an operation with limits refuses clean-up steps that somebody adds
     'Link.status': list(Link.states.fget(Link).values()),
-    'Obfuscator.module': ['app.obfuscators.plain_text', 'app.obfuscators.base64_basic'],
+    'Obfuscator.module': ['app.obfuscators.plain_text'],  # any other one refuses a step for the made-up shell of these agents
     'Operation.jitter': ['2/8', '3/9'],
 }
 
@@ -121,7 +121,7 @@ LEFT_OUT = {
 }
 
 ALSO_CHANGED = {
-    'Link.command': ('ability', 'executor.command'),
+    'Link.command': ('plaintext_command', 'executor.command', 'ability.executors'),
     'Link.status': ('finish',),  # if the status is a result
 }
 

@@ -53,10 +53,10 @@ def make_agent():
 
 
 def make_operation():
-    """An operation with a command that an agent has taken."""
+    """An operation with a command whose agent was lost before it took it: one that can still be changed, and also marked as detected."""
     link = Link(id=STORED, paw=STORED, command='cnVu', ability=OBJECTS['abilities'](), executor=Executor(name='sh', platform='linux', command='run'),
-                status=Link.states.fget(None)['EXECUTE'])
-    link.access, link.collect = BaseWorld.Access.RED, link.decide
+                status=Link.states.fget(None)['UNTRUSTED'])
+    link.access, link.finish = BaseWorld.Access.RED, BaseWorld.get_current_timestamp()
     operation = Operation(id=STORED, name='old', group='', agents=[OBJECTS['agents']()], adversary=OBJECTS['adversaries'](), planner=OBJECTS['planners'](),
                           source=OBJECTS['sources'](), access=BaseWorld.Access.RED)
     operation.chain = [link]

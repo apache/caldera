@@ -116,6 +116,7 @@ async def add_objects(server):
     direct = server.make_link(DIRECT, 'red')
     direct.access = red
     server.get('agents', 'red').links.append(direct)
+    server.get('operations', 'red').chain[0].collect = None  # v2 lets nobody change the command after that
     for link in (direct, server.get('operations', 'red').chain[0]):
         link.output = True
         services['file_svc'].write_result_file(link.id, BaseWorld.encode_string(json.dumps(dict(stdout=OUTPUT, stderr='', exit_code='0'))))
