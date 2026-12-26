@@ -31,6 +31,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from cryptography.fernet import Fernet
 
 import app.service.app_svc
@@ -453,9 +454,14 @@ class TestOneStepThatAPluginCannotJudge:
 
 
 def find_planners():
-    """Every planner of core and of the plugins that are here, by its module."""
-    paths = [path for pattern in ('app/**/*.py', 'plugins/*/app/**/*.py') for path in APP.parent.glob(pattern)]
-    return sorted('.'.join(path.relative_to(APP.parent).with_suffix('').parts) for path in paths if 'class LogicalPlanner' in path.read_text())
+    """The settings of every planner of core and of the plugins that are here, by its module. The folder of core also has what the
+    user of this computer has saved, so a file there counts only for a planner of core."""
+    files = [(path, module) for pattern, module in (('data/planners/*.yml', 'app.'), ('plugins/*/data/planners/*.yml', '')) for path in APP.parent.glob(pattern)]
+    return {entry['module']: entry.get('params') or {} for path, module in files for entry in yaml.safe_load_all(path.read_text())
+            if entry and entry['module'].startswith(module)}
+
+
+PLANNERS = {plugin.__name__: {}, **find_planners()}
 
 
 class TestStepsThatTheObfuscatorDoesNotKnow:
@@ -474,12 +480,12 @@ class TestStepsThatTheObfuscatorDoesNotKnow:
         assert seen.reported == {name: dict.fromkeys(self.STEPS, reason) for name in ('skipped_steps', 'skipped_abilities')}
 
     def test_the_planners_are_found(self):
-        assert 'app.planners.atomic' in find_planners()
+        assert 'app.planners.atomic' in PLANNERS and len(PLANNERS) >= 2
 
-    @pytest.mark.parametrize('module', [plugin.__name__, *find_planners()])
+    @pytest.mark.parametrize('module', PLANNERS)
     async def test_an_operation_without_any_command_ends(self, services, make_operation, run, knows_nothing, module):
         pytest.importorskip(module)
-        operation = await make_operation(steps=self.STEPS, planner=Planner(planner_id='p', name='any', module=module, params={}))
+        operation = await make_operation(steps=self.STEPS, planner=Planner(planner_id='p', name='any', module=module, params=PLANNERS[module]))
         await self.assert_that_all_were_left_out(operation, services, await run(operation))
 
     async def test_all_at_once(self, services, make_operation, run, knows_nothing, monkeypatch):
