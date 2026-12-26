@@ -65,11 +65,12 @@ class BaseParser:
     @staticmethod
     def line(blob):
         """
-        Split a blob by line
+        Split a blob into lines, dropping blank lines for both Unix and Windows endings
         :param blob:
         :return:
         """
-        return [x.rstrip('\r') for x in blob.split('\n') if x]
+        stripped = (raw.rstrip('\r') for raw in blob.split('\n'))
+        return [text for text in stripped if text]
 
     @staticmethod
     def ip(blob):
