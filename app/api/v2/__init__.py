@@ -110,6 +110,9 @@ def make_app(services, upload_max_size_mb=DEFAULT_UPLOAD_MAX_SIZE_MB):
     from .handlers.payload_api import PayloadApi
     PayloadApi(services).add_routes(app)
 
+    from .handlers.exfil_api import ExfilApi
+    ExfilApi(services).add_routes(app)
+
     app.router.register_resource(PluginApiRoutes('/plugins', services['app_svc']))
 
     return app

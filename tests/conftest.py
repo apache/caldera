@@ -47,6 +47,7 @@ from app.api.v2.handlers.contact_api import ContactApi
 from app.api.v2.handlers.obfuscator_api import ObfuscatorApi
 from app.api.v2.handlers.plugins_api import PluginApi
 from app.api.v2.handlers.fact_source_api import FactSourceApi
+from app.api.v2.handlers.exfil_api import ExfilApi
 from app.api.v2.handlers.fact_api import FactApi
 from app.api.v2.handlers.planner_api import PlannerApi
 from app.api.v2.handlers.health_api import HealthApi
@@ -416,6 +417,7 @@ async def api_v2_client(aiohttp_client, contact_svc):
         ScheduleApi(svcs).add_routes(app)
         PayloadApi(svcs).add_routes(app)
         ChangesApi(svcs).add_routes(app)
+        ExfilApi(svcs).add_routes(app)
         return app
 
     async def initialize():
