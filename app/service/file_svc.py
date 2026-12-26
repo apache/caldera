@@ -67,9 +67,8 @@ class FileSvc(FileServiceInterface, BaseService):
         if headers.get('xor_key'):
             xor_key = headers['xor_key']
             contents = xor_bytes(contents, xor_key.encode())
-        if headers.get('name'):
-            display_name = headers.get('name')
-        display_name = self.remove_xored_extension(file_path)
+        # A packer can rename the file, so it wins over the name we started with
+        display_name = self.remove_xored_extension(headers.get('name') or (file_path if packer else display_name))
         contents = await self._perform_data_encoding(headers, contents)
         return file_path, contents, display_name
 

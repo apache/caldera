@@ -403,3 +403,15 @@ class TestFileService:
         assert written_data == decoded_content
         os.remove(uploaded_file_path)
         os.rmdir(upload_dir)
+
+
+@pytest.mark.parametrize('headers, expected', [
+    (dict(file='special.go', name='chosen'), 'chosen'),
+    (dict(file='special.go'), 'implant'),
+    (dict(file='plain.txt.xored'), 'plain.txt'),
+])
+async def test_get_file_display_name(file_svc, headers, expected):
+    file_svc.special_payloads['special.go'] = AsyncMock(return_value=('special.go', 'implant'))
+    file_svc.read_file = AsyncMock(side_effect=lambda name: (name, b''))
+    _, _, display_name = await file_svc.get_file(headers)
+    assert display_name == expected
