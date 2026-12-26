@@ -50,6 +50,7 @@ OTHER = {
     'api.v2.validation._is_string': 'every text is one',
     'contacts.contact_ftp.FtpHandler._is_plain_name': 'the name of a file may have spaces and line breaks',
     'service.app_svc.AppService._is_note': 'takes a list',
+    'service.file_svc.FileSvc._is_plain_file_name': 'the name of a file may have spaces',
     'utility.base_planning_svc.BasePlanningService._is_fact_bound': 'takes a fact',
     'utility.config_util._is_hashed': 'looks only at how the text starts',
     'utility.config_validator._Validator.valid_version': 'every text that is not blank is one',

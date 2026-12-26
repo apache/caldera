@@ -16,11 +16,13 @@
 # under the License.
 
 import base64
+import inspect
 import itertools
 import json
 import logging
 import os
 import pytest
+import re
 import uuid
 import yaml
 
@@ -31,6 +33,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 from app.data_encoders.base64_basic import Base64Encoder
 from app.data_encoders.plain_text import PlainTextEncoder
+from app.service.file_svc import FileSvc, MAX_FOLDER_NAME
+from app.utility.base_service import BaseService
+from app.utility.base_world import BaseWorld
 from app.utility.file_decryptor import decrypt
 
 
@@ -244,6 +249,89 @@ class TestFileService:
         self._test_download_file_with_encoding(event_loop, file_svc, data_svc, encoding='base64',
                                                original_content=payload_content,
                                                encoded_content=b64encode(payload_content))
+
+    @pytest.fixture
+    def payloads(self, data_svc, tmp_path, monkeypatch):
+        """A file service of its own that finds real files, and nothing of what other tests replaced."""
+        (tmp_path / 'payloads').mkdir()
+        for path in ('payloads/payload.go', 'payloads/agent.go-linux', 'payloads/plain.txt.xored', 'outside'):
+            (tmp_path / path).write_bytes(b'content')
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setitem(BaseService._services, 'file_svc', None)  # the service that is there now comes back after the test
+        yield FileSvc()
+
+    @staticmethod
+    def _packer(rename):
+        async def pack(name, contents):
+            return rename(name), contents
+        return MagicMock(Packer=lambda file_svc: MagicMock(pack=pack))
+
+    @pytest.mark.parametrize('headers, expected', [
+        (dict(file='special.go', name='chosen'), 'chosen'),
+        (dict(file='special.go'), 'implant'),
+        (dict(file='plain.txt.xored'), 'plain.txt'),
+    ])
+    async def test_get_file_keeps_the_requested_display_name(self, payloads, headers, expected):
+        payloads.special_payloads['special.go'] = AsyncMock(return_value=('payload.go', 'implant'))
+        assert (await payloads.get_file(headers))[2] == expected
+
+    @pytest.mark.parametrize('implant_name', ['splunkd', 'another-name'])
+    @pytest.mark.parametrize('file', ['agent.go', 'packer:agent.go'])
+    async def test_an_agent_has_the_name_from_the_settings(self, payloads, app_svc, contact_svc, monkeypatch, file, implant_name):
+        """Whatever the user sets as the name of an agent, a download gives it, packed or not."""
+        monkeypatch.setitem(BaseWorld._app_configuration, 'agents', dict(BaseWorld.get_config(name='agents'), implant_name=implant_name))
+        payloads.special_payloads['agent.go'] = lambda headers: app_svc.retrieve_compiled_file(headers['file'], headers['platform'], location='payloads')
+        payloads.packers['packer'] = self._packer(lambda name: name)
+        assert await payloads.get_file(dict(file=file, platform='linux')) == ('agent.go-linux', b'content', implant_name)
+
+    @pytest.mark.parametrize('implant_name, expected', [
+        ('splunkd', 'splunkd'),      # a plain name is used
+        (1234, '1234'),              # a number the user set is used
+        ('', 'agent.go-linux'),      # empty -> the name of the file itself
+        (None, 'agent.go-linux'),    # the setting missing -> the name of the file itself
+        ('../evil', 'agent.go-linux'),   # an unusable name -> the name of the file itself
+    ])
+    async def test_an_agent_download_works_for_any_setting(self, payloads, app_svc, contact_svc, monkeypatch, implant_name, expected):
+        """Whatever the user set as an agent name, or nothing, a download still comes back with a usable file name."""
+        agents = dict(BaseWorld.get_config(name='agents'))
+        agents.pop('implant_name', None)
+        if implant_name is not None:
+            agents['implant_name'] = implant_name
+        monkeypatch.setitem(BaseWorld._app_configuration, 'agents', agents)
+        payloads.special_payloads['agent.go'] = lambda headers: app_svc.retrieve_compiled_file(headers['file'], headers['platform'], location='payloads')
+        assert (await payloads.get_file(dict(file='agent.go', platform='linux')))[2] == expected
+
+    async def test_get_file_keeps_a_uuid_obfuscation_name(self, payloads, monkeypatch):
+        """A payload fetched by its id keeps its obfuscation name, not the name of the file on disk."""
+        monkeypatch.setattr(payloads, 'is_uuid4', lambda p: p == 'the-id')
+        monkeypatch.setattr(payloads, 'get_payload_name_from_uuid', lambda p: ('real.sh', 'shown.sh'))
+        payloads.read_file = AsyncMock(side_effect=lambda name, location='payloads': (name, b''))
+        assert (await payloads.get_file(dict(file='the-id')))[2] == 'shown.sh'
+
+    @pytest.mark.parametrize('headers, expected', [(dict(), 'packed.exe'), (dict(name='chosen'), 'chosen')])
+    async def test_a_packer_can_rename_a_file(self, payloads, headers, expected):
+        payloads.packers['packer'] = self._packer(lambda name: 'packed.exe')
+        assert await payloads.get_file(dict(file='packer:payload.go', **headers)) == ('packed.exe', b'content', expected)
+
+    @pytest.mark.parametrize('name', ['my file', ' caf\u00e9 ', 'x.xored', '.xored', '..xored', '...xored', 'a;b', 'n' * MAX_FOLDER_NAME])
+    async def test_get_file_returns_the_requested_name_unchanged(self, payloads, name):
+        assert (await payloads.get_file(dict(file='payload.go', name=name)))[2] == name
+
+    async def test_get_file_gives_one_file_name_whatever_a_header_holds(self, payloads, tmp_path):
+        """Try every header that get_file reads: the name in the answer is always that of one file, or there is no answer."""
+        read = set(re.findall(r"""headers(?:\.get\(|\[)['"]([^'"]+)['"]""", inspect.getsource(FileSvc.get_file)))
+        assert {'file', 'name'} <= read
+        refused = {header: 0 for header in read}
+        texts = ['../outside', 'a/b', 'a\\b', str(tmp_path / 'outside'), '..', '.', 'a\x00b', 'a\nb', 'a\r\nb', 'a\tb', 'a\x7fb', 'a"b',
+                 'a\udc80b', 'n' * (MAX_FOLDER_NAME + 1), '\u00e9' * MAX_FOLDER_NAME]
+        for header, text in itertools.product(sorted(read), texts):
+            try:
+                name = (await payloads.get_file({'file': 'payload.go', header: text}))[2]
+            except (ValueError, FileNotFoundError):
+                refused[header] += 1
+            else:
+                assert name == 'payload.go', (header, text)
+        assert refused['file'] == refused['name'] == len(texts)
 
     def test_pack_file(self, event_loop, mocker, tmpdir, file_svc, data_svc):
         payload = 'unittestpayload'
