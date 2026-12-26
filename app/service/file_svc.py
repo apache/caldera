@@ -85,15 +85,24 @@ class FileSvc(FileServiceInterface, BaseService):
         file_path, contents = await self.read_file(payload)
         if packer:
             if packer in self.packers:
-                file_path, contents = await self.get_payload_packer(packer).pack(file_path, contents)
+                packed_path, contents = await self.get_payload_packer(packer).pack(file_path, contents)
+                if packed_path != file_path:
+                    file_path = display_name = packed_path
             else:
                 self.log.warning('packer not available for payload, returning unpacked')
         if headers.get('xor_key'):
             xor_key = headers['xor_key']
             contents = xor_bytes(contents, xor_key.encode())
+        # Keep the resolved name (the name header, the setting of an agent, a payload's obfuscation name)
+        # when it is one usable file name; otherwise fall back to the name the file has, so a download always works.
+        resolved = '' if display_name is None else str(display_name)
+        if not self._is_plain_file_name(resolved):
+            resolved = file_path
+        display_name = self.remove_xored_extension(resolved)
         if headers.get('name'):
             display_name = headers.get('name')
-        display_name = self.remove_xored_extension(file_path)
+            if not self._is_plain_file_name(display_name):
+                raise ValueError('The name header has to be a single file name')
         contents = await self._perform_data_encoding(headers, contents)
         return file_path, contents, display_name
 
@@ -183,6 +192,20 @@ class FileSvc(FileServiceInterface, BaseService):
         if not _SAFE_FILENAME_RE.fullmatch(name):
             return False
         return True
+
+    @staticmethod
+    def _is_plain_file_name(name: str) -> bool:
+        """Tell whether a text is the name of one file, which a download can give back unchanged.
+
+        Spaces and accents are fine. A quotation mark is not: the answer to a download has the name between two of them.
+        """
+        if not isinstance(name, str):
+            return False
+        try:
+            size = len(name.encode('utf-8'))
+        except UnicodeEncodeError:
+            return False
+        return 0 < size <= MAX_FOLDER_NAME and name not in ('.', '..') and not re.search(r'[\x00-\x1f\x7f"/\\]', name)
 
     @staticmethod
     def _folder_without(folder, filename):
