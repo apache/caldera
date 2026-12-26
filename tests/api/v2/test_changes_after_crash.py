@@ -15,12 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""What a user deletes, and what a user makes or changes of operations and schedules, stays so if the server is killed right
+"""What a user deletes, and what a user makes or changes of operations, schedules and commands, stays so if the server is killed right
 after the answer. If the state cannot be saved, the answer is the same and the log has the error. Requests of senders
 that the server does not know save nothing, and new agents still get their first commands.
 
 The routes that delete come from the app, and for the legacy API from the kinds of objects that are stored. The routes that
-make or change an operation or a schedule come from the app too; CHANGES and LEGACY_CHANGES say what to send.
+make or change an operation, a schedule or a command come from the app too; CHANGES and LEGACY_CHANGES say what to send.
 """
 
 import json
@@ -72,6 +72,8 @@ FOLDERS = ('abilities', 'adversaries', 'backup', 'facts', 'objectives', 'payload
 OPERATION = dict(name='added', planner=dict(id=NAME), adversary=dict(adversary_id=NAME), source=dict(id=NAME), state='paused')
 READS = {'POST /operations/{id}/report', 'POST /operations/{id}/event-logs'}
 CHANGES = {
+    'POST /agents/{paw}/links': dict(ability_id=NAME, obfuscator='plain-text'),
+    'PATCH /agents/{paw}/links/{link_id}': dict(status=-2),
     'POST /operations': OPERATION,
     'POST /operations/{id}/potential-links': dict(paw=NAME, executor=dict(name='sh', command='id')),
     'POST /schedules': dict(schedule='1 1 1 1 *', task=OPERATION),
@@ -93,9 +95,9 @@ LEGACY_CHANGES = {
 
 
 def _routes(methods, folders=None):
-    """The routes of the v2 API with these methods, in all folders or in these."""
+    """The routes of the v2 API with these methods, all or those with one of these folders in the path."""
     routes = {'%s %s' % (route.method, route.resource.canonical) for route in make_app(_NoServices()).router.routes()}
-    return sorted(route for route in routes if route.split()[0] in methods and (not folders or route.split('/')[1] in folders))
+    return sorted(route for route in routes if route.split()[0] in methods and (not folders or set(folders) & set(route.split('/'))))
 
 
 def _path(route):
@@ -145,8 +147,10 @@ class Server:
         operations[0].agents = [agent]
         operations[0].add_link(Link(id=NAME, paw=NAME, command=BaseWorld.encode_string('id'), ability=ability, executor=executor))
         operations[0].chain[0].collect = datetime.now(timezone.utc)  # only then a user can say who has seen it
+        agent.links = [operations[0].chain[0]]
         for obj in (ability, adversary, planner, source, operations[0], Schedule('0 0 1 1 *', operations[1], id=NAME), agent,
-                    Objective(id=NAME, name=NAME), Objective(id=DEFAULT_OBJECTIVE_ID, name='default')):
+                    Objective(id=NAME, name=NAME), Objective(id=DEFAULT_OBJECTIVE_ID, name='default'),
+                    Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text')):
             obj.access = BaseWorld.Access.RED
             await self.services['data_svc'].store(obj)
         fact = Fact(trait=NAME, value=NAME, source=NAME)
@@ -188,9 +192,9 @@ class Server:
         await self.services['knowledge_svc'].restore_state()
 
     async def stored(self):
-        """{(kind, id): what it shows} of all that a user can delete or change."""
+        """{(kind, id): what it shows} of all that a user can delete or change. The obfuscators are made at each start."""
         with stopped_clock():
-            found = {(kind, obj.unique): obj.display for kind, objects in self.services['data_svc'].ram.items() for obj in objects}
+            found = {(kind, obj.unique): obj.display for kind, objects in self.services['data_svc'].ram.items() if kind != 'obfuscators' for obj in objects}
         found.update({('facts', fact.unique): '' for fact in await self.services['knowledge_svc'].get_facts({})})
         found.update({('relationships', relationship.edge): '' for relationship in await self.services['knowledge_svc'].get_relationships({})})
         found.update({('payloads', name): '' for name in os.listdir('data/payloads')})
@@ -248,10 +252,10 @@ class TestDeleted:
 
 class TestChanged:
     def test_the_routes_are_found(self):
-        assert set(CHANGES) == set(_routes(['PATCH', 'POST', 'PUT'], ('operations', 'schedules'))) - READS
+        assert set(CHANGES) == set(_routes(['PATCH', 'POST', 'PUT'], ('links', 'operations', 'schedules'))) - READS
 
     @pytest.mark.parametrize('request_line', [*CHANGES, *LEGACY_CHANGES])
-    async def test_operations_and_schedules(self, server, request_line):
+    async def test_operations_schedules_and_commands(self, server, request_line):
         before = await server.stored()
         await server.change(request_line)
         after = await server.stored()

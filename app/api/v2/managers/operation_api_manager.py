@@ -35,6 +35,9 @@ from app.objects.secondclass.c_link import Link, LinkSchema
 from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
 
+DEFAULT_PLANNER = 'atomic'  # the name of the planner of an operation that names none
+DEFAULT_SOURCE = 'basic'  # and of its fact source
+NO_ADVERSARY = 'ad-hoc'  # the id that stands for an empty profile
 LINK_ORIGIN = ('paw', 'host', 'decide', 'executor.platform')  # the fields of a link that tell of its agent and host
 
 
@@ -73,6 +76,12 @@ class OperationApiManager(BaseApiManager):
         operation.store(self._data_svc.ram)
         run_in_background(operation.run(self.services), 'The operation %s' % operation.name)
         return operation
+
+    async def delete_operation(self, operation_id: str, access: dict) -> None:
+        """Delete an operation and what belongs only to it: the results of its commands, its facts, and the file and the fact source that have its id."""
+        if not self.find_object('operations', {'id': operation_id, **access}):
+            raise JsonHttpNotFound(f'Operation not found: {operation_id}')
+        await self.services['rest_svc'].delete_operation(dict(id=operation_id), access)
 
     async def find_and_update_object(self, ram_key: str, data: dict, search: dict = None):
         for obj in self.find_objects(ram_key, search):
@@ -245,11 +254,11 @@ class OperationApiManager(BaseApiManager):
         """Applies default settings to an operation if data is missing. An existing operation keeps its own copy of a planner,
         adversary or fact source that data names by the same id and that is not stored any more."""
         allowed = self._get_allowed_from_access(access)
-        planner_id = data.pop('planner', {}).get('id', '')
+        planner_id = self._pop_part_id(data, 'planner', 'id')
         data['planner'] = await self._construct_and_dump_planner(planner_id, allowed, existing and existing.planner)
-        adversary_id = self._pop_adversary_id(data)
+        adversary_id = self._pop_part_id(data, 'adversary', 'adversary_id', 'id', none=NO_ADVERSARY)
         data['adversary'] = await self._construct_and_dump_adversary(adversary_id, allowed, existing and existing.adversary)
-        fact_source_id = data.pop('source', {}).get('id', '')
+        fact_source_id = self._pop_part_id(data, 'source', 'id')
         data['source'] = await self._construct_and_dump_source(fact_source_id, allowed, existing and existing.source)
         operation = OperationSchema().load(data)
         start_error = operation.adversary.start_error(operation.planner)
@@ -260,23 +269,28 @@ class OperationApiManager(BaseApiManager):
         return operation
 
     @staticmethod
-    def _pop_adversary_id(data: dict) -> str:
-        """The id of the adversary, empty for an operation without one. An id in the wrong place is refused, not ignored."""
-        adversary = data.pop('adversary', {})
-        adversary_id = adversary.get('adversary_id') or adversary.get('id') or ''
-        if not adversary_id and data.get('adversary_id') not in (None, '', 'ad-hoc'):
-            raise JsonHttpBadRequest('Give the id of the adversary as "adversary": {"adversary_id": "..."}')
-        return adversary_id
+    def _pop_part_id(data: dict, part: str, *id_fields: str, none: str = '') -> str:
+        """The id of the planner, adversary or fact source of an operation, empty if none is given. One that is given in another way,
+        such as by its name, is refused, not ignored.
+
+        :param id_fields: The fields of the part that can have the id. The first one is in the documentation
+        :param none: The id that stands for none
+        """
+        given = data.pop(part, {})
+        part_id = next((given[field] for field in id_fields if given.get(field)), '')
+        beside = data.get(f'{part}_id')
+        if not part_id and (any(value not in (None, '', [], {}) for value in given.values()) or beside not in (None, '', none)):
+            raise JsonHttpBadRequest(f'Give the id of the {part} as "{part}": {{"{id_fields[0]}": "..."}}')
+        return part_id
 
     async def _construct_and_dump_planner(self, planner_id: str, access: BaseWorld.Access, own: Planner = None):
         usable = (access, self.Access.APP)
-        planner = await self.services['data_svc'].locate('planners', match=dict(planner_id=planner_id, access=usable))
+        match = dict(planner_id=planner_id) if planner_id else dict(name=DEFAULT_PLANNER)
+        planner = await self.services['data_svc'].locate('planners', match=dict(match, access=usable))
         if not planner and own and own.planner_id == planner_id:
             planner = [own]
         if not planner:
-            planner = await self.services['data_svc'].locate('planners', match=dict(name='atomic', access=usable))
-        if not planner:
-            raise JsonHttpBadRequest('Choose a planner: there is none with the given id, and no default one named atomic')
+            raise JsonHttpBadRequest('Choose a planner: there is ' + ('none with the given id' if planner_id else f'no default one named {DEFAULT_PLANNER}'))
         return PlannerSchema().dump(planner[0])
 
     async def _construct_and_dump_adversary(self, adversary_id: str, access: BaseWorld.Access, own: Adversary = None):
@@ -285,9 +299,9 @@ class OperationApiManager(BaseApiManager):
         if not adv and own and own.adversary_id == adversary_id:
             adv = [own]
         if not adv:
-            if adversary_id not in ('', 'ad-hoc'):
+            if adversary_id not in ('', NO_ADVERSARY):
                 raise JsonHttpBadRequest('Choose an adversary: there is none with the given id')
-            adv = Adversary.load(dict(adversary_id='ad-hoc', name='ad-hoc', description='an empty adversary profile',
+            adv = Adversary.load(dict(adversary_id=NO_ADVERSARY, name=NO_ADVERSARY, description='an empty adversary profile',
                                       atomic_ordering=[]))
         else:
             adv = adv[0]
@@ -295,13 +309,12 @@ class OperationApiManager(BaseApiManager):
 
     async def _construct_and_dump_source(self, source_id: str, access: BaseWorld.Access, own: Source = None):
         usable = (access, self.Access.APP)
-        source = await self.services['data_svc'].locate('sources', match=dict(id=source_id, access=usable))
+        match = dict(id=source_id) if source_id else dict(name=DEFAULT_SOURCE)
+        source = await self.services['data_svc'].locate('sources', match=dict(match, access=usable))
         if not source and own and own.id == source_id:
             source = [own]
         if not source:
-            source = (await self.services['data_svc'].locate('sources', match=dict(name='basic', access=usable)))
-        if not source:
-            raise JsonHttpBadRequest('Choose a fact source: there is none with the given id, and no default one named basic')
+            raise JsonHttpBadRequest('Choose a fact source: there is ' + ('none with the given id' if source_id else f'no default one named {DEFAULT_SOURCE}'))
         return SourceSchema().dump(source[0])
 
     async def validate_operation_state(self, data: dict, existing: Operation = None):

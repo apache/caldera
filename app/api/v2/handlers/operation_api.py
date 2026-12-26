@@ -22,7 +22,7 @@ from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.managers.fact_api_manager import FactApiManager
-from app.api.v2.managers.operation_api_manager import OperationApiManager
+from app.api.v2.managers.operation_api_manager import DEFAULT_PLANNER, DEFAULT_SOURCE, NO_ADVERSARY, OperationApiManager
 from app.api.v2.responses import JsonHttpNotFound
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
 from app.api.v2.schemas.link_result_schema import LinkResultSchema
@@ -116,8 +116,10 @@ class OperationApi(BaseObjectApi):
                                       '`OperationSchema`. Required schema fields are as follows: "name", '
                                       '"adversary.adversary_id", "planner.id", and "source.id". An operation is '
                                       'refused if its adversary does not exist, or if the objective of the adversary '
-                                      'does not exist or cannot be read. Without an id of an adversary, or with '
-                                      '"ad-hoc", it starts with an empty profile.')
+                                      'does not exist or cannot be read. Without an adversary, or with the id '
+                                      f'"{NO_ADVERSARY}", it starts with an empty profile. Without a planner or a source '
+                                      f'it takes the one named {DEFAULT_PLANNER} or {DEFAULT_SOURCE}. One that is given '
+                                      'without an id, or with an id that does not exist, is refused.')
     @aiohttp_apispec.request_schema(OperationSchema)
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='The response is the newly-created operation report.')
@@ -149,8 +151,9 @@ class OperationApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['operations'],
                           summary='Delete an operation by operation id',
-                          description='Delete one Caldera operation from memory based on the operation id (String '
-                                      'UUID).',
+                          description='Delete one Caldera operation based on the operation id (String UUID), with the '
+                                      'results of its commands, the facts that it has learned, and a fact source '
+                                      'with the id of the operation.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',
@@ -161,10 +164,11 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='There is an empty response from a successful delete request.')
     async def delete_operation(self, request: web.Request):
-        await self.delete_object(request)
+        operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
-        await self._fact_api_manager.delete_facts(dict(source=request.match_info.get('id')), access)
-        await self._fact_api_manager.delete_relationships(dict(origin=request.match_info.get('id')), access)
+        await self._api_manager.delete_operation(operation_id, access)
+        await self._fact_api_manager.delete_facts(dict(source=operation_id), access)
+        await self._fact_api_manager.delete_relationships(dict(origin=operation_id), access)
         await self.save_state()
         return web.HTTPNoContent()
 

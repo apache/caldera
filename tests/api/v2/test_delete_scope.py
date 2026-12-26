@@ -20,7 +20,7 @@
 The ways to delete come from the app: the DELETE routes of the v2 API and the delete methods of the rest service, so a
 new one is tested without a change here. The objects have ids that are easily mistaken for each other, and each object,
 file, link, fact and relationship that is stored has to be the same after a delete, unless it belongs to what was
-deleted. The tables hold what the app cannot tell:
+deleted. Two ways to delete the same kind of object take the same things away. The tables hold what the app cannot tell:
 
 - FILES, OBJECTS: how to make an object of each kind.
 - WITH_KNOWLEDGE: the kinds of objects whose facts and relationships are deleted with them.
@@ -72,6 +72,7 @@ CONF = os.path.join(os.path.dirname(os.path.abspath(inspect.getfile(BaseWorld)))
 DELETED = ('one', 'o ne')
 OTHERS = ('one-2', 'not-one', 'o_ne')
 OF_THE_OTHER_TEAM = 'not-one'
+OF_ANOTHER_OWNER = 'o ne'  # the fact source with the id of this operation does not belong to it
 WITHOUT_AN_OBJECT = (WILDCARD_STRING, 'notes')
 
 # kind: (class, content of its file)
@@ -105,6 +106,8 @@ BY_CRITERIA = [route for route in ROUTES if route.startswith('DELETE ') and '{' 
 BY_ID.update({name: _plural(name[len('delete_'):]) for name, _ in inspect.getmembers(RestService, inspect.isfunction)
               if name.startswith('delete_')})
 CASES = {'%s %s' % (way, name): (way, name) for way in BY_ID for name in DELETED}
+SEVERAL_WAYS = sorted({kind for kind in BY_ID.values() if list(BY_ID.values()).count(kind) > 1})
+SAME_OWNER = [name for name in (*DELETED, *OTHERS) if name not in (OF_THE_OTHER_TEAM, OF_ANOTHER_OWNER)][:2]
 
 
 def _object_id(kind, name):
@@ -138,6 +141,9 @@ class Stored:
                 await self._store(kind, _object_id(kind, name), access)
             for source in {_object_id(kind, name) for kind in (*FILES, *OBJECTS)}:
                 await self._learn(source, access)
+            source = Source(id=_object_id('operations', name), name='facts of ' + name)
+            source.access = Access.APP if name == OF_ANOTHER_OWNER else access
+            await self.data_svc.store(source)
         for source in WITHOUT_AN_OBJECT:
             await self._learn(source, Access.APP)
         await self.data_svc.create_or_update_everything_adversary()
@@ -213,6 +219,8 @@ class Stored:
                 ('file', 'data/facts/%s.yml' % object_id)}
         if kind in WITH_KNOWLEDGE:
             also |= {('facts', object_id), ('relationships', object_id)}
+        if kind == 'operations' and name != OF_ANOTHER_OWNER:
+            own.add(('sources', object_id))  # it has the id of the operation
         return own, also
 
 
@@ -238,7 +246,7 @@ class TestDeleteScope:
         assert deleted - set(ID_PROPERTIES) == {'payloads'}
         assert {*FILES, *OBJECTS, *WITH_KNOWLEDGE} <= set(ID_PROPERTIES)
         assert set(CHANGED_WITH) <= set(BY_ID)
-        assert len(BY_ID) >= 11 and len(BY_CRITERIA) >= 2
+        assert len(BY_ID) >= 11 and len(BY_CRITERIA) >= 2 and len(SEVERAL_WAYS) >= 4
 
     async def test_every_object_is_stored(self, stored):
         everything = await stored.everything()
@@ -255,13 +263,7 @@ class TestDeleteScope:
         kind = BY_ID[way]
         own, also = stored.belongs_to(kind, name)
         before = await stored.everything()
-        if way.startswith('DELETE '):
-            deleted_id = _object_id(kind, name) if kind in ID_PROPERTIES else name + '.yml'
-            client = await aiohttp_client(stored.app_svc.application)
-            answer = await client.delete('/api/v2' + re.sub(r'{\w+}', deleted_id, way.split()[1]))
-            assert answer.status == HTTPStatus.NO_CONTENT
-        else:
-            await getattr(stored.rest_svc, way)({ID_PROPERTIES[kind]: _object_id(kind, name)}, dict(access=stored.access))
+        await self._delete(stored, aiohttp_client, way, name)
         after = await stored.everything()
         gone = set(before) - set(after)
         changed = {key for key in set(before) & set(after) if before[key] != after[key]}
@@ -270,6 +272,28 @@ class TestDeleteScope:
         assert own <= gone
         if way.startswith('DELETE '):
             assert {key for key in also if key[0] in ('facts', 'relationships')} <= gone
+
+    @staticmethod
+    async def _delete(stored, aiohttp_client, way, name):
+        kind = BY_ID[way]
+        if way.startswith('DELETE '):
+            deleted_id = _object_id(kind, name) if kind in ID_PROPERTIES else name + '.yml'
+            client = await aiohttp_client(stored.app_svc.application)
+            answer = await client.delete('/api/v2' + re.sub(r'{\w+}', deleted_id, way.split()[1]))
+            assert answer.status == HTTPStatus.NO_CONTENT
+        else:
+            await getattr(stored.rest_svc, way)({ID_PROPERTIES[kind]: _object_id(kind, name)}, dict(access=stored.access))
+
+    @pytest.mark.parametrize('kind', SEVERAL_WAYS)
+    async def test_every_way_takes_the_same_things_away(self, stored, aiohttp_client, kind):
+        """Each way deletes another object. What is gone then differs only in the name."""
+        ways, gone = [way for way in BY_ID if BY_ID[way] == kind], {}
+        for way, name in zip(ways, SAME_OWNER, strict=True):
+            before = await stored.everything()
+            await self._delete(stored, aiohttp_client, way, name)
+            assert ('sources', _object_id('operations', name)) in before
+            gone[way] = {(what, key.replace(name, '<name>')) for what, key in set(before) - set(await stored.everything())}
+        assert len(gone) > 1 and len({frozenset(things) for things in gone.values()}) == 1, gone
 
     @pytest.mark.parametrize('route', BY_CRITERIA)
     async def test_delete_by_criteria(self, stored, aiohttp_client, route):

@@ -46,6 +46,8 @@ STORED = 'stored'  # the id of the objects that the tests of the API have
 # Valid values that a field does not tell. If one is no longer valid, the example of its schema is refused, which the tests see.
 EXAMPLES = {
     ('AbilitySchema', 'privilege'): 'User',
+    ('AgentLinkRequestSchema', 'ability_id'): STORED,
+    ('AgentLinkRequestSchema', 'obfuscator'): 'plain-text',
     ('ConfigUpdateSchema', 'prop'): 'ability_refresh',
     ('ConfigUpdateSchema', 'value'): '60',
     ('ExecutorSchema', 'name'): 'sh',
@@ -54,6 +56,8 @@ EXAMPLES = {
     ('OperationSchema', 'adversary'): dict(adversary_id=STORED),  # The other parts of an object inside another one are made too.
     ('OperationSchema', 'jitter'): '2/8',
     ('OperationSchema', 'obfuscator'): 'plain-text',
+    ('OperationSchema', 'planner'): dict(id=STORED),
+    ('OperationSchema', 'source'): dict(id=STORED),
     ('OperationSchema', 'state'): Operation.States.RUNNING.value,
     ('StepMetadataSchema', 'executor_facts'): {STEP_PLATFORMS[0]: [dict(trait='trait', value='value')]},
 }

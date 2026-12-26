@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 from http import HTTPStatus
 
 import pytest
@@ -22,13 +23,15 @@ import pytest
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_goal import Goal
+from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
 REFUSED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND)
 
 # The object of the test data behind each route that has reading routes below it: collection, values for the path.
-OBJECTS = {'/api/v2/operations/{id}': ('operations', dict(id='123', link_id='456', paw='123'))}
+OBJECTS = {'/api/v2/operations/{id}': ('operations', dict(id='123', link_id='456', paw='123')),
+           '/api/v2/agents/{paw}': ('agents', dict(paw='123', link_id='of the agent'))}
 
 
 def reading_routes_below_objects(app):
@@ -40,14 +43,21 @@ def reading_routes_below_objects(app):
                      and (route.method == 'GET' or route.handler.__name__.startswith('get_'))] for parent in parents}
 
 
-@pytest.mark.usefixtures('setup_operations_api_test')
+@pytest.fixture
+def agent_with_a_link(setup_operations_api_test, active_link):
+    """An agent that got a command without an operation."""
+    agent, = BaseService.get_service('data_svc').ram['agents']
+    agent.links = [Link.load(dict(active_link, id='of the agent'))]
+
+
+@pytest.mark.usefixtures('agent_with_a_link')
 class TestAccessBelowObjects:
 
     async def test_a_route_below_an_object_refuses_whom_the_object_refuses(self, api_v2_client):
         """Who may not read an object may not read a part of it either, and who may read it gets its parts."""
         routes = {parent: below for parent, below in reading_routes_below_objects(api_v2_client.app).items() if below}
         assert set(routes) == set(OBJECTS), 'Add an object of the test data for the new route'
-        assert sum(len(below) for below in routes.values()) >= 8
+        assert sum(len(below) for below in routes.values()) >= 9
         different, answers = [], set()
         for parent, below in routes.items():
             collection, path_values = OBJECTS[parent]
@@ -83,5 +93,5 @@ class TestAccessBelowObjects:
     async def test_an_unknown_object_has_nothing_below_it(self, api_v2_client, api_cookies):
         for parent, below in reading_routes_below_objects(api_v2_client.app).items():
             for path, method in below:
-                url = path.format(**dict(OBJECTS[parent][1], id='999'))
+                url = path.format(**dict(OBJECTS[parent][1], **{re.search('{(.*)}', parent)[1]: '999'}))
                 assert (await api_v2_client.request(method, url, cookies=api_cookies)).status == HTTPStatus.NOT_FOUND, url
