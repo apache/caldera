@@ -334,8 +334,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                                                technique_name=step.ability.technique_name,
                                                technique_id=step.ability.technique_id))
                 if output and step.output:
-                    results = self.decode_bytes(file_svc.read_result_file(step.unique))
-                    step_report['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
+                    step_report['output'] = self._read_output(step, file_svc)
                 if step.agent_reported_time:
                     step_report['agent_reported_time'] = step.agent_reported_time.strftime(self.TIME_FORMAT)
                 agents_steps.setdefault(step.paw, {'steps': []})['steps'].append(step_report)
@@ -400,11 +399,21 @@ class Operation(FirstClassObjectInterface, BaseObject):
                           operation_metadata=self._get_operation_metadata_for_event_log(),
                           attack_metadata=self._get_attack_metadata_for_event_log(link.ability))
         if output and link.output:
-            results = self.decode_bytes(file_svc.read_result_file(link.unique))
-            event_dict['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
+            event_dict['output'] = self._read_output(link, file_svc)
         if link.agent_reported_time:
             event_dict['agent_reported_time'] = link.agent_reported_time.strftime(self.TIME_FORMAT)
         return event_dict
+
+    def _read_output(self, link, file_svc):
+        """The saved output of a link, each text on one line. It is empty if its file is gone."""
+        try:
+            results = json.loads(self.decode_bytes(file_svc.read_result_file(link.unique)))
+        except FileNotFoundError:
+            return dict(stdout='', stderr='', exit_code='')
+        if not isinstance(results, dict):
+            return results
+        return {name: value.replace('\r\n', '').replace('\n', '') if isinstance(value, str) else value
+                for name, value in results.items()}
 
     async def _init_source(self):
         # seed knowledge_svc with source facts
