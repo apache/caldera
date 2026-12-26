@@ -93,7 +93,7 @@ RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && \
 RUN pip3 install --break-system-packages --no-cache-dir -r requirements.txt
 
 # Install the fieldmanual plugin's requirements, which build the documentation
-RUN pip3 install --break-system-packages --no-cache-dir -r plugins/fieldmanual/requirements.txt
+RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: -r plugins/fieldmanual/requirements.txt
 
 # Install lxml for the debrief plugin. svglib is LGPL 3.0, so it is left out.
 RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: lxml==6.2.1
