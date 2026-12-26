@@ -20,16 +20,23 @@ from aiohttp import web
 
 from app.api.v2.handlers.base_object_api import BaseObjectApi
 from app.api.v2.managers.agent_api_manager import AgentApiManager
+from app.api.v2.schemas.agent_link_schemas import AgentLinkRequestSchema
 from app.api.v2.schemas.deploy_command_schemas import DeployCommandsSchema
 from app.api.v2.schemas.base_schemas import BaseGetAllQuerySchema, BaseGetOneQuerySchema
+from app.api.v2.schemas.link_result_schema import LinkResultSchema
 from app.objects.c_agent import Agent, AgentSchema
+from app.objects.secondclass.c_link import LinkSchema
+
+PAW_AND_LINK_ID = [dict(name=name, description=description, schema=dict(type='string'), required='true', **{'in': 'path'})
+                   for name, description in (('paw', 'ID (paw) of the agent that got the command'), ('link_id', 'ID of the link'))]
 
 
 class AgentApi(BaseObjectApi):
     def __init__(self, services):
         super().__init__(description='agent', obj_class=Agent, schema=AgentSchema, ram_key='agents',
                          id_property='paw', auth_svc=services['auth_svc'])
-        self._api_manager = AgentApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
+        self._api_manager = AgentApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'],
+                                            rest_svc=services['rest_svc'], planning_svc=services['planning_svc'])
 
     def add_routes(self, app: web.Application):
         router = app.router
@@ -40,6 +47,9 @@ class AgentApi(BaseObjectApi):
         router.add_patch('/agents/{paw}', self.update_agent)
         router.add_put('/agents/{paw}', self.create_or_update_agent)
         router.add_delete('/agents/{paw}', self.delete_agent)
+        router.add_post('/agents/{paw}/links', self.create_agent_links)
+        router.add_get('/agents/{paw}/links/{link_id}/result', self.get_agent_link_result)
+        router.add_patch('/agents/{paw}/links/{link_id}', self.update_agent_link)
 
         router.add_get('/deploy_commands', self.get_deploy_commands)
         router.add_get('/deploy_commands/{ability_id}', self.get_deploy_commands_for_ability)
@@ -146,6 +156,46 @@ class AgentApi(BaseObjectApi):
     async def delete_agent(self, request: web.Request):
         await self.delete_object(request)
         return web.HTTPNoContent()
+
+    @aiohttp_apispec.docs(tags=['agents'],
+                          summary="Give an Agent the commands of an Ability",
+                          description="Give an agent the commands of one ability without an operation. The agent gets them with its "
+                                      "next beacon. An ability whose command has variables needs a fact for each of them. If the "
+                                      "agent cannot get a command, the answer is an error that says why.",
+                          parameters=PAW_AND_LINK_ID[:1])
+    @aiohttp_apispec.request_schema(AgentLinkRequestSchema)
+    @aiohttp_apispec.response_schema(LinkSchema(many=True, partial=True), description="The links that the agent got.")
+    async def create_agent_links(self, request: web.Request):
+        access = await self.get_request_permissions(request)
+        data = await self.parse_json_body(request, AgentLinkRequestSchema())
+        links = await self._api_manager.create_agent_links(request.match_info['paw'], data, access)
+        await self.save_state()
+        return web.json_response(links)
+
+    @aiohttp_apispec.docs(tags=['agents'],
+                          summary="Retrieve the result of a command of an Agent",
+                          description="Retrieve a link that the agent got without an operation, and its result. The result of a "
+                                      "link of an operation is at `/operations/{id}/links/{link_id}/result`.",
+                          parameters=PAW_AND_LINK_ID)
+    @aiohttp_apispec.response_schema(LinkResultSchema(), description="The link and its result, which is empty without an output.")
+    async def get_agent_link_result(self, request: web.Request):
+        access = await self.get_request_permissions(request)
+        result = await self._api_manager.get_agent_link_result(request.match_info['paw'], request.match_info['link_id'], access)
+        return web.json_response(result)
+
+    @aiohttp_apispec.docs(tags=['agents'],
+                          summary="Update a command of an Agent",
+                          description="Update the `status` (Integer) of a link that the agent got without an operation, or its "
+                                      "`command` (String, as plain text) as long as the agent has not collected it.",
+                          parameters=PAW_AND_LINK_ID)
+    @aiohttp_apispec.request_schema(LinkSchema(partial=True, only=['command', 'status']))
+    @aiohttp_apispec.response_schema(LinkSchema, description="The updated link.")
+    async def update_agent_link(self, request: web.Request):
+        access = await self.get_request_permissions(request)
+        link = await self._api_manager.update_agent_link(request.match_info['paw'], request.match_info['link_id'], await request.json(),
+                                                         access, await self._auth_svc.get_requester(request))
+        await self.save_state()
+        return web.json_response(link)
 
     @aiohttp_apispec.docs(tags=['agents'],
                           summary="Retrieve deploy commands",

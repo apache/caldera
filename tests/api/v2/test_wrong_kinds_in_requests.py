@@ -43,6 +43,15 @@ from tests.stopped_clock import half_a_day_later, stopped_clock
 from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
 
 
+def make_agent():
+    """An agent with a command that it has not taken yet."""
+    agent = Agent(paw=STORED, sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux')
+    link = Link(id=STORED, paw=STORED, command='cnVu', ability=OBJECTS['abilities'](), executor=Executor(name='sh', platform='linux', command='run'))
+    link.access = BaseWorld.Access.RED
+    agent.links = [link]
+    return agent
+
+
 def make_operation():
     """An operation with a command that an agent has taken."""
     link = Link(id=STORED, paw=STORED, command='cnVu', ability=OBJECTS['abilities'](), executor=Executor(name='sh', platform='linux', command='run'),
@@ -60,7 +69,7 @@ OBJECTS = dict(
     abilities=lambda: Ability(ability_id=STORED, name='old', tactic='discovery', technique_id='T1', technique_name='test',
                               executors=[Executor(name='sh', platform='linux', command='run')]),
     adversaries=lambda: Adversary(adversary_id=STORED, name='old', atomic_ordering=[STORED]),
-    agents=lambda: Agent(paw=STORED, sleep_min=1, sleep_max=2, watchdog=0, executors=['sh'], platform='linux'),
+    agents=make_agent,
     objectives=lambda: Objective(id=STORED, name='old', goals=[Goal(target='a', value='b')]),
     planners=lambda: Planner(planner_id=STORED, name='atomic', description='test', module='app.planners.atomic', params={}),
     sources=lambda: Source(id=STORED, name='basic', facts=[]),

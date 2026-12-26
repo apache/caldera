@@ -105,6 +105,8 @@ REQUESTS = {
     'DELETE /sources/{id}': None,
 }
 EXEMPT = {
+    'POST /agents/{paw}/links': 'gives a command to an agent without an operation, which no answer about changes shows',
+    'PATCH /agents/{paw}/links/{link_id}': 'changes a command that an agent got without an operation, which no answer about changes shows',
     'POST /changes': 'is what is tested here',
     'POST /operations/{id}/event-logs': 'only reads',
     'POST /operations/{id}/report': 'only reads',

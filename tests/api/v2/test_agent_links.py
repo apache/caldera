@@ -1,0 +1,301 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""An agent gets a command without an operation: a user chooses an ability, the agent takes the command, and the user reads the result.
+The routes below an agent come from the app, so a new one is tested without a change here."""
+
+import base64
+import itertools
+import json
+import pkgutil
+import re
+from http import HTTPStatus
+
+import pytest
+
+import app.obfuscators
+from app.objects.c_ability import Ability
+from app.objects.c_agent import Agent
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_link import Link
+from app.utility.base_world import BaseWorld
+from tests.api.v2.changes_page import KEYS, NAME
+
+Access = BaseWorld.Access
+STATES = Link.states.fget(None)
+AGENT = '/api/v2/agents/{paw}'
+DIRECT = 'direct-%s'  # the id of the command that the agent of each team got without an operation
+
+# A valid body for each route below an agent that takes one, and what it changes in the command that the agent has.
+BODIES = {
+    ('POST', '/links'): dict(ability_id=NAME, obfuscator='plain-text'),
+    ('PATCH', '/links/{link_id}'): dict(status=STATES['DISCARD']),
+}
+CONDITIONS = [  # What decides whether an agent gets a command: the values of each condition
+    [('linux', ['sh']), ('linux', ['bash', 'sh']), ('windows', ['psh']), ('windows', [])],  # platform and executors of the agent
+    ['User', 'Elevated'],  # its rights
+    [[], [('linux', 'sh')], [('windows', 'psh'), ('darwin', 'sh')]],  # what the ability has a command for
+    [None, 'Elevated'],  # the rights that it needs
+    ['', 'id', 'id #{a.b}', 'id #{a.b} #{c.d}'],  # its command
+    [[], [('a.b', 'one')], [('a.b', 'one'), ('c.d', 'two')]],  # the facts in the request
+]
+
+
+def encode(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def decode(text):
+    return base64.b64decode(text).decode()
+
+
+def routes_below_agents(server):
+    """{(method, path below the agent): whether it takes a body}"""
+    v2, = [resource.get_info()['app'] for resource in server.client.app.router.resources() if resource.canonical == '/api/v2']
+    return {(route.method, route.resource.canonical.removeprefix(AGENT)): any(s['location'] == 'json' for s in getattr(route.handler, '__schemas__', []))
+            for route in v2.router.routes() if route.resource.canonical.startswith(AGENT + '/') and route.method != 'HEAD'}
+
+
+def give_link(server, team, link_id, **values):
+    """The agent of a team has a command, as if it got it from the old API or from v2."""
+    link = server.make_link(link_id, team)
+    link.access = Access[team.upper()]
+    for name, value in values.items():
+        setattr(link, name, value)
+    server.get('agents', team).links.append(link)
+    return link
+
+
+async def state(server):
+    facts = await server.services['knowledge_svc'].get_facts(criteria=None)
+    return json.dumps([[agent.display, [(link.display, link.plaintext_command) for link in agent.links]] for agent in server.data_svc.ram['agents']] +
+                      [operation.display for operation in server.data_svc.ram['operations']] + [fact.display for fact in facts], default=str, sort_keys=True)
+
+
+async def ask(server, method, path='/links', team='red', paw='red', link_id=DIRECT % 'red', **body):
+    path = AGENT + path
+    return await server.request(method, path.format(paw=paw, link_id=link_id), team, **(dict(json=body) if body else {}))
+
+
+async def beacon(server, paw, results=()):
+    """The agent calls -> its commands"""
+    agent = server.get('agents', paw)
+    call = dict(paw=paw, platform=agent.platform, executors=agent.executors, privilege=agent.privilege, results=results)
+    return (await server.services['contact_svc'].handle_heartbeat(**call))[1]
+
+
+@pytest.fixture
+async def agents(server):
+    """A server with an agent of each team that has a command of its own."""
+    for team in KEYS:
+        give_link(server, team, DIRECT % team)
+    await server.data_svc.store(Obfuscator(name='base64', description='', module='app.obfuscators.base64_basic'))
+    return server
+
+
+class TestRoutesBelowAnAgent:
+
+    async def test_tables_match_the_app(self, agents):
+        found = routes_below_agents(agents)
+        assert len(found) >= 3
+        assert {route for route, has_body in found.items() if has_body} == set(BODIES)
+
+    async def test_only_the_team_of_the_agent_can_use_them(self, agents):
+        """Who may not use the agent, and who names something that the agent does not have, changes nothing. The owner is answered."""
+        callers = [(dict(team='blue'), HTTPStatus.FORBIDDEN), (dict(team=None), HTTPStatus.UNAUTHORIZED), (dict(paw='nobody'), HTTPStatus.NOT_FOUND)]
+        others = [DIRECT % 'blue', 'red', 'potential-red', 'nothing']  # of the other agent, of an operation, a proposal, nothing
+        wrong, asked, before = [], 0, await state(agents)
+        for method, path in sorted(routes_below_agents(agents)):  # GET, PATCH, POST: the last one gives a new command
+            body = BODIES.get((method, path), {})
+            for caller, expected in callers + [(dict(link_id=link_id), HTTPStatus.NOT_FOUND) for link_id in others if '{link_id}' in path]:
+                status, answer = await ask(agents, method, path, **caller, **body)
+                asked += 1
+                if status != expected or not answer or await state(agents) != before:
+                    wrong.append((method, path, caller, status, answer))
+            status, answer = await ask(agents, method, path, **body)
+            if status != HTTPStatus.OK or (await state(agents) != before) != ((method, path) in BODIES):
+                wrong.append((method, path, status, answer))
+            before = await state(agents)
+        assert asked >= 17
+        assert wrong == []
+
+
+class TestGiveACommand:
+
+    async def test_the_agent_gets_it_and_the_user_its_result(self, agents):
+        facts = [dict(trait='a.b', value='one')]
+        ability = Ability(ability_id='with-value', name='with-value', tactic='discovery', executors=[Executor('sh', 'linux', command='echo #{a.b}')])
+        ability.access = Access.APP
+        await agents.data_svc.store(ability)
+        agents.get('agents', 'red').links.clear()
+        status, answer = await ask(agents, 'POST', ability_id='with-value', obfuscator='base64', facts=facts)
+        assert status == HTTPStatus.OK, answer
+        link, = agents.get('agents', 'red').links
+        assert answer == [json.loads(json.dumps(link.display))]
+        assert (link.ability.ability_id, link.paw, decode(link.plaintext_command)) == ('with-value', 'red', 'echo one')
+        path = '/links/{link_id}/result'
+        status, answer = await ask(agents, 'GET', path, link_id=link.id)
+        assert (status, answer['link']['id'], answer['result']) == (HTTPStatus.OK, link.id, '')
+        instruction, = await beacon(agents, 'red')
+        assert (instruction.id, decode(instruction.command)) == (link.id, decode(link.command)) and encode('echo one') in decode(link.command)
+        await beacon(agents, 'red', results=[dict(id=link.id, output=encode('one'), stderr='', exit_code='0', status=0, pid=1)])
+        status, answer = await ask(agents, 'GET', path, link_id=link.id)
+        assert (status, answer['link']['status'], answer['link']['id']) == (HTTPStatus.OK, STATES['SUCCESS'], link.id)
+        assert json.loads(decode(answer['result']))['stdout'] == 'one'
+
+    async def test_the_old_api_does_the_same(self, agents):
+        """Both ways of giving a command: the same links, facts and result."""
+        body, given = dict(ability_id=NAME, obfuscator='base64', facts=[dict(trait='a.b', value='one')]), []
+        agent, facts = agents.get('agents', 'red'), agents.services['knowledge_svc']
+        for method, path, more in (('POST', '/api/rest', dict(index='task', paw='red')), ('POST', AGENT.format(paw='red') + '/links', {})):
+            agent.links.clear()
+            await facts.delete_fact(criteria=dict(trait='a.b'))
+            status, answer = await agents.request(method, path, json=dict(body, **more))
+            link, = agent.links
+            shown = json.loads(json.dumps(link.display).replace(link.id, '<id>').replace(str(link.unique), '<id>'))
+            shown.pop('decide')
+            kept = [(fact.trait, fact.value, fact.source, fact.access) for fact in await facts.get_facts(criteria=dict(trait='a.b'))]
+            given.append((status, len(answer), answer[0]['id'] == link.id, shown, kept))
+        assert given[0] == given[1] and given[0][4] == [('a.b', 'one', 'red', Access.RED)]
+
+    async def test_it_is_given_or_the_answer_says_why_not(self, agents):
+        """Each combination of the conditions, with every obfuscator that Caldera has and with two that cannot be used. The agent
+        takes the command at its next call if the answer is 200, and nothing is kept if it is not."""
+        obfuscators = [module.name for module in pkgutil.iter_modules(app.obfuscators.__path__)]
+        for name, module in ((name, 'app.obfuscators.' + name) for name in (*obfuscators, 'broken')):
+            await agents.data_svc.store(Obfuscator(name=name, description='', module=module))
+        usable, tried, given, reasons, wrong = set(obfuscators), 0, 0, set(), []
+        for number, (computer, rights, places, needed, command, facts) in enumerate(itertools.product(*CONDITIONS)):
+            for obfuscator in (*obfuscators, 'broken', 'unknown') if number % 7 == 0 else ['plain_text']:
+                tried += 1
+                agents.data_svc.ram['agents'].clear()
+                agents.data_svc.ram['abilities'].clear()
+                agent = Agent(paw='red', platform=computer[0], executors=list(computer[1]), privilege=rights)
+                ability = Ability(ability_id='chosen', name='chosen', tactic='discovery', privilege=needed,
+                                  executors=[Executor(name, platform, command=command) for platform, name in places])
+                agent.access = ability.access = Access.RED
+                await agents.data_svc.store(agent)
+                await agents.data_svc.store(ability)
+                before = await state(agents)
+                status, answer = await ask(agents, 'POST', ability_id='chosen', obfuscator=obfuscator, facts=[dict(trait=t, value=v) for t, v in facts])
+                possible = bool(command and any(p == computer[0] and name in computer[1] for p, name in places) and (not needed or rights == needed) and
+                                set(re.findall('#{(.*?)}', command)) <= {trait for trait, _ in facts} and obfuscator in usable)
+                case = (computer, rights, places, needed, command, facts, obfuscator, status, answer)
+                if status != (HTTPStatus.OK if possible else HTTPStatus.BAD_REQUEST):
+                    wrong.append(case)
+                elif possible:
+                    given += 1
+                    taken = await beacon(agents, 'red')
+                    if not taken or [link['id'] for link in answer] != [instruction.id for instruction in taken]:
+                        wrong.append(case)
+                else:
+                    reasons.add(answer['error'])
+                    if not answer['error'] or await state(agents) != before:
+                        wrong.append(case)
+        assert tried >= 800 and given >= 40 and len(reasons) >= 8, (tried, given, reasons)
+        assert not wrong, '%d of %d\n%s' % (len(wrong), tried, '\n'.join(map(str, wrong[:20])))
+
+    @pytest.mark.parametrize('owner, status', [(Access.RED, HTTPStatus.OK), (Access.APP, HTTPStatus.OK), (Access.BLUE, HTTPStatus.BAD_REQUEST),
+                                               (Access.HIDDEN, HTTPStatus.BAD_REQUEST)])
+    async def test_an_ability_of_somebody_else(self, agents, owner, status):
+        agents.data_svc.ram['abilities'][0].access = owner
+        before = await state(agents)
+        answered, answer = await ask(agents, 'POST', **BODIES['POST', '/links'])
+        assert answered == status and (await state(agents) != before) == (status == HTTPStatus.OK)
+        if status != HTTPStatus.OK:
+            assert answer == await self._answer_for_no_ability(agents)
+
+    @staticmethod
+    async def _answer_for_no_ability(agents):
+        return (await ask(agents, 'POST', ability_id='nothing', obfuscator='plain-text'))[1]
+
+    @pytest.mark.parametrize('body, field', [
+        (dict(obfuscator='plain-text'), 'ability_id'), (dict(ability_id=NAME), 'obfuscator'), (dict(BODIES['POST', '/links'], unknown='text'), 'unknown'),
+        (dict(BODIES['POST', '/links'], facts='text'), 'facts')])
+    async def test_a_field_that_is_missing_or_wrong_is_named(self, agents, body, field):
+        before = await state(agents)
+        status, answer = await ask(agents, 'POST', **body)
+        assert status == HTTPStatus.UNPROCESSABLE_ENTITY and list(answer['json']) == [field] and await state(agents) == before
+
+
+class TestChangeACommand:
+
+    PATH = '/links/{link_id}'
+
+    async def test_a_command_that_waits(self, agents):
+        """The agent takes the new command."""
+        link = agents.get('agents', 'red').links[0]
+        status, answer = await ask(agents, 'PATCH', self.PATH, command='whoami')
+        assert (status, answer) == (HTTPStatus.OK, json.loads(json.dumps(link.display)))
+        assert (link.command, link.plaintext_command, link.status) == (encode('whoami'), encode('whoami'), STATES['EXECUTE'])
+        instruction, = await beacon(agents, 'red')
+        assert decode(instruction.command) == 'whoami'
+
+    async def test_a_command_that_nobody_wants(self, agents):
+        """The agent does not take it, and it is known who has decided that."""
+        link = agents.get('agents', 'red').links[0]
+        assert (await ask(agents, 'PATCH', self.PATH, status=STATES['DISCARD']))[0] == HTTPStatus.OK
+        assert link.status == STATES['DISCARD'] and await beacon(agents, 'red') == []
+        assert link.decision['state'] == 'discarded' and link.decision.keys() > {'state'}
+
+    @pytest.mark.parametrize('name', STATES)
+    async def test_every_status(self, agents, name):
+        """Each one is taken over. A command that has ended or is discarded stays as it is."""
+        link = agents.get('agents', 'red').links[0]
+        assert (await ask(agents, 'PATCH', self.PATH, status=STATES[name]))[0] == HTTPStatus.OK and link.status == STATES[name]
+        before, ended = await state(agents), name in ('DISCARD', 'ERROR', 'HIGH_VIZ', 'SUCCESS', 'TIMEOUT')
+        status, answer = await ask(agents, 'PATCH', self.PATH, status=STATES['EXECUTE'], command='whoami')
+        assert (status, 'error' in answer, await state(agents) == before) == (HTTPStatus.FORBIDDEN if ended else HTTPStatus.OK, ended, ended)
+
+    @pytest.mark.parametrize('body, status', [
+        (dict(status=99), HTTPStatus.BAD_REQUEST), (dict(status='text'), HTTPStatus.UNPROCESSABLE_ENTITY), (dict(command=''), HTTPStatus.BAD_REQUEST),
+        (dict(command=['text']), HTTPStatus.UNPROCESSABLE_ENTITY), (dict(status=99, command='whoami'), HTTPStatus.BAD_REQUEST)])
+    async def test_a_wrong_value(self, agents, body, status):
+        before = await state(agents)
+        assert (await agents.request('PATCH', (AGENT + self.PATH).format(paw='red', link_id=DIRECT % 'red'), json=body))[0] == status
+        assert await state(agents) == before
+
+    async def test_a_command_that_the_agent_has(self, agents):
+        """Another text would not be what runs. Its status can still be changed, and so can the same text be sent again."""
+        link = agents.get('agents', 'red').links[0]
+        await beacon(agents, 'red')
+        assert link.collect
+        before = await state(agents)
+        assert (await ask(agents, 'PATCH', self.PATH, command='whoami'))[0] == HTTPStatus.FORBIDDEN and await state(agents) == before
+        assert (await ask(agents, 'PATCH', self.PATH, command='id red', status=STATES['DISCARD']))[0] == HTTPStatus.OK
+        assert link.status == STATES['DISCARD']
+
+
+class TestSeveralOwners:
+    """The same command, or another one with its id, can be in an operation. Everybody who has it decides, as in the old API."""
+
+    @pytest.mark.parametrize('same', [True, False], ids=['the same command', 'another one with its id'])
+    @pytest.mark.parametrize('owner', [Access.RED, Access.BLUE])
+    async def test_an_operation_has_it_too(self, agents, owner, same):
+        link, operation = agents.get('agents', 'red').links[0], agents.get('operations', 'red')
+        operation.access = owner
+        operation.chain.append(link if same else agents.make_link(link.id, 'red'))
+        before, expected = await state(agents), HTTPStatus.OK if owner == Access.RED else HTTPStatus.FORBIDDEN
+        for method, path in sorted(route for route in routes_below_agents(agents) if '{link_id}' in route[1]):
+            status, answer = await ask(agents, method, path, **BODIES.get((method, path), {}))
+            assert status == expected, answer
+            assert expected == HTTPStatus.OK or answer['error'] and await state(agents) == before
+
+    async def test_a_number_as_id(self, agents):
+        """The commands of an old saved state can have one."""
+        agents.get('agents', 'red').links[0].id = 654321
+        assert (await ask(agents, 'GET', '/links/{link_id}/result', link_id='654321'))[0] == HTTPStatus.OK
