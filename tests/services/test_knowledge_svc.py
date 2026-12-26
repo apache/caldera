@@ -1,3 +1,5 @@
+import os
+
 from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
@@ -145,3 +147,16 @@ class TestKnowledgeService:
         assert type_1 == OriginType.LEARNED
         assert type_2 == OriginType.LEARNED
         assert type_3 == OriginType.SEEDED
+
+    async def test_restore_state_keeps_constraints(self, data_svc, file_svc, knowledge_svc, fire_event_mock, monkeypatch):
+        path = os.path.join('data', 'fact_store_test')
+        monkeypatch.setattr('app.utility.base_knowledge_svc.FACT_STORE_PATH', path)
+        await knowledge_svc.add_fact(Fact(trait='stest', value='sdemo'), constraints=dict(test_field='test_value'))
+        try:
+            await knowledge_svc.save_state()
+            await knowledge_svc.restore_state()
+        finally:
+            os.remove(path)
+        module = knowledge_svc._KnowledgeService__loaded_knowledge_module
+        fact = (await knowledge_svc.get_facts(dict(trait='stest')))[0]
+        assert module.fact_ram['constraints'] == {fact._knowledge_id: dict(test_field='test_value')}
