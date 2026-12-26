@@ -406,8 +406,7 @@ class BasePlanningService(BaseService):
             trait_match = re.search(self.re_trait, limit)
             limit_definitions = re.search(self.re_index, limit)
             if not (trait_match and limit_definitions):
-                # The loose matcher caught a '#{...]}' region that is not a
-                # '#{trait[filters(...)]}' limit (e.g. a bracket in the command itself):
+                # Not a '#{trait[filters(...)]}' limit (e.g. a bracket in the command itself):
                 # there is nothing to trim, so leave the command alone.
                 continue
             limited = pickle.loads(pickle.dumps(facts))     # nosec

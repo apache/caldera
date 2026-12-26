@@ -669,12 +669,11 @@ class TestPlanningService:
         assert any('/tmp' in c and c.endswith(']}') for c in variants), 'the trailing brackets were lost'
 
     async def test_trim_by_limit_never_crashes_on_non_filter_brackets(self):
-        """Type test: a '#{...]}' region that the loose matcher catches but that is NOT a
-        well-formed '#{trait[filters(...)]}' limit must be left alone, with no regex group()
-        dereferenced before its match is confirmed.
+        """Type test: a '#{...]}' region that is NOT a well-formed '#{trait[filters(...)]}' limit
+        must be left alone, with no regex group() dereferenced before its match is confirmed.
 
-        Subjects are derived from the planner's own regexes (re_limited / re_trait / re_index),
-        not from the one reported command, so the rule covers both dereference sites.
+        Subjects are every such region of the commands below, whether or not the planner's own
+        pattern for a limit (re_limited) finds it, so the rule covers both dereference sites.
         """
         svc = BasePlanningService()
         facts = [Fact(trait='host.file.path', value='/tmp/x'), Fact(trait='host.dir', value='/tmp')]
@@ -684,11 +683,11 @@ class TestPlanningService:
                         and re.search(BasePlanningService.re_index, span))
 
         def spans_of(command):
-            return re.findall(BasePlanningService.re_limited, command)
+            return re.findall(r'#{.*\]}', command)
 
         # Structural pieces the parser cares about: traits, a stray bracket from the command
         # itself, malformed/empty filter blocks, and a real '[filters(...)]' block with no
-        # trait in front of it. Each template ends in ']}' so the loose matcher catches it,
+        # trait in front of it. Each template ends in ']}' like a limit does,
         # but none of these is a well-formed fact limit.
         inner = ['', 'host.dir', 'host.file.path', "$_.Split('.')[0]", '[0]',
                  '[filters()]', '[notfilters(max=3)]', '[max=3]',
