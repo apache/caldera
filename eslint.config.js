@@ -38,6 +38,7 @@ module.exports = [
             globals: {
                 ...globals.browser,
                 ...globals.jquery,
+                bulmaToast: 'readonly',
                 ...Object.fromEntries(shared.map((name) => [name, 'readonly'])),
             },
         },
