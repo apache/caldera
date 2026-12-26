@@ -1,0 +1,173 @@
+{
+ "release": "5.3.0",
+ "commit": "b24f6e7a99cab19cbf417009bda9b9c6c81abc31",
+ "actions": [
+  "DELETE agents",
+  "DELETE operations",
+  "DELETE abilities",
+  "DELETE adversaries",
+  "PUT adversaries",
+  "PUT abilities",
+  "PUT sources",
+  "PUT objectives",
+  "PUT planners",
+  "PUT agents",
+  "PUT chain",
+  "PUT operations",
+  "PUT schedule",
+  "PUT link",
+  "PUT manual_command",
+  "POST operation_report",
+  "POST result",
+  "POST contact",
+  "POST configuration",
+  "POST link",
+  "POST operation",
+  "POST task",
+  "POST agent_configuration",
+  "POST exfil_files"
+ ],
+ "core": [
+  "GET /",
+  "GET /advanced/configurations",
+  "GET /advanced/contacts",
+  "GET /advanced/exfills",
+  "GET /advanced/obfuscators",
+  "GET /advanced/objectives",
+  "GET /advanced/planners",
+  "GET /advanced/sources",
+  "GET /api/docs",
+  "GET /api/docs/swagger.json",
+  "* /api/rest",
+  "GET /api/{index}",
+  "GET /assets",
+  "POST /beacon",
+  "GET /campaign/abilities",
+  "GET /campaign/adversaries",
+  "GET /campaign/agents",
+  "GET /campaign/operations",
+  "POST /enter",
+  "* /file/download",
+  "GET /file/download_exfil",
+  "POST /file/upload",
+  "GET /gui",
+  "POST /logout",
+  "GET /static/swagger",
+  "* /weather",
+  "GET /{tail}"
+ ],
+ "kinds": [
+  "abilities",
+  "adversaries",
+  "agents",
+  "data_encoders",
+  "obfuscators",
+  "objectives",
+  "operations",
+  "planners",
+  "plugins",
+  "schedules",
+  "sources"
+ ],
+ "plugins": {
+  "access": [
+   "GET /access",
+   "GET /plugin/access/gui",
+   "POST /plugin/access/exploit",
+   "POST /plugin/access/abilities",
+   "POST /plugin/access/executor"
+  ],
+  "builder": [
+   "GET /plugin/builder/gui",
+   "GET /plugin/builder/environment"
+  ],
+  "compass": [
+   "POST /plugin/compass/layer",
+   "POST /plugin/compass/adversary",
+   "GET /plugin/compass/gui"
+  ],
+  "debrief": [
+   "GET /debrief",
+   "GET /logodebrief",
+   "GET /plugin/debrief/gui",
+   "POST /plugin/debrief/report",
+   "* /plugin/debrief/graph",
+   "POST /plugin/debrief/pdf",
+   "POST /plugin/debrief/json",
+   "GET /plugin/debrief/logos",
+   "GET /plugin/debrief/sections",
+   "POST /plugin/debrief/logo"
+  ],
+  "emu": [
+   "POST /plugins/emu/beacons",
+   "GET /plugin/emu/gui"
+  ],
+  "fieldmanual": [
+   "GET /plugin/fieldmanual/gui",
+   "GET /docs"
+  ],
+  "gameboard": [
+   "GET /plugin/gameboard/gui",
+   "GET /plugin/gameboard/ops",
+   "POST /plugin/gameboard/pieces",
+   "POST /plugin/gameboard/pin",
+   "POST /plugin/gameboard/analytic",
+   "POST /plugin/gameboard/detection"
+  ],
+  "human": [
+   "GET /plugin/human/gui",
+   "* /plugin/human/api",
+   "GET /plugin/human/workflows",
+   "GET /plugin/human/humans",
+   "GET /human"
+  ],
+  "manx": [
+   "GET /manx",
+   "GET /plugin/manx/gui",
+   "GET /plugin/manx/sessions",
+   "POST /plugin/manx/sessions",
+   "POST /plugin/manx/history",
+   "POST /plugin/manx/ability"
+  ],
+  "response": [
+   "GET /plugin/responder/gui",
+   "POST /plugin/responder/update",
+   "GET /plugin/responder/adversaries",
+   "GET /plugin/responder/abilities"
+  ],
+  "sandcat": [
+   "GET /sandcat",
+   "GET /plugin/sandcat/gui"
+  ],
+  "ssl": [
+   "GET /plugin/ssl/gui"
+  ],
+  "stockpile": [
+   "GET /plugin/stockpile/gui"
+  ],
+  "training": [
+   "GET /plugin/training/assets",
+   "GET /plugin/training/gui",
+   "GET /plugin/training/certs",
+   "POST /plugin/training/flags",
+   "POST /plugin/training/reset_flag",
+   "GET /plugin/training/solution-guides/certificates/{cert_name}/badges/{badge_name}/flags/{flag_name}",
+   "GET /plugin/training/solution-guides/certificates/{cert_name}"
+  ]
+ },
+ "kinds_of_plugins": {
+  "human": [
+   "humans",
+   "workflows"
+  ],
+  "manx": [
+   "sessions"
+  ],
+  "response": [
+   "processtrees"
+  ],
+  "training": [
+   "certifications"
+  ]
+ }
+}
