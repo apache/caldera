@@ -125,7 +125,7 @@ async def test_a_plugin_answers_only_below_its_own_name(server, demo):
 async def test_a_plugin_takes_no_request_that_core_answers(server, demo):
     routes = {(route.method, '/api/v2' + re.sub(r'{\w+[^/]*}', 'demo', route.resource.canonical))
               for route in make_app(mock.MagicMock()).router.routes()}
-    assert len(routes) >= 127 and ('POST', demo.place + '/reload') in routes
+    assert len(routes) >= 135 and ('POST', demo.place + '/reload') in routes
 
     async def enable(services):
         for path in {address for _, address in routes} | {demo.place + '/own'}:
