@@ -16,7 +16,8 @@
 # under the License.
 
 """A user's login counts for a change only when a page of this server sends it. The routes come from the running app, so a
-new one is checked without a change here. A program with an API key or without a page can send changes too."""
+new one is checked without a change here; a plugin with the route PLUGIN_ROUTE, which has the login check for plugins, is on too.
+A program with an API key or without a page can send changes too."""
 
 import logging
 import re
@@ -28,7 +29,7 @@ import pytest
 from aiohttp import web
 from aiohttp_security import SessionIdentityPolicy
 
-from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY, LoginPolicy
+from app.service.auth_svc import COOKIE_SESSION, HEADER_API_KEY, LoginPolicy, check_authorization
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 
@@ -43,7 +44,25 @@ OPEN = {('POST', '/enter'), ('POST', '/logout'), ('POST', '/beacon'), ('POST', '
 # The kinds of body that a page can send. Each call makes a new one.
 BODIES = dict(json=lambda: dict(json=dict(index='agents')), text=lambda: dict(data='{"index": "agents"}'), form=lambda: dict(data=dict(index='agents')),
               files=lambda: dict(data=aiohttp.FormData(dict(index='agents'), default_to_multipart=True)))
-CHANGES = [('POST', '/api/rest', dict(index='agents')), ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
+PLUGIN_ROUTE = '/plugin/demo/things'
+CHANGES = [('POST', '/api/rest', dict(index='agents')), ('POST', PLUGIN_ROUTE, dict(name='thing')),
+           ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
+
+
+class Things:
+    def __init__(self, services):
+        self.auth_svc = services.get('auth_svc')
+
+    @check_authorization
+    async def change(self, request):
+        return web.json_response(dict(done=True))
+
+
+@pytest.fixture(autouse=True)
+async def plugin(api_v2_client):
+    app = web.Application()
+    app.router.add_post(PLUGIN_ROUTE, Things(BaseService.get_services()).change)
+    await BaseService.get_service('app_svc').plugin_routes.swap('demo', app)
 
 
 def _all_requests(app, name='unknown'):
@@ -99,7 +118,7 @@ async def test_no_route_takes_a_change_from_another_page(api_v2_client, any_body
     others = {(method, path, kind): (await ask(method, path, login, **body(), headers=dict(Origin=OTHER_PAGE))).status
               for method, path in sorted(requests - is_open) for kind, body in BODIES.items() if kind != 'json'}
 
-    assert len(requests) >= 58
+    assert len(requests) >= 59 and ('POST', PLUGIN_ROUTE) in requests
     assert {request: status for request, status in others.items() if status != HTTPStatus.FORBIDDEN} == {}
     not_refused = {request: statuses for request, statuses in answers.items() if statuses[1] != HTTPStatus.FORBIDDEN}
     assert {request: statuses for request, statuses in not_refused.items() if request not in is_open or statuses[0] != statuses[1]} == {}
@@ -153,7 +172,7 @@ async def test_a_login_without_its_page_counts_for_no_route(api_v2_client, any_b
     requests = set(_all_requests(api_v2_client.app))
     answers = {request: [(await ask(*request, caller, headers=dict(Origin=OTHER_PAGE))).status for caller in (None, login)] for request in sorted(requests)}
 
-    assert len(requests) >= 120
+    assert len(requests) >= 121
     assert {request: statuses for request, statuses in answers.items() if statuses[0] != statuses[1]} == {}
 
 
