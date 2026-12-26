@@ -557,6 +557,18 @@ class TestDataService:
         assert '' == data_svc._get_plugin_name('plugin/test/data/abilities/collection/123.yml')
         assert '' == data_svc._get_plugin_name('/full/path/to/plugin/test/data/abilities/collection/123.yml')
 
+    async def test_get_facts_from_source_logs_the_duplicate_id(self, caplog):
+        """Fix test: two sources sharing an id must log that id, not lose it to a log formatting error."""
+        duplicate_id = 'shared-source-id'
+        data_svc = DataService()
+        data_svc.ram['sources'] = [Source(id=duplicate_id, name='one', facts=[]),
+                                   Source(id=duplicate_id, name='two', facts=[])]
+        with caplog.at_level(logging.ERROR):
+            assert await data_svc.get_facts_from_source(duplicate_id) == []
+        errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert duplicate_id in errors[0].getMessage()
+
     async def test_data_of_one_plugin(self, data_svc, file_svc, plugin_on_disk):
         """Loading it again does not touch anything else, and removing it leaves what belongs to others."""
         planner = 'id: %s\nname: %s\ndescription: of the plugin\nmodule: app.planners.atomic\n'
