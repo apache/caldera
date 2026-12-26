@@ -84,7 +84,7 @@ class TestContactSsh:
         assert listener and listener.get_port() == 61234
         listener.close()
 
-    @pytest.mark.parametrize('configured_key', [None, 'ssh-rsa', 'ssh-ed25519'])
+    @pytest.mark.parametrize('configured_key', [None, 'ssh-rsa', 'ssh-ed25519', 'ecdsa-sha2-nistp256'])
     async def test_agent_that_verifies_rsa_only_with_sha1_connects(self, tunnel_config, ssh_contact, tmp_path,
                                                                    configured_key):
         if configured_key:
@@ -93,10 +93,11 @@ class TestContactSsh:
         async with connect(tunnel_config, server_host_key_algs=SANDCAT_4_HOST_KEY_ALGS) as conn:
             assert conn.get_extra_info('username') == 'sandcat'
 
-    async def test_configured_host_key_is_offered(self, tunnel_config, ssh_contact, tmp_path):
-        host_key = save_host_key(tmp_path, 'ssh-rsa')
+    @pytest.mark.parametrize('configured_key', ['ssh-rsa', 'ssh-ed25519', 'ecdsa-sha2-nistp256'])
+    async def test_client_sees_the_configured_host_key(self, tunnel_config, ssh_contact, tmp_path, configured_key):
+        host_key = save_host_key(tmp_path, configured_key)
         await ssh_contact.start()
-        async with connect(tunnel_config, server_host_key_algs=['rsa-sha2-256']) as conn:
+        async with connect(tunnel_config) as conn:
             assert conn.get_server_host_key() == host_key.convert_to_public()
 
     async def test_agents_that_log_in_together_all_connect(self, tunnel_config, ssh_contact):

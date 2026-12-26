@@ -4,8 +4,6 @@ import asyncssh
 
 from app.utility.base_world import BaseWorld
 
-MAX_LOGINS_AT_ONCE = 200
-
 
 class Tunnel(BaseWorld):
     def __init__(self, services):
@@ -23,16 +21,14 @@ class Tunnel(BaseWorld):
         host_key_filepath = os.path.join('conf', 'ssh_keys', host_key_filename)
         host_key_passphrase = self.get_config('app.contact.tunnel.ssh.host_key_passphrase')
         try:
-            host_keys = [asyncssh.read_private_key(host_key_filepath, passphrase=host_key_passphrase)]
+            host_key = asyncssh.read_private_key(host_key_filepath, passphrase=host_key_passphrase)
         except Exception:
             self.log.info('Generating temporary SSH private key. Was unable to use provided SSH private key')
-            host_keys = []
-        # Sandcat from Caldera 4 verifies RSA host keys only with SHA-1, which asyncssh no longer signs with.
-        if not any(key.get_algorithm() == 'ssh-ed25519' for key in host_keys):
-            host_keys.append(asyncssh.generate_private_key('ssh-ed25519', comment='temporary key'))
+            host_key = asyncssh.generate_private_key('ssh-rsa', comment='temporary key')
+        # Sandcat from Caldera 4 verifies RSA host keys only with SHA-1, which asyncssh offers only on request.
         try:
             await asyncssh.create_server(self.server_factory, addr, int(port),
-                                         server_host_keys=host_keys, max_startups=MAX_LOGINS_AT_ONCE)
+                                         server_host_keys=[host_key], server_host_key_algs='*', max_startups=None)
         except Exception as e:
             self.log.error('Error starting SSH server: %s' % e)
 
