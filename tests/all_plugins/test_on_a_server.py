@@ -188,12 +188,13 @@ class TestDataOfPlugins:
     """What the data files of a plugin name has to exist, and has to be what core asks for."""
 
     async def test_every_ability_payload_and_objective_that_is_named(self, server):
-        """An ability id of 32 digits is made by the atomic plugin from what it downloads, so it cannot be here."""
+        """An ability id of 32 digits is made by the atomic plugin from what it downloads, so it cannot be here. A tool that
+        users bring themselves is no payload of a plugin; then the description of the ability has to name it."""
         ram, wrong = data_svc().ram, []
         known, objectives = {ability.ability_id for ability in ram['abilities']}, {objective.id for objective in ram['objectives']}
         files = {path.name.removesuffix('.xored') for path in ROOT.glob('plugins/*/payloads/**/*')} | {path.name for path in ROOT.glob('plugins/*/data/payloads/**/*')}
         file_svc = BaseService.get_service('file_svc')
-        payloads = {(ability.ability_id, file_svc.get_payload_name_from_uuid(payload)[0] if file_svc.is_uuid4(payload) else payload)
+        payloads = {(ability, file_svc.get_payload_name_from_uuid(payload)[0] if file_svc.is_uuid4(payload) else payload)
                     for ability in ram['abilities'] for executor in ability.executors for payload in executor.payloads}
         check_enough('profiles', (adversary.plugin for adversary in ram['adversaries']))
         check_enough('abilities', (ability.plugin for ability in ram['abilities']))
@@ -201,7 +202,8 @@ class TestDataOfPlugins:
         for adversary in ram['adversaries']:
             wrong += [(adversary.name, ability_id) for ability_id in adversary.ability_ids if ability_id not in known and len(ability_id) != 32]
             wrong += [(adversary.name, adversary.objective)] if adversary.objective not in objectives else []
-        wrong += [(ability_id, payload) for ability_id, payload in payloads if payload not in files and payload not in file_svc.special_payloads]
+        wrong += [(ability.ability_id, payload) for ability, payload in payloads
+                  if payload not in files and payload not in file_svc.special_payloads and Path(payload).stem not in ability.description]
         assert wrong == []
 
     async def test_every_example_profile_of_the_manual_can_be_used(self, server):

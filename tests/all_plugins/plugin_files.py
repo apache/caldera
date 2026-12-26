@@ -31,43 +31,43 @@ import pytest
 ROOT = Path(__file__).parents[2]
 PLUGINS = sorted(re.findall(r'path = plugins/(\S+)', (ROOT / '.gitmodules').read_text()))
 
-# What the tests found in each plugin on 23 Dec 2026. Lower a number only with a reason in the commit.
+# What the tests found in each plugin on 26 Dec 2026. Lower a number only with a reason in the commit.
 TODAY = {
     'imports': dict(
-        access=5, atomic=11, builder=7, compass=3, debrief=34, emu=16, fieldmanual=1, gameboard=16, human=10, magma=4, manx=8, response=44, sandcat=22, ssl=4,
-        stockpile=102, training=140),
+        access=6, atomic=17, builder=8, compass=3, debrief=38, emu=16, fieldmanual=1, gameboard=16, human=12, magma=4, manx=9, response=62, sandcat=22, ssl=4, stockpile=111,
+        training=140),
     'services': dict(
-        access=4, atomic=2, builder=6, compass=5, debrief=9, emu=6, fieldmanual=1, gameboard=11, human=7, magma=4, manx=10, response=19, sandcat=7, ssl=2,
-        stockpile=11, training=73),
+        access=4, atomic=2, builder=6, compass=5, debrief=9, emu=6, fieldmanual=1, gameboard=11, human=7, magma=4, manx=10, response=21, sandcat=7, ssl=2, stockpile=11,
+        training=73),
     'calls': dict(
-        access=19, atomic=24, builder=67, compass=14, debrief=155, emu=58, fieldmanual=1, gameboard=95, human=28, magma=2, manx=25, response=167, sandcat=46,
-        ssl=4, stockpile=245, training=200),
+        access=22, atomic=89, builder=117, compass=21, debrief=172, emu=67, fieldmanual=1, gameboard=95, human=33, magma=2, manx=28, response=199, sandcat=46, ssl=4, stockpile=320,
+        training=200),
     'fields': dict(
-        access=5, builder=47, compass=2, debrief=180, emu=20, gameboard=75, manx=2, response=124, sandcat=1, stockpile=182, training=116),
+        access=6, builder=72, compass=2, debrief=194, emu=20, gameboard=77, manx=2, response=179, sandcat=1, stockpile=184, training=116),
     'settings': dict(
-        builder=4, debrief=3, emu=2, gameboard=4, response=10, sandcat=3, stockpile=1, training=4),
+        builder=5, debrief=3, emu=2, gameboard=4, response=10, sandcat=3, stockpile=1, training=4),
     'settings_files': dict(
         builder=1, debrief=1, emu=1, gameboard=1, response=1, stockpile=1),
     'pages': dict(
-        access=4, builder=2, compass=3, debrief=10, emu=2, fieldmanual=1, gameboard=6, human=4, manx=5, response=4, sandcat=1, ssl=1, stockpile=1, training=10),
+        access=4, builder=2, compass=3, debrief=10, emu=2, fieldmanual=1, gameboard=6, human=4, manx=6, response=4, sandcat=1, ssl=1, stockpile=1, training=10),
     'pages_to_look_at': dict(
         access=1, builder=2, compass=1, debrief=4, emu=1, fieldmanual=1, gameboard=2, human=3, manx=2, response=3, sandcat=1, ssl=1, stockpile=1, training=2),
     'web_files': dict(
         access=2, atomic=1, builder=2, compass=2, debrief=5, emu=2, gameboard=2, human=2, manx=5, response=2, sandcat=2, ssl=2, stockpile=2, training=5),
     'requests': dict(
-        access=9, builder=1, compass=4, debrief=17, emu=2, gameboard=8, human=6, manx=6, response=6, training=8),
+        access=9, builder=1, compass=4, debrief=17, emu=2, gameboard=8, human=6, manx=7, response=6, training=8),
     'named_files': dict(
         access=1, atomic=2, compass=1, debrief=35, emu=2, gameboard=1, human=2, manx=6, response=3, stockpile=4, training=6),
     'profiles': dict(
-        gameboard=1, manx=1, response=4, stockpile=27, training=6),
+        gameboard=1, manx=1, response=4, stockpile=32, training=6),
     'abilities': dict(
-        access=2, gameboard=2, manx=1, response=37, sandcat=1, stockpile=211, training=6),
+        access=2, gameboard=2, manx=1, response=37, sandcat=1, stockpile=219, training=6),
     'payloads': dict(
-        access=4, stockpile=53, training=1),
+        access=4, stockpile=59, training=1),
     'Parser': dict(
-        response=8, stockpile=19),
+        response=8, stockpile=22),
     'Requirement': dict(
-        response=3, stockpile=6),
+        response=4, stockpile=6),
     'LogicalPlanner': dict(
         stockpile=5),
     'Obfuscation': dict(
