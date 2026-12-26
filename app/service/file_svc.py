@@ -298,6 +298,9 @@ class FileSvc(FileServiceInterface, BaseService):
         # GOOS or cflags on it would leak those into the running server; a plain
         # dict is detached from the process environment.
         env = dict(os.environ)
+        # Go adds C code of its own when this computer has a C compiler. The program then starts only where the C library
+        # is as new as here. A caller that needs C code says so in cflags.
+        env.setdefault('CGO_ENABLED', '0')
         env['GOARCH'] = arch
         env['GOOS'] = platform
         if cflags:

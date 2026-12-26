@@ -24,13 +24,16 @@ import logging
 import os
 import pytest
 import re
+import shutil
+import struct
+import subprocess
 import uuid
 import yaml
 
 from aiohttp import web
 from base64 import b64encode
 from asyncio import Future
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import app
 from app.data_encoders.base64_basic import Base64Encoder
@@ -626,6 +629,35 @@ class TestFileService:
             for key, value in before.items():
                 if os.environ.get(key) != value:
                     os.environ[key] = value
+
+    @pytest.mark.parametrize('of_server', [None, '0', '1'])
+    @pytest.mark.parametrize('cflags', ['', 'CC=clang', 'CGO_ENABLED=0', 'CGO_ENABLED=1', 'CGO_ENABLED=1 CC=clang'])
+    async def test_compile_go_uses_c_code_only_when_told(self, file_svc, monkeypatch, cflags, of_server):
+        """The caller decides, then the environment of the server. If neither says anything, the program needs no C library."""
+        monkeypatch.delenv('CGO_ENABLED', raising=False)
+        if of_server is not None:
+            monkeypatch.setenv('CGO_ENABLED', of_server)
+        run = Mock(return_value=b'')
+        monkeypatch.setattr('subprocess.check_output', run)
+        for platform, arch in itertools.product(('linux', 'darwin', 'windows'), ('amd64', 'arm64')):
+            await file_svc.compile_go(platform, 'agent', 'agent.go', arch=arch, cflags=cflags)
+        asked = dict(flag.split('=') for flag in cflags.split()).get('CGO_ENABLED')
+        assert [call.kwargs['env']['CGO_ENABLED'] for call in run.call_args_list] == [asked or of_server or '0'] * 6
+
+    async def test_compile_go_builds_programs_that_need_no_c_library(self, file_svc, monkeypatch, tmp_path):
+        """A real build of a program that uses the network, on a computer where Go would add C code."""
+        monkeypatch.setenv('GOCACHE', str(tmp_path / 'cache'))
+        monkeypatch.delenv('CGO_ENABLED', raising=False)
+        asked = shutil.which('go') and subprocess.run(['go', 'env', 'GOHOSTOS', 'GOHOSTARCH', 'CGO_ENABLED'], capture_output=True, text=True).stdout.split()
+        if not asked or (asked[0], asked[2]) != ('linux', '1'):
+            pytest.skip('Go adds C code only to programs for the system it runs on, if that has a C compiler')
+        (tmp_path / 'agent.go').write_text('package main\n\nimport "net"\n\nfunc main() { net.Dial("tcp", "localhost:1") }\n')
+        await file_svc.compile_go('linux', str(tmp_path / 'agent'), 'agent.go', arch=asked[1], build_dir=str(tmp_path))
+        program = (tmp_path / 'agent').read_bytes()
+        table, (size, count) = struct.unpack_from('<Q', program, 32)[0], struct.unpack_from('<HH', program, 54)  # its program headers
+        kinds = {struct.unpack_from('<I', program, table + size * number)[0] for number in range(count)}
+        loaded, loader = 1, 3  # what goes into memory, and the program that finds the libraries
+        assert loaded in kinds and loader not in kinds
 
     @staticmethod
     def _test_download_file_with_encoding(event_loop, file_svc, data_svc, encoding, original_content, encoded_content):
