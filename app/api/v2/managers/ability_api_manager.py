@@ -46,7 +46,7 @@ class AbilityApiManager(BaseApiManager):
         self._validate_ability_data(create=False, data=existing_obj_data)
         if existing_obj_data.get('tactic') not in file_path:
             await self.remove_object_from_disk_by_id(obj_id, ram_key)
-            file_path = self._create_ability_filepath(data.get('tactic'), obj_id)
+            file_path = self._create_ability_filepath(existing_obj_data.get('tactic'), obj_id)
         await self._save_and_reload_object(file_path, existing_obj_data, obj_class, obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
 
