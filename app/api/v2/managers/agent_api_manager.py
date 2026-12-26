@@ -81,27 +81,24 @@ class AgentApiManager(BaseApiManager):
         return [link.display for link in links]
 
     async def get_agent_link_result(self, paw: str, link_id: str, access: dict) -> dict:
-        self._get_agent_link(paw, link_id, access)
+        link = self._get_agent_link(paw, link_id, access)
         found = await self._ask_as_owner(self._rest_svc.display_result(dict(link_id=link_id), access), link_id)
-        return dict(link=found['link'], result=found['output'])
+        return dict(link=link.display, result=found['output'])
 
     async def update_agent_link(self, paw: str, link_id: str, link_data: dict, access: dict, requester: tuple) -> dict:
         """Change the status of a command that an agent got without an operation, or the command as long as the agent does not have it."""
         link = self._get_agent_link(paw, link_id, access)
         if link.is_finished() or link.can_ignore():
             raise JsonHttpForbidden(f'Cannot update a finished link: {link_id}')
-        change = dict(link_id=link_id, status=link_data.get('status', link.status))
-        if not link.is_valid_status(change['status']):
+        status = link_data.get('status', link.status)
+        if not link.is_valid_status(status):
             raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
-        if 'command' in link_data and link_data['command'] != link.raw_command:
-            if not link_data['command']:
-                raise JsonHttpBadRequest(f'Cannot update link {link_id}: the command is empty.')
-            if link.collect:
-                raise JsonHttpForbidden(f'Cannot change the command of link {link_id}: the agent has collected it already.')
-            change['command'] = self._encode_string(link_data['command'])
-        await self._ask_as_owner(self._rest_svc.update_chain_data(dict(change), access, requester), link_id)
-        if 'command' in change:
-            link.plaintext_command = change['command']
+        command = self._read_new_command(link, link_data)
+        encoded_command = self._encode_string(command) if command else link.command
+        await self._ask_as_owner(self._rest_svc._get_authorized_link(link_id, access, 'Cannot modify link due to insufficient permissions'), link_id)
+        if command:
+            link.command = link.plaintext_command = encoded_command
+        link.change_status(status, requester)
         return link.display
 
     def _get_agent(self, paw: str, access: dict) -> Agent:
@@ -131,8 +128,9 @@ class AgentApiManager(BaseApiManager):
         return notes[0][-1] if notes else 'It has no command for this agent'
 
     @staticmethod
-    async def _ask_as_owner(answer: Awaitable, link_id: str) -> dict:
-        """The answer of the rest service, which looks at every owner of a link: an operation can have it too."""
+    async def _ask_as_owner(answer: Awaitable, link_id: str) -> dict | Link:
+        """The answer of the rest service, which looks at every owner of a link: an operation can have it too, or another one with its id.
+        The link in the answer can be that other one."""
         try:
             return await answer
         except web.HTTPForbidden as e:
