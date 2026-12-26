@@ -24,6 +24,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 
+# The settings the server cannot start without. This is the one source of the required list; the
+# validator and the installation doctor both read it here rather than keeping their own copy.
+REQUIRED_FIELDS = ('host', 'port', 'plugins', 'users', 'ability_refresh', 'requirements', 'crypt_salt', 'encryption_key')
+
+
 @dataclass(frozen=True)
 class Problem:
     file: str
@@ -93,7 +98,7 @@ class _Validator:
             self.report('configuration', 'Main configuration must be a YAML mapping.', 'Use key: value entries at the top level.', root)
             return
         self.marks = self.scalar_keys(root)
-        for field in ('host', 'port', 'plugins', 'users', 'ability_refresh', 'requirements', 'crypt_salt', 'encryption_key'):
+        for field in REQUIRED_FIELDS:
             self.invalid(field, field in config, 'Required field is missing (reported at the start of the file).',
                          'Add this field; see conf/default.yml for its structure.')
         self.strings(config)

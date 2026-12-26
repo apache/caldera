@@ -31,7 +31,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.utility import doctor
+import yaml
+
+from app.utility import config_validator, doctor
 
 
 class TestDoctor(unittest.TestCase):
@@ -42,8 +44,8 @@ class TestDoctor(unittest.TestCase):
         for directory in ('conf', 'data/results', 'data/payloads', 'plugins/magma/dist', 'plugins/stockpile'):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
         self.write('requirements.txt', 'example==1.0\n')
-        self.write('conf/default.yml', 'plugins: [stockpile]\n')
-        self.write('conf/local.yml', 'plugins: [stockpile]\napi_key_red: SECRET_MUST_NOT_APPEAR\n')
+        self.write('conf/default.yml', yaml.safe_dump(self.valid_config()))
+        self.write('conf/local.yml', yaml.safe_dump(self.valid_config(api_key_red='SECRET_MUST_NOT_APPEAR')))
         self.write('plugins/magma/hook.py', 'raise AssertionError("doctor must not import plugins")\n')
         self.write('plugins/stockpile/hook.py', '')
         self.write('plugins/magma/dist/index.html', '<html></html>')
@@ -57,7 +59,27 @@ class TestDoctor(unittest.TestCase):
         path.write_text(content, encoding='utf-8')
         return path
 
+    def valid_config(self, **overrides):
+        """A configuration carrying every required setting, so only the overridden part is under test.
+
+        The required names come from the validator, not a copy, so a new required setting is covered
+        here as soon as it is added there.
+        """
+        config = {field: 'placeholder' for field in config_validator.REQUIRED_FIELDS}
+        config['plugins'] = ['stockpile']  # doctor checks plugins is a list of plugin directory names
+        config.update(overrides)
+        return config
+
     def failures(self, checks):
+        # No check may report a pass beside its own failure: a diagnosis that lists the same check
+        # name as both PASS and FAIL contradicts itself. The names are taken from the checks at run
+        # time, never a fixed list, so this holds for every check doctor emits. Enforced here, in the
+        # helper almost every doctor test reads failures through, so each of them proves it rather
+        # than only the one case that first found the fault.
+        passed = {c.name for c in checks if c.status == 'PASS'}
+        failed = {c.name for c in checks if c.status == 'FAIL'}
+        conflicting = passed & failed
+        self.assertEqual(conflicting, set(), f'checks both passed and failed: {sorted(conflicting)}')
         return [c for c in checks if c.status == 'FAIL']
 
     def run_main(self, *args):
@@ -97,7 +119,7 @@ class TestDoctor(unittest.TestCase):
         self.assertTrue(any(c.name == 'configuration' for c in self.failures(checks)))
 
     def test_explicit_environment_is_used(self):
-        self.write('conf/exercise.yml', 'plugins: [missing_plugin]\n')
+        self.write('conf/exercise.yml', yaml.safe_dump(self.valid_config(plugins=['missing_plugin'])))
         checks = doctor.diagnose(self.root, 'exercise')
         self.assertEqual([c.status for c in checks if c.name == 'plugin:missing_plugin'], ['WARN'])
         self.assertEqual(self.failures(checks), [])
@@ -233,9 +255,11 @@ class TestDoctor(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0, 'needs POSIX permissions and a non-root user')
     def test_directories_without_access_are_reported(self):
         self.write('plugins/stockpile/requirements.txt', 'example==1.0\n')
+        # When plugins/ itself cannot be searched, its entries cannot be read; each is reported as
+        # unreadable rather than absent (see test_unreadable_plugin_entry_is_not_reported_absent).
         for directory, expected in (('conf', {'configuration', 'conf'}),
                                     ('data', {'data', 'data/results', 'data/payloads'}),
-                                    ('plugins', {'plugins'}),
+                                    ('plugins', {'plugins', 'plugin:magma', 'plugin:stockpile'}),
                                     ('plugins/stockpile', {'plugin:stockpile'})):
             path = self.root / directory
             with self.subTest(directory=directory):
@@ -247,7 +271,7 @@ class TestDoctor(unittest.TestCase):
                 self.assertEqual({c.name for c in failed}, expected)
 
     def test_ldap_requirements_are_checked_when_selected(self):
-        self.write('conf/local.yml', 'plugins: [stockpile]\nldap: {server: ldap.example.invalid}\n')
+        self.write('conf/local.yml', yaml.safe_dump(self.valid_config(ldap={'server': 'ldap.example.invalid'})))
         self.write('requirements-ldap.txt', 'ldap3==2.0\n')
         checks = doctor.diagnose(self.root)
         self.assertEqual(self.failures(checks), [])
@@ -291,6 +315,102 @@ class TestDoctor(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertGreater(report['summary']['FAIL'], 0)
         self.assertTrue(any('packaging is not installed' in c['message'] for c in report['checks']))
+
+    # Repair (1): a configuration missing required settings must FAIL, not PASS.
+
+    def test_config_missing_required_settings_is_a_failure(self):
+        # The bug's own example: a file with only host and port used to PASS.
+        self.write('conf/local.yml', yaml.safe_dump({'host': '0.0.0.0', 'port': 8888}))
+        config_fails = [c for c in self.failures(doctor.diagnose(self.root)) if c.name == 'configuration']
+        self.assertTrue(config_fails)
+        self.assertIn('Required settings are missing', config_fails[0].message)
+
+    def test_every_required_setting_is_checked(self):
+        # Type test for repair (1): the subjects are the required settings the validator defines, read
+        # at run time, not a copy here. Omitting any one must fail the configuration check, and no check
+        # may report a pass beside its own failure.
+        required = config_validator.REQUIRED_FIELDS
+        self.assertGreaterEqual(len(required), 8)  # floor; lower only with a written reason
+        self.write('conf/local.yml', yaml.safe_dump(self.valid_config()))
+        self.assertFalse([c for c in self.failures(doctor.diagnose(self.root)) if c.name == 'configuration'])
+        for field in required:
+            with self.subTest(field=field):
+                reduced = self.valid_config()
+                reduced.pop(field)
+                self.write('conf/local.yml', yaml.safe_dump(reduced))
+                config_fails = [c for c in self.failures(doctor.diagnose(self.root)) if c.name == 'configuration']
+                self.assertTrue(config_fails, f'omitting {field} must fail the configuration check')
+                self.assertIn(field, config_fails[0].message)
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0, 'needs POSIX permissions and a non-root user')
+    def test_unreadable_configuration_does_not_also_pass(self):
+        # The pass-beside-fail guard in failures() has to hold for failing paths other than a missing
+        # setting. A configuration file that cannot be read must fail the configuration check without
+        # any check also passing under that name; passing the result through failures() proves it.
+        config_path = self.root / 'conf/local.yml'
+        config_path.chmod(0)
+        try:
+            if os.access(config_path, os.R_OK):
+                self.skipTest('this filesystem does not enforce file read permission')
+            checks = doctor.diagnose(self.root)
+        finally:
+            config_path.chmod(0o600)
+        config_fails = [c for c in self.failures(checks) if c.name == 'configuration']
+        self.assertTrue(config_fails, 'an unreadable configuration must fail the configuration check')
+        self.assertIn('Cannot read', config_fails[0].message)
+
+    # Repair (2): a plugin that cannot be read is not the same as a plugin that is absent.
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0, 'needs POSIX permissions and a non-root user')
+    def test_unreadable_plugin_entry_is_not_reported_absent(self):
+        plugins = self.root / 'plugins'
+        target = plugins / 'stockpile'
+        plugins.chmod(0o400)  # listable but not searchable: an entry exists but cannot be stat'd
+        try:
+            if self._entry_is_statable(target):
+                self.skipTest('this filesystem does not enforce directory search permission')
+            unreadable = doctor.check_plugin(target, enabled=True)
+        finally:
+            plugins.chmod(0o700)
+        self.assertEqual(unreadable.status, 'FAIL')
+        self.assertNotIn('absent', unreadable.message)  # the bug called this absent
+        self.assertIn('permission', unreadable.message.lower())
+        absent = doctor.check_plugin(plugins / 'not_installed', enabled=True)
+        self.assertEqual(absent.status, 'WARN')
+        self.assertIn('absent', absent.message)
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0, 'needs POSIX permissions and a non-root user')
+    def test_unreadable_entries_are_never_reported_absent(self):
+        # Type test for repair (2): the subjects are every entry found in plugins/ at run time. None of
+        # them, when unreadable, may be reported as absent.
+        plugins = self.root / 'plugins'
+        for name in ('access', 'compass', 'manx', 'response', 'training'):
+            self.write(f'plugins/{name}/hook.py', '')
+        discovered = sorted(p.name for p in plugins.iterdir() if not p.name.startswith('.'))
+        self.assertGreaterEqual(len(discovered), 5)  # floor: the entries found on disk
+        plugins.chmod(0o400)
+        try:
+            if self._entry_is_statable(plugins / discovered[0]):
+                self.skipTest('this filesystem does not enforce directory search permission')
+            results = {name: doctor.check_plugin(plugins / name, enabled=True) for name in discovered}
+        finally:
+            plugins.chmod(0o700)
+        for name, check in results.items():
+            with self.subTest(plugin=name):
+                self.assertEqual(check.status, 'FAIL')
+                self.assertNotIn('absent', check.message)
+                self.assertIn('permission', check.message.lower())
+        missing = doctor.check_plugin(plugins / 'not_installed', enabled=True)
+        self.assertEqual(missing.status, 'WARN')
+        self.assertIn('absent', missing.message)
+
+    @staticmethod
+    def _entry_is_statable(path):
+        try:
+            os.lstat(path)
+            return True
+        except OSError:
+            return False
 
 
 class TestToolProbe(unittest.TestCase):

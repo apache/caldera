@@ -105,6 +105,23 @@ def check_requirements(path, root, required=True):
     return checks
 
 
+def required_fields():
+    """Ask the configuration validator which settings the server requires; never keep a copy here.
+
+    doctor runs both as ``python3 -m app.utility.doctor`` and as a standalone script file, so the
+    module may be importable by either name. When neither is importable (an incomplete checkout),
+    return None and skip the check rather than guessing the list.
+    """
+    try:
+        from app.utility import config_validator
+    except ImportError:
+        try:
+            import config_validator
+        except ImportError:
+            return None
+    return getattr(config_validator, 'REQUIRED_FIELDS', None)
+
+
 def load_config(root, environment):
     """Read the selected config without generating local credentials or files."""
     path = root / 'conf' / f'{environment}.yml'
@@ -131,7 +148,13 @@ def load_config(root, environment):
     plugins = config.get('plugins', [])
     if not isinstance(plugins, list) or any(not isinstance(p, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', p) for p in plugins):
         return None, checks + [Check('configuration', 'FAIL', 'plugins must be a list of plugin directory names.')]
-    checks.append(Check('configuration', 'PASS', f'Read conf/{path.name}; credentials are not displayed.'))
+    required = required_fields()
+    missing = [field for field in required if field not in config] if required else []
+    if missing:
+        checks.append(Check('configuration', 'FAIL', 'Required settings are missing: ' + ', '.join(missing),
+                            'Add these settings to the configuration; see conf/default.yml for their structure.'))
+    else:
+        checks.append(Check('configuration', 'PASS', f'Read conf/{path.name}; credentials are not displayed.'))
     return config, checks
 
 
@@ -238,15 +261,22 @@ def check_tool(name, command, remedy, constraints=()):
 
 def check_plugin(path, enabled):
     """Check one plugin without importing it; FAIL only for what makes the server exit."""
-    # os.path returns False for a path the user may not open, where Path methods raise PermissionError before Python 3.14.
     name = f'plugin:{path.name}'
     if os.path.isfile(path / 'hook.py'):
         return Check(name, 'PASS', 'Plugin entrypoint is present; plugin code was not executed.')
     submodules = ('For a Git clone, run: git submodule update --init --recursive. '
                   'For a source archive, follow the README plugin-revisions.txt instructions.')
-    if not os.path.lexists(path):  # a broken link is still an entry the server tries to load
+    try:
+        # lstat separates an entry that is not there from one that cannot be read. A broken link still
+        # lstats, so the server would still try to load it. os.path.lexists cannot tell these apart: it
+        # returns False on a permission or I/O error too, which reported an unreadable entry as absent.
+        os.lstat(path)
+    except FileNotFoundError:
         reason = 'enabled in the configuration' if enabled else 'needed for the web interface'
         return Check(name, 'WARN', f'Plugin is {reason} but absent; the server starts without it.', submodules)
+    except OSError:
+        return Check(name, 'FAIL', 'Cannot read this plugin entry; a permission or I/O error hides whether it is installed.',
+                     f'Grant this user read and search access to plugins/ and its entries. {submodules}')
     if not os.path.isdir(path) or path.name.startswith('__'):
         return Check(name, 'FAIL', 'Not a plugin directory; the server exits when plugins/ contains it.',
                      'Move or remove this entry from plugins/.')
