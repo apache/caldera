@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import socket
 from unittest import mock
@@ -138,3 +139,19 @@ class TestContact:
         with mock.patch.object(ContactService, 'handle_heartbeat', return_value=('dummy_paw', [dummy_instruction])):
             event_loop.run_until_complete(tcp_c2.handle_sessions())
         assert len(tcp_c2.tcp_handler.sessions) == 1
+
+
+async def test_send_does_not_block_event_loop():
+    ran = []
+
+    async def other_task():
+        ran.append(True)
+
+    session = mock.MagicMock(id=1)
+    session.read_bytes = mock.AsyncMock(return_value=b'{}')
+    handler = TcpSessionHandler(services=None, log=logger)
+    handler.sessions = [session]
+    task = asyncio.ensure_future(other_task())
+    await handler.send(1, 'whoami')
+    assert ran
+    await task

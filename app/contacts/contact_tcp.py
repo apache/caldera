@@ -1,7 +1,6 @@
 import asyncio
 import json
 import socket
-import time
 
 from typing import Tuple
 
@@ -127,7 +126,7 @@ class TcpSessionHandler(BaseWorld):
                 return 1, '~$ ', msg, ''
 
             session.write_bytes(str.encode(' '))
-            time.sleep(0.01)
+            await asyncio.sleep(0.01)
             session.write_bytes(str.encode('%s\n' % cmd))
             response = await self._attempt_connection(session, timeout=timeout)
             if response:
@@ -149,7 +148,7 @@ class TcpSessionHandler(BaseWorld):
     async def _attempt_connection(self, session, timeout):
         buffer = 4096
         data = b''
-        time.sleep(0.1)  # initial wait for fast operations.
+        await asyncio.sleep(0.1)  # initial wait for fast operations.
         while True:
             try:
                 part = await session.read_bytes(buffer)
