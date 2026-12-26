@@ -282,7 +282,10 @@ CASES = {
         old('POST', 'agent_configuration', ability_id=NAME), (v2('GET', '/deploy_commands/' + NAME),),
         {'answer/abilities/0': 'answer/abilities/' + NAME}, {'answer/abilities/%s/name' % NAME: 'v2 also says the name of the ability'}),
 
-    'collected files': Case(old('POST', 'exfil_files'), (v2('GET', '/exfil_files'),), waits=COLLECTED_FILES),
+    'collected files': Case(
+        old('POST', 'exfil_files'), (v2('GET', '/exfil_files'),),
+        {'answer/exfil/red': 'answer/red'},  # the old API takes the folder of all collected files for an agent
+        waits=COLLECTED_FILES),
     'collected files of an operation': Case(old('POST', 'exfil_files', operation_id='red'), (v2('GET', '/exfil_files?operation_id=red'),), waits=COLLECTED_FILES),
     **{'a collected file %s' % name.partition('/')[2]: Case(
         Request('GET', '/file/download_exfil?file=' + base64.b64encode(('exfil/' + name).encode()).decode()), (v2('GET', '/exfil_files/' + name),),
