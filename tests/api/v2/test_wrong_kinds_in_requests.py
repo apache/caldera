@@ -202,7 +202,7 @@ class TestWrongKindsInRequests:
                 elif status >= 400 and after != before:
                     faults.append('%s %s %s: %s, but it changed something' % (method, path, json.dumps(place.body), status))
                 before = after
-        assert len(routes) >= 34 and places >= 3052, 'Fewer than on the day this test was written: %d, %d' % (len(routes), places)
+        assert len(routes) >= 37 and places >= 3312, 'Fewer than on the day this test was written: %d, %d' % (len(routes), places)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
 
     async def test_a_request_without_a_body_is_no_error_of_the_server(self, api):
@@ -217,7 +217,7 @@ class TestWrongKindsInRequests:
                 if after != before:
                     await api.reset()
                     before = api.get_state()
-        assert len(routes) >= 34, 'Fewer than on the day this test was written: %d' % len(routes)
+        assert len(routes) >= 37, 'Fewer than on the day this test was written: %d' % len(routes)
         assert not faults, '\n'.join(faults)
 
     async def test_one_wrong_value_in_a_valid_object_is_refused(self, api, refusal):
@@ -244,7 +244,7 @@ class TestWrongKindsInRequests:
                 if after != before:
                     await api.reset()
                     before = api.get_state()
-        assert places >= 3725, 'Fewer than on the day this test was written: %d' % places
+        assert places >= 3993, 'Fewer than on the day this test was written: %d' % places
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
         assert unnamed == UNNAMED
 
@@ -267,7 +267,7 @@ class TestWrongKindsInRequests:
                 if after != before:
                     await api.reset()
                     before = api.get_state()
-        assert places >= 936 and refusals >= 127, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
+        assert places >= 954 and refusals >= 137, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
         assert unnamed == NAME_THE_OBJECT_ONLY
 
@@ -289,7 +289,7 @@ class TestWrongKindsInRequests:
                 if after != before:
                     await api.reset()
                     before = api.get_state()
-        assert places >= 764 and refusals >= 50, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
+        assert places >= 821 and refusals >= 72, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
 
     async def test_an_object_without_an_id_gets_one(self, api):
