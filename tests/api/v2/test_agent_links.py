@@ -280,6 +280,18 @@ class TestChangeACommand:
         assert (await ask(agents, 'PATCH', self.PATH, command='id red', status=STATES['DISCARD']))[0] == HTTPStatus.OK
         assert link.status == STATES['DISCARD']
 
+    async def test_a_command_that_the_agent_gets_meanwhile(self, agents, monkeypatch):
+        """The agent calls while the server looks up who has the command. It is not changed behind its back."""
+        link, rest_svc = agents.get('agents', 'red').links[0], agents.services['rest_svc']
+        look_up = rest_svc._get_authorized_link
+
+        async def _look_up(*args):
+            await beacon(agents, 'red')
+            return await look_up(*args)
+        monkeypatch.setattr(rest_svc, '_get_authorized_link', _look_up)
+        assert (await ask(agents, 'PATCH', self.PATH, command='whoami'))[0] == HTTPStatus.FORBIDDEN
+        assert link.collect and (link.command, link.status) == (encode('id red'), STATES['EXECUTE'])
+
 
 class TestSeveralOwners:
     """The same command, or another one with its id, can be in an operation. Everybody who has it decides, as in the old API."""

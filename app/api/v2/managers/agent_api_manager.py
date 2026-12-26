@@ -88,16 +88,16 @@ class AgentApiManager(BaseApiManager):
     async def update_agent_link(self, paw: str, link_id: str, link_data: dict, access: dict, requester: tuple) -> dict:
         """Change the status of a command that an agent got without an operation, or the command as long as the agent does not have it."""
         link = self._get_agent_link(paw, link_id, access)
+        await self._ask_as_owner(self._rest_svc._get_authorized_link(link_id, access, 'Cannot modify link due to insufficient permissions'), link_id)
+        # From here on nothing waits, so the agent cannot collect the command between the checks and the change.
         if link.is_finished() or link.can_ignore():
             raise JsonHttpForbidden(f'Cannot update a finished link: {link_id}')
         status = link_data.get('status', link.status)
         if not link.is_valid_status(status):
             raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
         command = self._read_new_command(link, link_data)
-        encoded_command = self._encode_string(command) if command else link.command
-        await self._ask_as_owner(self._rest_svc._get_authorized_link(link_id, access, 'Cannot modify link due to insufficient permissions'), link_id)
         if command:
-            link.command = link.plaintext_command = encoded_command
+            link.command = link.plaintext_command = self._encode_string(command)
         link.change_status(status, requester)
         return link.display
 
