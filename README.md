@@ -80,7 +80,7 @@ These requirements are for the computer running the core framework:
 * Any Linux or MacOS
   * Python 3.11+ (with Pip3)
 * Recommended hardware to run on is 8GB+ RAM and 2+ CPUs
-* Recommended: [GoLang 1.24+](https://go.dev/doc/install) to dynamically compile GoLang-based agents.
+* Recommended: [GoLang 1.26+](https://go.dev/doc/install) to dynamically compile GoLang-based agents. GoLang 1.21 to 1.25 also works when the computer has Internet access: it then downloads the newer version by itself.
 * Node.js 22.12 or later, to build the web UI. Node.js 26 LTS is recommended.
 
 ## Installation

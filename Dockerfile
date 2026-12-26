@@ -64,9 +64,9 @@ rm -rf /var/lib/apt/lists/*
 # Install Go from the official release archive (the apt version is too out-of-date).
 # The archive is checked against the SHA-256 listed for it on https://go.dev/dl/
 # before it is unpacked; update the version and both checksums together.
-ARG GO_VERSION=1.25.0
-ARG GO_SHA256_AMD64=2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613
-ARG GO_SHA256_ARM64=05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae
+ARG GO_VERSION=1.26.12
+ARG GO_SHA256_AMD64=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
+ARG GO_SHA256_ARM64=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
 RUN arch="$(dpkg --print-architecture)" && \
 case "$arch" in \
 amd64) sum="${GO_SHA256_AMD64}" ;; \
