@@ -17,17 +17,22 @@
 
 """A file that the server lists for download can be downloaded, however the setting writes its folder, and no other file can.
 
-The routes that hand out such a file are found by asking each of them. The files to ask for are all that the test has put
-on the disk, each folder joined with each name, so also names that are not there.
+The routes that hand out such a file are found by asking each of them, for its path or for its name in the folder. The files to
+ask for are all that the test has put on the disk, each folder joined with each name, so also names that are not there.
 """
 
 import os
+import re
 from base64 import b64encode
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
+from yarl import URL
 
 from app.utility.base_world import BaseWorld
+
+PARAMETER = re.compile(r'{\w+}')
 
 FILES = ('exfil/agent/both.txt', 'exfil/agent/operation/both.txt', 'exfil/agent/operation/deep.txt',
          'outside.txt', 'exfil2/both.txt', 'other/exfil', 'other/deep/outside.txt')
@@ -60,9 +65,17 @@ def _use(folder, spelling, monkeypatch):
 
 
 async def _download(client, route, path):
-    """What the route hands out for this path, None if it refuses."""
-    response = await client.get(route, params=dict(file=b64encode(path.encode()).decode()), allow_redirects=False)
-    return await response.text() if response.status == 200 else None
+    """What the route hands out for this path, None if it refuses: one answer for each way to write the path in the address."""
+    if PARAMETER.search(route):
+        name = quote(os.path.relpath(path, BaseWorld.get_config('exfil_dir')), safe='/')
+        addresses = [URL(PARAMETER.sub(name.replace(*change), route), encoded=True) for change in (('/', '%2F'), ('.', '%2e'))]
+    else:
+        addresses = [URL(route) % dict(file=b64encode(path.encode()).decode())]
+    answers = set()
+    for address in addresses:
+        async with client.get(address, allow_redirects=False) as response:
+            answers.add(await response.text() if response.status == 200 else None)
+    return answers
 
 
 async def _routes(client, folder):
@@ -71,17 +84,24 @@ async def _routes(client, folder):
     paths = {route.resource.canonical for app in (client.app, *client.app._subapps) for route in app.router.routes()
              if route.method in ('GET', '*') and route.resource}
     assert len(paths) >= 50
-    return [route for route in sorted(paths) if '{' not in route and await _download(client, route, path) == Path(path).read_text()]
+    return [route for route in sorted(paths) if len(PARAMETER.findall(route)) <= 1 and await _download(client, route, path) == {Path(path).read_text()}]
+
+
+def _walk(files, *folders):
+    """Each path in a list of files, with the names that lead to it."""
+    for name, value in files.items():
+        yield from _walk(value, *folders, name) if isinstance(value, dict) else [(value, '/'.join((*folders, name)))]
 
 
 @pytest.mark.parametrize('spelling', SPELLINGS.values(), ids=SPELLINGS)
 async def test_listed_files_can_be_downloaded(api_v2_client, folder, spelling, monkeypatch):
     _use(folder, SPELLINGS['plain'], monkeypatch)
     routes = await _routes(api_v2_client, folder)
-    assert routes
+    assert len(routes) >= 2  # as many as today
     setting = _use(folder, spelling, monkeypatch)
-    response = await api_v2_client.post('/api/rest', json=dict(index='exfil_files'))
-    listed = [path for agent in (await response.json()).values() for files in agent.values() for path in files.values()]
+    old = dict(_walk(await (await api_v2_client.post('/api/rest', json=dict(index='exfil_files'))).json()))
+    listed = dict(_walk(await (await api_v2_client.get('/api/v2/exfil_files')).json()))
+    assert listed == {path: os.path.relpath(path, setting) for path in old}
     assert {os.path.realpath(path) for path in listed} == {
         os.path.realpath(path) for path in (folder / 'exfil').rglob('*') if path.is_file()}
 
@@ -96,7 +116,7 @@ async def test_listed_files_can_be_downloaded(api_v2_client, folder, spelling, m
         real = Path(path).resolve()
         expected = real.read_text() if real.is_file() and real.is_relative_to(root) else None
         for route in routes:
-            answer = await _download(api_v2_client, route, path)
-            if answer != expected:
-                problems[route, path] = answer
+            answers = await _download(api_v2_client, route, path)
+            if answers != {expected}:
+                problems[route, path] = answers
     assert problems == {}

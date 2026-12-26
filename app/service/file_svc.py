@@ -24,7 +24,8 @@ import os
 import re
 import subprocess
 from datetime import datetime, timezone
-from typing import Optional
+from pathlib import PurePath
+from typing import List, Optional
 
 from aiohttp import web
 from multidict import CIMultiDict
@@ -34,6 +35,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.service.interfaces.i_file_svc import FileServiceInterface
 from app.utility.base_service import BaseService
@@ -251,9 +253,7 @@ class FileSvc(FileServiceInterface, BaseService):
     async def read_file(self, name, location='payloads'):
         _, file_name = await self.find_file_path(name, location=location)
         if file_name:
-            if self.is_extension_xored(file_name):
-                return name, xor_bytes(self._read(file_name))
-            return name, self._read(file_name)
+            return name, self._read_plain(file_name)
         raise FileNotFoundError
 
     def read_result_file(self, link_id, location='data/results'):
@@ -362,6 +362,43 @@ class FileSvc(FileServiceInterface, BaseService):
                     exfil_files[exfil_agent_key][exfil_subdir][file] = os.path.join(agent_path, file)
         return exfil_files
 
+    def list_collected_files(self, agents: List[Agent] = None) -> dict:
+        """
+        List the files that agents have sent to the server
+        :param agents: the agents whose files are listed, None for all files
+        :return: {folder of an agent: {folder in it, as that of an operation: {name: path of the file}}}. Without a folder in it: {folder of an agent: {name: path}}
+        """
+        start, files = self.get_config('exfil_dir'), {}
+        own = {os.path.normpath('/' + name).lstrip('/') for agent in agents or () for name in ('%s-%s' % (agent.host, agent.paw), agent.paw)}
+        for path, _, names in os.walk(start) if start else ():
+            folder = PurePath(path).relative_to(start).parts
+            if names and (agents is None or self._is_folder_of(own, folder)):
+                place = files
+                for part in filter(None, (*folder[:1], '/'.join(folder[1:]))):
+                    place = place.setdefault(part, {})
+                place.update((name, os.path.join(path, name)) for name in names)
+        return files
+
+    def _is_folder_of(self, own, folder):
+        """Tell whether a folder, given by its parts, is one of `own`, is in one, or is the '<own>_2' that _folder_without() made."""
+        return any(path in own or re.sub(r'_\d+\Z', '', path) in own and self.find_uploading_agent(path) is None
+                   for path in itertools.accumulate(folder, '{}/{}'.format))
+
+    def read_collected_file(self, name: str) -> bytes:
+        """
+        Read a file that an agent has sent to the server
+        :param name: the names that list_collected_files() has on the way to the file, with '/' between them
+        :return: the content of the file
+        :raises: FileNotFoundError if there is no such file, FileDecryptionError if the file was encrypted with another key
+        """
+        start = self.get_config('exfil_dir')
+        if start and '\0' not in name:
+            folder = os.path.realpath(start)
+            path = os.path.realpath('%s/%s' % (folder, name))
+            if path.startswith(os.path.join(folder, '')) and os.path.isfile(path):
+                return self._read_plain(path)
+        raise FileNotFoundError('No collected file has this name: %s' % name)
+
     @staticmethod
     async def walk_file_path(path, target):
         for root, _, files in os.walk(path):
@@ -431,6 +468,10 @@ class FileSvc(FileServiceInterface, BaseService):
         if encrypt:
             content = self._encrypt(content)
         write_file(filename, content)
+
+    def _read_plain(self, filename):
+        contents = self._read(filename)
+        return xor_bytes(contents) if self.is_extension_xored(filename) else contents
 
     def _read(self, filename):
         with open(filename, 'rb') as f:

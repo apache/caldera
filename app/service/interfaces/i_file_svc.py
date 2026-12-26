@@ -16,8 +16,9 @@
 # under the License.
 
 import abc
-from typing import Optional
+from typing import List, Optional
 
+from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 
 
@@ -99,6 +100,25 @@ class FileServiceInterface(abc.ABC):
         :param name:
         :param location:
         :return: a tuple (file_path, contents)
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def list_collected_files(self, agents: List[Agent] = None) -> dict:
+        """
+        List the files that agents have sent to the server
+        :param agents: the agents whose files are listed, None for all files
+        :return: {folder of an agent: {folder in it, as that of an operation: {name: path of the file}}}. Without a folder in it: {folder of an agent: {name: path}}
+        """
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def read_collected_file(self, name: str) -> bytes:
+        """
+        Read a file that an agent has sent to the server
+        :param name: the names that list_collected_files() has on the way to the file, with '/' between them
+        :return: the content of the file
+        :raises: FileNotFoundError if there is no such file, FileDecryptionError if the file was encrypted with another key
         """
         raise NotImplementedError
 
