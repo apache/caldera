@@ -355,8 +355,7 @@ class AbilityApiManager(BaseApiManager):
         if os.path.exists(file_path):
             with open(file_path, 'rb') as f:
                 file_before = f.read()
-        await self._file_svc.save_file(file_path, yaml.dump([data], encoding='utf-8', sort_keys=False),
-                                       '', encrypt=False)
+        await self._file_svc.save_file(file_path, self._to_yaml([data]), '', encrypt=False)
         await self._data_svc.remove('abilities', dict(ability_id=data['id']))
         await self._data_svc.load_ability_file(file_path, access)
         if not self.find_object('abilities', dict(ability_id=data['id'])):

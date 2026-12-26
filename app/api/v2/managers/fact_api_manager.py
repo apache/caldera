@@ -100,7 +100,8 @@ class FactApiManager(BaseApiManager):
         if raw_body:
             try:
                 fact_data = json.loads(raw_body)
-            except JSONDecodeError as e:
+                repr(fact_data)  # a message about what goes wrong later has this in it, and that can take more levels than to read the body
+            except (JSONDecodeError, RecursionError) as e:  # the latter: too many levels of lists and objects
                 raise JsonHttpBadRequest('Received invalid json', details=e)
         return fact_data
 

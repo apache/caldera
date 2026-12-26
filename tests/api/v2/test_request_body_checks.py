@@ -24,12 +24,15 @@ import enum
 import gc
 import json
 import re
+import sys
 import time
+from pathlib import Path
 from unittest import mock
 
 import marshmallow as ma
 import pytest
 
+import app
 from app.api.v2 import make_app
 from app.api.v2.responses import apispec_request_validation_middleware
 from app.objects.c_adversary import MAX_STEP_DEPTH, Adversary, AdversarySchema, StepField, StepSchema
@@ -49,6 +52,16 @@ THROWN_AWAY = {
     'LinkSchema.facts': 'a link in a body loses its facts',
     'VisibilitySchema.adjustments': 'a link in a body loses its visibility',
 }
+
+# Routes whose handler reads the bytes and not the text of a request, so only UTF-8, UTF-16 and UTF-32. An entry has to go when that changes.
+READ_AS_BYTES = {'POST /facts', 'POST /relationships'}
+
+
+def make_data_folders():
+    """The folders for what a route saves, below the present one."""
+    for folder in (Path(app.__file__).parents[1] / 'data').iterdir():
+        if folder.is_dir():
+            Path('data', folder.name).mkdir(parents=True)
 
 
 def request_schemas():
@@ -215,8 +228,29 @@ class TestTimeGrowsWithTheBody:
         assert errors == (dict(atomic_ordering=['These step ids are used more than once: %s.' % ', '.join(named)]) if named else {})
 
 
+class TestCharsetOfTheBody:
+    async def test_what_is_created_has_the_text_of_the_request(self, api_v2_client, monkeypatch, tmp_path):
+        """The check of a body and the handler both read it in the charset that the header names."""
+        monkeypatch.chdir(tmp_path)
+        make_data_folders()
+        created = {}
+        for number, charset in enumerate(('utf-8', 'latin-1', 'utf-16'), start=1):
+            headers = {'Content-Type': 'application/json; charset=%s' % charset, HEADER_API_KEY: 'ADMIN123'}
+            for route, schema in request_schemas().items():
+                method, path = route.split()
+                if method == 'POST' and '{' not in path:
+                    body = json.dumps({key_of(field): example(field, number) for field in schema.load_fields.values()})
+                    text = body.replace('"value-%d"' % number, '"valu\u00e9-%d"' % number)
+                    async with api_v2_client.post('/api/v2' + path, data=text.encode(charset), headers=headers) as resp:
+                        if resp.status == 200 and 'valu\u00e9-%d' % number in str(await resp.json()):
+                            created.setdefault(charset, set()).add(route)
+        assert created['utf-8'] == created['utf-16'] and len(created['utf-8']) >= 6
+        assert created['utf-8'] - created['latin-1'] == READ_AS_BYTES
+
+
 HERE = 'the place for the value'
 DEPTHS = (2 * MAX_STEP_DEPTH, 400, 2000, 200000)  # the last ones cannot be read by Python's own reader of JSON
+NEAR_THE_LIMIT = 6  # levels: more than there are calls between the check of a body and the place where a handler reads it again
 
 
 def nested(depth, kind='list'):
@@ -287,6 +321,78 @@ class TestDepthOfTheBody:
                             taken.add(name)
         assert asked >= 200
         assert len(taken) == 2  # in the step and in its metadata, but a value is a text or a number
+
+    async def test_every_route_has_an_answer_for_every_body(self, answers_to):
+        """Also one that only looks up something. It has no schema for a body and reads the body itself."""
+        make_data_folders()
+        routes = {'%s %s' % (route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()}
+        assert len(routes) > len(request_schemas()) + 40
+        bodies = {text: text for text in ('{"a": ', b'{"a": "\xff"}', 'null', '1', '"text"', '[]', '{}', '{"a": 1}')}
+        bodies.update({(kind, depth): nested(depth, kind) for depth in DEPTHS for kind in ('list', 'object')})
+        asked = [(route, name, body) for route in sorted(routes) for name, body in bodies.items()]
+        for route, schema in request_schemas().items():
+            whole = {key_of(field): example(field, 1) for field in schema.load_fields.values()}
+            places = {'unknown': {**whole, 'later': HERE}, 'only unknown': {'later': HERE}, **dict(free_places(schema))}
+            asked += [(route, (place, kind, depth), text_with(body, depth, kind)) for place, body in places.items()
+                      for depth in DEPTHS for kind in ('list', 'object')]
+        answers = {(route, name): await answers_to(route, body, **{HEADER_API_KEY: 'ADMIN123'}) for route, name, body in asked}
+        assert len(answers) == len(asked)
+        assert {asked: status for asked, status in answers.items() if status >= 500} == {}
+        assert {200, 400, 404, 422} <= set(answers.values())
+
+    async def test_every_route_has_an_answer_for_the_last_levels_that_python_reads(self, answers_to):
+        """The handler is called from deeper in the server than the check of the body, so what the check could just read can be too
+        much for the handler. Where that is depends on the version of Python and on the calls before, so the server is asked."""
+        async def answer(route, body, depth, kind='list'):
+            return await answers_to(route, text_with(body, depth, kind), **{HEADER_API_KEY: 'ADMIN123'})
+
+        some_route, deep = 'POST /objectives', {'later': HERE}
+        read, refused = sys.getrecursionlimit() // 2, DEPTHS[-1]
+        assert await answer(some_route, deep, read) != 422 == await answer(some_route, deep, refused)
+        while refused - read > 1:
+            depth = (read + refused) // 2
+            if await answer(some_route, deep, depth) == 422:
+                refused = depth
+            else:
+                read = depth
+        answers = {}
+        for route, schema in request_schemas().items():
+            whole = {key_of(field): example(field, 1) for field in schema.load_fields.values()}
+            for place, body in (('unknown', {**whole, **deep}), ('only unknown', deep)):
+                for kind in ('list', 'object'):
+                    for depth in range(refused - NEAR_THE_LIMIT, refused + NEAR_THE_LIMIT):
+                        answers[route, place, kind, depth] = await answer(route, body, depth, kind)
+        assert {asked: status for asked, status in answers.items() if status >= 500} == {}
+        assert len({route for (route, _, _, depth), status in answers.items() if depth < refused and status != 422}) >= 20
+
+    async def test_a_handler_can_run_out_of_levels_that_the_check_had(self, answers_to, monkeypatch):
+        """The same with every body, in every version of Python: here each body can be read once, by the check."""
+        make_data_folders()
+        loads, reads = json.loads, []
+
+        def load_once(text, **kwargs):
+            text = text if isinstance(text, str) else text.decode()
+            reads.append(text)
+            if text == sent and reads.count(text) > 1:
+                raise RecursionError
+            return loads(text, **kwargs)
+
+        async def load_body_once(request, **_):
+            return load_once(await request.text())
+
+        monkeypatch.setattr(json, 'loads', load_once)
+        monkeypatch.setattr('aiohttp.web_request.BaseRequest.json', load_body_once)
+        answers = {}
+        for route, schema in request_schemas().items():
+            whole = {key_of(field): example(field, 1) for field in schema.load_fields.values()}
+            needed = {key_of(field): whole[key_of(field)] for field in schema.load_fields.values() if field.required}
+            for body in (whole, needed):
+                reads, sent = [], json.dumps(body)
+                if await answers_to(route, sent) == 401:  # the check has accepted it, and asks who sends it
+                    reads = []
+                    answers[route] = await answers_to(route, sent, **{HEADER_API_KEY: 'ADMIN123'}), reads.count(sent)
+        assert {route: answer for route, answer in answers.items() if answer != (400, 2)} == {}
+        assert set(answers) == set(request_schemas()) and len(answers) >= 37
 
     async def test_deepest_step_is_kept(self):
         for depth, accepted in ((MAX_STEP_DEPTH - 1, True), (MAX_STEP_DEPTH, False)):  # the step itself is a level

@@ -18,6 +18,7 @@
 import abc
 import json
 import logging
+from typing import Any
 
 import marshmallow as ma
 from aiohttp import web
@@ -53,7 +54,7 @@ class BaseApi(abc.ABC):
     @staticmethod
     async def parse_json_body(request: web.Request, schema: ma.Schema):
         try:
-            parsed = schema.load(await request.json())
+            parsed = schema.load(BaseApi.load_json(await request.text()))
         except (TypeError, json.JSONDecodeError, UnicodeDecodeError):
             raise RequestUnparsableJsonError
         except ma.ValidationError as ex:
@@ -62,6 +63,19 @@ class BaseApi(abc.ABC):
                 errors=ex.normalized_messages()
             )
         return parsed
+
+    @staticmethod
+    def load_json(body: str | bytes) -> Any:
+        """Read the body of a request in its handler. For a text, the request has used the charset of its header. JSON finds out itself
+        whether bytes are UTF-8, UTF-16 or UTF-32.
+
+        The check of the body against its schema does not make this safe: a handler is called from deeper in the server, so Python can
+        run out of levels only here. And a request that only looks up something has no schema.
+        """
+        try:
+            return json.loads(body)
+        except RecursionError:  # it has too many levels of lists and objects
+            raise RequestUnparsableJsonError
 
     @staticmethod
     def _create_default_logger():
