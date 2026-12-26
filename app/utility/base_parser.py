@@ -52,7 +52,7 @@ class BaseParser:
         :param blob:
         :return:
         """
-        return [x.rstrip('\r') for x in blob.split('\n') if x]
+        return [x.rstrip('\r') for x in blob.split('\n') if x.rstrip('\r')]
 
     @staticmethod
     def ip(blob):

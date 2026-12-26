@@ -1,3 +1,4 @@
+from app.utility.base_parser import BaseParser
 from app.learning.p_ip import Parser as p_ip
 from app.learning.p_path import Parser as p_path
 
@@ -18,3 +19,7 @@ class TestFile:
         assert len(results) == 2
         assert '/some/file/path/one.txt' in [r.value for r in results]
         assert '/Users/tricky/rsc.io_quote_v1.5.1.txt' in [r.value for r in results]
+
+
+def test_line_skips_blank_windows_lines():
+    assert BaseParser.line('a\r\n\r\nb\r\n') == ['a', 'b']
