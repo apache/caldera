@@ -147,6 +147,8 @@ class TestGiveACommand:
         link, = agents.get('agents', 'red').links
         assert answer == [json.loads(json.dumps(link.display))]
         assert (link.ability.ability_id, link.paw, decode(link.plaintext_command)) == ('with-value', 'red', 'echo one')
+        kept = await agents.services['knowledge_svc'].get_facts(criteria=dict(trait='a.b'))
+        assert [(fact.value, fact.source, fact.access) for fact in kept] == [('one', 'red', Access.RED)]
         path = '/links/{link_id}/result'
         status, answer = await ask(agents, 'GET', path, link_id=link.id)
         assert (status, answer['link']['id'], answer['result']) == (HTTPStatus.OK, link.id, '')
