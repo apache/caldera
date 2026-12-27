@@ -416,7 +416,7 @@ class TestOperationsApi:
         assert (changed, changed.command) == (link.executor, 'whoami') and ability.display == before
         commands = {(each['name'], each['platform']): each.pop('command') for each in after['executors']}
         assert commands == {(each['name'], each['platform']): each.pop('command') for each in before['executors']} | {(executor.name, executor.platform): 'whoami'}
-        assert sorted(after.pop('executors'), key=str) == sorted(before.pop('executors'), key=str) and after == before
+        assert after == before, 'Also the order of the executors.'
 
     @pytest.mark.parametrize('ability, code', [('text', HTTPStatus.BAD_REQUEST), (dict(name=['text']), HTTPStatus.UNPROCESSABLE_ENTITY)])
     async def test_a_wrong_ability_leaves_the_link(self, api_v2_client, api_cookies, active_link, ability, code):

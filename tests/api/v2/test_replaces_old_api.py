@@ -17,7 +17,7 @@
 
 """Compares /api/v2 with the old API: for each thing that the old one did, a request of v2 has to do the same.
 
-old_api_routes.json has every address and every action of the last release, so each of them needs a case in old_api_cases.py.
+old_api_routes.json has every address and every action of release 5.3.0, so each of them needs a case in old_api_cases.py.
 old_api_answers.json has what the old API answers and changes. A difference to it is a failure unless the case says why it is right. The
 explanations are checked too: one that explains nothing has to go.
 
@@ -41,8 +41,9 @@ from tests.api.v2.old_api_cases import CASES, REFUSED, Request
 
 LAST_RELEASE, RECORDED = read(ROUTES), read(ANSWERS)
 HAS_COUNTERPART = [name for name, case in CASES.items() if case.new]
+REFUSED_BY_V2 = [name for name in HAS_COUNTERPART if REFUSED['answer'] in CASES[name].different.values()]
 
-# Addresses of the last release that no case has and that are not in the app of a test, and why.
+# Addresses of release 5.3.0 that no case has and that are not in the app of a test, and why.
 GONE = {'/campaign/': 'a page of the older web interface', '/advanced/': 'a page of the older web interface',
         '/assets': 'is there when the pages of the web interface are built', '/beacon': 'a contact adds it', '/weather': 'a contact adds it'}
 
@@ -89,7 +90,23 @@ async def test_the_old_api_does_what_is_recorded(name, recorder):
 
 @pytest.mark.parametrize('name', HAS_COUNTERPART)
 async def test_v2_does_the_same(name, recorder):
-    assert differences(name, await recorder.ask(*CASES[name].new, first=CASES[name].first)) == dict(unexplained={}, explains_nothing=set())
+    did = await recorder.ask(*CASES[name].new, first=CASES[name].first)
+    assert differences(name, did) == dict(unexplained={}, explains_nothing=set())
+    empty = {path for path, value in did.items() if path.startswith('answer') and value in ([], {}) and any(place.startswith(path + '/') for place in RECORDED[name])}
+    assert empty == set(), 'A reason explains also a list of v2 that is empty. Give the server something to show there, in add_objects().'
+
+
+@pytest.mark.parametrize('name', REFUSED_BY_V2)
+async def test_what_v2_refuses_changes_nothing(name, recorder):
+    """The reason for a difference covers all that the old API did, so it would also cover a part that v2 did before the refusal."""
+    did = await recorder.ask(*CASES[name].new, first=CASES[name].first)
+    assert did['status'] >= 400 and {path for path in did if path.partition('/')[0] not in ('status', 'answer')} == set()
+
+
+def test_there_is_something_to_compare():
+    """Two answers that are both empty are the same, whatever v2 does."""
+    assert {name for name in set(HAS_COUNTERPART) - set(REFUSED_BY_V2)
+            if all(value in ('', [], {}, None) for path, value in RECORDED[name].items() if path != 'status')} == set()
 
 
 def test_every_action_has_a_case():
@@ -101,8 +118,15 @@ def test_every_action_has_a_case():
         assert {name for name, case in CASES.items() if case.gone} == {name for name, action in tried.items() if action in recorded - today}
 
 
+def test_every_case_has_a_request_of_v2_or_says_why_not():
+    """Each action that the old API still had needs at least one case with a request, whatever other cases say."""
+    assert {name for name, case in CASES.items() if bool(case.new) == bool(case.ends)} == set()
+    compared = {'%s %s' % (case.old.method, case.old.body['index']) for case in CASES.values() if case.new and case.old.path == '/api/rest'}
+    assert set(LAST_RELEASE['actions']) - compared == set()
+
+
 def test_every_kind_of_object_has_a_case(recorder):
-    """A kind that came after the last release needs none: nobody has used the old API for it."""
+    """A kind that came after release 5.3.0 needs none: nobody has used the old API for it."""
     core, plugins = set(LAST_RELEASE['kinds']), {kind for kinds in LAST_RELEASE['kinds_of_plugins'].values() for kind in kinds}
     assert len(core) >= 11 and len(plugins) >= 5
     assert {name.removeprefix('all ') for name in CASES if name.startswith('all ')} == core | plugins <= set(recorder.server.data_svc.ram)
@@ -119,7 +143,7 @@ def test_every_address_stays_or_has_a_case(recorder):
             replaced.add(address)
         elif (method, address) not in there:
             explained.add(next((start for start in GONE if address.startswith(start)), address))
-    assert explained <= set(GONE), 'These need a case or a line in GONE'
+    assert explained == set(GONE), 'An address needs a case or a line in GONE, and a line there an address.'
     assert replaced >= {'/api/rest', '/api/{index}', '/file/download_exfil'}
 
 

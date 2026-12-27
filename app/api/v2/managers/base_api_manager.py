@@ -28,6 +28,7 @@ from base64 import b64encode, b64decode
 
 from app.api.v2.errors import DataValidationError
 from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden
+from app.objects.c_ability import Ability
 from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
 from app.utility.object_files import find_object_file, holds_object
@@ -230,6 +231,16 @@ class BaseApiManager(BaseWorld):
         if link.collect:
             raise JsonHttpForbidden(f'Cannot change the command of link {link.id}: the agent has collected it already.')
         return command
+
+    def _change_command(self, link: Link, command: str, ability: Ability = None):
+        """Change the command of a link in each place that shows it. Others may use its ability and its executor, so the link gets copies.
+
+        :param ability: The one that the link shows from now on. Without it the link keeps its own
+        """
+        encoded_command, executor = self._encode_string(command), copy.copy(link.executor)
+        executor.command = command
+        link.ability = (ability or link.ability).with_executor(executor)
+        link.executor, link.command, link.plaintext_command = executor, encoded_command, encoded_command
 
     @staticmethod
     def _create_default_logger():

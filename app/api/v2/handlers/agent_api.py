@@ -186,7 +186,8 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['agents'],
                           summary="Update a command of an Agent",
                           description="Update the `status` (Integer) of a link that the agent got without an operation, or its "
-                                      "`command` (String, as plain text) as long as the agent has not collected it.",
+                                      "`command` (String, as plain text) as long as the agent has not collected it. No obfuscator "
+                                      "changes the new command.",
                           parameters=PAW_AND_LINK_ID)
     @aiohttp_apispec.request_schema(LinkSchema(partial=True, only=['command', 'status']))
     @aiohttp_apispec.response_schema(LinkSchema, description="The updated link.")
