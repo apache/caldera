@@ -130,24 +130,25 @@ class BaseObjectApi(BaseApi):
         return obj
 
     async def delete_object(self, request: web.Request):
+        await self._remove_from_memory(await self._get_id_to_delete(request))
+
+    async def delete_on_disk_object(self, request: web.Request):
+        """The file goes first: if it cannot be removed, the object is still there and can be deleted again."""
+        obj_id = await self._get_id_to_delete(request)
+        await self._api_manager.remove_object_from_disk_by_id(identifier=obj_id, ram_key=self.ram_key)
+        await self._remove_from_memory(obj_id)
+
+    async def _get_id_to_delete(self, request: web.Request) -> str:
         obj_id = request.match_info.get(self.id_property)
-
         access = await self.get_request_permissions(request)
-        query = {self.id_property: obj_id}
-        search = {**query, **access}
-
-        if not self._api_manager.find_object(self.ram_key, search):
+        if not self._api_manager.find_object(self.ram_key, {self.id_property: obj_id, **access}):
             raise JsonHttpNotFound(f'{self.description.capitalize()} not found: {obj_id}')
+        return obj_id
 
+    async def _remove_from_memory(self, obj_id: str):
         await self._api_manager.remove_object_from_memory_by_id(identifier=obj_id, ram_key=self.ram_key,
                                                                 id_property=self.id_property)
         await self.save_state()
-
-    async def delete_on_disk_object(self, request: web.Request):
-        await self.delete_object(request)
-
-        obj_id = request.match_info.get(self.id_property)
-        await self._api_manager.remove_object_from_disk_by_id(identifier=obj_id, ram_key=self.ram_key)
 
     async def _parse_common_data_from_request(self, request) -> (dict, dict, str, dict, dict):
         data = {}

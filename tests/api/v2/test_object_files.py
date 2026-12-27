@@ -26,6 +26,7 @@ have such ids. The tables hold what the app cannot tell:
 - TEXTS: the field that a request changes, if it is not the name.
 - CHANGED_BY_NAME: what a request changes that names the object by its name.
 - BODIES: what a request sends besides that field, if it is not the content of the file.
+- MOVED_BY: the change with which the file of an object gets another folder.
 
 A server that is killed while it saves an object, or a full disk, leaves the file of the object whole.
 """
@@ -88,6 +89,8 @@ BODIES = {
     'PATCH /planners/{planner_id}': {},
     'PATCH /sources/{id}': {},
 }
+
+MOVED_BY = {'abilities': dict(tactic='collection')}
 
 
 def _plural(name):
@@ -185,12 +188,12 @@ class Stored:
         found = sorted((getattr(obj, ID_PROPERTIES[kind]), getattr(obj, Stored.text_field(kind))) for obj in data_svc.ram[kind])
         return [entry for entry in found if entry[1] != 'Everything Bagel']
 
-    async def request(self, client, way, kind, object_id):
+    async def request(self, client, way, kind, object_id, **more):
         """Change or delete one object, return whether that was accepted."""
         if way in WAYS_BY_NAME:
             await getattr(self.rest_svc, way)(dict(CHANGED_BY_NAME[way], name=object_id))
             return True
-        body = dict(BODIES.get(way, FILES[kind][1]))
+        body = dict(BODIES.get(way, FILES[kind][1]), **more)
         body[self.text_field(kind)] = 'changed %s' % object_id
         if ' ' not in way:
             data = {ID_PROPERTIES[kind]: object_id} if way.startswith('delete_') else dict(body, id=object_id)
@@ -325,6 +328,37 @@ class TestTheFileStaysWhole:
             resource.setrlimit(resource.RLIMIT_FSIZE, limits)
         assert path.read_bytes() == before
         assert list(Path('data').rglob('.new_*')) == []
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason='root may change every folder')
+    @pytest.mark.parametrize('way, more', [(way, more) for way in SAVES if way in WAYS for more in ({}, MOVED_BY.get(SAVES[way])) if more is not None], ids=str)
+    async def test_a_folder_that_takes_no_change(self, stored, aiohttp_client, way, more):
+        """The file can be written there, but not removed. Each try does all or nothing, and the object has one file."""
+        kind, object_id = SAVES[way], NEW_IDS[0]
+        await stored.seed({kind, 'objectives'}, [object_id])
+        client = await aiohttp_client(stored.app_svc.application)
+        path = Path(stored.path(kind, object_id))
+        before = [(object_id, getattr(stored.data_svc.ram[kind][0], stored.text_field(kind)))]
+        changed = [(object_id, 'changed %s' % object_id)]
+        path.parent.chmod(0o555)
+        try:
+            for _ in range(3):
+                try:
+                    await stored.request(client, way, kind, object_id, **more)
+                    expected = changed
+                except (OSError, AssertionError):  # the v2 API answers with an error
+                    expected = before
+                self._assert_stored(stored, kind, expected)
+                assert await stored.texts_after_restart(kind) == expected
+        finally:
+            path.parent.chmod(0o755)
+        await stored.request(client, way, kind, object_id, **more)
+        self._assert_stored(stored, kind, changed)
+
+    @staticmethod
+    def _assert_stored(stored, kind, expected):
+        objects = [obj for obj in stored.data_svc.ram[kind] if obj.name not in ('Everything Bagel', 'default')]
+        assert [(getattr(obj, ID_PROPERTIES[kind]), getattr(obj, stored.text_field(kind))) for obj in objects] == expected
+        assert len(list(Path('data', kind).rglob('*.yml'))) == 1
 
     async def test_an_ability_that_is_put_back(self, stored, aiohttp_client):
         """The new file cannot be loaded, so the old content comes back."""

@@ -90,8 +90,8 @@ class AbilityApiManager(BaseApiManager):
         await self._save_in_tactic_folder(file_path, data, type(obj), obj.access)
         return next(self.find_objects(ram_key, {id_property: obj_id}))
 
-    async def remove_object_from_disk_by_id(self, identifier: str, ram_key: str):
-        await super().remove_object_from_disk_by_id(identifier, ram_key)
+    async def remove_object_from_memory_by_id(self, identifier: str, ram_key: str, id_property: str):
+        await super().remove_object_from_memory_by_id(identifier, ram_key, id_property)
         await self._data_svc.create_or_update_everything_adversary()
 
     async def update_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str, obj_class: type):
@@ -339,13 +339,20 @@ class AbilityApiManager(BaseApiManager):
         return os.path.join(tactic_dir, '%s.yml' % obj_id)
 
     async def _save_in_tactic_folder(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
-        """Save and reload an ability. Its file moves if the path does not have its tactic."""
+        """Save and reload an ability. Its file moves if the path does not have its tactic. If the old file cannot be removed, all is as
+        it was: with two files, the ability would be back after it is deleted."""
         new_path = file_path
         if data.get('tactic') not in file_path:
             new_path = self._create_ability_filepath(data.get('tactic'), data['id'])
         await self._save_and_reload_object(new_path, data, obj_type, access)
         if os.path.exists(file_path) and not os.path.samefile(new_path, file_path):
-            os.remove(file_path)
+            try:
+                os.remove(file_path)
+            except OSError:
+                os.remove(new_path)
+                await self._data_svc.remove('abilities', dict(ability_id=data['id']))
+                await self._data_svc.load_ability_file(file_path, access)
+                raise
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
         """Save an ability to its file and load it from there. If it cannot be loaded, e.g. because of a value of another
