@@ -16,14 +16,17 @@
 # under the License.
 
 """Asks each v2 route that reads for the objects of every owner, by id and as a list. A team gets its own objects and the
-shared ones, and cannot change those of the other team. And asks each route that can choose the fields of its answer for
-every choice: a team never gets more than without one. And asks each list for the order of every field.
+shared ones, and cannot change those of the other team. It changes and deletes its own ones, and only these. And asks each
+route that can choose the fields of its answer for every choice: a team never gets more than without one. And asks each
+list for the order of every field.
 
 The routes come from the app and the kinds of objects from the data service, so a new one is tested without a change here.
 """
 
 import base64
+import copy
 import inspect
+import itertools
 import json
 import pkgutil
 import re
@@ -37,7 +40,10 @@ import app.objects
 from app.api.v2 import make_app
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
+from app.objects.c_obfuscator import Obfuscator
+from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
+from app.objects.c_source import Source
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
@@ -47,6 +53,7 @@ from app.objects.secondclass.c_variation import Variation
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.stopped_clock import stopped_clock
+from tests.wrong_kinds import EXAMPLES, STORED, make_example
 
 Access = BaseWorld.Access
 KEYS = {Access.RED: {'KEY': 'ADMIN123'}, Access.BLUE: {'KEY': 'BLUEADMIN123'}}
@@ -56,6 +63,8 @@ PARAMETER = r'{(\w+)(?::(?:[^{}]|{[^{}]*})*)?}'
 ALL_ROUTES = {(route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()}
 ROUTES = sorted(path for method, path in ALL_ROUTES if method == 'GET')
 CHANGES = sorted((method, path) for method, path in ALL_ROUTES if method in ('PUT', 'PATCH', 'DELETE') and re.search(PARAMETER, path))
+WITH_ID = sorted((method, path) for method, path in ALL_ROUTES if method not in ('GET', 'HEAD') and re.search(PARAMETER, path))
+NO_OWNER = {'payloads', 'plugins'}  # Files and parts of the server: test_payloads_api.py and test_plugins_api.py ask for them.
 FILTERS = ('include', 'exclude')
 
 
@@ -124,9 +133,9 @@ async def ask(api_v2_client, monkeypatch):
         await knowledge_svc.add_relationship(relationship)
     assert len(ram) >= 11 and all(len(objects) >= len(OWNERS) for objects in ram.values())
 
-    async def ask(team, route, owner, method='GET', **filters):
+    async def ask(team, route, owner, method='GET', body=None, **filters):
         path = re.sub(PARAMETER, 'id-of-%s' % owner.name, route)
-        response = await api_v2_client.request(method, '/api/v2' + path, headers=KEYS[team], json={}, params=filters)
+        response = await api_v2_client.request(method, '/api/v2' + path, headers=KEYS[team], json=body or {}, params=filters)
         return response.status, await response.text()
 
     with stopped_clock():  # the answers are compared with each other
@@ -199,3 +208,60 @@ async def test_a_change_for_the_other_team_is_refused(ask):
             assert status in REFUSED, (team, method, route, status, answer)
     assert stored() == before
     assert len(CHANGES) >= 20
+
+
+@pytest.fixture
+def work(ask, monkeypatch, tmp_path):
+    """The agent of each team is in the operation of its team and has a command that no operation has. The files are in a
+    folder of their own."""
+    monkeypatch.chdir(tmp_path)
+    ram = BaseService.get_service('data_svc').ram
+    obfuscator = Obfuscator(EXAMPLES['OperationSchema', 'obfuscator'], '', 'app.obfuscators.plain_text')
+    obfuscator.access = Access.APP
+    obfuscator.store(ram)
+    for kind in ram:
+        (tmp_path / 'data' / kind).mkdir(parents=True)
+    for team in KEYS:
+        [agent], [operation], [schedule] = ([obj for obj in ram[kind] if obj.access == team] for kind in ('agents', 'operations', 'schedules'))
+        operation.agents, agent.platform = [agent], EXAMPLES['ExecutorSchema', 'platform']
+        parts = dict(source=Source('name'), planner=Planner('name', module='module', description='text'), group='', autonomous=0)
+        schedule.task = Operation('name', Adversary(name='name'), **parts)
+        for name, value in parts.items():
+            setattr(operation, name, value)
+        agent.links = [copy.copy(link) for link in operation.chain if link.id == 'id-of-%s' % team.name]
+        assert len(agent.links) == 1
+
+
+async def test_a_team_changes_and_deletes_what_is_its_own(ask, work):
+    """Each team asks every route that changes the object with an id, with a valid body: for the object of the other
+    team and for a hidden one, which is refused, and then for its own, which is done. Nothing changes that belongs to somebody else."""
+    def stored():
+        return {(kind, obj.unique): (obj.access, str(obj.display)) for kind, objects in BaseService.get_service('data_svc').ram.items()
+                for obj in objects if obj.schema}
+
+    def body(method, route, owner):
+        text = re.sub(r'"(\w+)": "\1"', r'"\1": "%s-of-%s"' % (method, owner.name), json.dumps(examples.get((method, route), {})))
+        return json.loads(text.replace(STORED, 'id-of-%s' % owner.name))
+
+    examples = {(route.method, route.resource.canonical): make_example(schema['schema'])
+                for route in make_app(mock.MagicMock()).router.routes()
+                for schema in getattr(route.handler, '__schemas__', []) if schema['location'] == 'json'}
+    # A link is changed before its result is judged. Sources are deleted before operations: an operation takes its own with it.
+    order = ('POST', 'PATCH', 'PUT', 'DELETE')
+    routes = sorted((item for item in reversed(WITH_ID) if item[1].split('/')[1] not in NO_OWNER), key=lambda item: order.index(item[0]))
+    asks = [(team, owner) for team, owner in itertools.product(KEYS, OWNERS) if owner not in (team, Access.APP)] + [(team, team) for team in KEYS]
+    unchanged = set()
+    for (method, route), (team, owner) in itertools.product(routes, asks):
+        before = stored()
+        status, answer = await ask(team, route, owner, method, body(method, route, owner))
+        after = stored()
+        changed = {key: value[0] for key, value in before.items() if after.get(key) != value}
+        if owner != team:
+            assert status in (HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND) and after == before, (team, method, route, owner, status, answer)
+            continue
+        assert status == (HTTPStatus.NO_CONTENT if method == 'DELETE' else HTTPStatus.OK), (team, method, route, answer)
+        assert set(changed.values()) <= {team}, (team, method, route, changed)
+        assert method != 'DELETE' or [key[0] for key in changed if key not in after] == [route.split('/')[1]], (team, route, changed)
+        unchanged.update([(method, route)] if not changed else [])
+    assert {method for method, _ in unchanged} <= {'POST'} and len(unchanged) <= 2, 'only a report of an operation is asked for without a change'
+    assert len(routes) >= 28 and NO_OWNER < {route.split('/')[1] for _, route in WITH_ID}

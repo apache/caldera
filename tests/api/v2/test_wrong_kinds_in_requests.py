@@ -46,8 +46,8 @@ from app.utility.config_util import MAX_NAME_BYTES
 from app.utility.depth_limit import MAX_DEPTH
 from tests.many_levels import DEPTHS, HERE, count_levels, text_with, walk
 from tests.stopped_clock import half_a_day_later, stopped_clock
-from tests.wrong_kinds import (KINDS, STORED, TOO_LONG, get_deep_places, get_every_place, get_missing_fields, get_places, get_unknown_values,
-                               get_value, make_example)
+from tests.wrong_kinds import (KINDS, STORED, TOO_LONG, get_deep_places, get_every_place, get_longer_lists, get_missing_fields, get_places,
+                               get_unknown_values, get_value, make_example)
 
 
 def make_agent():
@@ -417,6 +417,35 @@ class TestWrongKindsInRequests:
             assert status == 200, answer
         assert routes >= 9, 'Fewer than on the day this test was written: %d' % routes
         assert not faults, '\n'.join(faults)
+
+    async def test_every_entry_of_a_list_is_kept(self, api):
+        """Give each list of a valid object, at any depth, one entry more. Its file has both, and so has the object that is made of the file."""
+        places, faults = 0, []
+        for method, path, schema in api.get_routes():
+            handler = getattr(api.get_handler(method, path), '__self__', None)
+            if method not in SAVES or getattr(handler, 'ram_key', None) not in FILES or not isinstance(schema, type(handler.obj_class.schema)):
+                continue
+            for place, bodies in get_longer_lists({**make_example(schema), **ONLY_IN_FILES.get(handler.ram_key, {})}):
+                places += 1
+                answers = []
+                for body in bodies:
+                    await api.reset()
+                    status, answer = await api.send(method, path, body)
+                    answers.append('%s %s' % (status, ' '.join(answer.split())[:200]))
+                    if status == 200:
+                        break
+                kept = []
+                if status == 200:
+                    file, = [path for path in pathlib.Path('data', handler.ram_key).rglob('*.yml') if (path.stem == STORED) == (method != 'POST')]
+                    content = yaml.safe_load(file.read_text())
+                    kept = [content[0] if isinstance(content, list) else content]
+                    if place[0] not in ONLY_IN_FILES.get(handler.ram_key, {}):
+                        obj = next(obj for obj in reversed(api.data_svc.ram[handler.ram_key]) if (getattr(obj, handler.id_property) == STORED) == (method != 'POST'))
+                        kept.append((obj.load_schema or obj.schema).dump(obj))
+                if not kept or any(len(get_value(each, place)) != 2 for each in kept):
+                    faults.append('%s %s %s: %s' % (method, path, '.'.join(map(str, place)), answers))
+        assert places >= 81, 'Fewer than on the day this test was written: %d' % places
+        assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
 
     @pytest.mark.parametrize('method', ['PUT', 'PATCH'])
     async def test_adjustments_are_still_there_after_the_next_start(self, api, method):

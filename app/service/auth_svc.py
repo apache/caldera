@@ -437,6 +437,7 @@ class LoginPolicy(SessionIdentityPolicy):
         return await super().identify(request) if LOGIN_PAGE in await get_session(request) else None
 
     async def remember(self, request, response, identity, **kwargs):
+        """Remembers the user, and the page that the login came from."""
         await super().remember(request, response, identity, **kwargs)
         (await get_session(request))[LOGIN_PAGE] = request.headers.get('Origin')
 

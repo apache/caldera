@@ -374,7 +374,8 @@ class TestInterfaceDevelopment:
             async with aiohttp.ClientSession('http://%s:%s' % address, cookie_jar=jar, timeout=aiohttp.ClientTimeout(60)) as session:
                 await session.post('/enter', data=dict(username='admin', password='admin'), allow_redirects=False)
                 for origin in (allowed, allowed + '1'):
-                    async with session.post('/api/rest', json=dict(index='agents'), headers=dict(Origin=origin)) as answer:
+                    change = session.patch('/api/v2/config/main', json=dict(prop='ability_refresh', value='60'), headers=dict(Origin=origin))
+                    async with change as answer:
                         statuses[origin] = answer.status
             return texts
 

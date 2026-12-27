@@ -82,6 +82,7 @@ from app.objects.secondclass.c_rule import Rule
 from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.plugin_routes import PluginApiRoutes
 from app.api.v2.responses import json_request_validation_middleware
 from app.api.v2.security import authentication_required_middleware_factory
 from app.api.v2.responses import apispec_request_validation_middleware
@@ -418,6 +419,7 @@ async def api_v2_client(aiohttp_client, contact_svc):
         PayloadApi(svcs).add_routes(app)
         ChangesApi(svcs).add_routes(app)
         ExfilApi(svcs).add_routes(app)
+        app.router.register_resource(PluginApiRoutes('/plugins', svcs['app_svc']))
         return app
 
     async def initialize():
