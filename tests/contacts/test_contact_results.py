@@ -37,6 +37,7 @@ from dns import message as dns_message
 from app.contacts.utility.c_tcp_session import TCPSession
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
+from app.objects.c_agent import AgentFieldsSchema
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation
 from app.objects.c_source import Source
@@ -47,6 +48,7 @@ from app.objects.secondclass.c_result import Result
 from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from tests.wrong_kinds import KINDS
 
 PAW = 'results-agent'
 RESULTS = Path('data/results')
@@ -260,7 +262,7 @@ async def _by_tcp(server, contact, message):
 
 async def _by_udp(server, contact, message):
     others = asyncio.all_tasks()
-    contact.handler.datagram_received(json.dumps(dict(tag='beacon', executors='sh', **message)).encode(), ('127.0.0.1', 0))
+    contact.handler.datagram_received(json.dumps({'tag': 'beacon', 'executors': 'sh', **message}).encode(), ('127.0.0.1', 0))
     await asyncio.gather(*(asyncio.all_tasks() - others))
 
 
@@ -496,6 +498,20 @@ class TestResultsOfGivenCommands:
             await server.send([{name: value for name, value in dict(whole, id=link.id).items() if name not in left_out}])
             assert (RESULTS / link.id).exists() and link.finish, left_out
             assert server.completed()[-1:] == [link.id], left_out
+
+    async def test_result_counts_whatever_the_beacon_says_about_the_agent(self, server):
+        """The same by every contact, with a value of each kind in all fields of an agent at once."""
+        agent = await server.agent()
+        usual, fields = dict(vars(agent)), set(agent.schema.fields) - {'paw'}
+        contacts = {contact.name: contact for contact in server.contact_svc.contacts}
+        assert len(fields) >= 25 and len(contacts) >= 9
+        for name, contact in contacts.items():
+            for value in KINDS.values():
+                vars(agent).update(usual, links=[])
+                link = await server.known_link()
+                await SENDERS[name](server, contact, dict(dict.fromkeys(fields, value), paw=PAW, results=[_result(link.id)], unknown=value))
+                assert bool(link.finish) is (name not in BRING_NO_RESULTS), (name, value)
+                assert not AgentFieldsSchema().validate(json.loads(json.dumps(agent.schema.dump(agent)))), (name, value)
 
     async def test_result_that_arrives_twice_is_kept_twice(self, server):
         link = await server.known_link()

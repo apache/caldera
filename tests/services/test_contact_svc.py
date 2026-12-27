@@ -19,18 +19,20 @@ import asyncio
 import base64
 import json
 import os
+from contextlib import nullcontext, suppress
 from unittest import mock
 
 import marshmallow as ma
 import pytest
 
-from app.objects.c_agent import Agent
+from app.objects.c_agent import Agent, AgentFieldsSchema
 from app.service.contact_svc import ContactService
 from app.service.rest_svc import RestService
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_result import Result
 from app.utility.depth_limit import MAX_DEPTH
 from tests.many_levels import nested, walk
+from tests.wrong_kinds import KINDS
 
 
 class TestProcessor:
@@ -153,28 +155,64 @@ class TestReportAccess:
 
 
 @pytest.mark.usefixtures('app_svc', 'event_svc', 'obfuscator')
-class TestLevelsOfABeacon:
-    """Where a value of an agent is kept as it came, it has only a few levels of lists and objects."""
+class TestFieldsOfABeacon:
+    """The first beacon of an agent and the later ones, with each value in each field."""
 
     FIELDS = sorted({*Agent.schema.fields, 'results', 'unknown'})
+    NOT_ABOUT_THE_AGENT = {'paw', 'results'}  # the first one says who sends the beacon, the other one is about commands
+    VALUES = (*KINDS.values(), '', '5', 'NaN', 1e400, ['text', 5], [['text']], {'a': ['b']}, {'a': ['b', 5]}, {'a': {'b': 'c'}})
 
     @pytest.fixture
     def send(self, contact_svc):
         async def send(profile):
             with mock.patch.object(contact_svc.get_service('event_svc'), 'fire_event', mock.AsyncMock()):
-                await contact_svc.handle_heartbeat(**{**dict(contact='HTTP', platform='linux', executors=['sh']), **profile})
+                return await contact_svc.handle_heartbeat(**{**dict(contact='HTTP', platform='linux', executors=['sh']), **profile})
         return send
 
-    async def test_every_field(self, send, data_svc):
+    async def test_a_later_beacon_changes_only_what_a_first_one_can_bring(self, send, data_svc):
+        """What the first beacon of an agent cannot bring leaves the agent as it was. It is seen and gets its answer in any case."""
+        agent, _ = await send(dict(paw='known'))
+        usual, refused, changed = dict(vars(agent)), 0, set()
+        for name in self.FIELDS:
+            for value in self.VALUES if name not in self.NOT_ABOUT_THE_AGENT else ():
+                try:
+                    await send({'paw': 'new', name: value})
+                    is_refused = False
+                except (TypeError, ma.ValidationError):  # the first one: only the settings of the server say how long an agent sleeps
+                    is_refused = True
+                vars(agent).update(usual, last_seen=None)
+                assert await send({'paw': 'known', name: value}) == (agent, []), (name, value)
+                assert agent.last_seen, (name, value)
+                assert not AgentFieldsSchema().validate(json.loads(json.dumps(agent.schema.dump(agent)))), (name, value)
+                if getattr(agent, name, None) != usual.get(name, getattr(agent, name, None)) and name != 'last_seen':
+                    assert not is_refused, (name, value)
+                    changed.add(name)
+                refused += is_refused
+                data_svc.ram['agents'][:] = [agent]
+        assert refused >= 200 and len(changed) >= 14, (refused, changed)
+
+    async def test_null_is_no_value(self, send):
+        agent, _ = await send(dict(paw='known', pid=5, host='a', proxy_receivers=dict(http=['a']), host_ip_addrs=['b']))
+        usual = agent.schema.dump(agent)
+        await send(dict.fromkeys(self.FIELDS, None) | dict(paw='known'))
+        shown = agent.schema.dump(agent)
+        assert {name for name in usual if shown[name] != usual[name]} <= {'last_seen'}
+
+    async def test_the_log_names_the_fields_without_a_valid_value(self, send, caplog):
+        await send(dict(paw='known'))
+        await send(dict(paw='known', pid='mark', host='b', unknown='mark', executors=['sh', dict(mark=1)]))
+        line, = [record.getMessage() for record in caplog.records if 'no valid value' in record.getMessage()]
+        assert 'known' in line and 'pid' in line and 'executors' in line
+        assert not any(text in line for text in ('host', 'unknown', 'mark'))
+
+    async def test_levels_of_every_field(self, send, data_svc):
         await send(dict(paw='known'))
         agent, = data_svc.ram['agents']
         usual, kept = dict(vars(agent)), set()
         for name in self.FIELDS:
             for kind in ('list', 'object'):
-                try:
+                with suppress(TypeError) if name in self.NOT_ABOUT_THE_AGENT else nullcontext():
                     await send({'paw': 'known', name: json.loads(nested(2, kind, '"mark"'))})
-                except Exception:  # noqa: B902  a value of a wrong kind is another matter
-                    pass
                 if any(part == 'mark' for _, part in walk(agent)):
                     kept.add(name)
                 vars(agent).update(usual)
@@ -183,7 +221,7 @@ class TestLevelsOfABeacon:
                     with pytest.raises(ma.ValidationError):
                         await send({'paw': paw, name: json.loads(nested(2 * MAX_DEPTH, kind))})
                     assert data_svc.ram['agents'] == [agent] and vars(agent) == usual, name
-        assert len(kept) >= 17, kept
+        assert kept == {'proxy_chain'}  # the only field for lists of lists; no field takes objects in objects
 
 
 class _Contact:

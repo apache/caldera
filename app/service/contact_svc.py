@@ -90,7 +90,7 @@ class ContactService(ContactServiceInterface, BaseService):
     @report
     async def handle_heartbeat(self, **kwargs):
         check_depth(kwargs)
-        results = kwargs.pop('results', [])
+        results = kwargs.pop('results', None) or []
         old_paw = kwargs.get('paw')
         if old_paw:
             kwargs['paw'] = await self._sanitize_paw(old_paw)

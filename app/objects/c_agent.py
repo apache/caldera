@@ -242,6 +242,14 @@ class Agent(FirstClassObjectInterface, BaseObject):
         return potential_executors[0]
 
     async def heartbeat_modification(self, **kwargs):
+        """Update the agent with what it reports about itself. An agent has only values that its first beacon can bring too: another
+        one is left out, and the log names its field."""
+        schema = AgentFieldsSchema(partial=True, unknown=ma.EXCLUDE)
+        try:
+            kwargs = schema.load(kwargs)
+        except ma.ValidationError as e:
+            self.log.warning('Agent %s: these fields of a beacon have no valid value: %s', self.paw, ', '.join(e.messages))
+            kwargs = {name: value for name, value in e.valid_data.items() if name not in e.messages}
         now = datetime.now(timezone.utc)
         self.last_seen = now
         if self.trusted:

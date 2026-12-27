@@ -33,6 +33,7 @@ class ContactServiceInterface(abc.ABC):
         """
         Accept all components of an agent profile and save a new agent or register an updated heartbeat.
         A result is kept if an operation or agent has its link; any other result is dropped.
+        The first beacon of an agent has to be valid as a whole. Of a later one, only the fields without a valid value are left out.
         :return: the agent object, instructions to execute
         """
         raise NotImplementedError
