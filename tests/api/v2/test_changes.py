@@ -235,7 +235,8 @@ class TestEveryChange:
         assert len(REQUESTS) >= 39 and len(LEGACY_REQUESTS) >= 16
 
     async def test_requests(self, patient_server):
-        """Each request in a server of its own. What it changes on a page of the operation or in the lists is announced."""
+        """Each request in a server of its own. What it changes on a page of the operation or in the lists is announced. An operation has
+        its own copies of its profile, planner and fact source: a request that changes a stored one changes nothing on these pages."""
         changing, wrong = set(), []
         for request_line in (*REQUESTS, *LEGACY_REQUESTS):
             server = await patient_server()
@@ -249,7 +250,7 @@ class TestEveryChange:
                     if not await is_told(page) or page.shown != shown or page.loaded > 1 or is_below_old and TEAM in shown['operations'] and not page.is_below_old:
                         wrong.append((request_line, page.operation))
         assert wrong == []
-        assert len(changing) >= 29, changing
+        assert len(changing) >= 21, changing
 
     async def test_attributes(self, patient_server):
         """Each attribute of an operation, a link, an agent, a profile, a fact source and an objective, and of the objects that
