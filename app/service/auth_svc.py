@@ -195,6 +195,7 @@ class AuthService(AuthServiceInterface, BaseService):
         :raises web.HTTPSuccessful: HTTP successful response as provided by the login handler.
         :raises web.HTTPServiceUnavailable: too many logins are waiting, or a custom login handler failed with an
             unexpected exception.
+        :raises web.HTTPUnsupportedMediaType: the form names a charset that core does not read.
         """
         try:
             self.log.debug('Using login handler "%s" for login', self._login_handler.name)
@@ -202,8 +203,8 @@ class AuthService(AuthServiceInterface, BaseService):
         except (web.HTTPRedirection, web.HTTPUnauthorized, web.HTTPForbidden, web.HTTPSuccessful) as allowed_exception:
             raise allowed_exception
         except Exception as e:
-            if isinstance(e, web.HTTPServiceUnavailable) and isinstance(self._login_handler, DefaultLoginHandler):
-                raise  # too many logins are waiting: an answer, not a failure
+            if isinstance(e, (web.HTTPServiceUnavailable, web.HTTPUnsupportedMediaType)) and isinstance(self._login_handler, DefaultLoginHandler):
+                raise  # too many logins are waiting, or the form cannot be read: an answer, not a failure
             self.log.exception('Exception when handling login request.')
 
             if not isinstance(self._login_handler, DefaultLoginHandler):

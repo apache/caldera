@@ -17,8 +17,11 @@
 
 import json
 import logging
+import re
+from encodings.aliases import aliases
 
-from aiohttp import web
+from aiohttp import hdrs, web
+from aiohttp.multipart import BodyPartReader, MultipartReader
 from json import JSONDecodeError
 
 from aiohttp.web_exceptions import HTTPUnprocessableEntity
@@ -28,6 +31,11 @@ from app.api.v2 import errors
 from app.api.v2.schemas.error_schemas import JsonHttpErrorSchema
 
 DEFAULT_LOGGER_NAME = 'rest_api'
+
+# How the text of a request may be written. JSON is UTF-8 (RFC 8259), and so is what browsers, agents and most programs send. The others
+# are what some libraries for Java, .NET and Windows name when nobody has told them otherwise.
+CODECS = ('utf_8', 'ascii', 'latin_1', 'cp1252', 'utf_16', 'utf_16_le', 'utf_16_be')
+CHARSETS = frozenset(CODECS).union(alias for alias, codec in aliases.items() if codec in CODECS)  # all names that Python knows them by
 
 
 class JsonHttpErrorResponse:
@@ -63,14 +71,50 @@ class JsonHttpRequestEntityTooLarge(JsonHttpErrorResponse, web.HTTPRequestEntity
         super().__init__(error, details, max_size=max_size, **kwargs)
 
 
+class JsonHttpUnsupportedMediaType(JsonHttpErrorResponse, web.HTTPUnsupportedMediaType):
+    """An HTTP 415 response with a json formatted body."""
+
+
 class JsonHttpInternalServerError(JsonHttpErrorResponse, web.HTTPInternalServerError):
     """An HTTP 500 response with a json formatted body."""
 
 
-def _has_half_a_pair(body: bytes) -> bool:
+def require_known_charset(charset: str | None) -> None:
+    """Accept the name of a charset that a request gives for its text, or no name, which means UTF-8.
+
+    :raises JsonHttpUnsupportedMediaType: it is none of CHARSETS
+    """
+    if charset and charset.lower().replace('-', '_') not in CHARSETS:
+        raise JsonHttpUnsupportedMediaType('The charset of the request is not supported', details='Send the text as UTF-8')
+
+
+class FormPart(BodyPartReader):
+    """A part of a form. It can name charsets of its own: one for its text, and one for each name in its header."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for item in self.headers.get(hdrs.CONTENT_DISPOSITION, '').split(';'):
+            name, _, value = item.partition('=')
+            name = name.strip()
+            if re.search(r'\*\d+\*?$', name):  # a name in pieces is for mail, and RFC 7578 has none in a form
+                raise JsonHttpUnsupportedMediaType('A name in a form has to be in one piece', details='Send the text as UTF-8')
+            if name.endswith('*'):  # as in filename*=utf-8''name
+                require_known_charset(value.partition("'")[0].strip())
+
+    def get_charset(self, default: str) -> str:
+        charset = super().get_charset(default) or default
+        require_known_charset(charset)
+        return charset
+
+
+# Whoever reads a form gets these parts, plugins too: aiohttp asks this attribute for the class.
+MultipartReader.part_reader_cls = FormPart
+
+
+def _has_half_a_pair(body: bytes, charset: str) -> bool:
     """True if a text in this JSON has half of a pair of surrogates, such as `\\ud800`: JSON can write it, UTF-8 cannot."""
     try:
-        json.dumps(json.loads(body), ensure_ascii=False).encode()
+        json.dumps(json.loads(body.decode(charset)), ensure_ascii=False).encode()
     except UnicodeEncodeError:
         return True
     except ValueError:  # It is not JSON.
@@ -78,10 +122,10 @@ def _has_half_a_pair(body: bytes) -> bool:
     return False
 
 
-def _has_too_long_a_number(body: bytes) -> bool:
+def _has_too_long_a_number(body: bytes, charset: str) -> bool:
     """True if this JSON has a whole number with more digits than Python reads."""
     try:
-        json.loads(body)
+        json.loads(body.decode(charset))
     except (JSONDecodeError, UnicodeDecodeError):  # It is not JSON.
         pass
     except ValueError:
@@ -96,9 +140,11 @@ def _log_error(request):
 
 @web.middleware
 async def apispec_request_validation_middleware(request, handler):
-    """Middleware to handle errors thrown by schema validation
+    """Middleware to handle errors thrown by schema validation, and to refuse a body in a charset that is none of CHARSETS
 
     Must be added before `validation_middleware`"""
+    if request.body_exists:
+        require_known_charset(request.charset)
     try:
         return await handler(request)
     except TypeError as ex:
@@ -135,18 +181,18 @@ async def apispec_request_validation_middleware(request, handler):
             details=str(ex)
         )
     except UnicodeDecodeError as ex:
-        if ex.object != await request.read():
+        if ex.object.rstrip() != (await request.read()).rstrip():  # a form is read without the end of its last line
             raise  # It is about a file of the server, not about the request.
         raise JsonHttpBadRequest(
             error='Unexpected error occurred while parsing json',
             details=str(ex)
         )
     except UnicodeEncodeError as ex:
-        if not _has_half_a_pair(await request.read()):
+        if not _has_half_a_pair(await request.read(), request.charset or 'utf-8'):
             raise  # It is about a text of the server, not about the request.
         raise JsonHttpBadRequest('A text in the request has a character that UTF-8 cannot write', details=ex.reason)
     except ValueError:
-        if not _has_too_long_a_number(await request.read()):
+        if not _has_too_long_a_number(await request.read(), request.charset or 'utf-8'):
             raise  # It is not about the request.
         raise JsonHttpBadRequest('A whole number in the request has too many digits')
 

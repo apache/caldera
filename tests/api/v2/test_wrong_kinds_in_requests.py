@@ -563,7 +563,7 @@ class TestLevelsOfWhatIsKept:
 
 class TestCharsetOfTheBody:
     WORD = 'valu\u00e9'
-    CHARSETS = ('utf-8', 'latin-1', 'utf-16', 'cp500')  # the last one writes no letter as the others do, so it shows the reading of every body
+    CHARSETS = ('utf-8', 'latin-1', 'cp1252', 'utf-16')  # the last letter of the word is written in another way in the first, the next two and the last one
 
     async def ask(self, api, route, body):
         """Send the body to the stored objects, in each charset -> for each: the status, and whether the answer and what is stored have the word."""
@@ -576,7 +576,7 @@ class TestCharsetOfTheBody:
         return results
 
     async def test_a_body_means_the_same_in_every_charset(self, api):
-        """The check of a body and the handler both read it in the charset that the header names. So does a handler whose request has no
+        """The check of a body and the handler both read it in the charset that the header names, if core reads that charset. So does a handler whose request has no
         check of the body. The word is put in the place of one value after the other, until a handler takes the body."""
         routes = {(method, path): [*(place.body for place in get_every_place(schema, self.WORD)), make_example(schema)]
                   for method, path, schema in api.get_routes()}

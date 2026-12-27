@@ -193,7 +193,8 @@ class TestChangePlugins:
         assert (answer, plugin_svc.asked) == (status, [])
 
     async def test_unknown_charset(self, plugin_svc, send):
-        assert (await send(*SWITCH, '{"enabled": true}', user='red', Content_Type='application/json; charset=nope'))[0] == 400
+        assert (await send(*SWITCH, '{"enabled": true}', user='red', Content_Type='application/json; charset=nope'))[0] == 415
+        assert plugin_svc.asked == []
 
     @pytest.mark.parametrize('name', ['999', '..%2Ftest_plugin', 'Test_Plugin'])
     async def test_unknown_plugin(self, plugin_svc, send, name):

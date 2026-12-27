@@ -380,7 +380,7 @@ class TestDepthOfTheBody:
         """Only a body can be told to have too many levels."""
         async def handler(_):
             raise RecursionError
-        request = mock.MagicMock(app={'_apispec_request_data_name': 'data'})
+        request = mock.MagicMock(app={'_apispec_request_data_name': 'data'}, body_exists=False)
         request.__contains__.return_value = True
         with pytest.raises(RecursionError):
             await apispec_request_validation_middleware(request, handler)
