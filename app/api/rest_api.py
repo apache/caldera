@@ -28,6 +28,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.service.auth_svc import check_authorization
 from app.utility.base_world import BaseWorld
+from app.utility.object_files import can_be_file_name
 
 CHANGES_WHAT_RUNS = {('PUT', 'operations'), ('POST', 'operation'), ('PUT', 'chain'), ('PUT', 'link'), ('PUT', 'manual_command'),
                      ('PUT', 'schedule'), ('POST', 'task')}
@@ -181,6 +182,9 @@ class RestApi(BaseWorld):
             self.log.warning('Refused a file from a sender that is no known agent: %.100r', sender)
             raise web.HTTPBadRequest(text='The header X-Request-Id has to name a known agent: <host>-<paw>')
         created_dir = os.path.normpath('/' + sender).lstrip('/')
+        if any(name and not can_be_file_name(name) for name in created_dir.split('/')):
+            self.log.warning('Refused a file from an agent whose name no folder can have: %.100r', sender)
+            raise web.HTTPBadRequest(text='No folder can have the name in the header X-Request-Id, for example because it is too long')
         saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
         operation_dir = await self.file_svc.create_exfil_operation_directory(dir_name=saveto_dir, agent_name=paw)
         return await self.file_svc.save_multipart_file_upload(request, operation_dir,

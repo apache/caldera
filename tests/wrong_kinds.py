@@ -34,6 +34,7 @@ import app.api.v2.schemas
 import app.objects
 from app.objects.c_adversary import STEP_PLATFORMS
 from app.objects.c_operation import Operation
+from app.utility.config_util import MAX_NAME_BYTES
 
 KINDS = dict(null=None, text='text', number=5, flag=True, list=['text'], object={'wrong': 'text'})
 
@@ -42,6 +43,7 @@ KINDS = dict(null=None, text='text', number=5, flag=True, list=['text'], object=
 Place = namedtuple('Place', 'name body refused path', defaults=[()])
 
 STORED = 'stored'  # the id of the objects that the tests of the API have
+TOO_LONG = 'a' * (MAX_NAME_BYTES + 1)  # no file or folder can have this name
 
 # Valid values that a field does not tell. If one is no longer valid, the example of its schema is refused, which the tests see.
 EXAMPLES = {
@@ -270,8 +272,8 @@ def get_missing_fields(schema):
 
 
 def get_unknown_values(schema):
-    """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it, or a text that
-    JSON can write and UTF-8 cannot."""
+    """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it, a text that
+    JSON can write and UTF-8 cannot, or one that is too long for the name of a file."""
     example = make_example(schema)
 
     def find(value, path=()):
@@ -279,7 +281,7 @@ def get_unknown_values(schema):
         for key, inner in items:
             yield from find(inner, (*path, key))
         if type(value) in (str, int) and path:
-            for unknown in ('unknown text', 'half a pair \ud800') if isinstance(value, str) else (7777,):
+            for unknown in ('unknown text', 'half a pair \ud800', TOO_LONG) if isinstance(value, str) else (7777,):
                 yield path, unknown
 
     for path, value in find(example):

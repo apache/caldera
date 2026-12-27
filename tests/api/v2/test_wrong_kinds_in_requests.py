@@ -18,9 +18,11 @@
 import datetime
 import json
 import pathlib
+import re
 import shutil
 from unittest.mock import AsyncMock
 
+import aiohttp
 import pytest
 import yaml
 
@@ -39,8 +41,9 @@ from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import MAX_NAME_BYTES
 from tests.stopped_clock import half_a_day_later, stopped_clock
-from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
+from tests.wrong_kinds import KINDS, STORED, TOO_LONG, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
 
 
 def make_agent():
@@ -289,8 +292,77 @@ class TestWrongKindsInRequests:
                 if after != before:
                     await api.reset()
                     before = api.get_state()
-        assert places >= 1503 and refusals >= 150, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
+        assert places >= 2185 and refusals >= 190, 'Fewer than on the day this test was written: %d, %d' % (places, refusals)
         assert not faults, '%d of %d\n%s' % (len(faults), places, '\n'.join(faults))
+
+    async def test_a_text_in_an_address_that_no_file_can_have_as_its_name(self, api):
+        """Each part of each address that names something, one after the other. It is never an error of the server, and a refused request changes nothing."""
+        schemas = {(method, path): schema for method, path, schema in api.get_routes()}
+        requests = [(route.method, route.resource.canonical, name) for route in api.client.app.router.routes()
+                    if route.resource and route.resource.canonical.startswith('/api/v2/') for name in re.findall(r'{(\w+)}', route.resource.canonical)]
+        assert len(requests) >= 90, 'Fewer than on the day this test was written: %d' % len(requests)
+        assert {method for method, _, _ in requests} >= {'GET', 'DELETE', *SAVES}
+        faults, before = [], api.get_state()
+        for method, path, name in requests:
+            schema = schemas.get((method, path))
+            status, answer = await api.send(method, path.replace('{%s}' % name, TOO_LONG), make_example(schema) if schema else {})
+            after = api.get_state()
+            if status >= 500 or status >= 400 and after != before:
+                faults.append('%s %s %s: %s %s%s' % (method, path, name, status, answer[:200], '' if after == before else ', and it changed something'))
+            if after != before:
+                await api.reset()
+                before = api.get_state()
+        assert not faults, '%d of %d\n%s' % (len(faults), len(requests), '\n'.join(faults))
+
+    async def test_a_file_with_a_long_name(self, api):
+        """Every route that takes a file: the same file twice with the longest name, and one whose name is too long."""
+        paths = [route.resource.canonical for route in api.client.app.router.routes() for schema in getattr(route.handler, '__schemas__', [])
+                 if schema['location'] == 'form']
+        assert len(paths) >= 2, paths
+        pathlib.Path('data/payloads').mkdir()
+        new = json.dumps(dict(make_example(Ability.schema), ability_id='new'))
+        for path in paths:
+            for name, expected in ((TOO_LONG[1:], (200,)), (TOO_LONG[1:], (200, 400)), (TOO_LONG, (200, 400))):
+                before = api.get_state()
+                form = aiohttp.FormData()
+                form.add_field('file', new, filename=name)
+                async with api.client.post(path, cookies=api.cookies, data=form) as answer:
+                    assert answer.status in expected, (path, len(name), await answer.text())
+                assert answer.status == 200 or api.get_state() == before
+
+    @pytest.mark.parametrize('kind, field, rest', [
+        ('abilities', 'ability_id', '.yml'), ('abilities', 'tactic', ''), ('adversaries', 'adversary_id', '.yml'), ('objectives', 'id', '.yml'),
+        ('sources', 'id', '.yml'), ('operations', 'id', Operation.LOG_FILE % '')])
+    async def test_the_longest_text_that_becomes_a_name(self, api, kind, field, rest):
+        """It is taken, and one more character is refused with the reason, before anything is written. The rest of the name is not from the request."""
+        path = '/api/v2/' + kind
+        schema = next(schema for method, route, schema in api.get_routes() if (method, route) == ('POST', path))
+        longest = 'a' * (MAX_NAME_BYTES - len(rest))
+        before = api.get_state()
+        status, answer = await api.send('POST', path, {**make_example(schema), field: longest + 'a'})
+        assert (status, api.get_state()) == (400, before)
+        assert longest + 'a' in answer and any(reason in answer for reason in ('at most', 'too long'))
+        status, answer = await api.send('POST', path, {**make_example(schema), field: longest})
+        assert status == 200 and json.loads(answer)[field] == longest
+        if kind in FILES:
+            assert any(longest + rest in file.parts for file in pathlib.Path('data', kind).rglob('*.yml'))
+
+    @pytest.mark.parametrize('kind', sorted(FILES))
+    async def test_a_stored_object_whose_id_is_too_long(self, api, kind):
+        """It can be from a file with another name. It is shown as before, and a change is refused, because no file could have its name."""
+        methods = {method: api.get_handler(method, path).__self__ for method, path, _ in api.get_routes()
+                   if method in ('PUT', 'PATCH') and re.fullmatch(r'/api/v2/%s/{\w+}' % kind, path)}
+        obj = OBJECTS[kind]()
+        setattr(obj, methods['PATCH'].id_property, TOO_LONG)
+        obj.name = 'other'
+        obj.access = BaseWorld.Access.RED
+        await api.data_svc.store(obj)
+        before, address = api.get_state(), '/api/v2/%s/%s' % (kind, TOO_LONG)
+        assert (await api.send('GET', address, {}))[0] == 200
+        for method in methods:
+            status, answer = await api.send(method, address, dict(name='new'))
+            assert (status, api.get_state()) == (400, before), answer
+            assert TOO_LONG in answer
 
     async def test_an_object_without_an_id_gets_one(self, api):
         """Every kind of object that a POST can store. The answer has the new id, and what is stored has it too."""

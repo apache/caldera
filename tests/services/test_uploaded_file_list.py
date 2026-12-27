@@ -46,6 +46,7 @@ from app.objects.c_agent import Agent
 from app.objects.c_operation import Operation
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import MAX_NAME_BYTES
 
 APP = Path(app.__file__).parent
 HOST = 'a-host'
@@ -322,6 +323,22 @@ async def test_file_without_a_known_sender_is_refused_with_a_reason(web_client, 
             assert 'X-Request-Id' in await answer.text()
     assert not Path(BaseWorld.get_config('exfil_dir')).exists()
     assert repr(headers.get('X-Request-ID', '')) in caplog.text
+
+
+@pytest.mark.parametrize('too_long', [0, 1])
+@pytest.mark.parametrize('host, paw', [('a' * (MAX_NAME_BYTES - len('-abcdef')), 'abcdef'), ('', 'b' * MAX_NAME_BYTES), ('', 'folder/' + 'b' * MAX_NAME_BYTES)])
+async def test_an_agent_with_a_long_name(web_client, host, paw, too_long):
+    """The folder for its files gets the name. If no folder can have it, the file is refused with the reason and no folder is made."""
+    host, paw = (host + 'a' * too_long, paw) if host else (host, paw + 'b' * too_long)
+    await _store(Agent(paw=paw, host=host))
+    form = aiohttp.FormData()
+    form.add_field('file', b'content', filename='file')
+    name = '%s-%s' % (host, paw) if host else paw
+    async with web_client.post('/file/upload', data=form, headers={'X-Request-ID': name}) as answer:
+        assert answer.status == (400 if too_long else 200)
+        assert ('too long' in await answer.text()) == bool(too_long)
+    folder = Path(BaseWorld.get_config('exfil_dir'))
+    assert folder.exists() != bool(too_long) and (too_long or (folder / name).is_dir())
 
 
 def test_uploads_match_the_app():

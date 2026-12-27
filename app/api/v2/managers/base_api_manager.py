@@ -31,7 +31,7 @@ from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden
 from app.objects.c_ability import Ability
 from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
-from app.utility.object_files import find_object_file, holds_object
+from app.utility.object_files import FILE_TYPE, can_be_file_name, find_object_file, holds_object
 
 
 DEFAULT_LOGGER_NAME = 'rest_api_manager'
@@ -193,6 +193,7 @@ class BaseApiManager(BaseWorld):
         obj_id = re.sub(r'[^a-zA-Z0-9_-]', '', obj_id)
         if not obj_id:
             raise DataValidationError(message=f"Invalid id: {obj_id!r}", name='id', value=obj_id)
+        BaseApiManager._check_file_name(obj_id)
         if original_id != obj_id:
             logging.getLogger(DEFAULT_LOGGER_NAME).warning(f"Sanitized ID: {obj_id}")
         return obj_id
@@ -208,10 +209,14 @@ class BaseApiManager(BaseWorld):
         version has saved it with characters that the id of a new object may not have."""
         file_path = await find_object_file(self._file_svc, identifier, ram_key)
         if not file_path:
-            if os.path.basename(identifier) != identifier:
-                raise DataValidationError(message='Invalid id: it cannot be the name of a file', name='id', value=identifier)
+            self._check_file_name(identifier)
             file_path = os.path.join('data', ram_key, f'{identifier}.yml')
         return file_path
+
+    @staticmethod
+    def _check_file_name(obj_id: str):
+        if not can_be_file_name(obj_id + FILE_TYPE):
+            raise DataValidationError(message='Invalid id: it cannot be the name of a file, for example because it is too long', name='id', value=obj_id)
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
         """Save data as YAML and reload from disk into memory. The file stays as it is if the new one could not be loaded."""

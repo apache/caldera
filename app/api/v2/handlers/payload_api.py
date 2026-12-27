@@ -30,9 +30,12 @@ import aiohttp_apispec
 from aiohttp import web
 
 from app.api.v2.handlers.base_api import BaseApi
+from app.api.v2.responses import JsonHttpBadRequest
 from app.api.v2.schemas.payload_schemas import PayloadQuerySchema, PayloadSchema, PayloadCreateRequestSchema, \
     PayloadDeleteRequestSchema
 from app.service.file_svc import USER_PAYLOAD_ENCRYPTION_FLAG
+from app.utility.config_util import MAX_NAME_BYTES
+from app.utility.object_files import can_be_file_name
 
 PAYLOAD_API_LOGGER_NAME = 'payload_api_handler'
 
@@ -176,6 +179,8 @@ class PayloadApi(BaseApi):
                                   f"{suffix}{pathlib.Path(sanitized_filename).suffix}"
             file_path = os.path.join('data/payloads/', file_name_candidate)
             suffix += 1
+        if not can_be_file_name(file_name_candidate):
+            raise JsonHttpBadRequest(f'The file cannot be stored with the name {file_name_candidate}. A name can have {MAX_NAME_BYTES} bytes at most.')
         file_name: str = file_name_candidate
         return file_name, file_path
 
