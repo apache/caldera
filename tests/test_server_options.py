@@ -21,14 +21,17 @@ server.py runs here from its first line until it has stopped again, in a new fol
 a stand-in, and of the contacts only the one that uses the port of the web pages runs. The options are found in the parser
 of server.py and the settings in the file that the server names."""
 
+import ast
 import asyncio
 import base64
 import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import runpy
+import shutil
 import signal
 import subprocess
 import sys
@@ -56,6 +59,7 @@ from app.utility.config_util import verify_hash
 
 ROOT = Path(server.__file__).resolve().parent
 MAGMA = Path(server.MAGMA_PATH)
+RUN = subprocess.run
 VALUES = dict(environment='default', plugins='example', uiDevHost='localhost')  # of the options that take any value
 # Settings that this test cannot change: the first two take a free port, the next two are needed to read what was saved before,
 # the last one has to name a module.
@@ -104,6 +108,8 @@ class Installation:
         self._add_plugin(MAGMA)
 
     def _build(self, command, **kwargs):
+        if command[0] == 'git':
+            return RUN(command, **kwargs)
         self.npm.append(command)
         if command[-1] == 'build':
             (MAGMA / 'dist' / 'assets').mkdir(parents=True, exist_ok=True)
@@ -237,6 +243,83 @@ class TestStartOptions:
             assert not built or with_option['page'] == 200
             seen.append(built)
         assert seen[0] is False and seen[2] is True
+
+
+class TestAfterAnUpdate:
+    """What the update has left as it was is named at the start, and nothing is named at any other start."""
+
+    @staticmethod
+    def _errors(installation, caplog, *options):
+        caplog.clear()
+        installation.run(*options)
+        assert installation.answers['agent'][0] == 200
+        return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+
+    @pytest.mark.parametrize('options', _options(), ids=' '.join)
+    def test_nothing_is_named_in_a_new_installation(self, installation, caplog, options):
+        installation.use_shipped_settings()
+        installation.add_interface()
+        shutil.copy(ROOT / 'requirements.txt', '.')
+        for _ in range(2):
+            assert self._errors(installation, caplog, *options) == []
+
+    def test_old_web_pages(self, installation, caplog):
+        installation.use_shipped_settings()
+        installation.add_interface()
+        for option in ('--uidev', 'localhost'), ('--build',):  # both build the pages
+            shutil.rmtree(MAGMA / 'dist', ignore_errors=True)
+            assert self._errors(installation, caplog, *option) == self._errors(installation, caplog) == []
+            assert (MAGMA / 'dist').is_dir()
+            (MAGMA / 'index.html').write_text('changed with ' + option[0])
+            os.utime(MAGMA / 'index.html', (0, 0))  # so that only what the server has noted tells
+            for _ in range(2):
+                error, = self._errors(installation, caplog)
+                assert 'magma' in error and '--build' in error
+            assert self._errors(installation, caplog, '--uidev', 'localhost') == []
+        assert self._errors(installation, caplog, '--build') == self._errors(installation, caplog) == []
+
+    def test_the_server_runs_if_it_cannot_note_what_the_pages_are_built_from(self, installation, caplog, monkeypatch):
+        installation.use_shipped_settings()
+        installation.add_interface()
+        monkeypatch.setattr('app.utility.doctor.PAGES_BUILT_FROM', MAGMA / 'no folder' / 'built-from.json')
+        assert self._errors(installation, caplog, '--build') == []
+        assert installation.answers['page'][0] == 200
+
+    @pytest.mark.skipif(not shutil.which('git'), reason='git is not installed')
+    def test_an_old_plugin(self, installation, caplog):
+        installation.use_shipped_settings()
+        git = ['git', '-C', 'plugins/example', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false']
+        RUN([*git, 'init', '-q'], check=True)
+        for _ in range(2):
+            RUN([*git, 'commit', '-q', '--allow-empty', '-m', 'change'], check=True)
+        needed = RUN([*git, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        Path('plugin-revisions.txt').write_text('# folder commit repository\nplugins/example %s https://example.invalid\n' % needed)
+        assert self._errors(installation, caplog) == []
+        RUN([*git, 'reset', '-q', '--hard', 'HEAD~'], check=True)
+        error, = self._errors(installation, caplog)
+        assert 'example' in error and 'other' not in error and 'README.md' in error
+
+    def test_an_old_package(self, installation, caplog):
+        installation.use_shipped_settings()
+        Path('requirements.txt').write_text('PyYAML==9999\npytest>=1\n')
+        error, = self._errors(installation, caplog)
+        assert 'PyYAML' in error and 'pytest' not in error and 'pip install -r requirements.txt' in error
+
+    def test_the_server_cannot_be_loaded(self, installation, monkeypatch, capsys):
+        """With an old package that is the reason most often. Without one, the error is shown as it is."""
+        nodes = [node for node in ast.walk(ast.parse((ROOT / 'server.py').read_text())) if isinstance(node, (ast.Import, ast.ImportFrom))]
+        names = {name for node in nodes for name in ([node.module] if isinstance(node, ast.ImportFrom) else [alias.name for alias in node.names])}
+        names = sorted(name for name in names if name.partition('.')[0] not in sys.stdlib_module_names and name != 'app' and name != 'app.utility')
+        assert len(names) >= 30
+        for name in names:
+            with monkeypatch.context() as patch:
+                patch.setitem(sys.modules, name, None)
+                for requirement, error in (('PyYAML>=1', ModuleNotFoundError), ('PyYAML==9999', SystemExit)):
+                    Path('requirements.txt').write_text(requirement)
+                    with pytest.raises(error) as raised:
+                        installation.run()
+                assert 'PyYAML' in raised.value.code and 'pip install -r requirements.txt' in raised.value.code
+                assert name in capsys.readouterr().err
 
 
 def _get_own_encryptor(file_svc):

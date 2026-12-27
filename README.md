@@ -240,7 +240,8 @@ python3 -B -m app.utility.doctor -E default --json
 ```
 
 The doctor checks the server platform, Python version, installed Python package
-versions, plugin entrypoints, the built Magma interface, and access to the local
+versions, plugin entrypoints, whether the plugins and the built Magma interface
+are as new as this version of Caldera needs, and access to the local
 `conf` and data directories. It names required settings that the configuration
 lacks. It reports Go availability and, when the interface needs building, Node.js
 and npm availability.
@@ -263,8 +264,9 @@ Credentials and YAML error excerpts are not printed.
 
 Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. `FAIL`
 means an unsupported or broken installation, such as a stray file in `plugins/`
-that makes the server exit. `WARN` means the server starts without a feature, for
-example when the web interface or a plugin's packages are missing. The
+that makes the server exit, or an old plugin that an update has left behind. `WARN`
+means the server starts without a feature, for example when the web interface or a
+plugin's packages are missing. The
 exit code is **0** when no checks fail (warnings are allowed), **1** when a check
 fails, and **2** for invalid command arguments. `--json` emits the same checks and
 summary as JSON. LDAP dependencies are checked, as warnings, when LDAP is
@@ -372,12 +374,14 @@ log redactor; software versions and recognized plugin presence remain visible.
    git checkout x.x.x
    git submodule update --init --recursive
    ```
-1. Check the plugins, because the server also starts with old ones. Git clone: no line of `git submodule status` may start with `+` or `-`. Source package: this must print nothing:
+1. Check the plugins, because the server also starts with old ones; it names them then in an `ERROR` line. Git clone: no line of `git submodule status` may start with `+` or `-`. Source package: this must print nothing:
    ```Bash
    grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
    ```
 1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
 1. Repeat [Install and start](#install-and-start), with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. The release notes say what else a version needs.
+
+At each start, an `ERROR` line names plugins, Python packages and built web pages that are older than this version of Caldera needs, and says how to update them. Plugins that do not belong to Caldera are not compared, and neither is a plugin without its `.git` folder.
 
 ## Docker Installation
 

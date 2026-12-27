@@ -17,46 +17,58 @@
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import signal
-from rich.console import Console
-from rich.logging import RichHandler
-from rich.theme import Theme
-import sys
-import warnings
+from pathlib import Path
 import subprocess
+import sys
+import traceback
+import warnings
 
-import aiohttp_apispec
-from aiohttp_apispec import validation_middleware
-from aiohttp import web
+from app.utility import doctor
 
-import app.api.v2
-from app import version
-from app.ascii_banner import ASCII_BANNER, no_color, print_rich_banner
-from app.api.rest_api import RestApi
-from app.api.v2.responses import apispec_request_validation_middleware
-from app.api.v2.security import pass_option_middleware
-from app.objects.c_agent import Agent
-from app.objects.c_obfuscator import Obfuscator
-from app.objects.c_plugin import Plugin
-from app.objects.secondclass.c_executor import Executor
-from app.objects.secondclass.c_link import Link
-from app.service.app_svc import AppService
-from app.service.auth_svc import AuthService
-from app.service.contact_svc import ContactService
-from app.service.data_svc import DataService, DATA_BACKUP_DIR
-from app.service.knowledge_svc import KnowledgeService
-from app.service.event_svc import EventService
-from app.service.file_svc import FileDecryptionError, FileSvc
-from app.service.learning_svc import LearningService
-from app.service.planning_svc import PlanningService
-from app.service.plugin_svc import PluginService
-from app.service.rest_svc import RestService
-from app.utility.background_task import run_in_background
-from app.utility.base_object import AppConfigGlobalVariableIdentifier
-from app.utility.base_world import BaseWorld
-from app.utility.config_util import ensure_local_config, warn_about_agent_names
+try:
+    from rich.console import Console
+    from rich.logging import RichHandler
+    from rich.theme import Theme
+    import aiohttp_apispec
+    from aiohttp_apispec import validation_middleware
+    from aiohttp import web
+
+    import app.api.v2
+    from app import version
+    from app.ascii_banner import ASCII_BANNER, no_color, print_rich_banner
+    from app.api.rest_api import RestApi
+    from app.api.v2.responses import apispec_request_validation_middleware
+    from app.api.v2.security import pass_option_middleware
+    from app.objects.c_agent import Agent
+    from app.objects.c_obfuscator import Obfuscator
+    from app.objects.c_plugin import Plugin
+    from app.objects.secondclass.c_executor import Executor
+    from app.objects.secondclass.c_link import Link
+    from app.service.app_svc import AppService
+    from app.service.auth_svc import AuthService
+    from app.service.contact_svc import ContactService
+    from app.service.data_svc import DataService, DATA_BACKUP_DIR
+    from app.service.knowledge_svc import KnowledgeService
+    from app.service.event_svc import EventService
+    from app.service.file_svc import FileDecryptionError, FileSvc
+    from app.service.learning_svc import LearningService
+    from app.service.planning_svc import PlanningService
+    from app.service.plugin_svc import PluginService
+    from app.service.rest_svc import RestService
+    from app.utility.background_task import run_in_background
+    from app.utility.base_object import AppConfigGlobalVariableIdentifier
+    from app.utility.base_world import BaseWorld
+    from app.utility.config_util import ensure_local_config, warn_about_agent_names
+except Exception:
+    old_packages = doctor.find_old_packages(Path())
+    if not old_packages:
+        raise
+    traceback.print_exc()
+    sys.exit("\n".join(f"{old.message} {old.remedy}" for old in old_packages))
 
 
 MAGMA_PATH = "./plugins/magma"
@@ -296,6 +308,16 @@ async def start_vue_dev_server():
     logging.info("VueJS development server started (PID %s).", proc.pid)
 
 
+def build_web_interface():
+    """Build the web pages, and note what they are built from: a start after an update can tell then that they are old."""
+    sources = doctor.read_page_sources(Path())
+    subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
+    try:
+        doctor.PAGES_BUILT_FROM.write_text(json.dumps(sources))
+    except OSError as e:
+        logging.warning("After the next update, the server may not notice that the web pages are old: %s", e)
+
+
 def _get_parser():
 
     def list_str(values):
@@ -422,7 +444,7 @@ if __name__ == "__main__":
         if os.path.exists(f"{MAGMA_PATH}") and len(os.listdir(MAGMA_PATH)) > 0:
             if not os.path.exists(f"{MAGMA_PATH}/dist"):
                 logging.info("Building VueJS front-end.")
-                subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
+                build_web_interface()
                 logging.info("VueJS front-end build complete.")
             app_svc.application.on_response_prepare.append(enable_cors)
             auth_svc.ui_dev_address = get_ui_dev_address()
@@ -439,7 +461,7 @@ if __name__ == "__main__":
         if os.path.exists(f"{MAGMA_PATH}") and len(os.listdir(MAGMA_PATH)) > 0:
             logging.info("Building VueJS front-end.")
             subprocess.run(["npm", "install"], cwd=MAGMA_PATH, check=True)
-            subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
+            build_web_interface()
             logging.info("VueJS front-end build complete.")
         else:
             logging.warning(
@@ -462,6 +484,9 @@ if __name__ == "__main__":
                 f" Magma plugin (located in {MAGMA_PATH}) must be supplied to trigger the building of the Vue source components.[/bright_yellow]",
                 extra=COLORED,
             )
+
+    for old_part in doctor.find_old_parts(Path(), with_pages=not args.uiDevHost):  # the development server builds its own pages
+        logging.error("%s %s", old_part.message, old_part.remedy)
 
     if args.fresh:
         logging.info(
