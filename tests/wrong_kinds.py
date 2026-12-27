@@ -284,3 +284,17 @@ def get_unknown_values(schema):
 
     for path, value in find(example):
         yield Place(path[-1], _put(example, path, value), False, path)
+
+
+def get_longer_lists(example):
+    """For every list in an object, at any depth: the way to it, and the objects in which it has one entry more. The new entry differs from
+    the first one in one of its texts, or not at all: which of these a list takes, only the server knows."""
+    def find(value, path=()):
+        yield path, value
+        for key, inner in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+            yield from find(inner, (*path, key))
+
+    for path, entries in find(example):
+        if isinstance(entries, list) and entries:
+            others = [_put([entries[0]], (0, *way), text + ' 2')[0] for way, text in find(entries[0]) if isinstance(text, str)]
+            yield path, [_put(example, path, [*entries, other]) for other in (*others, entries[0])]
