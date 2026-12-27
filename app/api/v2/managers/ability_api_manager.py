@@ -297,8 +297,8 @@ class AbilityApiManager(BaseApiManager):
             f.write(text)
 
         for number, data in enumerate(checked, 1):
-            path = os.path.join(folder, str(number), data['tactic'])  # not .yml: the server loads such files, also from a hidden folder
-            os.mkdir(os.path.dirname(path))
+            # not .yml: the server loads such files, also from a hidden folder
+            path = os.path.join(folder, f'{number}-{data["tactic"]}'[:MAX_NAME_BYTES])
             with open(path, 'wb') as f:
                 try:
                     yaml.dump([data], types.SimpleNamespace(write=write), encoding='utf-8', sort_keys=False)
