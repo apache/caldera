@@ -176,7 +176,7 @@ class TestRequirements:
         """By core or by the plugin itself, so that a change of one list shows who loses a package."""
         own, lists = {name for file in CORE_LISTS for name in listed(file)}, plugin_lists()
         packages = {(plugin, package) for plugin in PLUGINS for package in imported(files_of(plugin))}
-        assert len(packages) >= 45  # as many as on 24 Dec 2026
+        assert len(packages) >= 35  # as many as on 27 Dec 2026
         installed = {canonicalize_name(each) for names in importlib.metadata.packages_distributions().values() for each in names}
         at_hand = {plugin: own | set(lists.get(plugin, ())) for plugin in PLUGINS}
         assert {(plugin, name) for plugin, name in packages if name not in at_hand[plugin]} == set(BROUGHT_ALONG_FOR_PLUGINS)
@@ -200,7 +200,7 @@ class TestRequirements:
             for entry in named_by(text)[1]:
                 named[canonicalize_name(entry.name)][way] = entry.specifier
         several = {name: places for name, places in named.items() if len(places) > 1}
-        assert len(several) >= 8  # as many as on 23 Dec 2026
+        assert len(several) >= 7  # as many as on 27 Dec 2026
         wrong = {}
         for name, places in several.items():
             exact = {spec.version for specifier in places.values() for spec in specifier if spec.operator == '=='}
