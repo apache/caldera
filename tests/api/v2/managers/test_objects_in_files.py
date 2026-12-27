@@ -28,6 +28,7 @@ import os
 import pickle
 import shutil
 from pathlib import Path
+from types import MappingProxyType
 from unittest import mock
 
 import marshmallow as ma
@@ -210,8 +211,8 @@ class TestChangeThatFails:
         """The same with another name, and with each entry of its lists twice."""
         return {**{name: value * 2 if isinstance(value, list) else value for name, value in copy.deepcopy(example).items()}, 'name': 'changed'}
 
-    async def _check_each_way(self, stored, kind, wrong, error):
-        """Change the object of this kind in each way that the server has. `wrong` takes the place of what the user sends, if given."""
+    def _ways(self, stored, kind, wrong=MappingProxyType({})):
+        """Each way that the server has to change the object of this kind. `wrong` takes the place of what the user sends, if given."""
         api, rest_svc = stored.apis[kind], BaseService.get_service('rest_svc')
         new, access = {**self._another(EXAMPLES[kind]), **wrong}, dict(access=[BaseWorld.Access.RED])
         obj = stored.objects()[kind, 'new']
@@ -220,7 +221,10 @@ class TestChangeThatFails:
         [legacy] = [name for name in LEGACY if name == 'persist_' + api.obj_class.__name__.lower()] or [None]
         if legacy:
             ways[legacy] = lambda: getattr(rest_svc, legacy)(access, {**self._another(LEGACY[legacy]), **wrong, 'id': 'new'})
-        before = self._state(stored)
+        return ways
+
+    async def _check_each_way(self, stored, kind, wrong, error):
+        ways, before = self._ways(stored, kind, wrong), self._state(stored)
         for name, change in ways.items():
             with pytest.raises(error):
                 await change()
@@ -244,6 +248,15 @@ class TestChangeThatFails:
         no_lists = {name: 5 for name, value in EXAMPLES[kind].items() if isinstance(value, list)}
         assert no_lists
         await self._check_each_way(stored, kind, no_lists, (ma.ValidationError, DataValidationError))
+
+    @pytest.mark.parametrize('kind', KINDS)
+    async def test_no_change_waits(self, stored, kind):
+        """So nobody else stores an object while the server changes one, and no such object is lost when the others are put back."""
+        await stored.create(kind, BaseWorld.Access.RED)
+        for name, change in self._ways(stored, kind).items():
+            with pytest.raises(StopIteration):  # it has ended; what it waits for would come back here
+                change().send(None)
+            assert stored.objects()[kind, 'new'].name == 'changed', name
 
 
 class TestTeamOfAnObject:

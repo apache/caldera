@@ -16,6 +16,7 @@
 # under the License.
 
 import asyncio
+import contextlib
 import datetime
 import json
 import marshmallow as ma
@@ -27,7 +28,7 @@ import os
 import yaml
 
 from collections import Counter
-from typing import Any, BinaryIO, Dict, List
+from typing import Any, BinaryIO, Dict, Iterator, List
 
 from app.api.v2.managers.base_api_manager import BaseApiManager
 from app.api.v2.responses import JsonHttpBadRequest, JsonHttpRequestEntityTooLarge
@@ -344,32 +345,40 @@ class AbilityApiManager(BaseApiManager):
         new_path = file_path
         if data.get('tactic') not in file_path:
             new_path = self._create_ability_filepath(data.get('tactic'), data['id'])
-        await self._save_and_reload_object(new_path, data, obj_type, access)
-        if os.path.exists(file_path) and not os.path.samefile(new_path, file_path):
-            try:
+        with self._put_back_after_an_error(new_path):
+            await self._save_and_reload_object(new_path, data, obj_type, access)
+            if os.path.exists(file_path) and not os.path.samefile(new_path, file_path):
                 os.remove(file_path)
-            except OSError:
-                os.remove(new_path)
-                await self._data_svc.remove('abilities', dict(ability_id=data['id']))
-                await self._data_svc.load_ability_file(file_path, access)
-                raise
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
         """Save an ability to its file and load it from there. If it cannot be loaded, e.g. because of a value of another
         type, the file and the stored abilities are put back as they were."""
-        abilities_before = list(self.find_objects('abilities'))
-        file_before = None
-        if os.path.exists(file_path):
-            with open(file_path, 'rb') as f:
-                file_before = f.read()
-        await self._file_svc.save_file(file_path, yaml.dump([data], encoding='utf-8', sort_keys=False),
-                                       '', encrypt=False)
-        await self._data_svc.remove('abilities', dict(ability_id=data['id']))
-        await self._data_svc.load_ability_file(file_path, access)
-        if not self.find_object('abilities', dict(ability_id=data['id'])):
-            self._data_svc.ram['abilities'][:] = abilities_before
-            if file_before is None:
+        with self._put_back_after_an_error(file_path):
+            await self._file_svc.save_file(file_path, yaml.dump([data], encoding='utf-8', sort_keys=False), '', encrypt=False)
+            await self._data_svc.remove('abilities', dict(ability_id=data['id']))
+            await self._data_svc.load_ability_file(file_path, access)
+            if not self.find_object('abilities', dict(ability_id=data['id'])):
+                raise JsonHttpBadRequest(f'Ability {data["id"]} cannot be loaded with these values. The server log shows the reason.')
+
+    @contextlib.contextmanager
+    def _put_back_after_an_error(self, file_path: str) -> Iterator[None]:
+        """If the block fails, the stored abilities and this file are as they were before it. The file can be there already without
+        being the one that changes: an ability of a plugin can have a second file in data/, which a user has made. Nothing in
+        the block may wait, else the abilities that others store meanwhile are lost."""
+        abilities, content = list(self.find_objects('abilities')), self._read_if_there(file_path)
+        try:
+            yield
+        except BaseException:
+            self._data_svc.ram['abilities'][:] = abilities
+            if content is None and os.path.exists(file_path):
                 os.remove(file_path)
-            else:
-                write_file(file_path, file_before)
-            raise JsonHttpBadRequest(f'Ability {data["id"]} cannot be loaded with these values. The server log shows the reason.')
+            elif content != self._read_if_there(file_path):
+                write_file(file_path, content)
+            raise
+
+    @staticmethod
+    def _read_if_there(file_path: str) -> bytes | None:
+        if not os.path.exists(file_path):
+            return None
+        with open(file_path, 'rb') as f:
+            return f.read()
