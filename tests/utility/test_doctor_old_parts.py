@@ -21,6 +21,7 @@ The parts are the plugins, the web pages that were built from them, and the Pyth
 real Git repositories here, and the commands are those that the doctor and README.md name. The packages come from requirements.txt.
 """
 
+import itertools
 import json
 import os
 import re
@@ -39,12 +40,29 @@ PLUGINS = ('magma', 'one', 'two')
 STATES = {
     'as it was': (lambda plugin: None, True),
     'own change': (lambda plugin: plugin.commit('own.txt'), True),
+    'never fetched the needed commit': (lambda plugin: (shutil.rmtree(plugin.folder / '.git'), plugin.git('init', '-q'), plugin.commit('own.txt')), True),
     'updated': (lambda plugin: plugin.git('checkout', '-q', plugin.needed), False),
     'newer': (lambda plugin: plugin.git('checkout', '-q', 'main'), False),
     'updated, own change': (lambda plugin: (plugin.git('checkout', '-q', plugin.needed), plugin.commit('own.txt')), False),
     'without Git': (lambda plugin: shutil.rmtree(plugin.folder / '.git'), False),
     'not installed': (lambda plugin: (shutil.rmtree(plugin.folder), plugin.folder.mkdir()), False),
     'gone': (lambda plugin: shutil.rmtree(plugin.folder), False),
+}
+
+
+def _takes_too_long(command):
+    raise subprocess.TimeoutExpired(command, 5)
+
+
+def _does_not_start(command):
+    raise OSError('Too many open files')
+
+
+NO_ANSWERS = {
+    'takes too long': _takes_too_long,
+    'does not start': _does_not_start,
+    'is stopped': lambda command: subprocess.CompletedProcess(command, -9, '', ''),
+    'cannot be found by a script': lambda command: subprocess.CompletedProcess(command, 127, '', ''),
 }
 
 
@@ -164,6 +182,33 @@ class TestPlugins:
         assert installation.old_plugins() == []
         assert doctor.check_plugin_revisions(installation.root).status == 'WARN'
 
+    @staticmethod
+    def _fail_at(monkeypatch, number, fault):
+        """Let git not answer that question. Returns the list of all that it is asked."""
+        run, asked = subprocess.run, []
+
+        def ask(command, **options):
+            asked.append(command)
+            return NO_ANSWERS[fault](command) if len(asked) == number else run(command, **options)
+        monkeypatch.setattr(subprocess, 'run', ask)
+        return asked
+
+    @pytest.mark.parametrize('fault', NO_ANSWERS)
+    def test_git_does_not_answer_one_question(self, make, kind, monkeypatch, fault):
+        """Whichever question it is, no right plugin is called old. The answer of git is no, or there is none."""
+        installation = make(kind)
+        for state, plugin in zip(('updated', 'newer', 'updated, own change'), installation.plugins.values()):
+            STATES[state][0](plugin)
+        assert doctor.check_plugin_revisions(installation.root).status == 'PASS'
+        for number in itertools.count(1):
+            with monkeypatch.context() as patch:
+                asked = self._fail_at(patch, number, fault)
+                check = doctor.check_plugin_revisions(installation.root)
+            if len(asked) < number:
+                break
+            assert (check.status, 'Old' in check.message) == ('WARN', False), asked[-1]
+        assert number > len(PLUGINS) + 2
+
 
 def test_plugins_inside_another_repository(make, tmp_path):
     """Git would answer for the repository around a plugin that is none."""
@@ -224,6 +269,8 @@ AFTER_A_BUILD = {
     'magma has one file less': (lambda pages: (pages.root / 'plugins/magma/src/views/View.vue').unlink(), ['magma']),
     'magma needs another library': (lambda pages: pages.write('magma/package.json', 'new'), ['magma']),
     'magma needs another version of a library': (lambda pages: pages.write('magma/package-lock.json', 'new'), ['magma']),
+    **{'magma is built with another %s' % name: (lambda pages, name=name: pages.write('magma/' + name, 'new'), ['magma'])
+       for name in ('index.html', 'prebundle.js', 'vite.config.js')},
     'the page of a plugin updated': (lambda pages: pages.write('one/gui/views/one.vue', 'new', 10), ['one']),
     'the program of a plugin updated': (lambda pages: pages.write('one/hook.py', 'new', 10), []),
     'a plugin added': (lambda pages: pages.write('three/gui/views/three.vue', 'new', 10), []),
@@ -258,6 +305,16 @@ class TestWebPages:
         assert pages.old() == []
         pages.write('magma/src/App.vue', 'new', 10)
         assert pages.old() == ['magma']
+
+    @pytest.mark.skipif(not (ROOT / doctor.MAGMA / 'package.json').exists(), reason='the magma plugin is not installed')
+    def test_what_the_build_reads_is_known(self):
+        """The programs that its command names, and the files that vite reads in the first folder."""
+        folder = ROOT / doctor.MAGMA
+        command = json.loads((folder / 'package.json').read_text())['scripts']['build']
+        names = {*re.findall(r'[\w.-]+\.[cm]?[jt]s\b', command), 'index.html', 'package.json', 'package-lock.json'}
+        names.update(path.name for pattern in ('vite.config.*', 'postcss.config.*', '.env*') for path in folder.glob(pattern))
+        assert len(names) >= 5
+        assert names <= {str(path.relative_to(folder)) for path in doctor.find_page_sources(ROOT)[folder.name]}
 
     def test_the_development_server_has_its_own_pages(self, tmp_path):
         Pages(tmp_path).write('magma/src/App.vue', 'new')

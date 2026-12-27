@@ -264,9 +264,9 @@ Credentials and YAML error excerpts are not printed.
 
 Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. `FAIL`
 means an unsupported or broken installation, such as a stray file in `plugins/`
-that makes the server exit, or an old plugin that an update has left behind. `WARN`
-means the server starts without a feature, for example when the web interface or a
-plugin's packages are missing. The
+that makes the server exit, or old plugins or web pages that an update has left
+behind. `WARN` means the server starts without a feature, for example when the web
+interface or a plugin's packages are missing. The
 exit code is **0** when no checks fail (warnings are allowed), **1** when a check
 fails, and **2** for invalid command arguments. `--json` emits the same checks and
 summary as JSON. LDAP dependencies are checked, as warnings, when LDAP is

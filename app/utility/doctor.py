@@ -297,8 +297,8 @@ def check_plugin(path, enabled):
                  f'Check that this user may read the plugin directory. {INSTALL_PLUGINS}')
 
 
-def ask_git(folder, *question):
-    """The answer of git about a folder that is a repository of its own, None if it is none or if git cannot answer."""
+def run_git(folder, *question):
+    """Ask git about a folder that is a repository of its own. None if it is none, or if git cannot be started or takes too long."""
     if not os.path.exists(folder / '.git'):  # git would answer for the repository around it
         return None
     try:
@@ -307,7 +307,19 @@ def ask_git(folder, *question):
                                 encoding='utf-8', errors='replace', timeout=5, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return None if result.returncode else result.stdout.strip()
+    return result
+
+
+def ask_git(folder, *question):
+    """The text that git answers, None if it has none."""
+    result = run_git(folder, *question)
+    return None if result is None or result.returncode else result.stdout.strip()
+
+
+def has_commit(folder, commit):
+    """Whether what is checked out in a folder has this commit. None if git cannot tell."""
+    result = run_git(folder, 'merge-base', '--is-ancestor', commit, 'HEAD')
+    return {0: True, 1: False, 128: False}.get(result and result.returncode)  # 128: the commit was never fetched
 
 
 def read_plugin_revisions(root):
@@ -331,10 +343,9 @@ def check_plugin_revisions(root):
         if not os.path.isfile(root / folder / 'hook.py'):  # check_plugin() reports it
             continue
         found = ask_git(root / folder, 'rev-parse', 'HEAD')
-        if found is None:
-            unknown.append(Path(folder).name)
-        elif found != commit and ask_git(root / folder, 'merge-base', '--is-ancestor', commit, 'HEAD') is None:
-            old.append(Path(folder).name)
+        is_new = None if found is None else found == commit or has_commit(root / folder, commit)
+        if not is_new:
+            (unknown if is_new is None else old).append(Path(folder).name)
     if old:
         return Check('plugin-versions', 'FAIL', f'Old plugins, without the commits that this version of Caldera needs: {", ".join(old)}.',
                      f'{INSTALL_PLUGINS} Then {BUILD_PAGES}')
