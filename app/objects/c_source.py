@@ -75,7 +75,7 @@ class SourceSchema(ma.Schema):
 class Source(FirstClassObjectInterface, BaseObject):
 
     schema = SourceSchema()
-    display_schema = SourceSchema(exclude=('adjustments',))
+    display_schema = SourceSchema()
 
     @property
     def unique(self):

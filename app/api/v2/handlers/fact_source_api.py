@@ -59,7 +59,7 @@ class FactSourceApi(BaseObjectApi):
 
     @aiohttp_apispec.docs(tags=['sources'],
                           summary='Update an existing Fact Source.',
-                          description='Returns an updated Fact Source. All fields in a Fact Source can be updated, except for "id" and "adjustments".',
+                          description='Returns an updated Fact Source. All fields in a Fact Source can be updated, except for "id".',
                           parameters=[{
                             'in': 'path',
                             'name': 'id',

@@ -220,3 +220,15 @@ class TestSourcesApi:
             assert source == expected_new_source_dump
             source = (await BaseService.get_service('data_svc').locate('sources', {'id': '456'}))[0]
             assert source.display_schema.dump(source) == expected_new_source_dump
+
+    async def test_get_then_put_keeps_adjustments(self, api_v2_client, api_cookies, mocker, test_source):
+        adjustments = {'ability': {'host.file.path': [{'value': 'v', 'offset': 2}]}}
+        SourceSchema().load(dict(id=test_source.id, name=test_source.name,
+                                 adjustments=adjustments)).store(BaseService.get_service('data_svc').ram)
+        resp = await api_v2_client.get('/api/v2/sources/123', cookies=api_cookies)
+        body = await resp.json()
+        assert [a['offset'] for a in body['adjustments']] == [2]
+        with mocker.patch('app.api.v2.managers.base_api_manager.BaseApiManager._save_and_reload_object') as save:
+            resp = await api_v2_client.put('/api/v2/sources/123', cookies=api_cookies, json=body)
+            assert resp.status == HTTPStatus.OK
+        assert [a['offset'] for a in save.call_args.args[1]['adjustments']] == [2]
