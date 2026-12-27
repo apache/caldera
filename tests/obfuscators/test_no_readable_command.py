@@ -183,7 +183,7 @@ def find_users(tree):
 def makes_link(tree):
     """True if the code calls the class of a link or loads one with its schema. Not found: the class under another name."""
     calls = [ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)]
-    return any(re.fullmatch(r'(.*\.)?Link|(.*\W)?Link(Schema)?\b.*\.load', call, re.DOTALL) for call in calls)
+    return any(re.fullmatch(r'(.*\.)?Link|(.*\W)?Link(Schema)?\b.*\.loads?', call, re.DOTALL) for call in calls)
 
 
 def find_makers():
@@ -404,6 +404,7 @@ class TestWhoUsesThem:
         assert set(find_makers()) == set(MAKERS), 'Hide the command, or say in MAKERS why not.'
 
     @pytest.mark.parametrize('line', ['Link(command=text)', 'c_link.Link(command=text)', 'Link.load(data)', 'c_link.Link.load(data)', 'LinkSchema().load(data)',
+                                      'LinkSchema().loads(text)',
                                       'Link.schema.load(data)', 'links = [LinkSchema(partial=True).load(data) for data in rows]'])
     def test_each_way_to_make_a_command_is_found(self, line):
         assert makes_link(ast.parse(line))
