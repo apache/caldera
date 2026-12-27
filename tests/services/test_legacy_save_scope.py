@@ -189,6 +189,25 @@ async def test_operation_saves_its_own_source(rest, data_svc):
     assert [s.id for s in again] == [own[0].id]
 
 
+
+async def test_operation_keeps_the_source_it_was_started_with(rest, data_svc):
+    """An operation may have the same name as the source it was started with. That source must not be overwritten."""
+    svc, created = rest
+    name = 'lab-%s' % uuid.uuid4().hex[:8]
+    created.append(name)
+    await svc.persist_source(RED, _source(name, name))
+    seed, seed_file = await _stored(svc, 'sources', name), _file(name)
+    before = seed.display
+
+    op = Operation(name=name, agents=[], adversary=None, access=A.RED, source=seed)
+    await op._save_new_source(dict(data_svc=data_svc, rest_svc=svc))
+    saved = [s.id for s in await data_svc.locate('sources', match=dict(name=name)) if s.id != name]
+    created.extend(saved)
+    assert len(saved) == 1
+    assert (await _stored(svc, 'sources', name)).display == before
+    assert _file(name) == seed_file
+
+
 @pytest.mark.parametrize('kind', ['operations', 'agents'])
 async def test_new_source_with_the_id_of_another_object(rest, data_svc, kind):
     """Facts name an operation, agent or fact source by its id, so a new fact source needs another one."""
