@@ -70,6 +70,9 @@ def setup_logger(level=logging.DEBUG):
     if no_color():
         logging.basicConfig(level=level, format=format, datefmt=datefmt)
     else:
+        # A line can hold any text. A character that the output has no bytes for is written as its number, such as \udcff.
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="backslashreplace")
         console = Console(theme=Theme({"logging.level.warning": "yellow"}))
         # Most lines hold text that comes from somewhere else, so a square bracket in a line is no markup.
         logging.basicConfig(
