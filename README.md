@@ -372,12 +372,24 @@ log redactor; software versions and recognized plugin presence remain visible.
    git checkout x.x.x
    git submodule update --init --recursive
    ```
+   For the development version, run `git checkout master` and `git pull` instead of the second and third line. The last line is still needed: `git pull` alone leaves the plugins at their old commits.
 1. Check the plugins, because the server also starts with old ones. Git clone: no line of `git submodule status` may start with `+` or `-`. Source package: this must print nothing:
    ```Bash
    grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
    ```
 1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
-1. Repeat [Install and start](#install-and-start), with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. The release notes say what else a version needs.
+1. Repeat [Install and start](#install-and-start) in your virtual environment, with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. After the packages and before the server, run the [doctor](#installation-diagnostics); no line may start with `[FAIL]`:
+   ```Bash
+   python3 -B -m app.utility.doctor
+   ```
+   The release notes say what else a version needs.
+
+Do not leave out a part of the last step:
+
+* **The packages.** With those of 5.3.0, the server stops at once with a `ModuleNotFoundError`. With others that are too old it can start, but without some functions. For example, when AsyncSSH is too old, the log says `Error starting SSH server` and there is no SSH tunnel. After about 45 seconds, the agents that use the tunnel then contact the address of the server directly, in plain HTTP if it starts with `http://`.
+* **`--build`.** Without it, the server keeps showing the web interface that was built last. The doctor does not notice this.
+
+Agents that use the SSH tunnel also leave it when the server is away for about 45 seconds, as in an update, and do not go back to it by themselves. Start them again.
 
 ## Docker Installation
 
