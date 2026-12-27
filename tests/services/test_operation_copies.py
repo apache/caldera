@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 """An operation works on its own copies. What the user stored (a fact source, an adversary, a planner, ...) stays as it is,
-whatever changes in an operation.
+whatever changes in an operation. Only the score of a fact that helped a command to find something goes up in the stored
+source, see update_scores().
 
 The places in app/ that start an operation are found in the code. A new one needs a line in STARTS."""
 
@@ -147,7 +148,8 @@ def _functions_that_start_operations():
 
 
 def _parts(obj, name, found):
-    """Everything in obj that can be changed, however deep: its id -> where it is. Agents are the same everywhere on purpose."""
+    """Everything in obj that can be changed, however deep: its id -> where it is. Without agents, which are the same everywhere on
+    purpose, and the facts that met a goal: an operation takes its facts from the stored source, see Operation.all_facts()."""
     if id(obj) in found or isinstance(obj, (Agent, Enum, type)):
         return found
     if isinstance(obj, dict):
@@ -155,7 +157,7 @@ def _parts(obj, name, found):
     elif isinstance(obj, (list, tuple, set)):
         parts = enumerate(obj)
     elif type(obj).__module__.startswith('app.'):
-        parts = vars(obj).items()
+        parts = [(key, part) for key, part in vars(obj).items() if key != 'met_by']
     else:
         return found
     if not isinstance(obj, tuple):
@@ -186,22 +188,21 @@ async def services(monkeypatch, init_base_world):
 
 
 async def _start(start, services):
-    """Starts an operation, up to where its planner takes over -> (it, the function that started it)"""
-    started = []
+    """Starts an operation and runs it, with a planner that gives no commands -> (it, the function that started it)"""
+    started, run, plan = [], Operation.run, mock.AsyncMock()
 
-    async def run(operation):
-        await operation._init_source()
-        await operation._load_objective(services['data_svc'])
-
-    def note(operation, _services):
+    def note(operation, its_services):
         started.append((operation, sys._getframe(1).f_code.co_qualname))
-        return run(operation)
+        return run(operation, its_services)
 
     others = asyncio.all_tasks()
-    with mock.patch.object(Operation, 'run', note):
+    with mock.patch.multiple(Operation, run=note, cede_control_to_planner=plan, write_event_logs_to_disk=mock.AsyncMock()), \
+            mock.patch.object(AppService, 'save_state', mock.AsyncMock()):
         await start(services)
-    await asyncio.gather(*(asyncio.all_tasks() - others))
+        await asyncio.gather(*(asyncio.all_tasks() - others))
     [(operation, function)] = started
+    assert not operation.stopped_because
+    plan.assert_awaited_once_with(services)
     return operation, function
 
 
@@ -225,6 +226,17 @@ each_start = pytest.mark.parametrize('start', STARTS, ids=lambda start: start.__
 @each_start
 async def test_operation_shares_nothing_with_a_stored_object(services, start):
     operation, _ = await _start(start, services)
+    assert _find_shared(operation, services) == {}
+
+
+async def test_operation_shares_nothing_after_a_change_of_it(services):
+    """A user pauses it and gives it a limit, and the request names what it was made from too."""
+    [objective] = services['data_svc'].ram['objectives']
+    objective.goals[0].count = 2  # it is not met, so the operation has not ended
+    operation, _ = await _start(_new_api, services)
+    change = dict(_request(), state='paused', autonomous=0, objective=dict(id=ID, limits=dict(max_steps=1)))
+    assert await OperationApiManager(services).find_and_update_object('operations', change, dict(id=operation.id)) is operation
+    assert (operation.state, operation.autonomous, operation.objective.limits) == ('paused', 0, dict(max_steps=1))
     assert _find_shared(operation, services) == {}
 
 

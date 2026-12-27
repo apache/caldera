@@ -259,8 +259,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return existing
 
     def _take_own_copies(self):
-        """What the operation was made from can be the stored objects themselves, also in the state that an older version has saved. It
-        changes them while it works: the origin of the facts, the goals that are met. What the user has stored stays as it is."""
+        """What the operation was made from can be the stored objects themselves, also in the state that an older version has saved. While
+        it works it changes the origin of the facts and the goals that are met; the stored objects do not get these changes. Only the
+        score of a fact that helped a command to find something goes up in the stored source too, see update_scores()."""
         self.source, self.rules, self.adversary, self.planner, self.objective = deepcopy(
             (self.source, self.rules, self.adversary, self.planner, self.objective))
 
