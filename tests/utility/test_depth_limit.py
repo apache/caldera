@@ -52,6 +52,12 @@ def find_free_fields() -> dict:
 
 
 class TestDepthLimit:
+    def test_the_number_of_levels(self):
+        """Written as a number here on purpose: data files, agents and users can count on it, in every version of Python."""
+        check_depth(json.loads(nested(20)))
+        with pytest.raises(ma.ValidationError, match='20 levels'):
+            check_depth(json.loads(nested(21)))
+
     def test_the_limit(self):
         for kind in ('list', 'object'):
             check_depth(json.loads(nested(MAX_DEPTH, kind)))

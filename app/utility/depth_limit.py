@@ -31,7 +31,7 @@ def is_deeper_than(value: Any, limit: int) -> bool:
 
 
 def check_depth(value: Any) -> None:
-    """The check of a dictionary or list that nothing else describes and that the server keeps. The state is saved in one piece, and
-    Python can save only so many levels of lists and objects."""
+    """The check of a dictionary or list that nothing else describes and that the server keeps: it has only so many levels, the same in
+    every version of Python."""
     if is_deeper_than(value, MAX_DEPTH):
         raise ma.ValidationError('A value can have %d levels of lists and objects, this one has more.' % MAX_DEPTH)
