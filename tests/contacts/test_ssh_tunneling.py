@@ -185,6 +185,25 @@ class TestAgentsOfEveryRelease:
         assert 'No matching host key algorithm' in await sign_in(port, dict(HostKeyAlgorithms=others))
         assert await sign_in(port, dict(HostKeyAlgorithms=host_key)) == 'let in'
 
+    @pytest.mark.parametrize('host_key', HOST_KEYS)
+    async def test_agent_that_verifies_rsa_only_with_sha1_connects(self, tunnel_port, host_key):
+        port = await tunnel_port(host_key)
+        async with _connect(port, server_host_key_algs=AGENT_OFFERS['4.x']['HostKeyAlgorithms'].split(',')) as conn:
+            assert conn.get_extra_info('username') == USER
+
+    @pytest.mark.parametrize('host_key', HOST_KEYS[1:])
+    async def test_client_sees_the_configured_host_key(self, tunnel_port, tmp_path, host_key):
+        port = await tunnel_port(host_key)
+        configured = asyncssh.read_private_key(tmp_path / 'conf' / 'ssh_keys' / 'host_key')
+        async with _connect(port) as conn:
+            assert conn.get_server_host_key() == configured.convert_to_public()
+
+    async def test_agents_that_log_in_together_all_connect(self, tunnel_port):
+        port = await tunnel_port(TEMPORARY)
+        results = await asyncio.gather(*(_sign_in(port) for _ in range(60)), return_exceptions=True)
+        refused = [result for result in results if isinstance(result, Exception)]
+        assert refused == []
+
 
 @pytest.fixture(scope='module')
 def ssh_key():
