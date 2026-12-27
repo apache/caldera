@@ -31,6 +31,7 @@ from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.secondclass.c_executor import Executor
+from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link, LinkSchema
 from app.obfuscators import base64_basic
 from app.utility.base_obfuscator import CannotObfuscateError
@@ -185,6 +186,8 @@ class TestGiveACommand:
         else:
             assert (status, answer['error']) == (HTTPStatus.BAD_REQUEST, 'The obfuscator base64 could not change the command: it does not take this value')
             assert not await agents.services['knowledge_svc'].get_facts(criteria=dict(trait='a.b'))
+        facts = [Fact(trait='a.b', value=value) for value in ('one', 'two')]
+        assert len(await agent.task([ability], 'base64', facts)) == 2 - len(refused), 'Who asks for no reasons gets the others, as at the first call of an agent.'
 
     async def test_the_old_api_does_the_same(self, agents):
         """Both ways of giving a command: the same links, facts and result."""

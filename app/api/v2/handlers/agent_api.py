@@ -160,8 +160,9 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.docs(tags=['agents'],
                           summary="Give an Agent the commands of an Ability",
                           description="Give an agent the commands of one ability without an operation. The agent gets them with its "
-                                      "next beacon. An ability whose command has variables needs a fact for each of them. If the "
-                                      "agent cannot get a command, the answer is an error that says why.",
+                                      "next beacon. An ability whose command has variables needs a fact for each of them. If there is "
+                                      "no command for the agent, or the obfuscator cannot change one of them, the agent gets none "
+                                      "and the answer is an error that says why.",
                           parameters=PAW_AND_LINK_ID[:1])
     @aiohttp_apispec.request_schema(AgentLinkRequestSchema)
     @aiohttp_apispec.response_schema(LinkSchema(many=True, partial=True), description="The links that the agent got.")
