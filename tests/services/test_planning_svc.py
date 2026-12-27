@@ -562,3 +562,10 @@ async def test_build_single_test_variant_keeps_fact_value(value):
     variant, _, _ = await BasePlanningService._build_single_test_variant(
         'echo #{a.b}', [Fact(trait='a.b', value=value)], 'sh')
     assert variant == 'echo %s' % value
+
+
+async def test_build_single_test_variant_escapes_curly_quotes_for_psh():
+    value = ''.join(map(chr, range(0x2018, 0x201f)))
+    variant, _, _ = await BasePlanningService._build_single_test_variant(
+        'echo #{a.b}', [Fact(trait='a.b', value=value)], 'psh')
+    assert variant == 'echo ' + ''.join('`' + char for char in value)
