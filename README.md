@@ -378,18 +378,20 @@ log redactor; software versions and recognized plugin presence remain visible.
    grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
    ```
 1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
-1. Repeat [Install and start](#install-and-start) in your virtual environment, with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. After the packages and before the server, run the [doctor](#installation-diagnostics); no line may start with `[FAIL]`:
+1. Repeat [Install and start](#install-and-start) in your virtual environment, with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. After the packages and before the server, run the [doctor](#installation-diagnostics):
    ```Bash
    python3 -B -m app.utility.doctor
    ```
+   No line may start with `[FAIL]`. A `[WARN]` line about the `requirements.txt` of fieldmanual, training or debrief means that packages of this plugin are missing or in the wrong version; only `svglib` is optional.
+
    The release notes say what else a version needs.
 
 Do not leave out a part of the last step:
 
 * **The packages.** With those of 5.3.0, the server stops at once with a `ModuleNotFoundError`. With others that are too old it can start, but without some functions. For example, when AsyncSSH is too old, the log says `Error starting SSH server` and there is no SSH tunnel. After about 45 seconds, the agents that use the tunnel then contact the address of the server directly, in plain HTTP if it starts with `http://`.
-* **`--build`.** Without it, the server keeps showing the web interface that was built last. The doctor does not notice this.
+* **`--build`.** Without it, a Git clone keeps showing the web interface that was built last, and the doctor does not notice this. A new source package then has no web interface.
 
-Agents that use the SSH tunnel also leave it when the server is away for about 45 seconds, as in an update, and do not go back to it by themselves. Start them again.
+Agents that use the SSH tunnel also leave it after three failed contacts, for example while the server is away for an update, and do not go back to it by themselves. Start them again.
 
 ## Docker Installation
 
