@@ -54,6 +54,7 @@ OTHER = {
     'utility.base_planning_svc.BasePlanningService._is_fact_bound': 'takes a fact',
     'utility.config_util._is_hashed': 'looks only at how the text starts',
     'utility.config_validator._Validator.valid_version': 'every text that is not blank is one',
+    'utility.doctor.is_page_source': 'takes a path',
 }
 
 
