@@ -94,6 +94,17 @@ async def test_only_the_team_of_the_operation_decides(server, team, other):
             changed, 1 + changed, 'paused' if changed else 'running')
 
 
+@pytest.mark.parametrize('team, other', [(team, other) for team in KEYS for other in KEYS if team != other])
+async def test_an_operation_has_commands_for_its_own_agents_only(server, team, other):
+    """None is offered or added for an agent of the other team, or for one that is not there: an agent that comes later may have that id."""
+    operation = server.get('operations', team)
+    count, body = len(operation.chain), dict(executor=dict(name='sh', platform='linux', command='whoami'))
+    for paw, expected in ((other, HTTPStatus.NOT_FOUND), ('unknown', HTTPStatus.NOT_FOUND), (team, HTTPStatus.OK)):
+        assert (await ask(server, 'GET', ADD + '/' + paw, team, team))[0] == expected
+        assert (await ask(server, 'POST', ADD, team, team, paw=paw, **body))[0] == expected
+        assert len(operation.chain) == count + (expected == HTTPStatus.OK)
+
+
 @pytest.mark.parametrize('added, way', [(False, LINK), (True, LINK), (False, AT_AGENT)], ids=['step', 'added command', 'step, asked below its agent'])
 @pytest.mark.parametrize('status', STATES)
 @pytest.mark.parametrize('collected', [False, True], ids=['queued', 'running'])
