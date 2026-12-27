@@ -136,6 +136,7 @@ class Ability(FirstClassObjectInterface, BaseObject):
         existing.update('name', self.name)
         existing.update('description', self.description)
         existing._executor_map = self._executor_map  # always there, and to compare many of them is slow
+        existing.update('requirements', self.requirements)
         existing.update('privilege', self.privilege)
         existing.update('repeatable', self.repeatable)
         existing.update('buckets', self.buckets)
