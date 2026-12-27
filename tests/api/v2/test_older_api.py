@@ -297,8 +297,12 @@ class TestTheLogNamesWhoAsks:
                     method, shown, place if address == ADDRESS else '')
                 assert [await ask_from('/plugin/demo/gui', dict(index='agents'), method, address, team) for team in ('red', 'nobody')] == [[line], []]
                 assert self.status == 410
-        assert len(await ask_from('/plugin/demo/gui', dict(index='operation', op_id='red', state='paused'))) == 1
-        assert self.status == 410
+        with open('plugins/demo/templates/demo.html', 'a') as page:
+            page.write("restRequest('POST', {'index': 'operation_report', 'op_id': id}, save);\n")
+        for index in ('operation_report', 'contact'):  # one line, with the places that are refused and none that still reads
+            line = 'The plugin demo asks POST /api/rest and is refused (plugins/demo/templates/demo.html, line 7). /api/v2 has taken its place, and /api/docs describes it'
+            assert await ask_from('/plugin/demo/gui', dict(index=index, op_id='red')) == ([line] if index == 'operation_report' else [])
+            assert self.status == 410
 
     async def test_who_is_no_plugin(self, ask_from):
         """Each page that nobody knows and each program is named once for each thing that it reads. What anybody can send without a login is not."""

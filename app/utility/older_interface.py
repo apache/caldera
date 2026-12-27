@@ -132,7 +132,8 @@ async def name_request(method: str, address: str, plugin: Optional[str], sender:
         return
     if _take_note(*([plugin] if plugin else [None, sender]), method, address, index):
         uses = await _in_thread(find_uses, plugin) if plugin else []
-        places = [str(use) for use in uses if use.what == address and use.method in (method, None) and (index is None or use.index in (index, None))]
+        places = [str(use) for use in uses if use.what == address and use.method in (method, None)
+                  and (use.index in (index, None) if index else method != 'POST' or use.index not in READS)]  # a refused POST is one for something else
         _write('%s asks %s %s %s%s. %s', 'The plugin %s' % plugin if plugin else sender, method, address,
                'for "%s"' % index if index else 'and is refused', _join(places),
                LATER % READS[index] if index else '/api/v2 has taken its place, and /api/docs describes it')
