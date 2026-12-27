@@ -130,12 +130,12 @@ class Api:
         """Send a body, also `null`, to the stored object."""
         return await self.send_text(method, path, json.dumps(body))
 
-    async def send_text(self, method, path, text):
+    async def send_text(self, method, path, text, content_type='application/json'):
         for name in ('id', 'paw', 'ability_id', 'adversary_id', 'planner_id', 'link_id', 'name'):
             path = path.replace('{%s}' % name, STORED)
         page = str(self.client.make_url('')).rstrip('/')  # a browser names it with every request that is no GET
         resp = await self.client.request(method, path, cookies=self.cookies, data=text,
-                                         headers={'Content-Type': 'application/json', 'Origin': page})
+                                         headers={'Content-Type': content_type, 'Origin': page})
         return resp.status, await resp.text()
 
     def get_state(self):
@@ -453,3 +453,38 @@ class TestLevelsOfWhatIsKept:
                         await ask((method, path), place.body, depth, kind)
         assert len(kept) >= fewest and accepted >= 400 and asked >= 1402, 'Fewer than on the day this test was written: %s, %d, %d' % (kept, accepted, asked)
         assert not faults, '%d of %d\n%s' % (len(faults), asked, '\n'.join(faults))
+
+
+class TestCharsetOfTheBody:
+    WORD = 'valu\u00e9'
+    CHARSETS = ('utf-8', 'latin-1', 'utf-16', 'cp500')  # the last one writes no letter as the others do, so it shows the reading of every body
+
+    async def ask(self, api, route, body):
+        """Send the body to the stored objects, in each charset -> for each: the status, and whether the answer and what is stored have the word."""
+        results = {}
+        for charset in self.CHARSETS:
+            await api.reset()
+            text = json.dumps(body, ensure_ascii=False).encode(charset)
+            status, answer = await api.send_text(*route, text, 'application/json; charset=' + charset)
+            results[charset] = status, json.dumps(self.WORD)[1:-1] in answer, any(part == self.WORD for _, part in walk(api.data_svc.ram))
+        return results
+
+    async def test_a_body_means_the_same_in_every_charset(self, api):
+        """The check of a body and the handler both read it in the charset that the header names. So does a handler whose request has no
+        check of the body. The word is put in the place of one value after the other, until a handler takes the body."""
+        routes = {(method, path): [*(place.body for place in get_every_place(schema, self.WORD)), make_example(schema)]
+                  for method, path, schema in api.get_routes()}
+        with_check, taken, faults = set(routes), set(), []
+        for route in api.client.app.router.routes():
+            if route.resource.canonical.startswith('/api/v2/'):
+                routes.setdefault((route.method, route.resource.canonical), [dict(trait=self.WORD)])
+        for route, bodies in routes.items():
+            for body in bodies:
+                results = await self.ask(api, route, body)
+                if len(set(results.values())) > 1:
+                    faults.append('%s %s %s: %s' % (*route, body, results))
+                if results['utf-8'][0] < 300:
+                    taken.add(route)
+                    break
+        assert not faults, '\n'.join(faults)
+        assert not with_check - taken and len(with_check) >= 37 and len(routes) >= 135, 'Fewer than on the day this test was written'

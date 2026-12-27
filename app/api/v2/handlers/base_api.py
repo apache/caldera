@@ -65,9 +65,9 @@ class BaseApi(abc.ABC):
         return parsed
 
     @staticmethod
-    def load_json(body: str | bytes) -> Any:
-        """Read the body of a request in its handler. For a text, the request has used the charset of its header. JSON finds out itself
-        whether bytes are UTF-8, UTF-16 or UTF-32.
+    def load_json(body: str) -> Any:
+        """Read the body of a request in its handler. The body is the text of the request, so that the charset of its header is used, as the
+        check of the body does.
 
         The check of the body against its schema does not make this safe: a handler is called from deeper in the server, so Python can
         run out of levels only here. And a request that only looks up something has no schema.

@@ -150,7 +150,7 @@ class BaseObjectApi(BaseApi):
 
     async def _parse_common_data_from_request(self, request) -> (dict, dict, str, dict, dict):
         data = {}
-        raw_body = await request.read()
+        raw_body = await request.text()
         if raw_body:
             data = self.load_json(raw_body)
 

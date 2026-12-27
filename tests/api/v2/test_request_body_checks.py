@@ -56,9 +56,6 @@ THROWN_AWAY = {
     'VisibilitySchema.adjustments': 'a link in a body loses its visibility',
 }
 
-# Routes whose handler reads the bytes and not the text of a request, so only UTF-8, UTF-16 and UTF-32. An entry has to go when that changes.
-READ_AS_BYTES = {'POST /facts', 'POST /relationships'}
-
 
 def make_data_folders():
     """The folders for what a route saves, below the present one."""
@@ -229,26 +226,6 @@ class TestTimeGrowsWithTheBody:
         steps = [dict(ability_id='1', metadata=dict(step_id=step_id)) for step_id in ids]
         errors = AdversarySchema().validate(dict(atomic_ordering=['1', '1', *steps]))
         assert errors == (dict(atomic_ordering=['These step ids are used more than once: %s.' % ', '.join(named)]) if named else {})
-
-
-class TestCharsetOfTheBody:
-    async def test_what_is_created_has_the_text_of_the_request(self, api_v2_client, monkeypatch, tmp_path):
-        """The check of a body and the handler both read it in the charset that the header names."""
-        monkeypatch.chdir(tmp_path)
-        make_data_folders()
-        created = {}
-        for number, charset in enumerate(('utf-8', 'latin-1', 'utf-16'), start=1):
-            headers = {'Content-Type': 'application/json; charset=%s' % charset, HEADER_API_KEY: 'ADMIN123'}
-            for route, schema in request_schemas().items():
-                method, path = route.split()
-                if method == 'POST' and '{' not in path:
-                    body = json.dumps({key_of(field): example(field, number) for field in schema.load_fields.values()})
-                    text = body.replace('"value-%d"' % number, '"valu\u00e9-%d"' % number)
-                    async with api_v2_client.post('/api/v2' + path, data=text.encode(charset), headers=headers) as resp:
-                        if resp.status == 200 and 'valu\u00e9-%d' % number in str(await resp.json()):
-                            created.setdefault(charset, set()).add(route)
-        assert created['utf-8'] == created['utf-16'] and len(created['utf-8']) >= 6
-        assert created['utf-8'] - created['latin-1'] == READ_AS_BYTES
 
 
 NEAR_THE_LIMIT = 6  # levels: more than there are calls between the check of a body and the place where a handler reads it again

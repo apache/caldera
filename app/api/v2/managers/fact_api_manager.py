@@ -96,7 +96,7 @@ class FactApiManager(BaseApiManager):
     @staticmethod
     async def extract_data(request: web.Request):
         fact_data = None
-        raw_body = await request.read()
+        raw_body = await request.text()
         if raw_body:
             try:
                 fact_data = json.loads(raw_body)

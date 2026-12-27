@@ -490,7 +490,7 @@ class OperationApi(BaseObjectApi):
         return obj
 
     async def _read_output_parameter_(self, request: web.Request):
-        raw_body = await request.read()
+        raw_body = await request.text()
         output = False
         if raw_body:
             output = self.load_json(raw_body).get('enable_agent_output', False)
