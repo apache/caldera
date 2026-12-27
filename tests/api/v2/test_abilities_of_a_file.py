@@ -735,6 +735,28 @@ class TestTheShortFormIsReadAsAtTheStart:
         assert different == []
         assert refused == [('code', 'no-payload.txt'), ('code', 'no-text.bin')]
 
+    async def test_a_request_keeps_the_name_of_a_payload(self, api_v2_client, names):
+        """Only `code` in the short form can name a payload. A request has the form that the API shows, and there each text stays as
+        it is sent, also `code`: a page sends back the text of the code that it got."""
+        schema = ExecutorSchema()
+        texts = {name: [] if isinstance(field, ma.fields.List) else '' for name, field in schema.load_fields.items()
+                 if isinstance(getattr(field, 'inner', field), ma.fields.String) and name not in ('name', 'platform')}
+        assert len(texts) >= 7 and 'code' in texts
+        different, tried = [], 0
+        for number, name in enumerate(names):
+            executor = dict(name='sh', platform='linux', **{field: [name] if empty == [] else name for field, empty in texts.items()})
+            url = '%s/%d' % (URL, number)
+            body = dict(AS_SHOWN, name=str(number), executors=[executor])
+            for method, address, sent in (('POST', URL, dict(body, ability_id=str(number))), ('PUT', url, body), ('PATCH', url, dict(executors=[executor])),
+                                          ('PUT', url + '-new', dict(body, name=url))):
+                answer = await api_v2_client.request(method, address, json=sent, headers=KEYS[Access.RED])
+                assert answer.status == HTTPStatus.OK, await answer.text()
+                shown = await answer.json()
+                for each in shown, (await after_restart())[shown['ability_id']]:
+                    different += [(method, field, name, each['executors'][0][field]) for field in texts if each['executors'][0][field] != executor[field]]
+                tried += 1
+        assert different == [] and tried == 4 * len(names)
+
     @pytest.mark.parametrize('object_id', [0, 5, True, False, '0', 'text'])
     async def test_an_id_that_is_no_text(self, send, object_id):
         at_the_start, sent = await self.both(send, ability(object_id) | dict(name='a'))
