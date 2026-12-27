@@ -78,6 +78,17 @@ def _has_half_a_pair(body: bytes) -> bool:
     return False
 
 
+def _has_too_long_a_number(body: bytes) -> bool:
+    """True if this JSON has a whole number with more digits than Python reads."""
+    try:
+        json.loads(body)
+    except (JSONDecodeError, UnicodeDecodeError):  # It is not JSON.
+        pass
+    except ValueError:
+        return True
+    return False
+
+
 def _log_error(request):
     """The cause can also be an error in a handler, which the response does not show."""
     logging.getLogger(DEFAULT_LOGGER_NAME).warning('Error handling %s %s', request.method, request.raw_path, exc_info=True)
@@ -134,6 +145,10 @@ async def apispec_request_validation_middleware(request, handler):
         if not _has_half_a_pair(await request.read()):
             raise  # It is about a text of the server, not about the request.
         raise JsonHttpBadRequest('A text in the request has a character that UTF-8 cannot write', details=ex.reason)
+    except ValueError:
+        if not _has_too_long_a_number(await request.read()):
+            raise  # It is not about the request.
+        raise JsonHttpBadRequest('A whole number in the request has too many digits')
 
 
 @web.middleware

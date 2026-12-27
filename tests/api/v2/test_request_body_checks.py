@@ -296,6 +296,8 @@ class TestDepthOfTheBody:
         routes = {'%s %s' % (route.method, route.resource.canonical) for route in make_app(mock.MagicMock()).router.routes()}
         assert len(routes) > len(request_schemas()) + 40
         bodies = {text: text for text in ('{"a": ', b'{"a": "\xff"}', 'null', '1', '"text"', '[]', '{}', '{"a": 1}')}
+        long_number = '1' * (sys.get_int_max_str_digits() + 1)
+        bodies.update({('long number', text): text.replace('1', long_number) for text in ('1', '{"a": 1}')})
         bodies.update({(kind, depth): nested(depth, kind) for depth in DEPTHS for kind in ('list', 'object')})
         asked = [(route, name, body) for route in sorted(routes) for name, body in bodies.items()]
         for route, schema in request_schemas().items():
