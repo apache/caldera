@@ -196,7 +196,7 @@ class Pages:
 
     def build(self, seconds=5, by_the_server=True):
         sources = doctor.read_page_sources(self.root)
-        self.write('magma/src/plugins/one/views/one.vue')
+        self.write('magma/src/plugins/one/views/one.vue', seconds=seconds - 1)
         self.write('magma/dist/index.html', seconds=seconds)
         note = self.root / doctor.PAGES_BUILT_FROM
         note.unlink(missing_ok=True)
@@ -229,12 +229,14 @@ AFTER_A_BUILD = {
     'a plugin added': (lambda pages: pages.write('three/gui/views/three.vue', 'new', 10), []),
     'a plugin removed': (lambda pages: shutil.rmtree(pages.root / 'plugins/one'), []),
     'a test of magma updated': (lambda pages: pages.write('magma/src/tests/View.test.js', 'new', 10), []),
-    'opened in Finder': (lambda pages: pages.write('magma/src/.DS_Store', 'new', 10), []),
+    'opened in Finder': (lambda pages: (pages.build(by_the_server=False), pages.write('magma/src/.DS_Store', 'new', 10),
+                                        pages.write('magma/src/plugins/.DS_Store', 'new', 10)), []),
     'the packages of npm installed': (lambda pages: pages.write('magma/node_modules/one/index.js', 'new', 10), []),
     'built by hand': (lambda pages: pages.build(20, by_the_server=False), []),
     'updated and built by hand': (lambda pages: (pages.write('magma/src/App.vue', 'new', 10), pages.build(20, by_the_server=False)), []),
     'updated and built again': (lambda pages: (pages.write('magma/src/App.vue', 'new', 10), pages.build(20)), []),
     'built by hand, then updated': (lambda pages: (pages.build(20, by_the_server=False), pages.write('magma/src/App.vue', 'new', 30)), ['magma']),
+    'pages of an earlier build brought back': (lambda pages: (pages.build(20, by_the_server=False), pages.write('magma/dist/index.html', 'old', 5)), ['magma']),
     'no pages': (lambda pages: shutil.rmtree(pages.root / 'plugins/magma/dist'), []),
 }
 

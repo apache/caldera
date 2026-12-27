@@ -43,6 +43,7 @@ INSTALL_PLUGINS = ('For a Git clone, run: git submodule update --init --recursiv
                    'For a source package, run the commands again that fetch its plugins, see "Get a release" in README.md.')
 PLUGIN_REVISIONS = 'plugin-revisions.txt'  # in a source package only: folder, commit and repository of each plugin
 MAGMA = Path('plugins', 'magma')
+MAGMA_COPIES = MAGMA / 'src' / 'plugins'  # where each build of the web pages copies the gui/ folders of the other plugins
 WEB_PAGES = MAGMA / 'dist' / 'index.html'
 PAGES_BUILT_FROM = MAGMA / 'dist' / 'built-from.json'  # what read_page_sources() returned when the server built the pages
 COMPARISONS = {'>=': operator.ge, '<=': operator.le, '>': operator.gt, '<': operator.lt, '=': operator.eq}
@@ -342,14 +343,18 @@ def check_plugin_revisions(root):
     return Check('plugin-versions', 'PASS', 'No plugin is older than this version of Caldera needs.')
 
 
+def is_page_source(path):
+    return os.path.isfile(path) and not path.name.startswith('.')
+
+
 def find_page_sources(root):
     """The files that the web pages are built from, by plugin: Magma's own, and what the others have for it in gui/."""
     magma = root / MAGMA
-    others = {magma / 'src' / 'plugins', magma / 'src' / 'tests'}  # the build copies the gui/ of the others to the first one
+    others = {root / MAGMA_COPIES, magma / 'src' / 'tests'}
     files = {gui.parent.name: gui.rglob('*') for gui in (root / 'plugins').glob('*/gui')}
     files[magma.name] = [*(magma / name for name in ('index.html', 'package.json', 'package-lock.json', 'prebundle.js', 'vite.config.js')),
                          *(path for path in (magma / 'src').rglob('*') if others.isdisjoint(path.parents))]
-    return {plugin: sorted(path for path in paths if os.path.isfile(path) and not path.name.startswith('.')) for plugin, paths in files.items()}
+    return {plugin: sorted(filter(is_page_source, paths)) for plugin, paths in files.items()}
 
 
 def read_page_sources(root):
@@ -372,9 +377,11 @@ def find_old_pages(root):
         built_from = None
     if isinstance(built_from, dict):
         return [plugin for plugin, content in read_page_sources(root).items() if built_from.get(plugin, content) != content]
-    # An older version of the server has built them, or somebody without the server. Then only the times tell.
+    # An older version of the server has built them, or somebody without the server. Then only the times tell, also those of
+    # the files that the last build has copied: they are newer than pages that come from an earlier one.
     built = os.path.getmtime(root / WEB_PAGES)
-    return [MAGMA.name] if any(os.path.getmtime(path) > built for path in find_page_sources(root)[MAGMA.name]) else []
+    sources = [*find_page_sources(root)[MAGMA.name], *filter(is_page_source, (root / MAGMA_COPIES).rglob('*'))]
+    return [MAGMA.name] if any(os.path.getmtime(path) > built for path in sources) else []
 
 
 def check_web_pages(root):

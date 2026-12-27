@@ -62,7 +62,7 @@ try:
     from app.utility.background_task import run_in_background
     from app.utility.base_object import AppConfigGlobalVariableIdentifier
     from app.utility.base_world import BaseWorld
-    from app.utility.config_util import ensure_local_config, warn_about_agent_names
+    from app.utility.config_util import ensure_local_config, warn_about_agent_names, write_file
 except Exception:
     old_packages = doctor.find_old_packages(Path())
     if not old_packages:
@@ -313,7 +313,7 @@ def build_web_interface():
     sources = doctor.read_page_sources(Path())
     subprocess.run(["npm", "run", "build"], cwd=MAGMA_PATH, check=True)
     try:
-        doctor.PAGES_BUILT_FROM.write_text(json.dumps(sources))
+        write_file(doctor.PAGES_BUILT_FROM, json.dumps(sources))
     except OSError as e:
         logging.warning("After the next update, the server may not notice that the web pages are old: %s", e)
 
