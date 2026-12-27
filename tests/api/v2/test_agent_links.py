@@ -31,7 +31,7 @@ from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.secondclass.c_executor import Executor
-from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_link import Link, LinkSchema
 from app.utility.base_world import BaseWorld
 from tests.api.v2.changes_page import KEYS, NAME
 
@@ -63,11 +63,15 @@ def decode(text):
     return base64.b64decode(text).decode()
 
 
+def v2_routes(server):
+    v2, = [resource.get_info()['app'] for resource in server.client.app.router.resources() if resource.canonical == '/api/v2']
+    return v2.router.routes()
+
+
 def routes_below_agents(server):
     """{(method, path below the agent): whether it takes a body}"""
-    v2, = [resource.get_info()['app'] for resource in server.client.app.router.resources() if resource.canonical == '/api/v2']
     return {(route.method, route.resource.canonical.removeprefix(AGENT)): any(s['location'] == 'json' for s in getattr(route.handler, '__schemas__', []))
-            for route in v2.router.routes() if route.resource.canonical.startswith(AGENT + '/') and route.method != 'HEAD'}
+            for route in v2_routes(server) if route.resource.canonical.startswith(AGENT + '/') and route.method != 'HEAD'}
 
 
 def give_link(server, team, link_id, **values):
@@ -243,8 +247,26 @@ class TestChangeACommand:
         status, answer = await ask(agents, 'PATCH', self.PATH, command='whoami')
         assert (status, answer) == (HTTPStatus.OK, json.loads(json.dumps(link.display)))
         assert (link.command, link.plaintext_command, link.status) == (encode('whoami'), encode('whoami'), STATES['EXECUTE'])
+        assert (link.executor.command, link.ability.find_executor(link.executor.name, link.executor.platform).command) == ('whoami', 'whoami')
         instruction, = await beacon(agents, 'red')
         assert decode(instruction.command) == 'whoami'
+
+    async def test_the_old_text_stands_nowhere(self, agents):
+        """Each route that changes the command of a link, also one that is not below an agent or comes later. The answer has the old text in no
+        place, and the ability and the executor, which others may use, keep it."""
+        routes = [(route.method, route.resource.canonical) for route in v2_routes(agents) if route.method in ('PATCH', 'PUT')
+                  for schema in getattr(route.handler, '__schemas__', []) if schema['location'] == 'json' and isinstance(schema['schema'], LinkSchema)]
+        assert len(routes) >= 2
+        for number, (method, path) in enumerate(routes):
+            executor = Executor(name='sh', platform='linux', command='old text')
+            ability = Ability(ability_id=NAME, name=NAME, executors=[executor, Executor(name='sh', platform='darwin', command='another')])
+            link = give_link(agents, 'red', 'link-%s' % number, executor=executor, ability=ability, command=encode('old text'), plaintext_command=encode('old text'))
+            agents.get('operations', 'red').chain.append(link)
+            before = ability.display
+            status, answer = await agents.request(method, path.format(paw='red', id='red', link_id=link.id), json=dict(command='whoami'))
+            shown = json.dumps(answer)
+            assert status == HTTPStatus.OK and shown.count('whoami') == 4 and 'old text' not in shown and encode('old text') not in shown, (method, path, answer)
+            assert (ability.display, executor.command) == (before, 'old text')
 
     async def test_a_command_that_nobody_wants(self, agents):
         """The agent does not take it, and it is known who has decided that."""

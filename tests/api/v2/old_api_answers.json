@@ -3539,6 +3539,15 @@
  },
  "change a command of an agent": {
   "answer": "",
+  "objects/agents/red/links/direct/command": "d2hvYW1p",
+  "objects/agents/red/links/direct/status": -1,
+  "objects/operations/red/host_group/red/links/direct/command": "d2hvYW1p",
+  "objects/operations/red/host_group/red/links/direct/status": -1,
+  "status": 200,
+  "work/state_saved": true
+ },
+ "discard a command of an agent": {
+  "answer": "",
   "objects/agents/red/links/direct/decision": "(gone)",
   "objects/agents/red/links/direct/decision/set_at": "2026-01-01T09:01:00Z",
   "objects/agents/red/links/direct/decision/set_by": "red",

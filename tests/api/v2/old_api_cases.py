@@ -114,9 +114,9 @@ DEFAULTS = {'%s/%s' % (place, name): 'without a value it is on in v2 and off in 
             for name in ('auto_close', 'use_learning_parsers')}
 EMPTY = {name: 'v2 leaves settings of the ability empty that the request does not name' for name in ('delete_payload', 'plugin', 'repeatable', 'singleton')}
 FILLED_IN = 'v2 writes its own text when the request has none'
-CHANGED_COMMAND = {**WHAT_IT_DID, 'objects/operations/red/chain/red/plaintext_command': 'v2 also changes the text that a page shows as the command',
-                   **{'objects/operations/red/chain/red/%s/command' % place: 'v2 also changes the command where the step shows its executor'
-                      for place in ('executor', 'ability/executors/sh')}}
+CHANGED_PARTS = {'plaintext_command': 'v2 also changes the text that a page shows as the command',
+                 **{'%s/command' % place: 'v2 also changes the command where the link shows its executor' for place in ('executor', 'ability/executors/sh')}}
+CHANGED_COMMAND = {**WHAT_IT_DID, **{'objects/operations/red/chain/red/' + part: reason for part, reason in CHANGED_PARTS.items()}}
 CHANGED_ABILITY = {**CHANGED_COMMAND, 'objects/operations/red/chain/red/ability/description': FILLED_IN,
                    **{'objects/operations/red/chain/red/ability/' + name: reason for name, reason in EMPTY.items()}}
 ADDED = (  # what is in another place and what differs when a possible step is added
@@ -272,6 +272,10 @@ CASES = {
         old('POST', 'task', paw='red', ability_id=NAME, obfuscator='base64', facts=FACTS),
         (v2('POST', '/agents/red/links', dict(ability_id=NAME, obfuscator='base64', facts=FACTS)),)),
     'change a command of an agent': Case(
+        old('PUT', 'chain', link_id=DIRECT, status=-1, command=IN_BASE64), (v2('PATCH', '/agents/red/links/' + DIRECT, dict(status=-1, command='whoami')),),
+        different={**WHAT_IT_DID, **{'%s/links/%s/%s' % (place, DIRECT, part): reason for place in ('objects/agents/red', 'objects/operations/red/host_group/red')
+                                     for part, reason in CHANGED_PARTS.items()}}),
+    'discard a command of an agent': Case(
         old('PUT', 'chain', link_id=DIRECT, status=-2), (v2('PATCH', '/agents/red/links/' + DIRECT, dict(status=-2)),), different=WHAT_IT_DID),
     'result of a command of an agent': Case(
         old('POST', 'result', link_id=DIRECT), (v2('GET', '/agents/red/links/%s/result' % DIRECT),), {'answer/output': 'answer/result'}),

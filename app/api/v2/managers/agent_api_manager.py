@@ -97,7 +97,7 @@ class AgentApiManager(BaseApiManager):
             raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
         command = self._read_new_command(link, link_data)
         if command:
-            link.command = link.plaintext_command = self._encode_string(command)
+            self._change_command(link, command)
         link.change_status(status, requester)
         return link.display
 

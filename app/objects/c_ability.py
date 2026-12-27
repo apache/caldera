@@ -16,13 +16,14 @@
 # under the License.
 
 import collections
+import copy
 import logging
 import uuid
 
 import marshmallow as ma
 
 from app.objects.interfaces.i_object import FirstClassObjectInterface
-from app.objects.secondclass.c_executor import ExecutorSchema
+from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import RequirementSchema
 from app.utility.base_object import BaseObject
 from app.utility.base_world import AccessSchema
@@ -193,6 +194,13 @@ class Ability(FirstClassObjectInterface, BaseObject):
 
     def remove_all_executors(self):
         self._executor_map = collections.OrderedDict()
+
+    def with_executor(self, executor: Executor) -> 'Ability':
+        """A copy of this ability with the executor in the place of the one for the same shell and platform. This one stays as it is, because others may use it."""
+        changed = copy.copy(self)
+        changed._executor_map = collections.OrderedDict(self._executor_map)
+        changed._executor_map[self._make_executor_map_key(executor.name, executor.platform)] = executor
+        return changed
 
     async def add_bucket(self, bucket):
         if bucket not in self.buckets:
