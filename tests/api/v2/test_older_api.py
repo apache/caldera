@@ -171,6 +171,23 @@ async def test_a_team_gets_no_object_of_the_other_by_its_name(of_each_team):
     assert refused >= 60
 
 
+@pytest.mark.parametrize('kind', LISTS)
+async def test_a_condition_on_a_field_that_only_some_objects_have(kind, of_each_team, monkeypatch):
+    """An object without the field does not meet it, whatever the value is: null is a value like any other."""
+    rest_svc = of_each_team.services['rest_svc']
+    display_objects = rest_svc.display_objects
+
+    async def _display_with_field(*args):
+        first, *others = await display_objects(*args)
+        assert others
+        return [dict(first, some_field=value), *others]
+
+    monkeypatch.setattr(rest_svc, 'display_objects', _display_with_field)
+    for value in (None, '', 0, 'text'):
+        found = {asked: (await ask(of_each_team, dict(index=kind, some_field=asked)))[1] for asked in (None, 'text')}
+        assert {asked: len(objects) for asked, objects in found.items()} == {asked: int(value == asked) for asked in found}, value
+
+
 async def test_a_team_reads_the_result_of_its_own_steps_only(recorder):
     """As the address of /api/v2 for the same step answers. Also of a step that an agent got without an operation, of one that is only possible
     and of one that is not there."""
