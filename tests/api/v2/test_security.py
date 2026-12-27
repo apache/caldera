@@ -217,7 +217,7 @@ async def test_every_address_needs_a_login(server):
     """Also one that comes later. The body is right, so nothing refuses the request before the login is checked."""
     v2, = [resource.get_info()['app'] for resource in server.client.app.router.resources() if resource.canonical == '/api/v2']
     routes = {(route.method, route.resource.canonical): getattr(route.handler, '__schemas__', []) for route in v2.router.routes()
-              if route.method not in ('HEAD', '*')}
+              if route.method != 'HEAD'}
     assert len(routes) >= 92
     not_refused = {}
     for (method, path), schemas in routes.items():
@@ -227,7 +227,7 @@ async def test_every_address_needs_a_login(server):
                 content = dict(json=make_example(body['json']))
             elif 'form' in body:
                 content = dict(data={name: io.BytesIO() for name in body['form'].fields})
-            async with server.client.request(method, re.sub(r'{\w+}', NAME, path), headers=headers, **content) as response:
+            async with server.client.request(method.replace('*', 'GET'), re.sub(r'{\w+}', NAME, path), headers=headers, **content) as response:
                 if response.status != 401:
                     not_refused[method, path] = response.status
     assert not_refused == {}

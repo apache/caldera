@@ -149,7 +149,7 @@ class TestPartsById:
                     tried += 1
                     before = api.made()
                     status, answer, made = await api.send(route, body)
-                    named = status == HTTPStatus.UNPROCESSABLE_ENTITY or status == HTTPStatus.BAD_REQUEST and part in answer['error']
+                    named = status in (HTTPStatus.UNPROCESSABLE_ENTITY, HTTPStatus.BAD_REQUEST) and part in json.dumps(answer)
                     if not named or made or len(api.made()) != len(before):
                         faults.append('%s %s %s: %s %s' % (*route[:2], json.dumps(body), status, answer if status >= 400 else ''))
         assert tried >= 100, tried

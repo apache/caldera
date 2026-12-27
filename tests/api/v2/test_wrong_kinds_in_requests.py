@@ -272,8 +272,8 @@ class TestWrongKindsInRequests:
         assert unnamed == NAME_THE_OBJECT_ONLY
 
     async def test_a_value_that_nobody_knows_is_refused_or_finds_nothing(self, api):
-        """Put an unknown text or number in the place of every value of a valid object, at any depth. It is never an error of the
-        server, and a refused request changes nothing."""
+        """Put an unknown text or number, or a text that UTF-8 cannot write, in the place of every value of a valid object, at any depth. It is never
+        an error of the server, and a refused request changes nothing."""
         places, refusals, faults = 0, 0, []
         for method, path, schema in api.get_routes():
             await api.reset()
