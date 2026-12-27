@@ -22,7 +22,7 @@ import pickle
 import re
 from base64 import b64decode
 
-from app.objects.secondclass.c_fact import stands_in_quotes
+from app.objects.secondclass.c_fact import doubles_quotes, stands_in_quotes
 from app.utility.base_service import BaseService
 from app.utility.base_obfuscator import CannotObfuscateError
 from app.utility.rule_set import RuleSet
@@ -353,8 +353,9 @@ class BasePlanningService(BaseService):
             facts.setdefault(var.trait, var)
 
         def fill_in(variable):
-            in_quotes = stands_in_quotes(copy_test[:variable.start()], executor, [fact.value for fact in facts.values()])
-            return facts[variable.group(1)].escaped(executor, in_quotes)
+            before = copy_test[:variable.start()]
+            in_quotes = stands_in_quotes(before, executor, [fact.value for fact in facts.values()])
+            return facts[variable.group(1)].escaped(executor, in_quotes, doubles_quotes(before, executor))
 
         if facts:
             # Matches a complete fact with one of the given traits

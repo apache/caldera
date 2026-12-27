@@ -35,6 +35,7 @@ POWERSHELL_QUOTES = {**PLAIN_QUOTES, **dict.fromkeys('\u201c\u201d\u201e', '"'),
 # bare: characters that are escaped only outside quotes, because the shell reads them in quotes as they are
 # quotes: each quote mark, with the plain one that it stands for
 # verbatim: the quotes in which the escape prefix is a character like any other
+# doubled: True if a quote mark is written twice in these quotes
 # variable: what stands before and after the name of a variable, if the shell looks for it before it reads the escape prefix
 escape_ref = {
     'sh': {
@@ -51,7 +52,8 @@ escape_ref = {
         'bare': [';', '{', '}', *(set(WHITE_SPACE) - {' '}), *(set(POWERSHELL_QUOTES) - set(PLAIN_QUOTES))],
         'escape_prefix': '`',
         'quotes': POWERSHELL_QUOTES,
-        'verbatim': "'"
+        'verbatim': "'",
+        'doubled': True
     },
     'cmd': {
         'special': ['^', '&', '<', '>', '|', ' ', '?', '\'', '"'],
@@ -101,16 +103,12 @@ class OriginTypeField(ma.fields.Enum):
         return None if value == '' else super()._deserialize(value, attr, data, **kwargs)
 
 
-def stands_in_quotes(command: str, executor: str, values: list) -> bool:
+def _read_quotes(command: str, shell: dict) -> tuple[str, str]:
     """
-    Tell whether the shell of an executor reads what comes next in a command as text in quotes
+    Read a command as its shell does
 
-    :param command: the command up to there
-    :param values: all values of the command; a quote mark in one of them can end the quotes, so that the answer is False
+    :return: what closes the part that is open at the end of the command, and the last character if it has a meaning
     """
-    shell = escape_ref.get(executor)
-    if not shell or any(mark in str(value) for value in values for mark in shell['quotes']):
-        return False
     closers, before = [''], ''  # what closes each part of the command that is open, and the character before if it has a meaning
     for char in command:
         char, inside = shell['quotes'].get(char, char), closers[-1]
@@ -125,7 +123,31 @@ def stands_in_quotes(command: str, executor: str, values: list) -> bool:
         elif char == '`' != shell['escape_prefix']:
             closers.append(char)
         before = char
-    return closers[-1] in shell['quotes'] and before != '$'
+    return closers[-1], before
+
+
+def stands_in_quotes(command: str, executor: str, values: list) -> bool:
+    """
+    Tell whether the shell of an executor reads what comes next in a command as text in quotes
+
+    :param command: the command up to there
+    :param values: all values of the command; a quote mark in one of them can end the quotes, so that the answer is False
+    """
+    shell = escape_ref.get(executor)
+    if not shell or any(mark in str(value) for value in values for mark in shell['quotes']):
+        return False
+    closer, before = _read_quotes(command, shell)
+    return closer in shell['quotes'] and before != '$'
+
+
+def doubles_quotes(command: str, executor: str) -> bool:
+    """
+    Tell whether the shell of an executor takes a quote mark as text only if it is written twice in what comes next in a command
+
+    :param command: the command up to there
+    """
+    shell = escape_ref.get(executor, {})
+    return shell.get('doubled', False) and _read_quotes(command, shell)[0] == shell['verbatim']
 
 
 class FactSchema(ma.Schema):
@@ -187,20 +209,25 @@ class Fact(BaseObject):
         # Keep both values in sync if changed. (backwards compatibility)
         self._trait = value
 
-    def escaped(self, executor, in_quotes=False):
+    def escaped(self, executor, in_quotes=False, doubled=False):
         """
         The value for a command, so that the shell of the executor reads it as one text
 
         A command is one line, so line breaks are left out. So is white space at the ends, but a shell keeps a space there.
 
         :param in_quotes: True if the value stands in quotes, see stands_in_quotes()
+        :param doubled: True if it stands in quotes in which a quote mark is written twice, see doubles_quotes()
         """
         if executor not in escape_ref:
             return str(self.value).strip()
         shell = escape_ref[executor]
         escaped_value = re.sub('[\r\n]', '', str(self.value)).strip(WHITE_SPACE.replace(' ', ''))
+        twice = [mark for mark, plain in shell['quotes'].items() if doubled and plain == shell['verbatim']]
         for char in shell['special'] + ([] if in_quotes else shell['bare']):
-            escaped_value = escaped_value.replace(char, (shell['escape_prefix'] + char))
+            if char not in twice:
+                escaped_value = escaped_value.replace(char, (shell['escape_prefix'] + char))
+        for mark in twice:
+            escaped_value = escaped_value.replace(mark, mark * 2)
         if 'variable' in shell and self.origin_type is OriginType.LEARNED:
             # No variable has a name that begins with the prefix. A user can name one on purpose, such as %temp%.
             escaped_value = re.sub('%s(?=[^%s])' % (shell['variable'], re.escape(shell['escape_prefix'])),
