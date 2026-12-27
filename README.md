@@ -133,7 +133,7 @@ pip3 install lxml==6.2.1
 python3 tools/fetch_webfonts.py
 python3 server.py --insecure --build
 ```
-The fieldmanual, training and debrief plugins, which are enabled by default, need the packages in the second to fourth line. The `fetch_webfonts.py` step installs icon fonts. All are explained below.
+The fieldmanual, training and debrief plugins, which are enabled by default, need the packages in the second to fourth line. The `fetch_webfonts.py` step installs icon fonts for plugins from elsewhere; you can leave it out. All are explained below.
 
 Full steps:
 First, install the PIP requirements:
@@ -166,7 +166,7 @@ The stockpile plugin, also enabled by default, loads without its `requirements.t
 
 These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image. They do not include `donut-shellcode` either, so stockpile's `.donut` payloads do not work there.
 
-The classic plugin pages draw their icons with the Font Awesome Free 5.15.3 web fonts; the VueJS interface does not need them. The fonts are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
+The web interface and the plugins that come with Caldera do not need the Font Awesome Free 5.15.3 web fonts. Other plugins that bring an HTML page of their own can draw icons with them. The fonts are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
 ```Bash
 python3 tools/fetch_webfonts.py
 ```
