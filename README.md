@@ -374,12 +374,26 @@ log redactor; software versions and recognized plugin presence remain visible.
    git checkout x.x.x
    git submodule update --init --recursive
    ```
+   For the development version, run `git checkout master` and `git pull` instead of the second and third line. The last line is still needed: `git pull` alone leaves the plugins at their old commits.
 1. Check the plugins, because the server also starts with old ones; it names them then in an `ERROR` line. Git clone: no line of `git submodule status` may start with `+` or `-`. Source package: this must print nothing:
    ```Bash
    grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
    ```
 1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
-1. Repeat [Install and start](#install-and-start), with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. The release notes say what else a version needs.
+1. Repeat [Install and start](#install-and-start) in your virtual environment, with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. After the packages and before the server, run the [doctor](#installation-diagnostics):
+   ```Bash
+   python3 -B -m app.utility.doctor
+   ```
+   No line may start with `[FAIL]`, except the one of `web-ui`, because `--build` makes the web pages anew. A `[WARN]` line about the `requirements.txt` of fieldmanual, training or debrief means that packages of this plugin are missing or in the wrong version; only `svglib` is optional.
+
+   The release notes say what else a version needs.
+
+Do not leave out a part of the last step:
+
+* **The packages.** With those of 5.3.0, the server stops at once and names them. With others that are too old it can start, but without some functions. For example, when AsyncSSH is too old, the log says `Error starting SSH server` and there is no SSH tunnel. After about 45 seconds, the agents that use the tunnel then contact the address of the server directly, in plain HTTP if it starts with `http://`.
+* **`--build`.** Without it, a Git clone keeps showing the web interface that was built last, and the server names it in an `ERROR` line. A new source package then has no web interface.
+
+Agents that use the SSH tunnel also leave it after three failed contacts, for example while the server is away for an update, and do not go back to it by themselves. Start them again.
 
 At each start, an `ERROR` line names plugins, Python packages and built web pages that are older than this version of Caldera needs, and says how to update them. Plugins that do not belong to Caldera are not compared, and neither is a plugin without its `.git` folder.
 
