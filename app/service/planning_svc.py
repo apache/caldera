@@ -408,6 +408,6 @@ class PlanningService(PlanningServiceInterface, BasePlanningService):
         """
         for a_link in links:
             for adjustment in [a for a in operation.source.adjustments if a.ability_id == a_link.ability.ability_id]:
-                if operation.has_fact(trait=adjustment.trait, value=adjustment.value):
+                if await operation.has_fact(trait=adjustment.trait, value=adjustment.value):
                     a_link.visibility.apply(adjustment)
                     a_link.status = a_link.states['HIGH_VIZ']
