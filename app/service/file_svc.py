@@ -196,6 +196,7 @@ class FileSvc(FileServiceInterface, BaseService):
     async def compile_go(self, platform, output, src_fle, arch='amd64', ldflags='-s -w', cflags='', buildmode='',
                          build_dir='.', loop=None):
         env = os.environ.copy()
+        env.setdefault('CGO_ENABLED', '0')
         env['GOARCH'] = arch
         env['GOOS'] = platform
         if cflags:

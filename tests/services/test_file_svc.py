@@ -410,3 +410,13 @@ async def test_compile_go_does_not_change_environment(file_svc, monkeypatch):
     monkeypatch.setattr('subprocess.check_output', MagicMock())
     await file_svc.compile_go('linux', 'out', 'main.go', arch='arm64')
     assert 'GOARCH' not in os.environ
+
+
+async def test_compile_go_disables_cgo_unless_set(file_svc, monkeypatch):
+    monkeypatch.delenv('CGO_ENABLED', raising=False)
+    check_output = MagicMock()
+    monkeypatch.setattr('subprocess.check_output', check_output)
+    await file_svc.compile_go('linux', 'out', 'main.go')
+    assert check_output.call_args.kwargs['env']['CGO_ENABLED'] == '0'
+    await file_svc.compile_go('linux', 'out', 'main.go', cflags='CGO_ENABLED=1')
+    assert check_output.call_args.kwargs['env']['CGO_ENABLED'] == '1'
