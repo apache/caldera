@@ -7,7 +7,9 @@ import yaml
 from aiohttp import web
 
 from app.api.rest_api import RestApi
+from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
+from app.objects.c_operation import Operation
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService
 from app.service.data_svc import DataService
@@ -164,3 +166,19 @@ async def test_custom_accepting_login_handler(aiohttp_client):
     assert resp.status == HTTPStatus.FOUND
     assert resp.headers.get('Location') == '/'
     assert 'API_SESSION' in resp.cookies
+
+
+@pytest.mark.parametrize('op_id, state, status', [
+    ('finished-op', 'running', HTTPStatus.BAD_REQUEST),
+    ('running-op', 'nope', HTTPStatus.BAD_REQUEST),
+    ('unknown-op', 'running', HTTPStatus.NOT_FOUND),
+])
+async def test_rest_update_operation_returns_client_errors(aiohttp_client, authorized_cookies, op_id, state, status):
+    data_svc = BaseService.get_service('data_svc')
+    for name, op_state in (('finished-op', 'finished'), ('running-op', 'running')):
+        adversary = Adversary(adversary_id='a', name='a', description='a', atomic_ordering=[])
+        operation = Operation(name=name, id=name, agents=[], adversary=adversary, state=op_state)
+        await data_svc.store(operation)
+    resp = await aiohttp_client.post('/api/rest', json=dict(index='operation', op_id=op_id, state=state),
+                                     cookies=authorized_cookies)
+    assert resp.status == status

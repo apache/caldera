@@ -95,6 +95,8 @@ class RestApi(BaseWorld):
                 search = {**data, **access}
                 return web.json_response(await self.rest_svc.display_objects(index, search))
             return web.json_response(await options[request.method][index](data))
+        except web.HTTPException:
+            raise
         except ma.ValidationError as e:
             raise web.HTTPBadRequest(content_type='application/json', text=json.dumps(e.messages))
         except TypeError as e:
