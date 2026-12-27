@@ -32,6 +32,8 @@ from app.objects.c_agent import Agent
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_link import Link, LinkSchema
+from app.obfuscators import base64_basic
+from app.utility.base_obfuscator import CannotObfuscateError
 from app.utility.base_world import BaseWorld
 from tests.api.v2.changes_page import KEYS, NAME
 
@@ -160,6 +162,29 @@ class TestGiveACommand:
         status, answer = await ask(agents, 'GET', path, link_id=link.id)
         assert (status, answer['link']['status'], answer['link']['id']) == (HTTPStatus.OK, STATES['SUCCESS'], link.id)
         assert json.loads(decode(answer['result']))['stdout'] == 'one'
+
+    @pytest.mark.parametrize('refused, given', [((), 2), (('two',), 0), (('one', 'two'), 0)])
+    async def test_the_agent_gets_all_commands_or_none(self, agents, monkeypatch, refused, given):
+        """An ability has a command for each of two values. If one cannot be obfuscated, the answer says why, and the agent does not get the other one."""
+        hide = base64_basic.Obfuscation.sh
+
+        def _sh(self, link, **kwargs):
+            if any(value in decode(link.command) for value in refused):
+                raise CannotObfuscateError('it does not take this value')
+            return hide(link, **kwargs)
+        monkeypatch.setattr(base64_basic.Obfuscation, 'sh', _sh)
+        ability = Ability(ability_id='with-value', name='with-value', tactic='discovery', executors=[Executor('sh', 'linux', command='echo #{a.b}')])
+        ability.access = Access.APP
+        await agents.data_svc.store(ability)
+        agent = agents.get('agents', 'red')
+        agent.links.clear()
+        status, answer = await ask(agents, 'POST', ability_id='with-value', obfuscator='base64', facts=[dict(trait='a.b', value=value) for value in ('one', 'two')])
+        assert len(agent.links) == given == len(await beacon(agents, 'red'))
+        if given:
+            assert (status, [link['id'] for link in answer]) == (HTTPStatus.OK, [link.id for link in agent.links])
+        else:
+            assert (status, answer['error']) == (HTTPStatus.BAD_REQUEST, 'The obfuscator base64 could not change the command: it does not take this value')
+            assert not await agents.services['knowledge_svc'].get_facts(criteria=dict(trait='a.b'))
 
     async def test_the_old_api_does_the_same(self, agents):
         """Both ways of giving a command: the same links, facts and result."""
