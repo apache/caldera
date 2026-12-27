@@ -90,3 +90,31 @@ class TestLoggingFormat:
                              % (path, lineno, positional, len(extra), fmt))
         assert scanned >= MINIMUM_SCANNED, 'only %d logging calls scanned; the scan may be broken' % scanned
         assert wrong == [], 'logging format string(s) do not match their arguments:\n' + '\n'.join(wrong)
+
+
+def _run_on_import(tree):
+    """The parts of a file that run when it is imported: all but the bodies of its functions."""
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        yield node
+        later = node.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else [node.body] if isinstance(node, ast.Lambda) else []
+        todo += [child for child in ast.iter_child_nodes(node) if child not in later]
+
+
+def _loggers_made_on_import(text):
+    return [node.lineno for node in _run_on_import(ast.parse(text)) if isinstance(node, ast.Call) and node.args
+            and ast.unparse(node.func).split('.')[-1] in ('getLogger', 'create_logger', 'add_service')]
+
+
+def test_no_logger_is_made_on_import():
+    """setup_logger() of the server turns off every logger that is there already, so what is written to it would never be seen."""
+    files = sorted((ROOT / 'app').rglob('*.py'))
+    assert len(files) >= 147 and sum('getLogger' in path.read_text(encoding='utf-8') for path in files) >= 10
+    assert {str(path.relative_to(ROOT)): found for path in files if (found := _loggers_made_on_import(path.read_text(encoding='utf-8')))} == {}
+
+
+def test_which_loggers_are_made_on_import():
+    early = ("log = logging.getLogger('x')", "class X:\n    log = BaseWorld.create_logger('x')", "def f(log=getLogger('x')):\n    pass", "if y:\n    z = getLogger('x')")
+    late = ("def f():\n    getLogger('x')", "class X:\n    def f(self):\n        self.log = logging.getLogger('x')", "make = lambda: getLogger('x')", 'root = logging.getLogger()')
+    assert [len(_loggers_made_on_import(text)) for text in early] == [1] * 4 and [_loggers_made_on_import(text) for text in late] == [[]] * 4

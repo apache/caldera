@@ -78,7 +78,6 @@ FIRST_METHOD = re.compile(r'''\(\s*['"](\w+)''')  # the first argument of that f
 INDEX = re.compile(r'''\bindex['"]?\s*:\s*['"](\w+)''')
 COMMENT = ('#', '//', '*', '<!--')
 
-_log = logging.getLogger('older_interface')
 _named = set()  # what the log has named since the start
 
 
@@ -208,4 +207,5 @@ def _shorten(file: str) -> str:
 
 
 def _write(message: str, *values) -> None:
-    _log.warning(message, *values, extra=dict(markup=False))
+    # Not from the start on: the server turns off each logger that is there when it sets up its own log
+    logging.getLogger('older_interface').warning(message, *values, extra=dict(markup=False))
