@@ -15,6 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
+# Apache Caldera (incubating) is an effort undergoing incubation at The Apache Software Foundation (ASF), sponsored by the
+# Apache Incubator. Incubation is required of all newly accepted projects until a further review indicates that the
+# infrastructure, communications, and decision-making process have stabilized in a manner consistent with other successful
+# ASF projects. While incubation status is not necessarily a reflection of the completeness or stability of the code, it
+# does indicate that the project has yet to be fully endorsed by the ASF.
+#
+# An image built from this file adds the plugins and third-party software downloaded at build time. Such images are not
+# part of the source release, are not ASF releases, and have not been reviewed. See DISCLAIMER-WIP.
+
 # This file uses a staged build, using a different stage to build the UI (magma)
 # Build the UI. Use a Node.js LTS line (https://github.com/nodejs/release#release-schedule);
 # only the built dist/ is copied into the runtime image.
