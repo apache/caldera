@@ -66,7 +66,7 @@ class Case:
     :param moved: {path of a value in the old result: its path in the new one}
     :param different: {pattern of paths in the new result: why they are not as before}. See old_api.compare()
     :param ends: Why no request of /api/v2 itself does it
-    :param gone: The old API of the last release could do it, the one of today cannot
+    :param gone: The old API of release 5.3.0 could do it, the one of today cannot
     """
 
     old: Request
@@ -109,7 +109,7 @@ REFUSED = {'status': 'v2 says that it cannot be done', 'answer': 'the reason of 
 DELETED = {'status': 'v2 has the status for "done, nothing to show"', 'answer': 'the old API had a text for it'}
 FILE_FORM = 'v2 writes the names of its own fields into the file, a start reads both forms'
 
-ALL_ABILITIES = {'objects/adversaries/%s' % EVERYTHING_ADVERSARY_ID: 'v2 brings the profile that has all abilities up to date'}
+ALL_ABILITIES = {'objects/adversaries/%s/atomic_ordering' % EVERYTHING_ADVERSARY_ID: 'v2 brings the profile that has all abilities up to date'}
 DEFAULTS = {'%s/%s' % (place, name): 'without a value it is on in v2 and off in the old API' for place in ('answer', 'objects/operations/' + NEW_ID)
             for name in ('auto_close', 'use_learning_parsers')}
 EMPTY = {name: 'v2 leaves settings of the ability empty that the request does not name' for name in ('delete_payload', 'plugin', 'repeatable', 'singleton')}
@@ -154,7 +154,8 @@ CASES = {
 
     'save a new ability': Case(
         old('PUT', 'abilities', id='new', **OLD_ABILITY), (v2('POST', '/abilities', dict(V2_ABILITY, ability_id='new')),),
-        {**one('new'), **NEW_FILE[0]}, {**NEW_FILE[1], **ALL_ABILITIES}),
+        {**one('new'), **NEW_FILE[0]},
+        {**NEW_FILE[1], **ALL_ABILITIES, 'objects/adversaries/%s/has_repeatable_abilities' % EVERYTHING_ADVERSARY_ID: 'the same, the new ability is one'}),
     'change an ability': Case(
         old('PUT', 'abilities', id=NAME, **dict(OLD_ABILITY, tactic='collection')), (v2('PATCH', '/abilities/' + NAME, dict(V2_ABILITY, tactic='collection')),),
         {**one(NAME), **CHANGED_FILE[0], 'files/data/abilities/discovery': 'files/data/abilities/collection'},
@@ -247,7 +248,7 @@ CASES = {
         old('PUT', 'manual_command', operation='red', agent='red', executor='sh', command='whoami'),
         (v2('POST', '/operations/red/potential-links', dict(paw='red', executor=HAND)),),
         different={'answer': 'v2 shows the whole command, the old API only its id',
-                   'objects/operations/red/chain/%s/plaintext_command' % NEW_ID: 'v2 also keeps the command as it was before it is hidden',
+                   'objects/operations/red/chain/%s/plaintext_command' % NEW_ID: 'v2 also has the text that a page shows as the command',
                    **{'objects/operations/red/chain/%s/ability/%s' % (NEW_ID, name): reason for name, reason in EMPTY.items()}}),
     'add a command by hand for an agent outside of the operation': Case(
         old('PUT', 'manual_command', operation='red', agent=OUTSIDE, executor='sh', command='whoami'),
@@ -284,7 +285,9 @@ CASES = {
     'calls of a contact that nobody used': Case(old('POST', 'contact', contact='nobody'), (v2('GET', '/contacts/nobody'),), different=REFUSED),
     'commands that start an agent': Case(
         old('POST', 'agent_configuration'), (v2('GET', '/deploy_commands'),),
-        different={'answer/abilities': 'v2 has only the abilities that the setting `deployments` names, the old API has all'}),
+        {'answer/abilities/0': 'answer/abilities/' + NAME},
+        {'answer/abilities/1': 'v2 has only the abilities that the setting `deployments` names, the old API has all',
+         'answer/abilities/%s/name' % NAME: 'v2 also says the name of the ability'}),
     'commands of one ability': Case(
         old('POST', 'agent_configuration', ability_id=NAME), (v2('GET', '/deploy_commands/' + NAME),),
         {'answer/abilities/0': 'answer/abilities/' + NAME}, {'answer/abilities/%s/name' % NAME: 'v2 also says the name of the ability'}),

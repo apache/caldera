@@ -95,6 +95,7 @@ async def add_objects(server):
     """What the old API is used for and the server of the other tests does not have."""
     red, services = BaseWorld.Access.RED, server.services
     server.get('schedules', NAME).task.id = 'task'
+    BaseWorld.set_config('agents', 'deployments', [NAME])  # an ability that is there, else v2 has nothing to show
     for operation in await server.data_svc.locate('operations'):
         for link in (*operation.chain, *operation.potential_links):  # each command has parts of its own, as on a running server
             link.executor = Executor(name='sh', platform='linux', command='id')
