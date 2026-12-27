@@ -19,7 +19,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.utility.object_files import find_object_file
+from app.utility.config_util import MAX_NAME_BYTES
+from app.utility.object_files import can_be_file_name, find_object_file
 
 
 @pytest.fixture
@@ -45,3 +46,16 @@ class TestFindObjectFile:
         for name, content in files.items():
             (tmp_path / 'planners' / name).write_text(content)
         assert await find_object_file(file_svc, 'one.yml', 'planners') == (found and str(tmp_path / 'planners' / found))
+
+
+@pytest.mark.parametrize('name, possible', [
+    ('one.yml', True), (' .one two', True), ('caf\u00e9', True), ('a\\b', True), ('a' * MAX_NAME_BYTES, True), ('\u00e9' * (MAX_NAME_BYTES // 2), True),
+    ('a' * (MAX_NAME_BYTES + 1), False), ('\u00e9' * (MAX_NAME_BYTES // 2 + 1), False),
+    ('', False), ('.', False), ('..', False), ('a/b', False), ('a/', False), ('a\0', False), ('half a pair \ud800', False),
+])
+def test_what_can_be_the_name_of_a_file(tmp_path, name, possible):
+    """The file system of this computer agrees: a file with this name can be made in a folder, and is found under it."""
+    assert can_be_file_name(name) == possible
+    if possible:
+        (tmp_path / name).write_text('content')
+        assert len(list(tmp_path.iterdir())) == 1

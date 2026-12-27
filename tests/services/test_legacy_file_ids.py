@@ -34,6 +34,7 @@ from app.objects.secondclass.c_goal import Goal
 from app.service.rest_svc import RestService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import MAX_NAME_BYTES
 
 A = BaseWorld.Access
 RED = dict(access=(A.RED, A.APP))
@@ -79,7 +80,7 @@ async def rest(init_base_world, data_svc, file_svc):
 
 
 def _refused_ids(stem):
-    return ['%s.yml' % stem, '%s x' % stem, '%s\n' % stem, '%sä' % stem, 5, True, ['x']]
+    return ['%s.yml' % stem, '%s x' % stem, '%s\n' % stem, '%sä' % stem, 5, True, ['x'], stem.ljust(MAX_NAME_BYTES, 'x')]
 
 
 @pytest.mark.parametrize('ram_key', list(KINDS))
@@ -113,6 +114,17 @@ async def test_save_refuses_an_id_with_other_characters(rest, ram_key, access):
     assert len(new) == 1
     created.append(os.path.join('data', ram_key, '%s.yml' % new.pop()))
     assert os.path.exists(created[-1])
+
+
+@pytest.mark.parametrize('ram_key', list(KINDS))
+async def test_save_refuses_the_id_of_a_stored_object_that_no_file_can_have(rest, ram_key):
+    svc, _ = rest
+    method, factory, id_field = KINDS[ram_key]
+    cls = dict(adversaries=Adversary, sources=Source, objectives=Objective)[ram_key]
+    stored = await svc.get_service('data_svc').store(cls(**{id_field: 'x' * MAX_NAME_BYTES}, name='stored'))
+    with pytest.raises(web.HTTPBadRequest):
+        await getattr(svc, method)(RED, factory('x' * MAX_NAME_BYTES))
+    assert stored.name == 'stored'
 
 
 @pytest.mark.parametrize('ram_key', list(KINDS))

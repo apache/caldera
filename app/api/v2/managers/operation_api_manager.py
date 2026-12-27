@@ -34,6 +34,7 @@ from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link, LinkSchema
 from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
+from app.utility.object_files import can_be_file_name
 
 DEFAULT_PLANNER = 'atomic'  # the name of the planner of an operation that names none
 DEFAULT_SOURCE = 'basic'  # and of its fact source
@@ -65,6 +66,8 @@ class OperationApiManager(BaseApiManager):
                                         access: BaseWorld.Access, existing_operation: Operation = None):
         if data.get('id') and await self._data_svc.is_fact_source_id(data['id'], self._get_allowed_from_access(access)):
             raise JsonHttpBadRequest(f'The id is in use already, choose another one for the operation: {data["id"]}')
+        if data.get('id') and not can_be_file_name(Operation.LOG_FILE % data['id']):
+            raise JsonHttpBadRequest(f'The id cannot be in the name of a file, for example because it is too long: {data["id"]}')
         if data.get('state'):
             await self.validate_operation_state(data, existing_operation)
         self.validate_run_settings(data)

@@ -145,8 +145,8 @@ class Source(FirstClassObjectInterface, BaseObject):
                 self.loaded_facts = loaded_facts
 
     def store(self, ram):
-        """Store the source, or update the stored one. Operations change the score and the links of its facts, so these stay
-        when the same facts are loaded again, at a restart or with another name."""
+        """Store the source, or update the stored one. Operations change the score of its facts, so the facts stay as they are
+        when the same ones are loaded again, at a restart or with another name."""
         existing = self.retrieve(ram['sources'], self.unique)
         if not existing:
             ram['sources'].append(self)

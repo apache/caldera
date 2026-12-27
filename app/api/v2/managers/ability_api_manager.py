@@ -37,7 +37,8 @@ from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import RequirementSchema
 from app.service.file_svc import FileDecryptionError
 from app.utility.base_world import BaseWorld
-from app.utility.config_util import write_file
+from app.utility.config_util import MAX_NAME_BYTES, write_file
+from app.utility.object_files import FILE_TYPE, can_be_file_name
 
 # Bytes, of a file and of all that is stored from it. The abilities of the stockpile plugin need half of it, all together
 MAX_ABILITY_FILE_SIZE = 2 ** 19
@@ -129,15 +130,16 @@ class AbilityApiManager(BaseApiManager):
                 raise JsonHttpBadRequest(f'Cannot create ability {data["id"]}: at least one executor required')
         # Validate ID, used for file creation. A stored ability keeps an ID that a new one cannot have.
         validator = re.compile(r'[a-zA-Z0-9-_]+')
-        if not validator.fullmatch(data['id']) and not self.find_object('abilities', dict(ability_id=data['id'])):
-            raise JsonHttpBadRequest(f'Invalid ability ID {data["id"]}. IDs can only contain '
-                                     'alphanumeric characters, hyphens, and underscores.')
+        can_be_new = validator.fullmatch(data['id']) and can_be_file_name(data['id'] + FILE_TYPE)
+        if not can_be_new and not self.find_object('abilities', dict(ability_id=data['id'])):
+            raise JsonHttpBadRequest(f'Invalid ability ID {data["id"]}. IDs can only contain alphanumeric '
+                                     f'characters, hyphens, and underscores, {MAX_NAME_BYTES - len(FILE_TYPE)} at most.')
 
         # Validate tactic, used for directory creation, lower case if present
         if 'tactic' in data:
-            if not isinstance(data['tactic'], str) or not validator.fullmatch(data['tactic']):
+            if not isinstance(data['tactic'], str) or not validator.fullmatch(data['tactic']) or not can_be_file_name(data['tactic']):
                 raise JsonHttpBadRequest(f'Invalid ability tactic {data["tactic"]}. Tactics can only contain '
-                                         'alphanumeric characters, hyphens, and underscores.')
+                                         f'alphanumeric characters, hyphens, and underscores, {MAX_NAME_BYTES} at most.')
             data['tactic'] = data['tactic'].lower()
 
         # PUT and PATCH check a body whose parts may be missing, and the file is loaded without a requirement that is empty.
@@ -296,7 +298,8 @@ class AbilityApiManager(BaseApiManager):
             f.write(text)
 
         for number, data in enumerate(checked, 1):
-            path = os.path.join(folder, f'{number}-{data["tactic"]}')  # not .yml: the server loads such files, also from a hidden folder
+            # not .yml: the server loads such files, also from a hidden folder
+            path = os.path.join(folder, f'{number}-{data["tactic"]}'[:MAX_NAME_BYTES])
             with open(path, 'wb') as f:
                 try:
                     yaml.dump([data], types.SimpleNamespace(write=write), encoding='utf-8', sort_keys=False)

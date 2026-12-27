@@ -16,12 +16,23 @@
 # under the License.
 
 import logging
+import os
 
 import yaml
 
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import MAX_NAME_BYTES
 
 FILE_TYPE = '.yml'
+
+
+def can_be_file_name(name: str) -> bool:
+    """Tell if one file or folder can have this name. Ask it before a text from a request becomes one."""
+    try:
+        size = len(os.fsencode(name))
+    except UnicodeEncodeError:
+        return False
+    return size <= MAX_NAME_BYTES and name not in ('', '.', '..') and os.path.basename(name) == name and '\0' not in name
 
 
 async def find_object_file(file_svc, object_id: str, ram_key: str) -> str | None:

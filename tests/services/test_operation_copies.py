@@ -15,12 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 """An operation works on its own copies. What the user stored (a fact source, an adversary, a planner, ...) stays as it is,
-whatever changes in an operation.
+whatever changes in an operation. Only the score of a fact that helped a command to find something goes up in the stored
+source, see update_scores().
 
 The places in app/ that start an operation are found in the code. A new one needs a line in STARTS."""
 
 import ast
 import asyncio
+import pickle
 import sys
 from enum import Enum
 from pathlib import Path
@@ -38,7 +40,7 @@ from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import Planner
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Adjustment, Source
-from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_relationship import Relationship
 from app.objects.secondclass.c_rule import Rule
@@ -94,6 +96,31 @@ async def _restart(services):
         await services['app_svc'].resume_operations()
 
 
+def _make_from_stored(services):
+    """An operation that has the stored objects themselves."""
+    [source], [planner], [adversary], [objective] = [services['data_svc'].ram[kind] for kind in ('sources', 'planners', 'adversaries', 'objectives')]
+    operation = Operation(name='operation', source=source, planner=planner, adversary=adversary, access=BaseWorld.Access.RED)
+    operation.objective = objective
+    operation.set_start_details()
+    return operation
+
+
+async def _plugin(services):
+    operation = await services['data_svc'].store(_make_from_stored(services))
+    await operation.run(services)
+
+
+async def _restart_with_an_older_state(services):
+    """An older version could save an operation with the stored objects themselves."""
+    ram = services['data_svc'].ram
+    state = pickle.dumps({**ram, 'operations': [_make_from_stored(services)]})
+    services['file_svc'].read_file = mock.AsyncMock(return_value=(None, state))
+    with mock.patch('app.service.data_svc.os.path.exists', return_value=True):
+        await services['data_svc'].restore_state()
+    with mock.patch('app.service.app_svc.asyncio.sleep', mock.AsyncMock()):
+        await services['app_svc'].resume_operations()
+
+
 # how to start an operation -> the function of app/ that starts it then
 STARTS = {
     _new_api: 'OperationApiManager.create_object_from_schema',
@@ -101,8 +128,9 @@ STARTS = {
     _schedule_of_the_new_api: 'AppService.run_scheduler',
     _schedule_of_the_old_api: 'AppService.run_scheduler',
     _restart: 'AppService.resume_operations',
+    _restart_with_an_older_state: 'AppService.resume_operations',
+    _plugin: '_plugin',  # not in app/
 }
-SHARES = {_old_api: 'the operation has the stored planner and fact source themselves, as in 5.3.0'}
 
 
 def _functions_that_start_operations():
@@ -120,7 +148,8 @@ def _functions_that_start_operations():
 
 
 def _parts(obj, name, found):
-    """Everything in obj that can be changed, however deep: its id -> where it is. Agents are the same everywhere on purpose."""
+    """Everything in obj that can be changed, however deep: its id -> where it is. Without agents, which are the same everywhere on
+    purpose, and the facts that met a goal: an operation takes its facts from the stored source, see Operation.all_facts()."""
     if id(obj) in found or isinstance(obj, (Agent, Enum, type)):
         return found
     if isinstance(obj, dict):
@@ -128,7 +157,7 @@ def _parts(obj, name, found):
     elif isinstance(obj, (list, tuple, set)):
         parts = enumerate(obj)
     elif type(obj).__module__.startswith('app.'):
-        parts = vars(obj).items()
+        parts = [(key, part) for key, part in vars(obj).items() if key != 'met_by']
     else:
         return found
     if not isinstance(obj, tuple):
@@ -153,35 +182,32 @@ async def services(monkeypatch, init_base_world):
                        adjustments=[Adjustment(ability_id=ID, trait='host.name', value='one', offset=1)]),
                 Planner(planner_id=ID, name=ID, description=ID, module='app.planners.atomic', params=dict(name='one')),
                 Adversary(adversary_id=ID, name=ID, atomic_ordering=[ID], tags=[ID], objective=ID),
-                Objective(id=ID, name=ID, goals=[Goal(target='host.name', value='two')])):
+                Objective(id=ID, name=ID, goals=[Goal(target='host.name', value='two', count=1)])):
         await data_svc.store(obj)
     return data_svc.get_services()
 
 
 async def _start(start, services):
-    """Starts an operation, up to where its planner takes over -> (it, the function that started it)"""
-    started = []
+    """Starts an operation and runs it, with a planner that gives no commands -> (it, the function that started it)"""
+    started, run, plan = [], Operation.run, mock.AsyncMock()
 
-    async def run(operation):
-        await operation._init_source()
-        await operation._load_objective(services['data_svc'])
-
-    def note(operation, _services):
+    def note(operation, its_services):
         started.append((operation, sys._getframe(1).f_code.co_qualname))
-        return run(operation)
+        return run(operation, its_services)
 
     others = asyncio.all_tasks()
-    with mock.patch.object(Operation, 'run', note):
+    with mock.patch.multiple(Operation, run=note, cede_control_to_planner=plan, write_event_logs_to_disk=mock.AsyncMock()), \
+            mock.patch.object(AppService, 'save_state', mock.AsyncMock()):
         await start(services)
-    await asyncio.gather(*(asyncio.all_tasks() - others))
+        await asyncio.gather(*(asyncio.all_tasks() - others))
     [(operation, function)] = started
+    assert not operation.stopped_because
+    plan.assert_awaited_once_with(services)
     return operation, function
 
 
-@pytest.mark.parametrize('start', [pytest.param(start, marks=[pytest.mark.xfail(strict=True, reason=SHARES[start])]
-                                                if start in SHARES else [], id=start.__name__.strip('_')) for start in STARTS])
-async def test_operation_shares_nothing_with_a_stored_object(services, start):
-    operation, _ = await _start(start, services)
+def _find_shared(operation, services):
+    """What the operation has in common with the stored objects: where it is in both."""
     own = _parts(operation, 'operation', {})
     assert {operation.source.name, operation.planner.name, operation.adversary.name, operation.objective.name} == {ID}
     assert len(own) >= 20, own  # the operation, its objects and their lists, facts, rules, goals, ...
@@ -191,26 +217,60 @@ async def test_operation_shares_nothing_with_a_stored_object(services, start):
             for obj in objects:
                 _parts(obj, kind, stored)
     assert len(stored) >= 20, stored
-    assert {own[part]: stored[part] for part in own.keys() & stored.keys()} == {}
+    return {own[part]: stored[part] for part in own.keys() & stored.keys()}
+
+
+each_start = pytest.mark.parametrize('start', STARTS, ids=lambda start: start.__name__.strip('_'))
+
+
+@each_start
+async def test_operation_shares_nothing_with_a_stored_object(services, start):
+    operation, _ = await _start(start, services)
+    assert _find_shared(operation, services) == {}
+
+
+async def test_operation_shares_nothing_after_a_change_of_it(services):
+    """A user pauses it and gives it a limit, and the request names what it was made from too."""
+    [objective] = services['data_svc'].ram['objectives']
+    objective.goals[0].count = 2  # it is not met, so the operation has not ended
+    operation, _ = await _start(_new_api, services)
+    change = dict(_request(), state='paused', autonomous=0, objective=dict(id=ID, limits=dict(max_steps=1)))
+    assert await OperationApiManager(services).find_and_update_object('operations', change, dict(id=operation.id)) is operation
+    assert (operation.state, operation.autonomous, operation.objective.limits) == ('paused', 0, dict(max_steps=1))
+    assert _find_shared(operation, services) == {}
+
+
+async def test_operation_that_never_runs_shares_nothing(services):
+    """A plugin can store one that only holds the commands of its own work."""
+    operation = _make_from_stored(services)
+    assert len(_find_shared(operation, services)) >= 10
+    assert await services['data_svc'].store(operation) is operation
+    assert _find_shared(operation, services) == {}
 
 
 async def test_starts_match_the_app(services):
     found = _functions_that_start_operations()
     assert len(found) >= 4
-    assert set(STARTS.values()) == found
+    assert set(STARTS.values()) - {STARTS[_plugin]} == found
 
 
-@pytest.mark.parametrize('start', STARTS, ids=lambda start: start.__name__.strip('_'))
+@each_start
 async def test_each_start_is_what_it_says(services, start):
     _, function = await _start(start, services)
     assert function == STARTS[start]
 
 
-@pytest.mark.parametrize('start', [_schedule_of_the_new_api, _schedule_of_the_old_api], ids=['new API', 'old API'])
-async def test_changed_fact_of_a_scheduled_operation_stays_in_it(services, start):
-    [source] = await services['data_svc'].locate('sources')
-    before = source.display
-    await _start(start, services)
+def _show_stored(services):
+    return {kind: [obj.display for obj in services['data_svc'].ram[kind]] for kind in ('sources', 'planners', 'adversaries', 'objectives')}
+
+
+@each_start
+async def test_what_an_operation_changes_stays_in_it(services, start):
+    """It marks its facts as given at the start, a user changes one of them, and a goal is met."""
+    before = _show_stored(services)
+    operation, _ = await _start(start, services)
+    assert {fact.origin_type for fact in operation.source.facts} == {OriginType.SEEDED}
     await services['knowledge_svc'].update_fact(dict(source=ID, value='one'), dict(value='changed'))
     assert 'changed' in [fact.value for fact in await services['knowledge_svc'].get_facts(dict(source=ID))]
-    assert source.display == before
+    assert operation.objective.completed(await operation.all_facts())
+    assert _show_stored(services) == before

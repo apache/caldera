@@ -124,6 +124,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     schema = OperationSchema()
     PARTS_APART = ('agents',)
+    LOG_FILE = 'operation_%s.json'  # with the id of the operation: the name of the file that gets the log of its commands
 
     # The id of the fact source that the operation has saved. An operation restored from a data/object_store saved before
     # this attribute existed does not have it.
@@ -248,6 +249,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def store(self, ram):
         existing = self.retrieve(ram['operations'], self.unique)
         if not existing:
+            self._take_own_copies()
             ram['operations'].append(self)
             self.mark_changed()  # it is new to everybody, however long ago it was made
             return self.retrieve(ram['operations'], self.unique)
@@ -255,6 +257,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
         existing.update('autonomous', self.autonomous)
         existing.update('obfuscator', self.obfuscator)
         return existing
+
+    def _take_own_copies(self):
+        """What the operation was made from can be the stored objects themselves, also in the state that an older version has saved. While
+        it works it changes the origin of the facts and the goals that are met; the stored objects do not get these changes. Only the
+        score of a fact that helped a command to find something goes up in the stored source too, see update_scores()."""
+        self.source, self.rules, self.adversary, self.planner, self.objective = deepcopy(
+            (self.source, self.rules, self.adversary, self.planner, self.objective))
 
     def set_start_details(self):
         self.id = self.id if self.id else str(uuid.uuid4())
@@ -859,7 +868,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def _describe_value(self, fact, link, places, given):
         """A value that a command used, and where it came from (None if that is not recorded).
 
-        A command gets the facts of the stored source. An operation of the v2 API has its own copy of that source and marks
+        A command gets the facts of the stored source. An operation has its own copy of that source and marks
         only the facts of the copy as seeded, so the origin alone does not tell that a value was given at the start.
         """
         origins = {OriginType.SEEDED: 'start', OriginType.IMPORTED: 'imported', OriginType.USER: 'user', OriginType.LEARNED: 'step'}
@@ -1021,7 +1030,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     async def write_event_logs_to_disk(self, file_svc, data_svc, output=False):
         event_logs = await self.event_logs(file_svc, data_svc, output=output)
         event_logs_dir = await file_svc.create_exfil_sub_directory('%s/event_logs' % self.get_config('reports_dir'))
-        file_name = 'operation_%s.json' % self.id
+        file_name = self.LOG_FILE % self.id
         await self._write_logs_to_disk(event_logs, file_name, event_logs_dir, file_svc)
         logging.debug('Wrote event logs for operation %s to disk at %s/%s' % (self.name, event_logs_dir, file_name))
 
@@ -1083,8 +1092,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             if any(source.belongs_to_other_team(self.access) for source in stored):
                 return  # what is stored by this id belongs to the other team, see all_facts()
             if not stored:
-                # the fact source was deleted: what is left of it belongs to the operation, which may share the object with others
-                self.source = deepcopy(self.source)
+                # the fact source was deleted: what is left of it belongs to the operation
                 for item in (*self.source.facts, *self.source.relationships):
                     item.access = self.access
             if self.has_stored_given and not self.has_own_relationships:

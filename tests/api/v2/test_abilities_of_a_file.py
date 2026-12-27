@@ -55,6 +55,7 @@ from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.config_util import MAX_NAME_BYTES
 
 Access = BaseWorld.Access
 KEYS = {Access.RED: {'KEY': 'ADMIN123'}, Access.BLUE: {'KEY': 'BLUEADMIN123'}}
@@ -202,6 +203,13 @@ class TestAbilitiesOfAFile:
         assert answer.status == HTTPStatus.OK, await answer.text()
         assert [each['ability_id'] for each in await answer.json()] == names
 
+    async def test_the_longest_names(self, send):
+        long = ability('i' * (MAX_NAME_BYTES - len('.yml'))) | dict(tactic='t' * MAX_NAME_BYTES)
+        answer = await send([long, ability('short')])
+        assert answer.status == HTTPStatus.OK, await answer.text()
+        assert set(await after_restart()) == {long['ability_id'], 'short'}
+        assert Path('data/abilities', long['tactic'], long['ability_id'] + '.yml').is_file()
+
     async def test_an_ability_without_an_id_gets_one(self, send):
         answer = await send({k: v for k, v in AS_SHOWN.items() if k != 'ability_id'})
         assert BaseWorld.is_uuid4((await answer.json())[0]['ability_id'])
@@ -251,8 +259,8 @@ class TestAbilitiesOfAFile:
     @pytest.mark.parametrize('wrong', [
         'text', ['text'], dict(name='no more'), ability('no/path'), ability('a') | dict(tactic='../..'), ability('a') | dict(executors=[]),
         ability('a', platforms={}), ability('a', technique=dict(attack_id='T1', name='two forms')), ability('a') | dict(name=None),
-        ability('a') | dict(tactic=None),
-    ], ids=str)
+        ability('a') | dict(tactic=None), ability('a') | dict(tactic='a' * (MAX_NAME_BYTES + 1)), ability('a' * MAX_NAME_BYTES),
+    ], ids=lambda wrong: '%.80s' % (wrong,))
     async def test_a_wrong_ability_is_named_and_nothing_is_stored(self, refused, wrong):
         assert 'Ability 2 of the file' in await refused([ability('good-1'), wrong, ability('good-2')])
 

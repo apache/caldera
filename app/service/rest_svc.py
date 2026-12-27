@@ -45,7 +45,7 @@ from app.service.interfaces.i_rest_svc import RestServiceInterface
 from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME_RULE, is_plain_name, select_ability_ids, write_file
-from app.utility.object_files import find_object_file
+from app.utility.object_files import FILE_TYPE, can_be_file_name, find_object_file
 
 # The fields of an ability that the legacy API and older files have, and the names that the v2 API writes for the same values. A
 # file can have a value only under one of its names.
@@ -74,8 +74,8 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     def _is_file_id(value):
-        """True when value can name an object's file under data/: letters, digits, '-' and '_' only."""
-        return isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', value) is not None
+        """True when value can name an object's file under data/: letters, digits, '-' and '_' only, and not too many of them."""
+        return isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_-]+', value) is not None and can_be_file_name(value + FILE_TYPE)
 
     @staticmethod
     def _check_required(data, *names):
@@ -102,9 +102,9 @@ class RestService(RestServiceInterface, BaseService):
         for item in items:
             item_id = item.get('id') if isinstance(item, dict) else None
             if item_id and not self._is_file_id(item_id) and not (
-                    isinstance(item_id, str) and os.path.basename(item_id) == item_id
+                    isinstance(item_id, str) and can_be_file_name(item_id + FILE_TYPE)
                     and await self.get_service('data_svc').locate(ram_key, match={id_field: item_id})):
-                raise web.HTTPBadRequest(body='An id may contain only letters, digits, "-" and "_"')
+                raise web.HTTPBadRequest(body='An id may contain only letters, digits, "-" and "_", and has to fit into the name of a file')
 
     async def _check_code_files(self, abilities):
         """Raises ValidationError, before anything is written, if the code of an ability is in a file that is not text."""

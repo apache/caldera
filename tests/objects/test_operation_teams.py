@@ -106,9 +106,8 @@ def start(knowledge, data_svc, monkeypatch):
         ability = Ability(ability_id='needs-a-fact', name='needs a fact', tactic='test', executors=[executor],
                           requirements=[Requirement(module='requirement_of_test', relationship_match=[dict(source='test.trait')])])
         agent = Agent(paw='paw', platform='linux', executors=['sh'], group='blue' if access is Access.BLUE else 'red')
-        source = Source(id='source', name='source', facts=[Fact(trait='test.trait', value='<of its fact source>')],
-                        relationships=[Relationship(source=Fact('test.trait', '<of its fact source>'), edge='has',
-                                                    target=Fact('test.other', '<of its fact source>'))])
+        given, end, other = [Fact(trait, '<of its fact source>', source='source') for trait in ('test.trait', 'test.trait', 'test.other')]
+        source = Source(id='source', name='source', facts=[given], relationships=[Relationship(source=end, edge='has', target=other)])
         operation = Operation(name='operation', id='operation', agents=[agent], source=source, access=access,
                               adversary=Adversary(adversary_id='1', name='a', description='', atomic_ordering=['needs-a-fact']),
                               planner=Planner(planner_id='1', name='p', module='', params={}))
@@ -326,7 +325,7 @@ class TestIdsOfASavedState:
         """The one of BLUE, its fact source is of BLUE too."""
         operation = await start(Access.BLUE)
         [source] = data_svc.ram['sources']
-        source.access = Access.BLUE
+        source.access = operation.source.access = Access.BLUE
         await add('saved without a team', source=operation.id)
         return operation
 
