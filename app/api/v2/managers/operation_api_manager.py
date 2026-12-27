@@ -28,7 +28,7 @@ from app.objects.c_objective import LimitsSchema
 from app.objects.c_operation import Operation, OperationSchema
 from app.objects.c_planner import Planner, PlannerSchema
 from app.objects.c_source import Source, SourceSchema
-from app.objects.c_ability import AbilitySchema, MANUAL_COMMAND
+from app.objects.c_ability import Ability, AbilitySchema, MANUAL_COMMAND
 from app.objects.c_agent import Agent, AgentSchema
 from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_link import Link, LinkSchema
@@ -165,11 +165,12 @@ class OperationApiManager(BaseApiManager):
         link_status = link_data.get('status')
         if link_status is not None and not link.is_valid_status(link_status):
             raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')
-        if link_data.get('command'):
-            command_str = link_data.get('command')
-            link.executor.command = command_str
-            link.ability = self.build_ability(link_data.get('ability', {}), link.executor)
-            link.command = self._encode_string(command_str)
+        command = self._read_new_command(link, link_data)
+        if command:
+            encoded_command, executor = self._encode_string(command), copy.copy(link.executor)
+            executor.command = command
+            link.ability = self.build_ability(link_data['ability'], executor) if link_data.get('ability') else self._change_executor(link.ability, executor)
+            link.executor, link.command, link.plaintext_command = executor, encoded_command, encoded_command
         if link_status is not None:  # 0 is a status: success
             link.change_status(link_status, requester)
             if link.can_ignore():
@@ -178,8 +179,9 @@ class OperationApiManager(BaseApiManager):
 
     async def create_potential_link(self, operation_id: str, data: dict, access: BaseWorld.Access):
         """Add a command by hand. With an ability it is a step that a planner could give too, so it is refused for the same
-        reasons; only conditions and the choice of the values are left to the user: values stand in the command, or in the facts
-        of `used`, as in a step that a planner gave. Without an ability it is a command that the user typed."""
+        reasons, and the obfuscator of the operation changes its command; only conditions and the choice of the values are left to the
+        user: values stand in the command, or in the facts of `used`, as in a step that a planner gave. Without an ability it is a
+        command that the user typed."""
         self.validate_link_data(data)
         planning_svc = self.services['planning_svc']
         is_step = self._is_step(data.get('ability'))
@@ -210,6 +212,7 @@ class OperationApiManager(BaseApiManager):
         link.plaintext_command = link.command
         if is_step:
             self._require_values(link.command)
+            await self._hide_command(operation, agent, link)
         refusal = operation.get_refusal(link)
         if refusal:
             raise JsonHttpForbidden(refusal)
@@ -369,6 +372,12 @@ class OperationApiManager(BaseApiManager):
         if unset:
             raise JsonHttpBadRequest(f"No value for {', '.join(sorted(unset))}. Write the values into the command, or add the facts to 'used'.")
 
+    async def _hide_command(self, operation: Operation, agent: Agent, link: Link) -> None:
+        """Change the command with the obfuscator of the operation, as in a step that a planner gave. A command that a user typed stays as it is."""
+        notes = []
+        if not await self.services['planning_svc']._obfuscate_links(agent, operation.obfuscator, [link], notes):
+            raise JsonHttpBadRequest(f'Agent {agent.paw} cannot run this step: {notes[0][-1]}')
+
     async def get_agent(self, operation: Operation, data: dict):
         paw = data['paw']
         try:
@@ -486,6 +495,15 @@ class OperationApiManager(BaseApiManager):
             data['platform'] = agent.platform
         executor = ExecutorSchema().load(data)
         return executor
+
+    @staticmethod
+    def _change_executor(ability: Ability, executor: Executor) -> Ability:
+        """The same ability with another executor in the place of the one for the same shell and platform. The given one, which others may use,
+        stays as it is."""
+        changed = copy.copy(ability)
+        changed.remove_all_executors()
+        changed.add_executors([*ability.executors, executor])
+        return changed
 
     def build_ability(self, data: dict, executor: Executor):
         if not data.get('ability_id'):

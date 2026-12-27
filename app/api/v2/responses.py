@@ -67,6 +67,17 @@ class JsonHttpInternalServerError(JsonHttpErrorResponse, web.HTTPInternalServerE
     """An HTTP 500 response with a json formatted body."""
 
 
+def _has_half_a_pair(body: bytes) -> bool:
+    """True if a text in this JSON has half of a pair of surrogates, such as `\\ud800`: JSON can write it, UTF-8 cannot."""
+    try:
+        json.dumps(json.loads(body), ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        return True
+    except ValueError:  # It is not JSON.
+        pass
+    return False
+
+
 def _log_error(request):
     """The cause can also be an error in a handler, which the response does not show."""
     logging.getLogger(DEFAULT_LOGGER_NAME).warning('Error handling %s %s', request.method, request.raw_path, exc_info=True)
@@ -119,6 +130,10 @@ async def apispec_request_validation_middleware(request, handler):
             error='Unexpected error occurred while parsing json',
             details=str(ex)
         )
+    except UnicodeEncodeError as ex:
+        if not _has_half_a_pair(await request.read()):
+            raise  # It is about a text of the server, not about the request.
+        raise JsonHttpBadRequest('A text in the request has a character that UTF-8 cannot write', details=ex.reason)
 
 
 @web.middleware

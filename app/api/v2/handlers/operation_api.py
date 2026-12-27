@@ -339,7 +339,9 @@ class OperationApi(BaseObjectApi):
                           summary='Update the specified link within an operation',
                           description='Update the `command` (String) or `status` (Integer) field within the link with '
                                       'the provided  `link_id` (String UUID) from the operation with the given '
-                                      'operation `id` (String UUID).',
+                                      'operation `id` (String UUID). The `command` is plain text and can be changed '
+                                      'until an agent has collected it. The link keeps its ability, unless an '
+                                      '`ability` comes with the new command.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',
@@ -404,8 +406,9 @@ class OperationApi(BaseObjectApi):
                                       'the format provided in the `LinkSchema`. The request body requires `paw`, '
                                       '`executor`, and `ability`. The `executor` needs a `command`, or a `language` '
                                       'for which a plugin makes the command. The values of the facts in `used` replace the '
-                                      'variables in the command of an ability. In a command without an ability, only the '
-                                      'variables of the agent are replaced, such as `#{paw}`.',
+                                      'variables in the command of an ability, and the obfuscator of the operation changes it. '
+                                      'In a command without an ability, only the variables of the agent are replaced, such as '
+                                      '`#{paw}`.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',

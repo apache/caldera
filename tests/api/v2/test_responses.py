@@ -130,6 +130,20 @@ async def test_middleware_answers_an_error_in_the_request_with_400(aiohttp_clien
     assert json_body['details'] == {'message': message}
 
 
+@pytest.mark.parametrize('body, status', [
+    (r'{"command": "half a pair \ud800"}', 400), (r'{"command": "a whole pair \ud83d\ude00"}', 500), ('{"command": "text"}', 500), ('no json', 500), ('', 500)])
+async def test_a_text_that_utf8_cannot_write_is_an_error_in_the_request_if_it_comes_from_there(aiohttp_client, body, status):
+    async def encode(request):
+        return web.Response(text='\ud800'.encode())
+
+    app = web.Application(middlewares=[responses.apispec_request_validation_middleware])
+    app.router.add_post('/encode', encode)
+    resp = await (await aiohttp_client(app)).post('/encode', data=body)
+    assert resp.status == status
+    if status == 400:
+        assert await resp.json() == dict(error='A text in the request has a character that UTF-8 cannot write', details=dict(message='surrogates not allowed'))
+
+
 @pytest.mark.parametrize('details, expected', [
     (None, {'error': 'Failed'}),
     ({'name': 'value'}, {'error': 'Failed', 'details': {'name': 'value'}}),

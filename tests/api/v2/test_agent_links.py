@@ -282,6 +282,18 @@ class TestChangeACommand:
         assert (await ask(agents, 'PATCH', self.PATH, command='id red', status=STATES['DISCARD']))[0] == HTTPStatus.OK
         assert link.status == STATES['DISCARD']
 
+    async def test_a_command_that_the_agent_gets_meanwhile(self, agents, monkeypatch):
+        """The agent calls while the server looks up who has the command. It is not changed behind its back."""
+        link, rest_svc = agents.get('agents', 'red').links[0], agents.services['rest_svc']
+        look_up = rest_svc._get_authorized_link
+
+        async def _look_up(*args):
+            await beacon(agents, 'red')
+            return await look_up(*args)
+        monkeypatch.setattr(rest_svc, '_get_authorized_link', _look_up)
+        assert (await ask(agents, 'PATCH', self.PATH, command='whoami'))[0] == HTTPStatus.FORBIDDEN
+        assert link.collect and (link.command, link.status) == (encode('id red'), STATES['EXECUTE'])
+
 
 class TestSeveralOwners:
     """The same command, or another one with its id, can be in an operation. Everybody who has it decides, as in the old API."""
@@ -297,6 +309,22 @@ class TestSeveralOwners:
             status, answer = await ask(agents, method, path, **BODIES.get((method, path), {}))
             assert status == expected, answer
             assert expected == HTTPStatus.OK or answer['error'] and await state(agents) == before
+
+    async def test_only_the_command_of_the_agent_is_shown_and_changed(self, agents):
+        """Whatever a request below an agent does, another command with the same id in an operation is neither in the answer nor changed."""
+        link, operation = agents.get('agents', 'red').links[0], agents.get('operations', 'red')
+        other = agents.make_link(link.id, 'red')
+        other.access, other.command = Access.RED, encode('other command')
+        operation.chain.append(other)
+        before, routes = json.dumps(other.display), sorted(route for route in routes_below_agents(agents) if '{link_id}' in route[1])
+        assert len(routes) >= 2
+        for method, path in routes:
+            status, answer = await ask(agents, method, path, **BODIES.get((method, path), {}))
+            assert status == HTTPStatus.OK and 'other command' not in json.dumps(answer) and json.dumps(other.display) == before, (method, path)
+        link.status = STATES['PAUSE']
+        status, answer = await ask(agents, 'PATCH', '/links/{link_id}', command='whoami', status=STATES['EXECUTE'])
+        assert (status, answer['command'], json.dumps(other.display)) == (HTTPStatus.OK, 'whoami', before)
+        assert (link.command, link.plaintext_command, link.status) == (encode('whoami'), encode('whoami'), STATES['EXECUTE'])
 
     async def test_a_number_as_id(self, agents):
         """The commands of an old saved state can have one."""

@@ -105,6 +105,13 @@ def _add_potential_link(objects):
     return link
 
 
+def _ask_agent(operation, link, status):
+    """The request for a command that the agent has too, as one that it got without an operation."""
+    agent = next(agent for agent in BaseService.get_service('data_svc').ram['agents'] if agent.paw == link.paw)
+    agent.links.append(link)
+    return 'PATCH', f'/api/v2/agents/{agent.paw}/links/{link.id}', dict(status=status)
+
+
 class TestRestApiTeams:
 
     @pytest.mark.parametrize('caller, other', PAIRS)
@@ -182,6 +189,7 @@ class TestRestApiTeams:
         update_chain_data=lambda operation, link, status: ('PUT', '/api/rest', dict(index='chain', link_id=link.id, status=status)),
         update_operation_link=lambda operation, link, status: ('PATCH', f'/api/v2/operations/{operation.id}/links/{link.id}',
                                                                dict(status=status)),
+        update_agent_link=_ask_agent,
         apply_potential_link=lambda operation, link, status: ('PUT', '/api/rest', dict(link.schema.dump(link), index='link', status=status)))
     ADDS = {'apply_potential_link'}  # The others change a link that the operation has already.
     # The statuses with which a command still waits for its agent or for a user. With any other one, nobody may ever report on it.

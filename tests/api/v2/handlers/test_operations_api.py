@@ -30,6 +30,7 @@ from app.objects.c_objective import Objective
 from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation
 from app.objects.c_source import Source, SourceSchema
+from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
@@ -399,9 +400,41 @@ class TestOperationsApi:
         assert resp.status == HTTPStatus.OK
         op = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
         assert op.chain[0].command != original_command
-        assert op.chain[0].command == str(b64encode(payload['command'].encode()), 'utf-8')
+        assert op.chain[0].command == op.chain[0].plaintext_command == str(b64encode(payload['command'].encode()), 'utf-8')
         assert op.chain[0].id == active_link['id']
         assert op.chain[0].paw == active_link['paw']
+
+    async def test_a_changed_command_keeps_the_ability_of_the_link(self, api_v2_client, api_cookies, active_link):
+        """Only the command where the ability shows its executor changes, and that of nobody else who has the ability."""
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        link.ability.add_executor(Executor(name='psh', platform='windows', command='dir'))
+        ability, executor = link.ability, link.executor
+        before = ability.display
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=dict(command='whoami'))
+        assert resp.status == HTTPStatus.OK
+        after, changed = link.ability.display, link.ability.find_executor(executor.name, executor.platform)
+        assert (changed, changed.command) == (link.executor, 'whoami') and ability.display == before
+        commands = {(each['name'], each['platform']): each.pop('command') for each in after['executors']}
+        assert commands == {(each['name'], each['platform']): each.pop('command') for each in before['executors']} | {(executor.name, executor.platform): 'whoami'}
+        assert sorted(after.pop('executors'), key=str) == sorted(before.pop('executors'), key=str) and after == before
+
+    @pytest.mark.parametrize('ability, code', [('text', HTTPStatus.BAD_REQUEST), (dict(name=['text']), HTTPStatus.UNPROCESSABLE_ENTITY)])
+    async def test_a_wrong_ability_leaves_the_link(self, api_v2_client, api_cookies, active_link, ability, code):
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        before = link.display
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=dict(command='whoami', status=-2, ability=ability))
+        assert (resp.status, link.display) == (code, before)
+
+    @pytest.mark.parametrize('command, status, code', [('whoami', -2, HTTPStatus.FORBIDDEN), ('', -2, HTTPStatus.BAD_REQUEST), (None, -2, HTTPStatus.OK)])
+    async def test_the_command_that_an_agent_has_stays(self, api_v2_client, api_cookies, active_link, command, status, code):
+        """Another text would not be what runs. The same one can be sent again, as a page does that sends the whole link back."""
+        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
+        link.collect = link.decide
+        before = link.display
+        body = dict(command=before['command'] if command is None else command, ability=before['ability'], status=status)
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=body)
+        changed = {} if code != HTTPStatus.OK else dict(status=status, decision=link.decision)
+        assert (resp.status, link.display) == (code, dict(before, **changed))
 
     @pytest.mark.parametrize('status, code', [(0, HTTPStatus.OK), (1, HTTPStatus.OK), (7, HTTPStatus.BAD_REQUEST)])
     async def test_update_operation_link_status(self, api_v2_client, api_cookies, active_link, status, code):
