@@ -46,12 +46,14 @@ from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.config_util import CONTACT_SECRETS, PLAIN_NAME_RULE, is_plain_name, select_ability_ids, write_file
 from app.utility.object_files import FILE_TYPE, can_be_file_name, find_object_file
+from app.utility.older_interface import names_callers
 
 # The fields of an ability that the legacy API and older files have, and the names that the v2 API writes for the same values. A
 # file can have a value only under one of its names.
 V2_NAMES = dict(platforms=('executors',), technique=('technique_id', 'technique_name'))
 
 
+@names_callers
 class RestService(RestServiceInterface, BaseService):
 
     def __init__(self):

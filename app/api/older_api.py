@@ -21,7 +21,9 @@ Who may ask, what a team sees and how a wrong body is answered is the same as fo
 """
 
 import json
+import re
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 import marshmallow as ma
 from aiohttp import hdrs, web
@@ -32,6 +34,7 @@ from app.api.v2.responses import JsonHttpBadRequest
 from app.utility import older_interface
 
 GONE = dict(error='This part of the older API is gone', details=dict(reasons=['/api/v2 has taken its place, and /api/docs describes it']))
+PAGE_OF_PLUGIN = re.compile(r'/plugins?/([^/]+)')  # the older pages, and the pages in the web interface
 
 
 def refuse() -> NoReturn:
@@ -63,6 +66,10 @@ class OlderApi(BaseApi):
         app.router.add_route(hdrs.METH_ANY, r'/{address:api/(?!v2$|docs$)[^/]+|%s}' % older_interface.DOWNLOAD[1:], self.refuse)
 
     async def refuse(self, request: web.Request):
+        plugin = await self._find_plugin(request)
+        if plugin and request.method in hdrs.METH_ALL:  # anybody can ask, so the log names only what there are few of
+            known = request.path in (older_interface.ADDRESS, older_interface.DOWNLOAD)
+            await older_interface.name_request(request.method, request.path if known else '/api/{name}', plugin, '')
         refuse()
 
     async def read(self, request: web.Request):
@@ -75,6 +82,7 @@ class OlderApi(BaseApi):
         index = conditions.pop('index')
         if index not in older_interface.READS:
             await self.refuse(request)
+        await older_interface.name_request(request.method, request.path, await self._find_plugin(request), self._describe_sender(request), index)
         access = await self.get_request_permissions(request)
         if index == 'result':
             return web.json_response(await self._rest_svc.display_result(conditions, access))
@@ -94,3 +102,23 @@ class OlderApi(BaseApi):
         if unknown:
             raise JsonHttpBadRequest('No object of this list has such a field', details=dict(fields=unknown))
         return [obj for obj in shown if all(name in obj and obj[name] == value for name, value in conditions)]
+
+    async def _find_plugin(self, request):
+        """The enabled plugin whose page sent this request, or None."""
+        page = self._get_page(request)
+        name = PAGE_OF_PLUGIN.match(page)
+        for plugin in await self._data_svc.locate('plugins', dict(enabled=True)) if page else ():
+            if page == plugin.address or name and name[1].lower() == plugin.name.lower():
+                return plugin.name
+        return None
+
+    def _describe_sender(self, request):
+        page = self._get_page(request)
+        return 'The page %.100r' % page if page else 'A program (%.100r)' % request.headers.get(hdrs.USER_AGENT, '')
+
+    @staticmethod
+    def _get_page(request):
+        try:
+            return urlsplit(request.headers.get(hdrs.REFERER, '')).path
+        except ValueError:  # not an address
+            return ''

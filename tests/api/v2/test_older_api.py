@@ -21,15 +21,19 @@ old_api_cases.py, so none of it is forgotten. The objects and their fields come 
 
 import copy
 import json
+import logging
 import re
 from itertools import chain
+from pathlib import Path
 
 import pytest
 from aiohttp import hdrs
 
+from app.objects.c_plugin import Plugin
 from app.service.auth_svc import NOT_FROM_OWN_PAGE
+from app.utility import older_interface
 from app.utility.base_world import BaseWorld
-from app.utility.older_interface import ADDRESS, LISTS, READS
+from app.utility.older_interface import ADDRESS, DOWNLOAD, LISTS, READS
 from tests.api.v2.changes_page import KEYS, NAME
 from tests.api.v2.old_api import ANSWERS, IDS, ROUTES, compare, read
 from tests.api.v2.old_api_cases import CASES
@@ -246,6 +250,71 @@ async def test_a_page_of_another_server_gets_nothing(recorder):
         async with client.post(ADDRESS, json=dict(index='agents'), headers=dict(Origin=origin)) as answer:
             assert answer.status == expected
             assert expected == 200 or await answer.json() == NOT_FROM_OWN_PAGE
+
+
+class TestTheLogNamesWhoAsks:
+
+    PAGE = "restRequest('POST', {'index': 'agents'}, (data) => {\n    show(data, 1);\n});\n" \
+           "restRequest('PUT', {'index': 'agents'}, show);\n" \
+           "this.$api.post('/api/rest', {\n    index: 'result', link_id: id});\n"
+
+    @pytest.fixture
+    async def ask_from(self, recorder, monkeypatch, caplog):
+        """Sends a request as a page of a plugin does -> what the log says about it."""
+        monkeypatch.setattr(older_interface, '_named', set())
+        Path('plugins/demo/templates').mkdir(parents=True)
+        Path('plugins/demo/templates/demo.html').write_text(self.PAGE)
+        for name, enabled in (('demo', True), ('off', False)):
+            plugin = Plugin(name=name, description='of a test', address='/%s/start' % name)
+            plugin.enabled = enabled
+            await recorder.server.data_svc.store(plugin)
+        caplog.set_level(logging.DEBUG)
+
+        async def _ask(page, body, method='POST', address=ADDRESS, team='red'):
+            caplog.clear()
+            headers = dict(CALLERS[team], **({'Referer': str(recorder.server.client.make_url('')).rstrip('/') + page} if page else {}))
+            async with recorder.server.client.request(method, address, json=body, headers=headers, allow_redirects=False) as answer:
+                self.status = answer.status
+            return [record.getMessage() for record in caplog.records if record.name == 'older_interface']
+        return _ask
+
+    async def test_once_for_each_thing_that_a_plugin_reads(self, ask_from):
+        """With the lines of its files and what to use instead."""
+        for index in READS:
+            place = {'agents': ' (plugins/demo/templates/demo.html, line 1)', 'result': ' (plugins/demo/templates/demo.html, line 5)'}.get(index, '')
+            body = dict(index=index, **(dict(link_id='red') if index == 'result' else {}))
+            line = 'The plugin demo asks POST /api/rest for "%s"%s. This goes in the next release. Use instead: %s' % (index, place, READS[index])
+            assert [await ask_from(page, body) for page in ('/plugin/demo/gui', '/plugins/demo', '/demo/start?a=b')] == [[line], [], []]
+            assert self.status == 200
+
+    async def test_once_for_each_thing_that_is_refused(self, ask_from):
+        for method in METHODS:
+            place = {'PUT': ' (plugins/demo/templates/demo.html, line 4)'}.get(method, '')
+            for address, shown in ((DOWNLOAD, DOWNLOAD), ('/api/agents', '/api/{name}'), *([(ADDRESS, ADDRESS)] if method != 'POST' else [])):
+                line = 'The plugin demo asks %s %s and is refused%s. /api/v2 has taken its place, and /api/docs describes it' % (
+                    method, shown, place if address == ADDRESS else '')
+                assert [await ask_from('/plugin/demo/gui', dict(index='agents'), method, address, team) for team in ('red', 'nobody')] == [[line], []]
+                assert self.status == 410
+        assert len(await ask_from('/plugin/demo/gui', dict(index='operation', op_id='red', state='paused'))) == 1
+        assert self.status == 410
+
+    async def test_who_is_no_plugin(self, ask_from):
+        """A page that nobody knows and a program are named once for each thing that they read. What anybody can send without a login is not."""
+        lines = [await ask_from(page, dict(index='agents')) for page in ('/plugin/off/gui', '/plugin/[bold]unknown', '/exfilledfiles', None)]
+        assert len(lines[0]) == 1 and lines[0][0].startswith("The page '/plugin/off/gui' asks POST /api/rest for \"agents\". ") and lines[1:] == [[], [], []]
+        assert (await ask_from(None, dict(index='sources')))[0].startswith("A program ('Python/")
+        assert [await ask_from(page, dict(index='planners'), team='nobody') for page in ('/plugin/demo/gui', '/x', None)] == [[], [], []]
+        assert [await ask_from(page, {}, 'PUT') for page in ('/plugin/off/gui', '/plugin/unknown', None)] == [[], [], []]
+        assert [await ask_from('/plugin/demo/gui', {}, method) for method in ('MADE-UP', 'ANOTHER')] == [[], []]
+
+    async def test_each_page_of_a_plugin_is_known(self, ask_from, monkeypatch):
+        """The older page, the one in the web interface, and an address of its own. Some plugins write their name with capitals."""
+        for page in ('/plugin/demo/gui', '/plugins/demo', '/demo/start', '/plugins/Demo'):
+            monkeypatch.setattr(older_interface, '_named', set())
+            assert (await ask_from(page, dict(index='agents')))[0].startswith('The plugin demo asks POST /api/rest for "agents" ('), page
+
+    async def test_a_page_with_an_address_that_is_none(self, ask_from):
+        assert len(await ask_from('//[', dict(index='agents'))) == 1 and self.status == 200
 
 
 def test_every_word_of_the_table_is_one_that_5_3_0_had():
