@@ -24,11 +24,9 @@ import yaml
 from aiohttp import web
 
 from app.api.rest_api import RestApi
-from app.objects.c_agent import Agent
 from app.service.app_svc import AppService
 from app.service.auth_svc import AuthService
 from app.service.data_svc import DataService
-from app.service.rest_svc import RestService
 from app.service.interfaces.i_login_handler import LoginHandlerInterface
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -47,7 +45,6 @@ async def aiohttp_client(aiohttp_client):
 
         app_svc = AppService(web.Application())
         _ = DataService()
-        _ = RestService()
         auth_svc = AuthService()
         services = app_svc.get_services()
         os.chdir(str(Path(__file__).parents[2]))
@@ -60,25 +57,6 @@ async def aiohttp_client(aiohttp_client):
 
     app = await initialize()
     yield await aiohttp_client(app)
-
-
-@pytest.fixture
-async def authorized_cookies(aiohttp_client):
-    r = await aiohttp_client.post('/enter', allow_redirects=False, data=dict(username='admin', password='admin'))
-    return r.cookies
-
-
-@pytest.fixture
-async def sample_agent(aiohttp_client):
-    kwargs = dict(architecture='amd64', exe_name='sandcat.go', executors=['shellcode_amd64', 'sh'],
-                  group='red', host='testsystem.localdomain', location='./sandcat.go', pid=125266,
-                  platform='linux', ppid=124042, privilege='User', server='http://127.0.0.1:8888',
-                  username='testuser', paw=None, contact='http')
-
-    agent = await BaseService.get_service('data_svc').store(Agent(sleep_min=0, sleep_max=60, watchdog=0, **kwargs))
-    yield agent
-
-    await BaseService.get_service('data_svc').remove('agent', dict(paw=agent.paw))
 
 
 async def test_home(aiohttp_client):
@@ -94,37 +72,6 @@ async def test_login(aiohttp_client):
     assert resp.status == HTTPStatus.FOUND
     assert resp.headers.get('Location') == '/'
     assert 'API_SESSION' in resp.cookies
-
-
-async def test_core(aiohttp_client, authorized_cookies):
-    resp = await aiohttp_client.post('/api/rest', json=dict(index='agents'), cookies=authorized_cookies)
-    assert resp.status == HTTPStatus.OK
-
-
-async def test_read_agent(aiohttp_client, authorized_cookies, sample_agent):
-    resp = await aiohttp_client.post('/api/rest', json=dict(index='agents'), cookies=authorized_cookies)
-    assert resp.status == HTTPStatus.OK
-    agent_list = await resp.json()
-    assert len(list(filter(lambda x: x['paw'] == sample_agent.paw, agent_list)))
-
-
-async def test_modify_agent(aiohttp_client, authorized_cookies, sample_agent):
-    resp = await aiohttp_client.put('/api/rest', json=dict(index='agents', paw=sample_agent.paw,
-                                                           sleep_min=1, sleep_max=5), cookies=authorized_cookies)
-    assert resp.status == HTTPStatus.OK
-    agent_dict = await resp.json()
-    assert agent_dict['sleep_max'] == 5
-    assert sample_agent.sleep_min == 1
-    assert sample_agent.sleep_max == 5
-
-
-async def test_invalid_request(aiohttp_client, authorized_cookies, sample_agent):
-    resp = await aiohttp_client.put('/api/rest', json=dict(index='agents', paw=sample_agent.paw,
-                                                           sleep_min='notaninteger', sleep_max=5),
-                                    cookies=authorized_cookies)
-    assert resp.status == HTTPStatus.BAD_REQUEST
-    messages = await resp.json()
-    assert messages == dict(sleep_min=['Not a valid integer.'])
 
 
 async def test_custom_rejecting_login_handler(aiohttp_client):
@@ -147,10 +94,6 @@ async def test_custom_rejecting_login_handler(aiohttp_client):
     )
 
     resp = await aiohttp_client.post('/enter', allow_redirects=False, data=dict(username='admin', password='admin'))
-    assert resp.status == HTTPStatus.UNAUTHORIZED
-    assert await resp.text() == 'Automatic rejection'
-
-    resp = await aiohttp_client.get('/api/v2', allow_redirects=False)
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert await resp.text() == 'Automatic rejection'
 

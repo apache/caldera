@@ -65,6 +65,13 @@ def _quick_traceback(kind, error, *args, **kwargs):
     return Text('%s: %s' % (kind.__name__, error))
 
 
+def _address(resource):
+    """An address that this route answers. Some take only addresses of one form."""
+    pattern = resource.get_info().get('pattern')
+    addresses = [re.sub(PARAMETER, name, resource.canonical) for name in ('x', 'api/x')]
+    return next(address for address in addresses if not pattern or pattern.fullmatch(address))
+
+
 @pytest.fixture
 def failing_routes(api_v2_client, monkeypatch):
     """Lets every route of the server fail -> (method, path, the text of its error)"""
@@ -75,7 +82,7 @@ def failing_routes(api_v2_client, monkeypatch):
 
     found = []
     for route in api_v2_client.app.router.routes():
-        path, text = re.sub(PARAMETER, 'x', route.resource.canonical), 'failure %d.' % len(found)
+        path, text = _address(route.resource), 'failure %d.' % len(found)
         monkeypatch.setattr(route, '_handler', fail_with(text))
         found.append(('GET' if route.method == '*' else route.method, path, text))
     return found

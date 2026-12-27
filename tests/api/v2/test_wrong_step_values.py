@@ -159,9 +159,9 @@ class TestWrongValuesInAProfile:
             return f.read()
 
     async def test_every_value_is_refused_or_can_be_used(self, server, whole):
-        ways = [('legacy', '/api/rest'), *server.routes_with(AdversarySchema)]
+        ways = server.routes_with(AdversarySchema)
         bodies = [(path, value, body) for path, value, body in wrong_versions(whole) if path != ('adversary_id',)]
-        assert len(ways) >= 4 and len({path for path, *_ in bodies}) >= 18
+        assert len(ways) >= 3 and len({path for path, *_ in bodies}) >= 18
         agent = Agent(paw='paw', platform='darwin', executors=['sh'])
         wrong = []
         for way in ways:
@@ -172,11 +172,7 @@ class TestWrongValuesInAProfile:
                 if way[0] != 'POST':
                     assert (await server.ask('POST', '/api/v2/adversaries', whole))[0] == 200
                 before = self.read_file()
-                if way[0] == 'legacy':
-                    body = dict(body, index='adversaries', id=OWN)
-                    status, _ = await server.ask('PUT', '/api/rest', body)
-                else:
-                    status, _ = await server.ask(*way, body)
+                status, _ = await server.ask(*way, body)
                 if status >= 500:
                     wrong.append((way, path, value, status))
                     continue

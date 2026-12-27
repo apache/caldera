@@ -35,18 +35,11 @@ from app.utility.base_world import BaseWorld
 from app.utility.rule_set import RuleAction
 
 V2_PARTS = dict(adversary=dict(adversary_id='full'), planner=dict(id='full'), source=dict(id='full'))
-OLD_PARTS = dict(adversary_id='full', planner='full', source='full')
-
 # Every request that makes an operation: method and path of the route, the body, and where the operation is stored.
 V2_WAYS = {
     ('POST', '/api/v2/operations'): (dict(name='new', **V2_PARTS), 'operations'),
     ('POST', '/api/v2/schedules'): (dict(id='new', schedule='0 0 1 1 *', task=dict(name='new', **V2_PARTS)), 'schedules'),
     ('PUT', '/api/v2/schedules/{id}'): (dict(schedule='0 0 1 1 *', task=dict(name='new', **V2_PARTS)), 'schedules')}
-OLD_WAYS = {
-    ('PUT', '/api/rest', 'operations'): (dict(index='operations', name='new', **OLD_PARTS), 'operations'),
-    ('PUT', '/api/rest', 'schedule'): (dict(index='schedule', schedule=dict(hour=1, minute=1),
-                                            operation=dict(name='new', **OLD_PARTS)), 'schedules')}
-
 # Known faults, older than this test: an operation of the v2 API gets copies that go through the schemas.
 LOST_IN_V2 = {
     ('adversary', 'has_repeatable_abilities'): 'the schema does not read it, so the copy says no; an operation does not use it',
@@ -120,8 +113,8 @@ class TestPartsOfAnOperation:
             assert set(part.schema.fields) - set(values) <= {'id', 'adversary_id', 'planner_id', 'name'}, 'Add the new field'
         data_svc = BaseService.get_service('data_svc')
         objectives = [Objective(id=objective_id, name=objective_id) for objective_id in (DEFAULT_OBJECTIVE_ID, 'given')]
-        lost = {way: set() for way in {**V2_WAYS, **OLD_WAYS}}
-        for way, (body, collection) in {**V2_WAYS, **OLD_WAYS}.items():
+        lost = {way: set() for way in V2_WAYS}
+        for way, (body, collection) in V2_WAYS.items():
             for name, field in [(name, field) for name, (_, values) in make_parts().items() for field in values]:
                 for key in ('adversaries', 'planners', 'sources', 'operations', 'schedules'):
                     data_svc.ram[key].clear()
@@ -136,7 +129,7 @@ class TestPartsOfAnOperation:
                 made = [getattr(entry, 'task', entry) for entry in data_svc.ram[collection]]
                 if resp.status != HTTPStatus.OK or shown(getattr(made[0], name), field) != shown(part, field):
                     lost[way].add((name, field))
-        assert lost == {**{way: set(LOST_IN_V2) for way in V2_WAYS}, **{way: set() for way in OLD_WAYS}}
+        assert lost == {way: set(LOST_IN_V2) for way in V2_WAYS}
 
     async def test_a_given_profile_is_used_or_refused(self, api_v2_client, monkeypatch):
         """Whichever v2 request makes an operation, for each team, each owner of a profile and each place of the id."""

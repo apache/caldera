@@ -16,14 +16,13 @@
 # under the License.
 """A file that a known agent uploads is kept, whatever the agent is called and whether an operation holds it. The files that
 agents upload during an operation are in the list for this operation, and not in the list for an operation with other agents.
-What is in a list can be downloaded. Both APIs are asked.
+What is in a list can be downloaded.
 
 The functions of app/ that keep an uploaded file are found in the code. A new one needs a line in UPLOADS. The states of an
 operation come from Operation."""
 
 import ast
 import asyncio
-import base64
 import json
 import logging
 import string
@@ -56,7 +55,6 @@ PAWS = ['abcdef', 'abc_2', 'abc', 'abcdefg', 'web-server-01', 'server-01', '01',
 NAMES = ['', 'a name', '.', '..', '../../a', 'Straße 日本', None, 5] + [
     name % character for character in [*string.punctuation, *map(chr, range(32)), '\x7f', '\ud800', '\udcff', '\uffff', '\u0378']
     for name in ('%s', 'a%sb')] + [character * length for character in 'aü日😀' for length in (59, 64, 118, 128, 230, 236, 237, 255, 256, 5000)]
-OLD = 'the list of the old API has no place for a file that is not in the folder of an operation, as in 5.3.0'
 LARGE = 2 ** 19  # bytes: more than arrives at once, so that the server waits while it reads a file
 DNS_REQUEST = '12345678'  # the number of an upload over DNS: the agent chooses it, so it can come twice
 DNS_PIECE = 31  # bytes: a part of a DNS name has at most 63 characters, and a byte takes two
@@ -113,41 +111,26 @@ UPLOADS = {
 }
 
 
-async def _listed_by_old(client, search):
-    """{path of a file on the disk: what its download is asked with}"""
-    async with client.post('/api/rest', json=dict(index='exfil_files', **search)) as answer:
-        assert answer.status == 200
-        return {path: path for folders in (await answer.json()).values() for files in folders.values() for path in files.values()}
-
-
-async def _downloaded_by_old(client, path):
-    file = base64.b64encode(path.encode('utf-8', 'surrogateescape')).decode()
-    async with client.get('/file/download_exfil', params=dict(file=file)) as answer:
-        return answer.status, await answer.read()
-
-
 def _walk(files, *folders):
     for name, value in files.items():
         yield from _walk(value, *folders, name) if isinstance(value, dict) else [(value, (*folders, name))]
 
 
-async def _listed_by_v2(client, search):
+async def _listed(client, search):
     async with client.get('/api/v2/exfil_files', params=search) as answer:
         assert answer.status == 200
         return dict(_walk(await answer.json()))
 
 
-async def _downloaded_by_v2(client, names):
+async def _download(client, names):
     address = '/'.join(quote(name, safe='', errors='surrogateescape') for name in names)
     async with client.get(URL('/api/v2/exfil_files/' + address, encoded=True)) as answer:
         return answer.status, await answer.read()
 
 
-APIS = {'old': (_listed_by_old, _downloaded_by_old), 'v2': (_listed_by_v2, _downloaded_by_v2)}
 # all functions with each folder that an agent may name
-CASES = [pytest.param(api, function, folder, id='%s-%s-%s' % (api, function.split('.')[0], folder),
-                      marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=OLD) if api == 'old' and upload is not _by_route else [])
-         for api in APIS for function, (upload, only_paw) in UPLOADS.items() for folder in (['%(paw)s'] if only_paw else ['%(host)s-%(paw)s', '%(paw)s'])]
+CASES = [pytest.param(function, folder, id='%s-%s' % (function.split('.')[0], folder))
+         for function, (_, only_paw) in UPLOADS.items() for folder in (['%(paw)s'] if only_paw else ['%(host)s-%(paw)s', '%(paw)s'])]
 
 
 @pytest.fixture
@@ -163,29 +146,23 @@ async def client(web_client):
     return web_client
 
 
-async def _shown(client, api, **search):
-    """{path: content} of the files in the list of an API. The content is what the API gives for a download."""
-    listed, download = APIS[api]
-    answers = {path: await download(client, asked) for path, asked in (await listed(client, search)).items()}
+async def _shown(client, **search):
+    """{path: content} of the files in the list. The content is what the API gives for a download."""
+    answers = {path: await _download(client, names) for path, names in (await _listed(client, search)).items()}
     assert {status for status, _ in answers.values()} <= {200}, answers
     return {path: content for path, (_, content) in answers.items()}
 
 
-def _apis_with(upload):
-    """The APIs that list the files of this function: see OLD."""
-    return [api for api in APIS if api != 'old' or upload is _by_route]
-
-
-@pytest.mark.parametrize('api, function, folder', CASES)
-async def test_uploaded_file_is_listed_for_its_operation(client, api, function, folder):
+@pytest.mark.parametrize('function, folder', CASES)
+async def test_uploaded_file_is_listed_for_its_operation(client, function, folder):
     files = {}
     for operation in await BaseService.get_service('data_svc').locate('operations'):
         before = set(Path(BaseWorld.get_config('exfil_dir')).rglob('file*'))
         await UPLOADS[function][0](client, folder % dict(host=operation.agents[0].host, paw=operation.agents[0].paw))
         [path] = set(Path(BaseWorld.get_config('exfil_dir')).rglob('file*')) - before
         files[operation.id] = {str(path): b'content'}
-    assert await _shown(client, api) == files['first'] | files['second'] == _kept()
-    assert {operation: await _shown(client, api, operation_id=operation) for operation in files} == files
+    assert await _shown(client) == files['first'] | files['second'] == _kept()
+    assert {operation: await _shown(client, operation_id=operation) for operation in files} == files
 
 
 async def _store(agent, state='running', name='op', deleted=False, id=None):
@@ -217,9 +194,8 @@ async def test_file_of_every_known_agent_is_kept(web_client, function, state):
         await upload(web_client, paw if only_paw else '%s-%s' % (HOST, paw))
         [new] = set(_kept()) - before
         assert _kept()[new] == b'content'
-        for api in _apis_with(upload):
-            assert await _shown(web_client, api) == _kept()
-            assert not state or await _shown(web_client, api, operation_id='op-' + paw) == {new: b'content'}
+        assert await _shown(web_client) == _kept()
+        assert not state or await _shown(web_client, operation_id='op-' + paw) == {new: b'content'}
         if upload is _by_route:
             of_operation = state and state not in Operation.get_finished_states()
             assert Path(new).parent.name.startswith('op-%s_' % paw if of_operation else 'no_running_operation_')
@@ -244,8 +220,7 @@ async def test_file_is_kept_whatever_the_operation_is_called(web_client, functio
         await upload(web_client, paw if only_paw else '%s-%s' % (HOST, paw))
         [path] = Path(BaseWorld.get_config('exfil_dir'), paw if only_paw else '%s-%s' % (HOST, paw)).rglob('file*')
         folders[name] = path.parent.name
-        for api in _apis_with(upload):
-            assert await _shown(web_client, api, operation_id=paw) == {str(path): b'content'}, name
+        assert await _shown(web_client, operation_id=paw) == {str(path): b'content'}, name
         if upload is _by_route:
             assert path.parent.parent.name == '%s-%s' % (HOST, paw)
             [operation] = await BaseService.get_service('data_svc').locate('operations', match=dict(id=paw))
@@ -270,9 +245,8 @@ async def test_file_with_the_same_name_does_not_replace_another(web_client, monk
         monkeypatch.setattr('app.service.file_svc.datetime', mock.Mock(now=mock.Mock(return_value=now)))
         await upload(web_client, 'abcdef' if only_paw else HOST + '-abcdef')
     assert len(_kept()) == (1 if replaces else 4)
-    for api in _apis_with(upload):
-        assert await _shown(web_client, api) == _kept()
-        assert not state or await _shown(web_client, api, operation_id='op') == _kept()
+    assert await _shown(web_client) == _kept()
+    assert not state or await _shown(web_client, operation_id='op') == _kept()
 
 
 async def test_data_that_arrives_twice_over_dns_is_one_file(web_client):
@@ -291,7 +265,7 @@ async def test_files_with_the_same_name_sent_together_are_all_kept(web_client):
     kept = _kept()
     assert {len(content) for content in kept.values()} == {LARGE}
     assert sorted(content.rstrip() for content in kept.values()) == sorted(sum(sent, []))
-    assert [await _shown(web_client, api) for api in APIS] == [kept] * len(APIS)
+    assert await _shown(web_client) == kept
 
 
 async def test_file_with_the_same_name_replaces_the_first_during_an_operation(web_client):

@@ -383,7 +383,7 @@ class TestGate:
         assert [i.id for i in instructions] == [operation.chain[i].unique for i in (0, 1, 4)]
         refused = operation.chain[2]
         assert refused.display['refused'] == operation.limit_reached()
-        refused.status = refused.states['EXECUTE']  # The old API can set any status.
+        refused.status = refused.states['EXECUTE']  # A plugin can set any status.
         assert await services['contact_svc']._get_instructions(operation.agents[0]) == []
         assert refused.status == refused.states['DISCARD']
 

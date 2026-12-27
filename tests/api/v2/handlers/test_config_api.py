@@ -18,7 +18,7 @@
 """Tests for the config handler (ConfigApi in app/api/v2/handlers/config_api.py) through its routes. PATCH
 /api/v2/config/main changes every setting that it shows after a check of the new value, but not the folders and files of
 the server: those are shown, and answered with 403. A changed setting is kept over a restart. PATCH /api/v2/config/agents
-and the legacy index 'agents' change the lists of abilities a new agent gets only as far as the user can see the abilities.
+changes the lists of abilities a new agent gets only as far as the user can see the abilities.
 No answer of the server holds a password, key or token of the configuration.
 
 The settings come from conf/default.yml and the lists of abilities from the schema of the request, so a new one is
@@ -126,15 +126,11 @@ VALUES = [None, True, -1, 5, 5.5, '', '5', '-1', 'a b', 'name', '9' * 5000, [], 
 USABLE = {ma.fields.Integer: lambda value: type(value) is int and value >= 0,
           ma.fields.String: is_plain_name,
           ma.fields.List: lambda value: type(value) is list and all(type(entry) is str for entry in value)}
-NOT_LEGACY = {'architecture'}  # the legacy API does not have this setting
 AGENT_TEXTS = [name for name, field in AgentConfigUpdateSchema().fields.items() if isinstance(field, ma.fields.String) and not field.dump_only]
 ABILITY_LISTS = [name for name, field in AgentConfigUpdateSchema().fields.items()
                  if isinstance(field, ma.fields.List) and not field.dump_only]
-AGENT_SETTINGS = [(api, name) for api in ('v2', 'legacy') for name, field in AgentConfigUpdateSchema().fields.items()
-                  if not field.dump_only and (api == 'v2' or name not in NOT_LEGACY)]
+AGENT_SETTINGS = [name for name, field in AgentConfigUpdateSchema().fields.items() if not field.dump_only]
 AGENT_TIMES = [name for name in AgentConfigUpdateSchema().fields if name in SECONDS]
-LEGACY_NAMES = {'untrusted_timer': 'untrusted'}
-LEGACY_AGENT_SETTINGS = dict(dict.fromkeys(ABILITY_LISTS), implant_name='', **{LEGACY_NAMES.get(name, name): SECONDS[name][1] for name in AGENT_TIMES})
 
 
 def shipped_config():
@@ -175,31 +171,10 @@ async def abilities(config_client):
 
 
 @pytest.fixture
-def save_agent_setting(config_client, api_v2_client):
-    """Saves one setting of new agents as a user of a team, through the v2 or the legacy API -> the answer."""
-    async def _save(api, team, name, value):
-        if api == 'v2':
-            return await config_client.patch('/config/agents', headers=KEYS[team], json={name: value})
-        settings = dict(LEGACY_AGENT_SETTINGS, **{name: value})
-        return await api_v2_client.put('/api/rest', headers=KEYS[team], json=dict(settings, index='agents'))
-    return _save
-
-
-@pytest.fixture
-def save_ability_list(save_agent_setting):
-    async def _save(api, team, name, ability_ids):
-        return await save_agent_setting(api, team, name, ability_ids if api == 'v2' else ', '.join(ability_ids))
-    return _save
-
-
-@pytest.fixture
-def save_agent_time(config_client, api_v2_client):
-    """Saves one setting that is a number of seconds, through the v2 or the legacy API -> the answer."""
-    async def _save(api, name, value):
-        if api == 'v2':
-            return await config_client.patch('/config/agents', headers=KEYS['red'], json={name: value})
-        settings = dict(LEGACY_AGENT_SETTINGS, **{LEGACY_NAMES.get(name, name): value})
-        return await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(settings, index='agents'))
+def save_agent_setting(config_client):
+    """Saves one setting of new agents as a user of a team -> the answer."""
+    async def _save(team, name, value):
+        return await config_client.patch('/config/agents', headers=KEYS[team], json={name: value})
     return _save
 
 
@@ -295,7 +270,7 @@ class TestConfigApi:
     async def test_update_main_config_refuses_the_paths_of_the_server(self, config_client, api_v2_client):
         paths = {route.resource.canonical for route in api_v2_client.app.router.routes()} - {BaseWorld.get_config('app.contact.html')}
         paths = {path for path in paths if '{' not in path}
-        assert {'/', '/enter', '/beacon', '/api/rest', '/file/download'} <= paths
+        assert {'/', '/enter', '/beacon', '/file/download'} <= paths
         paths |= {'/login', '/settings', '/docs/index.html'}  # pages of the web interface, which the server only passes on
         saved = []
         for path in paths:
@@ -339,15 +314,6 @@ class TestConfigApi:
                 assert resp.status == HTTPStatus.UNAUTHORIZED, prop
         assert BaseWorld.get_config() == before
 
-    @pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
-    async def test_the_legacy_api_changes_no_main_setting(self, api_v2_client, config_client, method):
-        before = copy.deepcopy(BaseWorld.get_config())
-        for index in ('configuration', 'config', 'main', 'settings'):
-            resp = await api_v2_client.request(method, '/api/rest', headers=KEYS['red'],
-                                               json=dict(index=index, prop='app.contact.http', value='http://10.0.2.2:8888'))
-            assert resp.status == HTTPStatus.BAD_REQUEST, index
-        assert BaseWorld.get_config() == before
-
     @pytest.mark.parametrize('team', KEYS)
     async def test_the_list_of_plugins_is_not_changed_here(self, config_client, team):
         """Plugins are switched through /api/v2/plugins, which checks who asks and whether the plugin is in use."""
@@ -367,16 +333,14 @@ class TestConfigApi:
         monkeypatch.setitem(BaseWorld._app_configuration, 'main', {**BaseWorld.get_config(), **markers})
         paths = {route.resource.canonical for route in api_v2_client.app.router.routes()
                  if route.method == 'GET' and '{' not in route.resource.canonical} - {'/logout'}
-        assert {'/api/v2/deploy_commands', '/file/download_exfil'} <= paths
+        assert '/api/v2/deploy_commands' in paths
 
         answers = {path: await api_v2_client.get(path, headers=KEYS[team], allow_redirects=False) for path in paths}
         answers['settings'] = await config_client.get('/config/main', headers=KEYS[team])
         answers['saved setting'] = await config_client.patch('/config/main', headers=KEYS[team],
                                                              json=dict(prop='ability_refresh', value='60'))
-        answers['legacy agent configuration'] = await api_v2_client.post(
-            '/api/rest', headers=KEYS[team], json=dict(index='agent_configuration', ability_id='none'))
 
-        for name in ('/api/v2/deploy_commands', 'settings', 'saved setting', 'legacy agent configuration'):
+        for name in ('/api/v2/deploy_commands', 'settings', 'saved setting'):
             assert answers[name].status == HTTPStatus.OK, name
             assert 'app.contact.http' in await answers[name].text(), name
         assert not {name for name, answer in answers.items() if 'marker-' in await answer.text()}
@@ -393,18 +357,11 @@ def agent_settings(abilities):
 
 
 @pytest.fixture
-def save_agent_settings(config_client, api_v2_client):
-    """Takes what the server has and what a user sends -> the status of the answer and what the server has then. A list is sent
-    in the form that the API takes, but not one that is given by its name."""
-    async def _save(api, saved, sent, **as_it_is):
+def save_agent_settings(config_client):
+    """Takes what the server has and what a user sends -> the status of the answer and what the server has then."""
+    async def _save(saved, sent):
         BaseWorld.get_config(name='agents').update(saved)
-        if api == 'v2':
-            resp = await config_client.patch('/config/agents', headers=KEYS['red'], json=dict(sent, **as_it_is))
-        else:
-            sent = {name: ', '.join(value) if name in ABILITY_LISTS else value for name, value in sent.items() if name not in NOT_LEGACY}
-            sent.update(as_it_is)
-            sent['untrusted'] = sent.pop('untrusted_timer')
-            resp = await api_v2_client.put('/api/rest', headers=KEYS['red'], json=dict(sent, index='agents'))
+        resp = await config_client.patch('/config/agents', headers=KEYS['red'], json=sent)
         return resp.status, {name: BaseWorld.get_config(name, 'agents') for name in saved}
     return _save
 
@@ -412,112 +369,106 @@ def save_agent_settings(config_client, api_v2_client):
 class TestAllAgentSettings:
     """The agents page sends every setting of new agents at once, also those that the user has not changed."""
 
-    @pytest.mark.parametrize('api, name', [(api, name) for api, name in AGENT_SETTINGS if name in AGENT_TEXTS])
-    async def test_a_text_that_was_saved_before_stays_until_it_is_changed(self, agent_settings, save_agent_settings, api, name):
+    @pytest.mark.parametrize('name', AGENT_TEXTS)
+    async def test_a_text_that_was_saved_before_stays_until_it_is_changed(self, agent_settings, save_agent_settings, name):
         """It does not stop the other changes, and it does not come back."""
         for text in ('my agent', *PLAIN_NAME[1]):
             saved, new = dict(agent_settings[0], **{name: text}), agent_settings[1]
-            for changed in saved.keys() - {name} - (NOT_LEGACY if api == 'legacy' else set()):
+            for changed in saved.keys() - {name}:
                 sent = dict(saved, **{changed: new[changed]})
-                assert await save_agent_settings(api, saved, sent) == (HTTPStatus.OK, sent), (text, changed)
-            if text:  # the legacy API leaves the setting as it is when there is no text
-                assert await save_agent_settings(api, new, saved) == (HTTPStatus.BAD_REQUEST, new), text
+                assert await save_agent_settings(saved, sent) == (HTTPStatus.OK, sent), (text, changed)
+            if text:
+                assert await save_agent_settings(new, saved) == (HTTPStatus.BAD_REQUEST, new), text
 
-    @pytest.mark.parametrize('api, name', AGENT_SETTINGS)
-    async def test_a_value_of_any_kind_saves_every_setting_or_none(self, agent_settings, save_agent_settings, api, name):
+    @pytest.mark.parametrize('name', AGENT_SETTINGS)
+    async def test_a_value_of_any_kind_saves_every_setting_or_none(self, agent_settings, save_agent_settings, name):
         """And what it saves is of the kind that the setting has."""
         saved, new = agent_settings
         is_usable, refused = USABLE[type(AgentConfigUpdateSchema().fields[name])], 0
         for value in VALUES:
-            status, now = await save_agent_settings(api, saved, new, **{name: value})
+            status, now = await save_agent_settings(saved, dict(new, **{name: value}))
             if status == HTTPStatus.OK:
                 assert is_usable(now[name]), value
-                assert now == dict(new, **{name: now[name]}, **({other: saved[other] for other in NOT_LEGACY} if api == 'legacy' else {})), value
+                assert now == dict(new, **{name: now[name]}), value
             else:
                 assert (status in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY), now) == (True, saved), (value, status)
                 refused += 1
         assert refused >= 8
 
-    @pytest.mark.parametrize('api', ['v2', 'legacy'])
-    async def test_an_error_on_the_way_saves_nothing(self, agent_settings, save_agent_settings, monkeypatch, api):
+    async def test_an_error_on_the_way_saves_nothing(self, agent_settings, save_agent_settings, monkeypatch):
         monkeypatch.setattr(BaseService.get_service('data_svc'), 'locate', mock.AsyncMock(side_effect=OSError))
         saved, new = agent_settings
-        assert await save_agent_settings(api, saved, new) == (HTTPStatus.INTERNAL_SERVER_ERROR, saved)
+        assert await save_agent_settings(saved, new) == (HTTPStatus.INTERNAL_SERVER_ERROR, saved)
 
 
 @pytest.mark.parametrize('name', ABILITY_LISTS)
 @pytest.mark.parametrize('team', KEYS)
-@pytest.mark.parametrize('api', ['v2', 'legacy'])
 class TestAgentAbilityLists:
 
-    async def test_a_user_adds_only_abilities_they_can_see(self, abilities, save_ability_list, api, team, name):
+    async def test_a_user_adds_only_abilities_they_can_see(self, abilities, save_agent_setting, team, name):
         BaseWorld.set_config('agents', name, [])
         requested = [*(ability_id for ids in abilities.values() for ability_id in ids), 'no-such-ability']
-        resp = await save_ability_list(api, team, name, requested)
+        resp = await save_agent_setting(team, name, requested)
         assert resp.status == HTTPStatus.OK
         assert (await resp.json())[name] == BaseWorld.get_config(name, 'agents')
         assert BaseWorld.get_config(name, 'agents') == [
             ability_id for access, ids in abilities.items() if access in ACCESS[team] for ability_id in ids]
 
-    async def test_an_ability_the_user_cannot_see_stays(self, abilities, save_ability_list, api, team, name):
+    async def test_an_ability_the_user_cannot_see_stays(self, abilities, save_agent_setting, team, name):
         stored = [ids[0] for ids in abilities.values()]
         unseen = [ids[0] for access, ids in abilities.items() if access not in ACCESS[team]]
         shared = abilities[BaseWorld.Access.APP][1]
 
         BaseWorld.set_config('agents', name, list(stored))
-        await save_ability_list(api, team, name, [*stored, shared])  # the agents page sends the whole list
+        await save_agent_setting(team, name, [*stored, shared])  # the agents page sends the whole list
         assert BaseWorld.get_config(name, 'agents') == [*stored, shared]
-        await save_ability_list(api, team, name, [shared])
+        await save_agent_setting(team, name, [shared])
         assert BaseWorld.get_config(name, 'agents') == [shared, *unseen]
-        await save_ability_list(api, team, name, [])
+        await save_agent_setting(team, name, [])
         assert BaseWorld.get_config(name, 'agents') == unseen
-        await save_ability_list(api, team, name, unseen * 2)
+        await save_agent_setting(team, name, unseen * 2)
         assert BaseWorld.get_config(name, 'agents') == unseen
 
-    async def test_an_ability_that_is_not_loaded_goes(self, abilities, save_ability_list, api, team, name):
+    async def test_an_ability_that_is_not_loaded_goes(self, abilities, save_agent_setting, team, name):
         BaseWorld.set_config('agents', name, ['no-such-ability'])
-        await save_ability_list(api, team, name, ['no-such-ability'])
+        await save_agent_setting(team, name, ['no-such-ability'])
         assert BaseWorld.get_config(name, 'agents') == []
 
     @pytest.mark.parametrize('stored', [None, '', 'often', 5, True], ids=repr)
-    async def test_a_list_is_made_when_there_is_none(self, abilities, save_ability_list, api, team, name, stored):
+    async def test_a_list_is_made_when_there_is_none(self, abilities, save_agent_setting, team, name, stored):
         BaseWorld.get_config(name='agents')[name] = stored
         shared = abilities[BaseWorld.Access.APP]
-        assert (await save_ability_list(api, team, name, shared)).status == HTTPStatus.OK
+        assert (await save_agent_setting(team, name, shared)).status == HTTPStatus.OK
         assert BaseWorld.get_config(name, 'agents') == shared
 
 
 @pytest.mark.parametrize('name', AGENT_TEXTS)
-@pytest.mark.parametrize('api', ['v2', 'legacy'])
 class TestAgentTexts:
     """The texts among the settings of new agents become a part of commands, so they have plain characters only."""
 
-    async def test_a_plain_name_is_saved(self, save_agent_setting, api, name):
+    async def test_a_plain_name_is_saved(self, save_agent_setting, name):
         for value in (*PLAIN_NAME[0], 'x86_64', 'arm64'):
-            resp = await save_agent_setting(api, 'red', name, value)
-            if api == 'legacy' and resp.status == HTTPStatus.BAD_REQUEST:
-                return  # the legacy API does not have this setting
+            resp = await save_agent_setting('red', name, value)
             assert (resp.status, BaseWorld.get_config(name, 'agents')) == (HTTPStatus.OK, value)
 
-    async def test_any_other_text_is_refused(self, save_agent_setting, api, name):
+    async def test_any_other_text_is_refused(self, save_agent_setting, name):
         assert len(AGENT_TEXTS) >= 2
         before = copy.deepcopy(BaseWorld.get_config(name='agents'))
         for value in (*filter(None, PLAIN_NAME[1]), '..', *('a%sb' % character for character in NOT_PLAIN)):
-            resp = await save_agent_setting(api, 'red', name, value)
+            resp = await save_agent_setting('red', name, value)
             assert (resp.status, BaseWorld.get_config(name='agents')) == (HTTPStatus.BAD_REQUEST, before), value
 
 
 @pytest.mark.parametrize('name', AGENT_TIMES)
-@pytest.mark.parametrize('api', ['v2', 'legacy'])
 class TestAgentTimes:
 
     @pytest.mark.parametrize('value', ['', ' ', 'often', '-1', -1, ['5'], {'5': 5}], ids=repr)
-    async def test_a_time_that_the_server_cannot_use_is_refused(self, save_agent_time, api, name, value):
+    async def test_a_time_that_the_server_cannot_use_is_refused(self, save_agent_setting, name, value):
         before = copy.deepcopy(BaseWorld.get_config(name='agents'))
-        assert 400 <= (await save_agent_time(api, name, value)).status < 500
+        assert 400 <= (await save_agent_setting('red', name, value)).status < 500
         assert BaseWorld.get_config(name='agents') == before
 
     @pytest.mark.parametrize('value', [0, 7, '7'], ids=repr)
-    async def test_a_time_is_stored_as_the_number_that_the_server_uses(self, save_agent_time, api, name, value):
-        assert (await save_agent_time(api, name, value)).status == HTTPStatus.OK
+    async def test_a_time_is_stored_as_the_number_that_the_server_uses(self, save_agent_setting, name, value):
+        assert (await save_agent_setting('red', name, value)).status == HTTPStatus.OK
         assert BaseWorld.get_config(name, 'agents') == BaseWorld.get_seconds(name, 'agents') == int(value)

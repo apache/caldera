@@ -15,8 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Tests for schedules made through the legacy PUT /api/rest index 'schedule' (RestService.create_schedule), which
-stored a datetime.time before 5.4.0, and for the scheduler (AppService.run_scheduler), which must skip a schedule
+"""Tests for schedules made by RestService.create_schedule, which stored a datetime.time before 5.4.0, and for the scheduler (AppService.run_scheduler), which must skip a schedule
 it cannot run (a time of day is converted to cron) and keep running the others."""
 import asyncio
 from datetime import datetime, time, timezone
@@ -31,7 +30,6 @@ from app.objects.c_operation import Operation
 from app.objects.c_planner import Planner
 from app.objects.c_schedule import Schedule
 from app.objects.c_source import Source
-from app.utility.base_service import BaseService
 
 
 @pytest.mark.usefixtures("setup_rest_svc_test")
@@ -125,50 +123,3 @@ class TestSchedulerSkipsBadSchedules:
         assert legacy.utc_time == time(hour, 7) and croniter.croniter.is_valid(legacy.schedule)
         logged = ' '.join(str(c) for c in svc.log.error.call_args_list + svc.log.warning.call_args_list)
         assert 'ls-no-task' in logged and 'ls-int' in logged
-
-
-class TestLegacyScheduleAccess:
-    """A schedule made through the legacy PUT is owned by the caller's access, as one made through v2 is."""
-
-    async def test_legacy_schedule_is_owned_by_the_caller(self, api_v2_client):
-        data_svc = BaseService.get_service('data_svc')
-        await data_svc.store(Planner(name='atomic', planner_id='lsa-atomic', module='app.planners.atomic', params={},
-                                     description='atomic'))
-        await data_svc.store(Source(id='lsa-basic', name='basic', facts=[]))
-        keys = dict(red={'KEY': 'ADMIN123'}, blue={'KEY': 'BLUEADMIN123'})
-        before = {s.id for s in await data_svc.locate('schedules')}
-
-        async def listed(caller):
-            resp = await api_v2_client.get('/api/v2/schedules', headers=keys[caller])
-            return {s['id'] for s in await resp.json()}
-
-        try:
-            resp = await api_v2_client.put('/api/rest', headers=keys['blue'], json=dict(
-                index='schedule', schedule=dict(hour=3, minute=4), operation=dict(name='lsa-op')))
-            assert resp.status == 200
-            new = [s for s in await data_svc.locate('schedules') if s.id not in before]
-            assert len(new) == 1
-            schedule = new[0]
-            assert schedule.access == BaseService.Access.BLUE and schedule.task.access == BaseService.Access.BLUE
-
-            # another access neither lists, changes nor deletes it
-            assert schedule.id not in await listed('red')
-            resp = await api_v2_client.patch('/api/v2/schedules/%s' % schedule.id, headers=keys['red'],
-                                             json=dict(schedule='5 5 * * *'))
-            assert resp.status == 404 and schedule.schedule == '4 3 * * *'
-            resp = await api_v2_client.delete('/api/v2/schedules/%s' % schedule.id, headers=keys['red'])
-            assert resp.status == 404 and await data_svc.locate('schedules', match=dict(id=schedule.id))
-
-            # the owner lists, changes and deletes it
-            assert schedule.id in await listed('blue')
-            resp = await api_v2_client.patch('/api/v2/schedules/%s' % schedule.id, headers=keys['blue'],
-                                             json=dict(schedule='5 5 * * *'))
-            assert resp.status == 200 and schedule.schedule == '5 5 * * *'
-            resp = await api_v2_client.delete('/api/v2/schedules/%s' % schedule.id, headers=keys['blue'])
-            assert resp.status == 204 and not await data_svc.locate('schedules', match=dict(id=schedule.id))
-        finally:
-            for s in await data_svc.locate('schedules'):
-                if s.id not in before:
-                    await data_svc.remove('schedules', dict(id=s.id))
-            await data_svc.remove('planners', dict(planner_id='lsa-atomic'))
-            await data_svc.remove('sources', dict(id='lsa-basic'))

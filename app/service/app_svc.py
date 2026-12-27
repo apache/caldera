@@ -166,8 +166,8 @@ class AppService(AppServiceInterface, BaseService):
             for s in await self.get_service('data_svc').locate('schedules'):
                 try:
                     if isinstance(s.schedule, dt_time):
-                        # a time of day in UTC, as versions before 5.1.0 stored it and the legacy PUT /api/rest index
-                        # 'schedule' before 5.4.0: its text form is converted to cron below
+                        # a time of day in UTC, as versions before 5.1.0 stored it and the older API before 5.4.0:
+                        # its text form is converted to cron below
                         s.schedule = s.schedule.strftime('%H:%M:%S.%f')
                     if not isinstance(s.schedule, str):
                         self.log.warning(f"The schedule {s.id} with the format `{s.schedule}` is incompatible with cron!")

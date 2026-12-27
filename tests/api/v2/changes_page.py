@@ -71,7 +71,7 @@ class WebServer(test_utils.TestServer):
 
 
 class Server:
-    """Both APIs and the login, with everything that one operation of each team needs, in the current folder."""
+    """The API and the login, with everything that one operation of each team needs, in the current folder."""
 
     root = Path(__file__).resolve().parents[3]
 

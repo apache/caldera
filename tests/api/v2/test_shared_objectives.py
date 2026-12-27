@@ -41,7 +41,7 @@ from app.utility.base_world import BaseWorld
 
 KEYS = {BaseWorld.Access.RED: {HEADER_API_KEY: 'ADMIN123'}, BaseWorld.Access.BLUE: {HEADER_API_KEY: 'BLUEADMIN123'}}
 SHARED = 'is shared by all teams and cannot have limits'
-OLD_ADDRESS = ('PUT', '/api/rest')
+NEW_ONE = ('POST', '/api/v2/objectives')
 LIMITS = dict(max_steps=1)
 BAD_NAMES = ['a\nb', 'a\r', '\u2028a', 'a\u2029b', '\x00', 'a\tb', '\x1b[0m', 'a\x7f', '\x85']
 
@@ -58,12 +58,12 @@ def holds(schema, kind, seen=()):
 
 
 def routes_that_take(client, kind):
-    """The v2 routes whose own object takes it, and the old address. Operations and schedules drop an objective that is sent."""
+    """The v2 routes whose own object takes it. Operations and schedules drop an objective that is sent."""
     found = {(route.method, route.resource.canonical) for route in client.app.router.routes()
              for entry in getattr(route.handler, '__schemas__', [])
              if entry['location'] == 'json' and isinstance(entry['schema'], ObjectiveSchema) and holds(entry['schema'], kind)}
     assert len(found) >= 3
-    return [*sorted(found), OLD_ADDRESS]
+    return sorted(found)
 
 
 def routes_that_change_an_operation(client):
@@ -78,8 +78,6 @@ def routes_that_change_an_operation(client):
 async def send(client, team, route, objective_id, **data):
     method, path = route
     body = dict(data, name='sent') if '{id}' in path else dict(data, name='sent', id=objective_id)
-    if route == OLD_ADDRESS:
-        body['index'] = 'objectives'
     async with client.request(method, path.replace('{id}', objective_id), headers=KEYS[team], json=body) as resp:
         return resp.status, await resp.text()
 
@@ -154,7 +152,7 @@ class TestNoLimitsForAllTeams:
                 assert (status, stored(data_svc).description, stored(data_svc).limits) == (200, team.name, {}), text
             own = '-'.join((team.name, *route)).replace('/', '-').replace('{id}', 'id')
             if route[0] == 'PATCH':
-                await send(api_v2_client, team, OLD_ADDRESS, own)
+                await send(api_v2_client, team, NEW_ONE, own)
             status, text = await send(api_v2_client, team, route, own, limits=LIMITS)
             assert (status, stored(data_svc, own).limits, stored(data_svc, own).access) == (200, LIMITS, team), text
 
@@ -206,10 +204,8 @@ class TestNoLimitsForAllTeams:
                 assert (await send(api_v2_client, BaseWorld.Access.BLUE, route, DEFAULT_OBJECTIVE_ID, limits=LIMITS))[0] == 400
                 assert await operation.get_start_error(data_svc)
         put = next(route for route in routes_that_take(api_v2_client, LimitsSchema) if route[0] == 'PUT')
-        for route in (put, OLD_ADDRESS):
-            stored(data_svc).block(Objective.NO_SHARED_LIMITS)
-            assert (await send(api_v2_client, BaseWorld.Access.BLUE, route, DEFAULT_OBJECTIVE_ID, limits={}))[0] == 200
-            assert await operation.get_start_error(data_svc) == ''
+        assert (await send(api_v2_client, BaseWorld.Access.BLUE, put, DEFAULT_OBJECTIVE_ID, limits={}))[0] == 200
+        assert await operation.get_start_error(data_svc) == ''
 
 
 class TestNamesOfGoals:
@@ -218,7 +214,7 @@ class TestNamesOfGoals:
         for route, name in itertools.product(routes_that_take(api_v2_client, GoalSchema), BAD_NAMES):
             before = [o.display for o in data_svc.ram['objectives']]
             status, text = await send(api_v2_client, BaseWorld.Access.RED, route, DEFAULT_OBJECTIVE_ID, goals=[dict(target=name)])
-            assert (status, 'one line' in text) == (400 if route == OLD_ADDRESS else 422, True), (route, name, text)
+            assert (status, 'one line' in text) == (422, True), (route, name, text)
             assert [o.display for o in data_svc.ram['objectives']] == before and not list(pathlib.Path('data/objectives').iterdir())
         for name in ('host.user.name', 'día 1', '名前', "it's \\ [here]"):
             for route in routes_that_take(api_v2_client, GoalSchema):

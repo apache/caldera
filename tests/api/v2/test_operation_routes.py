@@ -182,7 +182,7 @@ async def client(monkeypatch, tmp_path):
 
 
 async def _legacy(client):
-    """An operation that the legacy API creates."""
+    """An operation that a plugin creates."""
     await client.services['rest_svc'].create_operation(ACCESS, dict(name='new', adversary_id='adversary'))
     await asyncio.sleep(0)
     return client.data_svc.ram['operations'][-1]

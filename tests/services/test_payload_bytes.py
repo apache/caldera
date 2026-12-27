@@ -65,7 +65,7 @@ async def client(web_client):
 async def _upload(client, method, path, name, content):
     form = aiohttp.FormData()
     form.add_field('file', content, filename=name)
-    async with client.request(method, path, data=form, headers=dict(Directory='payloads'), allow_redirects=False) as answer:
+    async with client.request(method, path, data=form, allow_redirects=False) as answer:
         await answer.read()
 
 
@@ -102,7 +102,7 @@ async def _download(client, name):
 
 async def test_uploaded_payload_is_the_one_put_there_by_hand(client):
     routes, endings = await _routes_that_store(client), _endings()
-    assert len(routes) >= 2 and '.xored' in endings
+    assert routes and '.xored' in endings
     different = []
     for ending in endings:
         name = 'payload.exe' + ending
@@ -132,31 +132,6 @@ async def test_encoded_payload_is_decoded_for_the_agent(client):
 NO_TEXT = {'latin-1': 'é'.encode('latin-1'), 'program': b'\x7fELF\xff', 'cut in a letter': 'é'.encode()[:1]}
 
 
-def _ability(code):
-    return dict(index='abilities', id='ability-1', name='test', tactic='discovery', description='test',
-                technique=dict(attack_id='T1', name='test'), platforms=dict(windows=dict(csharp=dict(code=code, build_target='a.exe'))))
-
-
-def _stored_code():
-    [ability] = BaseService.get_service('data_svc').ram['abilities']
-    return [executor.code for executor in ability.executors], Path('data/abilities/discovery/ability-1.yml').read_text()
-
-
-@pytest.mark.parametrize('content', NO_TEXT.values(), ids=NO_TEXT)
-async def test_code_of_an_ability_in_a_file_that_is_no_text(client, content):
-    """The ability is refused with the name of the file, and the one before it stays."""
-    route, *_ = await _routes_that_store(client)
-    await _upload(client, *route, 'good.cs', 'class é {}'.encode())
-    await _upload(client, *route, 'bad.cs', content)
-    async with client.put('/api/rest', json=_ability('good.cs')) as answer:
-        assert answer.status == 200, await answer.text()
-    before = _stored_code()
-    assert before[0] == ['class é {}']
-    async with client.put('/api/rest', json=_ability('bad.cs')) as answer:
-        assert (answer.status, 'bad.cs' in await answer.text()) == (400, True)
-    assert _stored_code() == before
-
-
 async def test_no_route_fails_because_a_body_is_no_text(client):
     """A route that can say something about text, in a file or as the whole body, can also say something about other bytes."""
     async def status(route, content, as_file):
@@ -164,7 +139,7 @@ async def test_no_route_fails_because_a_body_is_no_text(client):
         if as_file:
             form = aiohttp.FormData()
             form.add_field('file', content, filename='file.json')
-            body = dict(data=form, headers=dict(Directory='payloads'))
+            body = dict(data=form)
         async with client.request(*route, **body, allow_redirects=False) as answer:
             return answer.status
 

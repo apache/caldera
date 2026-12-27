@@ -40,7 +40,6 @@ from app.objects.c_source import Adjustment, SourceSchema
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.rest_svc import RestService
 from app.utility.depth_limit import MAX_DEPTH
-from tests.api.v2.old_api_cases import CASES
 from tests.many_levels import DEPTHS, HERE, nested, text_with
 
 ENTRIES = 4000  # with fewer, the usual cost of an entry hides how the time grows
@@ -385,23 +384,3 @@ class TestDepthOfTheBody:
         request.__contains__.return_value = True
         with pytest.raises(RecursionError):
             await apispec_request_validation_middleware(request, handler)
-
-    @pytest.mark.parametrize('depth', (2, *DEPTHS))
-    async def test_old_address(self, api_v2_client, api_cookies, depth, monkeypatch, tmp_path):
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / 'data' / 'adversaries').mkdir(parents=True)
-        for item in (dict(atomic_ordering=[dict(ability_id='1', later=HERE)]), dict(atomic_ordering=['1'], later=HERE)):
-            body = dict(index='adversaries', id='deep', name='deep', description='', **item)
-            async with api_v2_client.put('/api/rest', data=text_with(body, depth), cookies=api_cookies) as resp:
-                assert resp.status == (200 if depth == 2 else 400), (depth, await resp.text())
-
-    async def test_every_field_of_the_old_address(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
-        """Each request that test_replaces_old_api.py knows, with a value of many levels in the place of one of its fields, or in one more."""
-        monkeypatch.chdir(tmp_path)
-        requests = [case.old for case in CASES.values() if case.old.path == '/api/rest' and case.old.body]
-        assert len({(request.method, request.body['index']) for request in requests}) >= 28
-        for request in requests:
-            for field in {*request.body, 'later'} - {'index'}:
-                body = dict(request.body, **{field: HERE})
-                async with api_v2_client.request(request.method, '/api/rest', data=text_with(body, DEPTHS[0], 'object'), cookies=api_cookies) as resp:
-                    assert (resp.status, 'levels' in await resp.text()) == (400, True), (request.method, body)

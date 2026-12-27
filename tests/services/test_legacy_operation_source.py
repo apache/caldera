@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""The legacy PUT /api/rest path for creating an operation (RestService._build_operation_object) must refuse a named
+"""The way in which plugins create an operation (RestService._build_operation_object) must refuse a named
 object that does not exist, the same 400 shape the v2 path uses, instead of silently creating an operation that then
 runs no step. The setup_rest_svc_test fixture stores a planner 'test', a fact source 'test' and an obfuscator
 'plain-text'."""

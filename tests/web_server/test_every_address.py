@@ -27,7 +27,7 @@ PAGES_OF_PLUGINS = {'index.html': 'magma', 'weather.html': 'stockpile'}
 async def test_every_address_answers(api_v2_client):
     aiohttp_jinja2.get_env(api_v2_client.app).loader = jinja2.DictLoader(PAGES_OF_PLUGINS)
     addresses = {route.resource.canonical for route in api_v2_client.app.router.routes()
-                 if route.method in ('GET', '*') and '{' not in route.resource.canonical} - {'/api/rest'}  # it has no GET
+                 if route.method in ('GET', '*') and '{' not in route.resource.canonical}
     assert len(addresses) >= 26, addresses
     failed = {}
     for address in sorted(addresses, key=lambda address: address == '/logout'):  # the login lasts until the end

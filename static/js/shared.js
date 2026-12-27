@@ -21,7 +21,7 @@
 
 function restRequest(requestType, data, callback = (r) => {
     console.log('Fetch Success', r);
-}, endpoint = '/api/rest') {
+}, endpoint) {
     const requestData = requestType === 'GET' ?
         {method: requestType, headers: {'Content-Type': 'application/json'}} :
         {method: requestType, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)}

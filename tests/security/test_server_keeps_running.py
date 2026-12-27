@@ -17,22 +17,18 @@
 
 """Nothing that a running server does ends it, because its state is saved only when it is stopped.
 
-One test asks every route for files that this server cannot decrypt. The routes, the actions of /api/rest and the files that
-each of them reads are found while it runs. The other test finds each place in the app that ends the process.
+One test asks every route for files that this server cannot decrypt. The routes and the files that each of them reads are found while
+it runs. The other test finds each place in the app that ends the process.
 """
 
 import ast
-import inspect
-import itertools
 import re
-from base64 import b64encode
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from cryptography.fernet import Fernet
 
-from app.api.rest_api import RestApi
 from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_agent import Agent
@@ -74,29 +70,24 @@ async def unreadable_files(api_v2_client, tmp_path, monkeypatch):
         path.parent.mkdir(parents=True)
         file_svc._save(str(path), b'content')
     monkeypatch.setattr(file_svc, 'encryptor', Fernet(Fernet.generate_key()))
-    return str(files[-1])
 
 
-def _requests(client, exfiltrated):
+def _requests(client):
     """Each route with its methods, asked for the operation, its link, the payload and the file from the agent."""
-    legacy_bodies = [dict(index=action, op_id=NAME, link_id=NAME, agent_output=True, format=kind)
-                     for action in re.findall(r'(\w+)=lambda d:', inspect.getsource(RestApi)) for kind in ('full-report', 'event-logs')]
-    queries = dict(), dict(file=b64encode(exfiltrated.encode()).decode())
     routes = [route for app in (client.app, *client.app._subapps) for route in app.router.routes()]
     for route in routes:
         info = route.resource.get_info() if route.resource else {}
         path = re.sub(r'{[^}]*}', NAME, info.get('formatter') or info.get('path') or '')
         if path:
             for method in ('GET', 'POST') if route.method == '*' else [route.method]:
-                for body, query in itertools.product(legacy_bodies if path == '/api/rest' else [dict(enable_agent_output=True)], queries):
-                    yield method, path, dict(params=query, json=body, headers=dict(KEY, file=NAME))
+                yield method, path, dict(json=dict(enable_agent_output=True), headers=dict(KEY, file=NAME))
 
 
 async def test_no_file_ends_the_server(api_v2_client, unreadable_files):
     """Each request that reads one gets an error."""
     readers, problems = set(), []
     order = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']  # what is asked for has to be there, so it is deleted last
-    requests = sorted((request for request in _requests(api_v2_client, unreadable_files) if request[0] in order and request[1] != '/logout'),
+    requests = sorted((request for request in _requests(api_v2_client) if request[0] in order and request[1] != '/logout'),
                       key=lambda request: order.index(request[0]))
     read = FileSvc._read
 
@@ -109,12 +100,12 @@ async def test_no_file_ends_the_server(api_v2_client, unreadable_files):
             reads = []
             response = await api_v2_client.request(method, path, allow_redirects=False, **options)
             if reads:
-                readers.add((path, options['json'].get('index')))
+                readers.add(path)
                 if response.status not in (404, 500):
                     problems.append((method, path, response.status))
     assert problems == []
     assert len({path for _, path, _ in requests}) >= 59
-    assert len(readers) >= 7, readers
+    assert len(readers) >= 5, readers
 
 
 def test_only_the_start_ends_the_process():

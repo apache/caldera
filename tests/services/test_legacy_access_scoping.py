@@ -132,7 +132,7 @@ class TestApplyPotentialLinkScope:
 
         body = {k: v for k, v in own.display.items() if k not in _NOT_LOADABLE}
         body.update(paw=red.paw, status=EXECUTE, command=svc.encode_string('whoami'))
-        submitted_link = _Link.load(body)   # what PUT /api/rest index 'link' builds from a client's display dict
+        submitted_link = _Link.load(body)
         with pytest.raises(web.HTTPForbidden):
             self._apply(event_loop, svc, submitted_link, _acc(svc, 'BLUE'))
 

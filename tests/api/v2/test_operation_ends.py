@@ -227,11 +227,6 @@ class User:
         assert response.status in expected, await response.text()
         return await response.json() if response.status in (200, 201) else None
 
-    async def ask_legacy(self, method, index, **data):
-        """Returns True if the server did it."""
-        response = await self.client.request(method, '/api/rest', cookies=self.cookies, json=dict(index=index, **data))
-        return response.status == 200 and 'error' not in (await response.json() or {})
-
     async def start(self, planner='atomic', **kwargs):
         body = dict(name='mine', group='red', adversary=dict(adversary_id='profile'), source=dict(id='source'),
                     planner=dict(id=planner), obfuscator='plain-text', jitter='0/1', auto_close=True, autonomous=1,
@@ -245,9 +240,6 @@ class User:
 
     async def stop(self, operation):
         await self.set_state(operation, 'cleanup')
-
-    async def stop_legacy(self, operation, state):
-        assert await self.ask_legacy('POST', 'operation', op_id=operation, state=state)
 
     async def find(self, operation):
         [stored] = await BaseService.get_service('data_svc').locate('operations', dict(id=operation))
@@ -416,12 +408,9 @@ def routes_that_delete_an_agent(client):
     return paths
 
 
-async def delete_agent(user, paw, way):
-    if way == 'legacy':
-        assert await user.ask_legacy('DELETE', 'agents', paw=paw)
-    else:
-        [path] = routes_that_delete_an_agent(user.client)
-        await user.ask('DELETE', path.replace('{paw}', paw).replace('/api/v2/', '', 1))
+async def delete_agent(user, paw):
+    [path] = routes_that_delete_an_agent(user.client)
+    await user.ask('DELETE', path.replace('{paw}', paw).replace('/api/v2/', '', 1))
 
 
 class TestTheTestItself:
@@ -487,9 +476,8 @@ class TestStop:
         operations = await make_each_situation(user, planner)
         await (user.restart_the_server() if restarted else user.clock.pass_time(10 * MINUTE))
         assert not any([await user.has_ended(operation) for operation in operations])
-        ways = itertools.cycle(itertools.product((user.set_state, user.stop_legacy), FINISHED))
-        for operation, (stop, state) in zip(operations, ways):
-            await stop(operation, state)
+        for operation, state in zip(operations, itertools.cycle(FINISHED)):
+            await user.set_state(operation, state)
         await wait_until_all_ended(user, operations, 5 * MINUTE)
 
     @planners
@@ -577,13 +565,13 @@ class TestRunningCommand:
     LONGEST = 3 * MINUTE  # what a command may take
     LATEST = 45  # seconds after its timeout and the longest pause of the agent at which an answer still counts
     PAUSED = 4 * MINUTE  # longer than the wait for a command with the usual timeout, shorter than a request may take
-    WAYS = [*itertools.product(('set_state', 'stop_legacy'), FINISHED), ('time_is_up', None)]
+    WAYS = [*(('set_state', state) for state in FINISHED), ('time_is_up', None)]
 
     async def end(self, user, operation, way, state):
         if way == 'time_is_up':
             (await user.find(operation)).objective.limits = dict(max_minutes=1)
         else:
-            await getattr(user, way)(operation, state)
+            await user.set_state(operation, state)
 
     async def add(self, user, operation, command='added', jitter=0, **kwargs):
         return await user.ask('POST', 'operations/%s/potential-links' % operation, json=dict(
@@ -614,8 +602,7 @@ class TestRunningCommand:
             steps = [command for command in agent.commands if command.startswith('run')]
             before = dict(agent.done)
             assert not [command for step in steps for command in before[step] if command.startswith('undo')]
-            if (way, state) != ('stop_legacy', 'finished'):  # it sets the end time at once, and then nothing is handed out
-                assert sorted(agent.commands[len(steps):]) == ['undo a%s' % step[-1] for step in sorted(steps)]
+            assert sorted(agent.commands[len(steps):]) == ['undo a%s' % step[-1] for step in sorted(steps)]
 
     @pytest.mark.parametrize('way, state', WAYS)
     @planners
@@ -648,7 +635,7 @@ class TestRunningCommand:
         await user.wait_for_end(operation, 10 * MINUTE)
         assert agent.commands == ['run 0', 'undo a0']
 
-    @pytest.mark.parametrize('way, state', [way for way in WAYS if way != ('stop_legacy', 'finished')])  # this one hands nothing out
+    @pytest.mark.parametrize('way, state', WAYS)
     @planners
     async def test_lost_answer_is_awaited_only_once(self, user, deploy, planner, way, state):
         """The operation gives the command up, cleans up, and ends when the clean-up is answered."""
@@ -719,9 +706,8 @@ class TestRunningCommand:
         agent.on = False
         await user.wait_for_end(operation, 10 * MINUTE)
 
-    @pytest.mark.parametrize('api', ['v2', 'legacy'])
     @planners
-    async def test_running_command_that_is_discarded_is_not_awaited(self, user, deploy, planner, api):
+    async def test_running_command_that_is_discarded_is_not_awaited(self, user, deploy, planner):
         """This is how a user ends the wait for a command with a long timeout. The agent gets its clean-up then."""
         await change_steps(cleanup=['undo %s'], timeout=2 * HOUR)
         agent = await deploy(seconds=NEVER)
@@ -732,10 +718,7 @@ class TestRunningCommand:
         [link] = await user.links(operation)
         assert await user.look(operation) == ('cleanup', False) and agent.commands == ['run 0']
         agent.seconds, discard = 1, Link().states['DISCARD']
-        if api == 'v2':
-            await user.ask('PATCH', 'operations/%s/links/%s' % (operation, link['id']), json=dict(status=discard))
-        else:
-            assert await user.ask_legacy('PUT', 'chain', link_id=link['id'], status=discard)
+        await user.ask('PATCH', 'operations/%s/links/%s' % (operation, link['id']), json=dict(status=discard))
         assert await user.wait_for_end(operation, 10 * MINUTE) <= MINUTE
         assert (await user.look(operation))[0] == 'finished' and agent.commands == ['run 0', 'undo a0']
 
@@ -921,17 +904,14 @@ class TestDeletedOperation:
     WAITS = ['command', 'clean-up']
 
     def routes(self, client):
-        """The ways to delete an operation: each route of the API for it, and the older API."""
+        """The ways to delete an operation: each route of the API for it."""
         paths = [route.resource.canonical for resource in client.app.router.resources() for route in resource
                  if route.method == 'DELETE' and re.fullmatch(r'.*/operations/{\w+}', route.resource.canonical)]
         assert paths
-        return [*paths, 'legacy']
+        return paths
 
     async def delete(self, user, operation, route):
-        if route == 'legacy':
-            assert await user.ask_legacy('DELETE', 'operations', id=operation)
-        else:
-            await user.ask('DELETE', re.sub(r'{\w+}', operation, route).replace('/api/v2/', '', 1))
+        await user.ask('DELETE', re.sub(r'{\w+}', operation, route).replace('/api/v2/', '', 1))
         assert not await BaseService.get_service('data_svc').locate('operations', dict(id=operation))
 
     def kept(self, folder):
@@ -1036,22 +1016,18 @@ class TestDeletedOperation:
 class TestAddedCommand:
     """A command cannot be added to an operation that was stopped or has ended, and the user hears it at once."""
 
-    async def add(self, user, operation, way, known):
+    async def add(self, user, operation, way):
         """Returns True if the command was added."""
         if way == 'create_potential_link':
             body = dict(paw='one', executor=dict(name='sh', platform='linux', command='whoami'))
             return await user.ask('POST', 'operations/%s/potential-links' % operation, json=body, expected=(200, 403)) is not None
-        if way == 'apply_potential_link':
-            return await user.ask_legacy('PUT', 'link', **known)
-        if way == 'add_manual_command':
-            return await user.ask_legacy('PUT', 'manual_command', operation=operation, agent='one', executor='sh', command='id')
         pytest.fail('Tell here how a user calls %s().' % way)
 
-    def ways(self, question=r'\.get_refusal\(link\)\n        if refusal', at_least=3):
-        """The functions of core that ask the operation if a command can be added."""
-        found = [re.findall(r'def (\w+)\(', text[:match.start()])[-1] for path in Path('app').rglob('*.py')
+    def ways(self, question=r'\.get_refusal\(link\)\n        if refusal'):
+        """The functions of the API that ask the operation if a command can be added."""
+        found = [re.findall(r'def (\w+)\(', text[:match.start()])[-1] for path in Path('app/api').rglob('*.py')
                  for text in [path.read_text()] for match in re.finditer(question, text)]
-        assert len(found) >= at_least
+        assert found
         return found
 
     async def test_only_an_unfinished_operation_takes_a_command(self, user, deploy):
@@ -1059,17 +1035,17 @@ class TestAddedCommand:
         for way, state in itertools.product(self.ways(), [None, *FINISHED]):
             operation = await user.start()
             await user.clock.pass_time(5)
-            [known] = await user.links(operation)
+            assert len(await user.links(operation)) == 1
             if state:
                 (await user.find(operation)).state = state
-            added = await asyncio.wait_for(self.add(user, operation, way, known), 10)
+            added = await asyncio.wait_for(self.add(user, operation, way), 10)
             assert (added, len(await user.links(operation))) == ((True, 2) if not state else (False, 1)), (way, state)
 
     async def test_command_that_waits_for_a_paused_operation_is_refused_at_the_stop(self, user, deploy):
         await deploy()
         operation = await user.start(state='paused')
         await user.clock.pass_time(MINUTE)
-        request = asyncio.ensure_future(self.add(user, operation, 'create_potential_link', None))
+        request = asyncio.ensure_future(self.add(user, operation, 'create_potential_link'))
         await user.clock.pass_time(MINUTE)
         assert not request.done()
         await user.stop(operation)
@@ -1079,20 +1055,17 @@ class TestAddedCommand:
 
     async def test_refusal_names_the_agent_that_was_deleted(self, user, deploy):
         """In every way that waits for a paused operation. Another agent keeps the operation open."""
-        requests = dict(
-            create_potential_link=lambda operation, _: ('POST', '/api/v2/operations/%s/potential-links' % operation, dict(
-                paw='one', executor=dict(name='sh', platform='linux', command='whoami'))),
-            apply_potential_link=lambda _, known: ('PUT', '/api/rest', dict(known, index='link')))
+        requests = dict(create_potential_link=('POST', '/api/v2/operations/%s/potential-links', dict(
+            paw='one', executor=dict(name='sh', platform='linux', command='whoami'))))
         await deploy('two', seconds=NEVER)
-        for way in self.ways(r'await operation\.apply\(link\)', at_least=2):
+        for way in self.ways(r'await operation\.apply\(link\)'):
             agent = await deploy(seconds=NEVER)
             operation = await user.start()
             await user.clock.pass_time(5)
             before = await user.links(operation)
-            [known] = [link for link in before if link['paw'] == 'one']
             await user.set_state(operation, 'paused')
-            method, path, body = requests[way](operation, known)
-            request = asyncio.ensure_future(user.client.request(method, path, cookies=user.cookies, json=body))
+            method, path, body = requests[way]
+            request = asyncio.ensure_future(user.client.request(method, path % operation, cookies=user.cookies, json=body))
             await user.clock.pass_time(MINUTE)
             assert not request.done(), way
             agent.on = False
@@ -1107,14 +1080,13 @@ class TestAddedCommand:
 class TestDeletedAgent:
     """An agent that is not on the server any more gets no new steps, and it is awaited only as long as any silent agent."""
 
-    @pytest.mark.parametrize('way', ['v2', 'legacy'])
     @pytest.mark.parametrize('planner', PLANNERS)
-    async def test_operation_ends_without_the_agent_in_each_situation(self, user, deploy, planner, way):
+    async def test_operation_ends_without_the_agent_in_each_situation(self, user, deploy, planner):
         agent = await deploy(seconds=NEVER)
         operations = await make_each_situation(user, planner)
         await user.clock.pass_time(MINUTE)
         agent.on = False
-        await delete_agent(user, 'one', way)
+        await delete_agent(user, 'one')
         before = [len(await user.links(operation)) for operation in operations]
         for operation in operations:  # A paused one goes on only when the user says so.
             await user.set_state(operation, 'running')
@@ -1254,10 +1226,9 @@ class TestCleanupOfADeletedAgent:
             BaseWorld.set_config('agents', name, [name])
         return names
 
-    @pytest.mark.parametrize('way', ['v2', 'legacy'])
     @pytest.mark.parametrize('back', ['at once', 'in another group', 'after a restart', 'after the end', 'never'])
     @pytest.mark.parametrize('moment', ['before its first command', 'while a command runs', 'after its answers', 'with its cleanup planned'])
-    async def test_deleted_agent_cleans_up_only_what_it_did_after_that(self, user, deploy, moment, back, way):
+    async def test_deleted_agent_cleans_up_only_what_it_did_after_that(self, user, deploy, moment, back):
         await change_steps(cleanup=['undo %s'])
         of_new_agents = await self.set_abilities_of_new_agents()
         agent = await deploy(seconds=10)
@@ -1275,7 +1246,7 @@ class TestCleanupOfADeletedAgent:
             await user.stop(operation)
             await user.wait_until(lambda: any(link.cleanup for link in links))
             assert not any(link.collect for link in links if link.cleanup)
-        await delete_agent(user, 'one', way)
+        await delete_agent(user, 'one')
         agent.commands, agent.kept = [], []
         if back in ('after the end', 'never'):
             agent.on = False
@@ -1295,8 +1266,7 @@ class TestCleanupOfADeletedAgent:
         assert set(agent.commands) - set(of_new_agents) == steps | {step.replace('run ', 'undo a') for step in steps}
         assert [command for command in agent.commands if command in of_new_agents] + agent.kept == (of_new_agents if agent.on else [])
 
-    @pytest.mark.parametrize('way', ['v2', 'legacy'])
-    async def test_cleanup_that_was_given_is_answered_and_other_agents_clean_up(self, user, deploy, way):
+    async def test_cleanup_that_was_given_is_answered_and_other_agents_clean_up(self, user, deploy):
         await change_steps(cleanup=['undo %s'])
         agent, other = await deploy(), await deploy('two')
         operation = await user.start(auto_close=False)
@@ -1307,15 +1277,14 @@ class TestCleanupOfADeletedAgent:
         await user.stop(operation)
         await user.wait_until(lambda: any(link.cleanup and link.collect for link in links))
         assert {link.paw for link in links if link.cleanup and link.collect} == {'one'} and not any(link.finish for link in links if link.cleanup)
-        await delete_agent(user, 'one', way)
+        await delete_agent(user, 'one')
         asyncio.ensure_future(other.work())
         stored = await user.find(operation)
         await user.wait_until(lambda: stored.finish)
         cleanup = [link for link in links if link.cleanup]
         assert len(cleanup) == 2 * STEPS and all(link.finish and link.status == 0 for link in cleanup)
 
-    @pytest.mark.parametrize('way', ['v2', 'legacy'])
-    async def test_operation_that_has_ended_stays_as_it_is(self, user, deploy, way):
+    async def test_operation_that_has_ended_stays_as_it_is(self, user, deploy):
         await change_steps(cleanup=['undo %s'])
         agent = await deploy()
         operation = await user.start(auto_close=False)
@@ -1325,7 +1294,7 @@ class TestCleanupOfADeletedAgent:
         await user.wait_for_end(operation, HOUR)
         before = await user.links(operation)
         assert any(link['cleanup'] and not link['collect'] for link in before)
-        await delete_agent(user, 'one', way)
+        await delete_agent(user, 'one')
         assert await user.links(operation) == before
 
     async def test_agent_that_is_told_to_stop_still_cleans_up(self, user, deploy):
@@ -1358,7 +1327,7 @@ class TestLateAnswer:
         first = (await user.links(operation))[0]
         assert first['finish'] and first['status'] == 0 and first['output'] == 'True'
 
-    @pytest.mark.parametrize('event', [*FINISHED, 'restart', 'silence', 'v2', 'legacy'])
+    @pytest.mark.parametrize('event', [*FINISHED, 'restart', 'silence', 'deleted'])
     async def test_answer_after_each_event_is_stored(self, user, deploy, event):
         agent = await deploy(seconds=NEVER)
         operation = await user.start()
@@ -1368,7 +1337,7 @@ class TestLateAnswer:
         elif event == 'restart':
             await user.restart_the_server()
         elif event != 'silence':
-            await delete_agent(user, 'one', event)
+            await delete_agent(user, 'one')
         agent.on = False
         await user.clock.pass_time(HOUR)
         assert await user.has_ended(operation)

@@ -35,7 +35,7 @@ import pytest
 from aiohttp import FormData
 
 NAMES = ('tool', 'my tool (1).exe', 'Übung.ps1')  # an older version could store each of them
-HEADERS = {'KEY': 'ADMIN123', 'Directory': 'payloads'}
+HEADERS = {'KEY': 'ADMIN123'}
 
 
 @pytest.fixture
@@ -99,4 +99,4 @@ async def test_other_payloads_stay_as_they_are(api_v2_client, payloads):
             if (method, path) not in found:
                 break
     assert problems == []
-    assert len(found) >= 3, found
+    assert len(found) >= 2, found

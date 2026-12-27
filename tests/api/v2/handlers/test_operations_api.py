@@ -337,20 +337,18 @@ class TestOperationsApi:
         assert [(run['link_id'], run['result']['state'], run['name']) for run in answer['other_runs']] == \
             [('789', 'worked', 'Manual Command')]
 
-    @pytest.mark.parametrize('method, path, body', [
-        ('POST', '/api/v2/operations', dict(planner=dict(id='123'), adversary=dict(adversary_id='ad-hoc'), source=dict(id='given'))),
-        ('PUT', '/api/rest', dict(index='operations', planner='test planner', adversary_id='ad-hoc', source='given'))])
     @pytest.mark.parametrize('load', [Source.load, lambda data: Source(**dict(data, facts=[Fact(**fact) for fact in data['facts']]))])
     async def test_steps_know_the_values_given_at_the_start(self, api_v2_client, api_cookies, monkeypatch, test_adversary,
-                                                            test_ability, test_agent, method, path, body, load):
-        """Whichever API made the operation, and whether the source is from a file or from a plugin."""
+                                                            test_ability, test_agent, load):
+        """Whether the source is from a file or from a plugin."""
         monkeypatch.setattr(Operation, 'run', AsyncMock())
         data_svc = BaseService.get_service('data_svc')
         await data_svc.store(load(dict(id='given', name='given', facts=[dict(trait='file.name', value='known')])))
         await data_svc.store(Obfuscator(name='plain-text', description='', module='app.obfuscators.plain_text'))
         test_adversary.atomic_ordering = ['123']
         next(iter(test_ability.executors)).command = 'cat #{file.name}'
-        resp = await api_v2_client.request(method, path, json=dict(body, name='origins'), cookies=api_cookies)
+        body = dict(name='origins', planner=dict(id='123'), adversary=dict(adversary_id='ad-hoc'), source=dict(id='given'))
+        resp = await api_v2_client.post('/api/v2/operations', json=body, cookies=api_cookies)
         assert resp.status == HTTPStatus.OK
         operation, = await data_svc.locate('operations', dict(name='origins'))
         operation.agents = [test_agent]
@@ -477,13 +475,6 @@ class TestOperationsApi:
         decision = (await resp.json())['decision']
         assert decision.pop('set_at')
         assert decision == dict(state='approved', set_by='admin', set_by_type='account')
-
-    async def test_discarding_a_link_over_the_old_api_records_who_did_it(self, api_v2_client, api_cookies):
-        resp = await api_v2_client.put('/api/rest', cookies=api_cookies,
-                                       json=dict(index='chain', link_id=Link(id='456').unique, status=-2))
-        assert resp.status == HTTPStatus.OK
-        link = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0].chain[0]
-        assert (link.status, link.decision['state'], link.decision['set_by']) == (-2, 'discarded', 'admin')
 
     async def test_mark_a_link_of_a_finished_operation(self, api_v2_client, api_cookies, mocker):
         operation = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]

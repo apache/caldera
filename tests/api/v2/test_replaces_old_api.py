@@ -18,26 +18,18 @@
 """Compares /api/v2 with the old API: for each thing that the old one did, a request of v2 has to do the same.
 
 old_api_routes.json has every address and every action of release 5.3.0, so each of them needs a case in old_api_cases.py.
-old_api_answers.json has what the old API answers and changes. A difference to it is a failure unless the case says why it is right. The
-explanations are checked too: one that explains nothing has to go.
-
-UPDATE_ANSWERS=1 writes the answers again, for a change of the objects or the cases. Read what has changed in them.
+old_api_answers.json has what the old API answered and changed, recorded before it was removed. A difference to it is a failure unless
+the case says why it is right. The explanations are checked too: one that explains nothing has to go.
 """
 
-import ast
 import copy
-import inspect
-import json
-import os
 import re
-import textwrap
 from dataclasses import replace
 
 import pytest
 
-from app.api.rest_api import RestApi
 from tests.api.v2.old_api import ANSWERS, ROUTES, Clock, Recorder, add_objects, compare, read
-from tests.api.v2.old_api_cases import CASES, REFUSED, Request
+from tests.api.v2.old_api_cases import CASES, REFUSED
 
 LAST_RELEASE, RECORDED = read(ROUTES), read(ANSWERS)
 HAS_COUNTERPART = [name for name, case in CASES.items() if case.new]
@@ -63,29 +55,11 @@ def differences(name, new):
     return dict(unexplained=unexplained, explains_nothing=unused)
 
 
-def actions_of_today():
-    """The actions of /api/rest as its code lists them, empty when it is gone."""
-    if not hasattr(RestApi, 'rest_core'):
-        return set()
-    tree = ast.parse(textwrap.dedent(inspect.getsource(inspect.getclosurevars(RestApi.rest_core).nonlocals['func'])))
-    table = next(node.value for node in ast.walk(tree) if isinstance(node, ast.Assign) and node.targets[0].id == 'options')
-    return {'%s %s' % (method.arg, action.arg) for method in table.keywords for action in method.value.keywords}
-
-
 def leaves(value, path=()):
     """The path of each value in a request that is no object with values of its own. A list counts as one value."""
     if isinstance(value, dict) and value:
         return [leaf for name, part in value.items() for leaf in leaves(part, (*path, name))]
     return [path]
-
-
-@pytest.mark.parametrize('name', [name for name, case in CASES.items() if not case.gone])
-async def test_the_old_api_does_what_is_recorded(name, recorder):
-    did = await recorder.ask(CASES[name].old, first=CASES[name].first)
-    if os.getenv('UPDATE_ANSWERS'):
-        RECORDED[name] = did
-        ANSWERS.write_text(json.dumps({name: RECORDED[name] for name in CASES if name in RECORDED}, indent=1) + '\n')
-    assert did == RECORDED[name]
 
 
 @pytest.mark.parametrize('name', HAS_COUNTERPART)
@@ -110,12 +84,10 @@ def test_there_is_something_to_compare():
 
 
 def test_every_action_has_a_case():
-    recorded, today = set(LAST_RELEASE['actions']), actions_of_today()
+    recorded = set(LAST_RELEASE['actions'])
     assert len(recorded) >= 24
     tried = {name: '%s %s' % (case.old.method, case.old.body['index']) for name, case in CASES.items() if case.old.path == '/api/rest'}
-    assert (recorded | today) - set(tried.values()) == set()
-    if today:
-        assert {name for name, case in CASES.items() if case.gone} == {name for name, action in tried.items() if action in recorded - today}
+    assert recorded - set(tried.values()) == set()
 
 
 def test_every_case_has_a_request_of_v2_or_says_why_not():
@@ -145,14 +117,6 @@ def test_every_address_stays_or_has_a_case(recorder):
             explained.add(next((start for start in GONE if address.startswith(start)), address))
     assert explained == set(GONE), 'An address needs a case or a line in GONE, and a line there an address.'
     assert replaced >= {'/api/rest', '/api/{index}', '/file/download_exfil'}
-
-
-async def test_the_lists_have_two_addresses(recorder):
-    """GET /api/<kind> gives the same list as POST /api/rest, which the cases use."""
-    for name, case in CASES.items():
-        if name.startswith('all '):
-            with_name = Request('GET', '/api/' + name.removeprefix('all '))
-            assert await recorder.ask(with_name) == await recorder.ask(case.old)
 
 
 @pytest.mark.parametrize('name, number, path', [

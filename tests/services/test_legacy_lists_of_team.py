@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""A list of the older API shows a team what it can use: its own objects and the shared ones. Of any other object that one
-of them names, the list has only the id.
+"""A list of the rest service, which plugins ask, shows a team what it can use: its own objects and the shared ones. Of any
+other object that one of them names, the list has only the id.
 
 The kinds of objects come from the data service and the fields from their schemas, so a new kind or field is tested without
 a change here.
@@ -83,7 +83,7 @@ def _store(ram, cls, owner, object_id, names=None):
 
 @pytest.fixture
 def rest_svc(init_base_world, monkeypatch):
-    """The older API, with an object of each kind and owner. All objects of an owner have the same id."""
+    """The service, with an object of each kind and owner. All objects of an owner have the same id."""
     monkeypatch.setattr(BaseService, '_services', {})
     ram = DataService().ram
     for cls in CLASSES:

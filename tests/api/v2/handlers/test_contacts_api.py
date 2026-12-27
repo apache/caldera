@@ -104,11 +104,6 @@ class TestContactReportOfTwoTeams:
         assert {entry['paw'] for entry in report} == _visible(caller, beacons)
         assert all(set(entry) == {'paw', 'instructions', 'date'} for entry in report)
 
-    async def test_legacy_report_has_the_beacons_of_the_own_team(self, request_as, beacons, caller):
-        resp = await request_as(caller, 'POST', '/api/rest', json=dict(index='contact', contact='HTTP'))
-        assert resp.status == HTTPStatus.OK
-        assert {entry['paw'] for entry in (await resp.json())['contacts']} == _visible(caller, beacons)
-
     @pytest.mark.parametrize('route', ROUTES)
     async def test_no_route_names_an_agent_of_the_other_team(self, request_as, beacons, caller, route):
         resp = await request_as(caller, 'GET', '/api/v2' + route.format(name='HTTP'))

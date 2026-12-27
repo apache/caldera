@@ -110,9 +110,7 @@ async def server(api_v2_client, api_cookies, tmp_path, monkeypatch):
             return answer.status, json.loads(text) if 'json' in answer.content_type and text else text
 
         async def save(self, way, body):
-            method, path = way
-            return (await self.ask('PUT', '/api/rest', dict(body, index='objectives')) if method == 'legacy' else
-                    await self.ask(method, path, body))[0]
+            return (await self.ask(*way, body))[0]
 
         async def before(self, way, **fields):
             """Forget the objective; the ways that change one start from another version of it."""
@@ -145,8 +143,6 @@ async def server(api_v2_client, api_cookies, tmp_path, monkeypatch):
             for method, path, _ in self.routes:
                 if method == 'GET' or (method == 'POST' and '{' in path):
                     found[method, path] = await self.ask(method, path, {} if method == 'POST' else None, name)
-            for index in data_svc.ram:
-                found['legacy', index] = await self.ask('POST', '/api/rest', dict(index=index))
             shown = {place: list(objectives_in(answer)) for place, (status, answer) in found.items() if status == 200}
             return {place: objectives for place, objectives in shown.items() if objectives}
 
@@ -161,22 +157,19 @@ async def server(api_v2_client, api_cookies, tmp_path, monkeypatch):
         operation.state = 'finished'
 
 
-LEGACY = ('legacy', '/api/rest')
-
-
 class TestAnObjectiveIsKept:
 
     async def test_every_field_survives_every_way(self, server):
         sent = objective_with_every_field()
         assert set(sent) >= {'goals', 'limits'} and len(server.saving) >= 3
-        for way in (LEGACY, *server.saving):
+        for way in server.saving:
             await server.before(way)
             assert await server.save(way, copy.deepcopy(sent)) == 200, way
             for after, step in (('save', None), ('file', server.read_files_again), ('restart', server.restart)):
                 if step:
                     await step()
                 wrong, places = await server.wrong(sent)
-                assert wrong == {} and places >= 3, (way, after)
+                assert wrong == {} and places >= 2, (way, after)
 
     async def test_an_operation_uses_and_shows_the_whole_objective(self, server):
         sent = objective_with_every_field()
@@ -201,7 +194,7 @@ class TestAnObjectiveIsKept:
             changed = [dict(below, **{name: value}) for value in JSON_VALUES]
             values += [[value] for value in changed] if isinstance(kept[field], list) else changed
         answers, not_answered = set(), []
-        for way in (LEGACY, *server.saving):
+        for way in server.saving:
             for value in values:
                 await server.before(way, **{name: value for name, value in kept.items() if name != 'id'})
                 status = await server.save(way, dict(copy.deepcopy(kept), **{field: value}))
@@ -245,12 +238,11 @@ class TestLimits:
 
     @pytest.mark.parametrize('limit', LimitsSchema().fields)
     async def test_a_limit_goes_only_when_somebody_says_so(self, server, limit):
-        """Limits that are not named in a request stay in the stored objective, except with PUT of the v2 API: that replaces it."""
+        """Limits that are not named in a request stay in the stored objective, except with PUT: that replaces it."""
         limits = {name: 5 for name in LimitsSchema().fields}
-        for way in (LEGACY, *(way for way in server.saving if way[0] == 'PATCH')):
+        for way in (way for way in server.saving if way[0] == 'PATCH'):
             await server.before(way, limits=limits)
             assert await server.save(way, dict(id=OWN, name='new', goals=[])) == 200
             assert (await server.data_svc.locate('objectives', dict(id=OWN)))[0].limits == limits, way
-        for way in (way for way in server.saving if way[0] == 'PATCH'):
             assert await server.save(way, dict(limits={limit: 6})) == 200
             assert (await server.data_svc.locate('objectives', dict(id=OWN)))[0].limits == {**limits, limit: 6}, way

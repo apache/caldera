@@ -76,7 +76,7 @@ def known_steps():
 
 
 def steps_with_unknown_fields():
-    """Fields that this version does not know, also with the name of something that the legacy API shows of an ability."""
+    """Fields that this version does not know, also with the name of a field of an ability."""
     names = [*sorted(set(AbilitySchema().fields) - set(StepSchema().fields)), 'step', 'id', 'later']
     return [*(dict(ability_id='known', **{name: example(ma.fields.String(), name)}) for name in names),
             dict(ability_id='known', metadata=dict(later=dict(deep=['kept'])))]
@@ -90,12 +90,8 @@ def routes(app):
 
 
 def as_saved(shown):
-    """Read what an answer shows of a profile. The legacy API shows the ability of every step, with a step object beside it."""
-    abilities, objective = set(AbilitySchema().fields), shown.get('objective')
-    steps = [entry.get('step', entry['ability_id']) if isinstance(entry, dict) and abilities <= set(entry) else entry
-             for entry in shown['atomic_ordering']]
-    return dict({name: shown.get(name) for name in KEPT_FIELDS}, atomic_ordering=steps,
-                objective=objective['id'] if isinstance(objective, dict) else objective)
+    """Read what an answer shows of a profile."""
+    return {name: shown.get(name) for name in KEPT_FIELDS}
 
 
 def profiles_in(answer):
@@ -154,10 +150,6 @@ async def server(api_v2_client, api_cookies, tmp_path, monkeypatch):
             for method, path, _ in routes(self.app):
                 if method == 'GET' or (method == 'POST' and '{' in path):
                     found[method, path] = await self.ask(method, path, {} if method == 'POST' else None)
-            for index in data_svc.ram:
-                found['legacy POST', index] = await self.ask('POST', '/api/rest', dict(index=index))
-                found['legacy GET', index] = await self.ask('GET', '/api/%s' % index)
-            found['legacy POST', 'operation_report'] = await self.ask('POST', '/api/rest', dict(index='operation_report', op_id=PROFILE))
             if os.path.exists('data/adversaries/%s.yml' % PROFILE):
                 with open('data/adversaries/%s.yml' % PROFILE) as f:
                     found['file', 'adversaries'] = 200, yaml.safe_load(f)
@@ -175,7 +167,7 @@ def with_phases(profile):
 async def ways_to_save(server, steps, sent=dict, stored=dict):
     """Save the profile in every way that stores one; gives the way and the status of the answer. sent and stored make the form
     of what is saved and of the file that is there before."""
-    profile, legacy = sent(dict(profile_with(steps), adversary_id=PROFILE)), sent(dict(profile_with(steps), id=PROFILE))
+    profile = sent(dict(profile_with(steps), adversary_id=PROFILE))
 
     async def before(*old_steps):
         await server.data_svc.remove('adversaries', dict(adversary_id=PROFILE))
@@ -190,16 +182,9 @@ async def ways_to_save(server, steps, sent=dict, stored=dict):
         if schema and method != 'DELETE' and isinstance(schema, AdversarySchema):
             await before(*(() if method == 'POST' else ('known',)))
             yield (method, path), (await server.ask(method, path, profile))[0]
-    for way, body in (('one', legacy), ('bulk', dict(bulk=[legacy]))):
-        await before('known')
-        yield ('legacy PUT', way), (await server.ask('PUT', '/api/rest', dict(body, index='adversaries')))[0]
-    await before(*steps)
-    shown = (await server.ask('POST', '/api/rest', dict(index='adversaries', adversary_id=PROFILE)))[1][0]['atomic_ordering']
-    yield ('legacy PUT', 'as shown'), (await server.ask('PUT', '/api/rest', dict(
-        profile_with(shown), index='adversaries', id=PROFILE)))[0]
     await before()
     with open('data/adversaries/%s.yml' % PROFILE, 'w') as f:
-        yaml.safe_dump(legacy, f, sort_keys=False)
+        yaml.safe_dump(sent(dict(profile_with(steps), id=PROFILE)), f, sort_keys=False)
     await server.load_files()
     yield ('file', 'load'), 200
     await server.restart()
@@ -215,10 +200,6 @@ async def ways_to_start(server):
         if schema and method != 'DELETE' and not isinstance(schema, AdversarySchema) and 'atomic_ordering' in {
                 name for names in field_names(schema) for name in names}:
             yield (method, path), (await server.ask(method, path, bodies[type(schema).__name__]))[0]
-    legacy = dict(name='legacy', adversary_id=PROFILE, planner='able', source='basic', group='nobody', state='finished')
-    yield ('legacy PUT', 'operations'), (await server.ask('PUT', '/api/rest', dict(legacy, index='operations')))[0]
-    yield ('legacy PUT', 'schedule'), (await server.ask('PUT', '/api/rest', dict(
-        index='schedule', operation=legacy, schedule=dict(hour=1, minute=0))))[0]
     await server.restart()
     yield ('state', 'restore'), 200
 
@@ -229,14 +210,11 @@ class TestProfileStepsAreKept:
     async def test_every_field_survives_every_way(self, server):
         steps = known_steps()
         assert len(list(field_names(StepSchema()))) >= 7
-        # The legacy API has always read a dictionary with nothing but an id as that id.
-        only_ids = ['known' if step == dict(ability_id='known') else step for step in steps]
         saved, places = {}, set()
         async for way, status in ways_to_save(server, steps):
             shown = await server.shown()
             places |= set(shown)
-            expected = profile_with(only_ids if way in (('legacy PUT', 'one'), ('legacy PUT', 'bulk')) else steps)
-            saved[way] = [status, *(place for place, profiles in shown.items() if any(profile != expected for profile in profiles))]
+            saved[way] = [status, *(place for place, profiles in shown.items() if any(profile != profile_with(steps) for profile in profiles))]
         assert saved == {way: [200] for way in saved}
         started = {}
         async for way, status in ways_to_start(server):
@@ -244,7 +222,7 @@ class TestProfileStepsAreKept:
             places |= set(shown)
             started[way] = [status, *(place for place, profiles in shown.items() if any(profile != profile_with(steps) for profile in profiles))]
         assert started == {way: [200] for way in started}
-        assert len(saved) >= 8 and len(started) >= 6 and len(places) >= 16, (list(saved), list(started), sorted(places))
+        assert len(saved) >= 5 and len(started) >= 4 and len(places) >= 9, (list(saved), list(started), sorted(places))
 
     async def test_a_field_that_this_version_does_not_know_is_kept_and_not_run(self, server):
         steps = steps_with_unknown_fields()
@@ -258,12 +236,12 @@ class TestProfileStepsAreKept:
     @pytest.mark.parametrize('sent, stored', [(with_phases, dict), (dict, with_phases), (with_phases, with_phases)])
     async def test_steps_can_have_their_old_name(self, server, sent, stored):
         """PATCH does not know the old name yet: it leaves the steps as they were, and refuses new ones for a file with the old name."""
-        steps, saved = known_steps()[:-1], {}  # the last one is a short form that the older API reads in another way
+        steps, saved = known_steps(), {}
         async for way, status in ways_to_save(server, steps, sent, stored):
             shown = await server.shown()
             saved[way] = [status, *(place for place, profiles in shown.items() if profiles != [profile_with(steps)])]
         assert {way for way in saved if saved[way] != [200]} == {way for way in saved if way[0] == 'PATCH'}, saved
-        assert len(saved) >= 8
+        assert len(saved) >= 5
 
     async def test_every_shipped_profile_comes_back_as_it_was_written(self, server):
         paths = sorted([*ROOT.glob('data/adversaries/*.yml'), *ROOT.glob('plugins/*/data/adversaries/**/*.yml')])
@@ -280,12 +258,9 @@ class TestProfileStepsAreKept:
                     yaml.safe_dump(written, f)
                 await server.load_files()
                 url = '/api/v2/adversaries/%s' % profile_id
-                for way in ('load', 'PUT', 'PATCH', 'legacy PUT'):
+                for way in ('load', 'PUT', 'PATCH'):
                     status, whole = await server.ask('GET', url)
-                    if way == 'legacy PUT':
-                        shown = (await server.ask('POST', '/api/rest', dict(index='adversaries', adversary_id=profile_id)))[1][0]
-                        status, _ = await server.ask('PUT', '/api/rest', dict(shown, index='adversaries', id=profile_id, objective=whole['objective']))
-                    elif way != 'load':
+                    if way != 'load':
                         status, _ = await server.ask(way, url, whole)
                     after = (await server.ask('GET', url))[1]
                     wrong += [(path.name, way, status, name) for name in KEPT_FIELDS

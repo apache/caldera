@@ -15,13 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Tests for the ids of legacy saves and deletes (PUT and DELETE /api/rest for abilities, adversaries, sources and
-objectives).
+"""Tests for the ids of saves and deletes of the rest service (abilities, adversaries, sources and objectives).
 An object's id is also its file name, so a legacy save accepts letters, digits, '-' and '_' only and answers 400
 for any other id before anything is written. Saves and deletes use only the files of the object's own type."""
 import os
 import uuid
-from http import HTTPStatus
 
 import pytest
 from aiohttp import web
@@ -32,7 +30,6 @@ from app.objects.c_operation import Operation
 from app.objects.c_source import Source
 from app.objects.secondclass.c_goal import Goal
 from app.service.rest_svc import RestService
-from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import MAX_NAME_BYTES
 
@@ -175,15 +172,6 @@ async def test_ability_save_refuses_an_id_with_other_characters(rest):
     assert os.path.exists(accepted)
     assert await data_svc.locate('abilities', match=dict(ability_id=stem))
     await data_svc.remove('abilities', dict(ability_id=stem))
-
-
-async def test_legacy_put_of_an_ability_with_another_id_answers_400(api_v2_client):
-    stem = 'zz_%s' % uuid.uuid4().hex[:8]
-    for refused in ('%s.yml' % stem, '%s\n' % stem):
-        resp = await api_v2_client.put('/api/rest', headers={'KEY': 'ADMIN123'},
-                                       json=dict(index='abilities', **_ability(refused)))
-        assert resp.status == HTTPStatus.BAD_REQUEST
-        assert not await BaseService.get_service('data_svc').locate('abilities', match=dict(ability_id=refused))
 
 
 async def test_ability_save_refuses_a_tactic_that_ends_in_a_newline(rest):

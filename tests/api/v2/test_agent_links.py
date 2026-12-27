@@ -78,7 +78,7 @@ def routes_below_agents(server):
 
 
 def give_link(server, team, link_id, **values):
-    """The agent of a team has a command, as if it got it from the old API or from v2."""
+    """The agent of a team has a command that somebody gave it without an operation."""
     link = server.make_link(link_id, team)
     link.access = Access[team.upper()]
     for name, value in values.items():
@@ -190,21 +190,6 @@ class TestGiveACommand:
             assert not await agents.services['knowledge_svc'].get_facts(criteria=dict(trait='a.b'))
         facts = [Fact(trait='a.b', value=value) for value in ('one', 'two')]
         assert len(await agent.task([ability], 'base64', facts)) == 2 - len(refused), 'Who asks for no reasons gets the others, as at the first call of an agent.'
-
-    async def test_the_old_api_does_the_same(self, agents):
-        """Both ways of giving a command: the same links, facts and result."""
-        body, given = dict(ability_id=NAME, obfuscator='base64', facts=[dict(trait='a.b', value='one')]), []
-        agent, facts = agents.get('agents', 'red'), agents.services['knowledge_svc']
-        for method, path, more in (('POST', '/api/rest', dict(index='task', paw='red')), ('POST', AGENT.format(paw='red') + '/links', {})):
-            agent.links.clear()
-            await facts.delete_fact(criteria=dict(trait='a.b'))
-            status, answer = await agents.request(method, path, json=dict(body, **more))
-            link, = agent.links
-            shown = json.loads(json.dumps(link.display).replace(link.id, '<id>').replace(str(link.unique), '<id>'))
-            shown.pop('decide')
-            kept = [(fact.trait, fact.value, fact.source, fact.access) for fact in await facts.get_facts(criteria=dict(trait='a.b'))]
-            given.append((status, len(answer), answer[0]['id'] == link.id, shown, kept))
-        assert given[0] == given[1] and given[0][4] == [('a.b', 'one', 'red', Access.RED)]
 
     async def test_it_is_given_or_the_answer_says_why_not(self, agents):
         """Each combination of the conditions, with every obfuscator that Caldera has and with two that cannot be used. The agent

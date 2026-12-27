@@ -23,7 +23,6 @@ ask for are all that the test has put on the disk, each folder joined with each 
 
 import os
 import re
-from base64 import b64encode
 from pathlib import Path
 from urllib.parse import quote
 
@@ -66,11 +65,8 @@ def _use(folder, spelling, monkeypatch):
 
 async def _download(client, route, path):
     """What the route hands out for this path, None if it refuses: one answer for each way to write the path in the address."""
-    if PARAMETER.search(route):
-        name = quote(os.path.relpath(path, BaseWorld.get_config('exfil_dir')), safe='/')
-        addresses = [URL(PARAMETER.sub(name.replace(*change), route), encoded=True) for change in (('/', '%2F'), ('.', '%2e'))]
-    else:
-        addresses = [URL(route) % dict(file=b64encode(path.encode()).decode())]
+    name = quote(os.path.relpath(path, BaseWorld.get_config('exfil_dir')), safe='/')
+    addresses = [URL(PARAMETER.sub(name.replace(*change), route), encoded=True) for change in (('/', '%2F'), ('.', '%2e'))]
     answers = set()
     for address in addresses:
         async with client.get(address, allow_redirects=False) as response:
@@ -84,7 +80,7 @@ async def _routes(client, folder):
     paths = {route.resource.canonical for app in (client.app, *client.app._subapps) for route in app.router.routes()
              if route.method in ('GET', '*') and route.resource}
     assert len(paths) >= 50
-    return [route for route in sorted(paths) if len(PARAMETER.findall(route)) <= 1 and await _download(client, route, path) == {Path(path).read_text()}]
+    return [route for route in sorted(paths) if len(PARAMETER.findall(route)) == 1 and await _download(client, route, path) == {Path(path).read_text()}]
 
 
 def _walk(files, *folders):
@@ -97,11 +93,10 @@ def _walk(files, *folders):
 async def test_listed_files_can_be_downloaded(api_v2_client, folder, spelling, monkeypatch):
     _use(folder, SPELLINGS['plain'], monkeypatch)
     routes = await _routes(api_v2_client, folder)
-    assert len(routes) >= 2  # as many as today
+    assert routes
     setting = _use(folder, spelling, monkeypatch)
-    old = dict(_walk(await (await api_v2_client.post('/api/rest', json=dict(index='exfil_files'))).json()))
     listed = dict(_walk(await (await api_v2_client.get('/api/v2/exfil_files')).json()))
-    assert listed == {path: os.path.relpath(path, setting) for path in old}
+    assert listed == {path: os.path.relpath(path, setting) for path in listed}
     assert {os.path.realpath(path) for path in listed} == {
         os.path.realpath(path) for path in (folder / 'exfil').rglob('*') if path.is_file()}
 

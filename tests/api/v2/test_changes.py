@@ -17,24 +17,21 @@
 
 """A page that takes over the changes from /api/v2/changes shows what it would show after loading everything again.
 
-The routes, the legacy requests, the objects and their attributes are found in the app, so a new one is tested without a
-change here. REQUESTS and LEGACY_REQUESTS hold valid bodies, which the app cannot tell, and the tables of exemptions what is not sent and why.
+The routes, the objects and their attributes are found in the app, so a new one is tested without a change here. REQUESTS holds
+valid bodies, which the app cannot tell, and EXEMPT what is not sent and why.
 """
 
 import asyncio
-import inspect
 import json
 import re
 import time
 from datetime import datetime, timedelta
-from pathlib import Path
 from unittest import mock
 
 import marshmallow as ma
 import pytest
 from aiohttp import FormData
 
-from app.api.rest_api import RestApi
 from app.api.v2 import make_app
 from app.api.v2.handlers import changes_api
 from app.api.v2.managers import changes_api_manager
@@ -115,34 +112,6 @@ EXEMPT = {
     'PATCH /plugins/{name}': 'an operation or an agent shows no plugin',
     'POST /plugins/{name}/reload': 'an operation or an agent shows no plugin',
 }
-LEGACY_REQUESTS = {
-    'DELETE agents': dict(paw=TEAM),
-    'DELETE operations': dict(id=TEAM),
-    'DELETE abilities': dict(ability_id=NAME),
-    'DELETE adversaries': dict(adversary_id=NAME),
-    'PUT adversaries': dict(id=NAME, name='new', description='new', atomic_ordering=[dict(id=NAME)]),
-    'PUT abilities': dict(id=NAME, name='new', tactic='discovery', technique=dict(attack_id='T1', name='new'),
-                          platforms=dict(linux=dict(sh=dict(command='id')))),
-    'PUT sources': SOURCE,
-    'PUT objectives': dict(OBJECTIVE, id=NAME),
-    'PUT planners': dict(name=NAME, stopping_conditions=[FACT]),
-    'PUT agents': dict(paw=TEAM, group='new'),
-    'PUT chain': dict(link_id=TEAM, status=-2),
-    'PUT operations': dict(name='new', planner=NAME, source=NAME, group=TEAM),
-    'PUT schedule': dict(schedule=dict(hour=1, minute=1), operation=dict(name='new', planner=NAME, source=NAME)),
-    'PUT link': dict(id='potential-' + TEAM, paw=TEAM, command='aWQ=', ability=dict(ability_id=NAME), executor=EXECUTOR),
-    'PUT manual_command': dict(operation=TEAM, agent=TEAM, executor='sh', command='id'),
-    'POST operation': dict(op_id=TEAM, state='paused'),
-}
-LEGACY_EXEMPT = {
-    'POST agent_configuration': 'only reads',
-    'POST contact': 'only reads',
-    'POST exfil_files': 'only reads',
-    'POST link': 'only reads',
-    'POST operation_report': 'only reads',
-    'POST result': 'only reads',
-    'POST task': 'gives a command to an agent without an operation, which no answer about changes shows',
-}
 LISTS_BY_HAND = {
     'Planner.stopping_conditions': 'a person writes a few into a file',
     'Planner.ignore_enforcement_modules': 'a person writes a few into a file',
@@ -156,12 +125,6 @@ def changing_routes():
             if route.method not in ('GET', 'HEAD')}
 
 
-def legacy_requests():
-    """What the legacy API can do, from the table in its code."""
-    groups = re.findall(r'(DELETE|PUT|POST)=dict\((.*?)\n {16}\)', Path(inspect.getfile(RestApi)).read_text(), flags=re.DOTALL)
-    return {'%s %s' % (method, name) for method, table in groups for name in re.findall(r'(\w+)=lambda d', table)}
-
-
 def path_of(route):
     """The path with the id of a team for what belongs to one, else the name of everything."""
     kind = route.split('/')[1]
@@ -169,14 +132,12 @@ def path_of(route):
 
 
 async def send(server, request_line):
-    method, target = request_line.split()
+    method = request_line.split()[0]
     if request_line in FILES:
         form = FormData()
         form.add_field('file', FILES[request_line], filename='new.yml')
         return await server.request(method, path_of(request_line), data=form)
-    if request_line in REQUESTS:
-        return await server.request(method, path_of(request_line), json=REQUESTS[request_line])
-    return await server.request(method, '/api/rest', json=dict(LEGACY_REQUESTS[request_line], index=target))
+    return await server.request(method, path_of(request_line), json=REQUESTS[request_line])
 
 
 async def read_below(server):
@@ -231,14 +192,13 @@ class TestEveryChange:
     def test_tables_match_the_app(self):
         assert set(REQUESTS) | set(EXEMPT) == changing_routes()
         assert set(REQUESTS).isdisjoint(EXEMPT)
-        assert set(LEGACY_REQUESTS) | set(LEGACY_EXEMPT) == legacy_requests()
-        assert len(REQUESTS) >= 39 and len(LEGACY_REQUESTS) >= 16
+        assert len(REQUESTS) >= 39
 
     async def test_requests(self, patient_server):
         """Each request in a server of its own. What it changes on a page of the operation or in the lists is announced. An operation has
         its own copies of its profile, planner and fact source: a request that changes a stored one changes nothing on these pages."""
         changing, wrong = set(), []
-        for request_line in (*REQUESTS, *LEGACY_REQUESTS):
+        for request_line in REQUESTS:
             server = await patient_server()
             pages, below = [await make_page(server), await make_page(server, operation=None)], await read_below(server)
             status, answer = await send(server, request_line)
@@ -250,7 +210,7 @@ class TestEveryChange:
                     if not await is_told(page) or page.shown != shown or page.loaded > 1 or is_below_old and TEAM in shown['operations'] and not page.is_below_old:
                         wrong.append((request_line, page.operation))
         assert wrong == []
-        assert len(changing) >= 21, changing
+        assert len(changing) >= 13, changing
 
     async def test_attributes(self, patient_server):
         """Each attribute of an operation, a link, an agent, a profile, a fact source and an objective, and of the objects that

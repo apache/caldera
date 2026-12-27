@@ -55,7 +55,7 @@ async def test_a_fresh_start_removes_what_is_left(api_v2_client, tmp_path, monke
         form, left = FormData(), {}
         form.add_field('file', FILE, filename='sent.yml')
         with mock.patch('builtins.open', watched(builtins.open)), mock.patch.multiple(os, replace=watched(os.replace), rename=watched(os.rename)):
-            await api_v2_client.request(method, re.sub(r'{[^}]*}', 'sent', path), data=form, headers={'KEY': 'ADMIN123', 'Directory': 'payloads'})
+            await api_v2_client.request(method, re.sub(r'{[^}]*}', 'sent', path), data=form, headers={'KEY': 'ADMIN123'})
         left = {name: is_dir for name, is_dir in left.items() if name not in shipped and not name.startswith(DATA_BACKUP_DIR)}
         for name, is_dir in sorted(left.items()):  # the server ends, and all of it is still there
             if is_dir:
@@ -70,4 +70,4 @@ async def test_a_fresh_start_removes_what_is_left(api_v2_client, tmp_path, monke
         if left:
             found[method, path] = left
     assert problems == []
-    assert len(found) >= 3 and len([left for left in found.values() if any('/.' in name for name in left)]) >= 2, found
+    assert len(found) >= 2 and all(any('/.' in name for name in left) for left in found.values()), found

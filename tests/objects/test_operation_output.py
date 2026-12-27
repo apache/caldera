@@ -129,7 +129,7 @@ async def _report(operation, link, name):
 
 
 async def _results(operation, link):
-    """The result of a link from the old and the new API."""
+    """The result of a link from the rest service, which plugins ask, and from /api/v2."""
     services = BaseService.get_services()
     return [(await services['rest_svc'].display_result(dict(link_id=link.id)))['output'],
             (await OperationApiManager(services).get_operation_link_result(

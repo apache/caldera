@@ -70,7 +70,6 @@ ERRORS = [RuntimeError('what the plugin says'), TimeoutError(), asyncio.Cancelle
 
 # Functions of core that load a module by its name, or call something out of a table, but not while an operation runs.
 NOT_WHILE_RUNNING = {
-    'api/rest_api.py:rest_core': 'the table has methods of core',
     'api/v2/managers/config_api_manager.py:_check_main_config_value': 'the table has functions of core',
     'api/v2/managers/fact_api_manager.py:_convert_fact_values': 'the table has fields of core',
     'api/v2/managers/fact_api_manager.py:filter_relationship_updates': 'the table has fields of core',

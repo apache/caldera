@@ -66,7 +66,6 @@ class Case:
     :param moved: {path of a value in the old result: its path in the new one}
     :param different: {pattern of paths in the new result: why they are not as before}. See old_api.compare()
     :param ends: Why no request of /api/v2 itself does it
-    :param gone: The old API of release 5.3.0 could do it, the one of today cannot
     """
 
     old: Request
@@ -74,7 +73,6 @@ class Case:
     moved: dict = field(default_factory=dict)
     different: dict = field(default_factory=dict)
     ends: str = ''
-    gone: bool = False
     first: Request | None = None
 
 
@@ -195,7 +193,7 @@ CASES = {
         (v2('PATCH', '/config/agents', dict(TIMES, untrusted_timer=80, implant_name='new', bootstrap_abilities=[NAME], deadman_abilities=[NAME, 'of the team'])),)),
     'change a setting of the server': Case(
         old('POST', 'configuration', prop='ability_refresh', value='30'), (v2('PATCH', '/config/main', dict(prop='ability_refresh', value='30')),),
-        different={'answer': 'v2 shows fewer settings', 'settings/main/ability_refresh': 'v2 makes a number of it'}, gone=True),
+        different={'answer': 'v2 shows fewer settings', 'settings/main/ability_refresh': 'v2 makes a number of it'}),
 
     'start an operation': Case(
         old('PUT', 'operations', **OLD_RUN), (v2('POST', '/operations', V2_RUN),), one(NEW_ID),

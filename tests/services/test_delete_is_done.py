@@ -17,10 +17,8 @@
 """An answer to a delete says that it is done only if it is. If a file could not be removed, the same request can be sent
 again, until it is.
 
-The requests that delete something by its id are found by sending them, to the old API for each kind of object and to the
-new API for each route. A new kind needs a line in KINDS."""
+The requests that delete something by its id are found by sending one to each route. A new kind needs a line in KINDS."""
 
-import json
 import os
 from pathlib import Path
 
@@ -78,31 +76,26 @@ def _left(kind):
     return {str(path) for path in Path('data').rglob('*%s*' % ID)} | {kind for obj in objects if getattr(obj, KINDS[kind][0]) == ID}
 
 
-async def _delete(client, api, kind):
+async def _delete(client, kind):
     """The status and text of the answer"""
-    if api == 'old':
-        request = client.delete('/api/rest', json={'index': kind, KINDS[kind][0]: ID})
-    else:
-        request = client.delete('/api/v2/%s/%s' % (kind, ID))
-    async with request as answer:
+    async with client.delete('/api/v2/%s/%s' % (kind, ID)) as answer:
         return answer.status, await answer.text()
 
 
 async def _deletes(client):
-    """(which API, kind) -> what a delete that works leaves"""
-    new = {route.resource.canonical.split('/')[3] for route in client.app.router.routes()
-           if route.method == 'DELETE' and '{' in route.resource.canonical}
-    assert new <= set(KINDS)
+    """kind -> what a delete that works leaves"""
+    kinds = {route.resource.canonical.split('/')[3] for route in client.app.router.routes()
+             if route.method == 'DELETE' and '{' in route.resource.canonical}
+    assert kinds == set(KINDS)
     found = {}
-    for api, kinds in (('old', KINDS), ('new', sorted(new))):
-        for kind in kinds:
-            await _make(kind)
-            before = _left(kind)
-            assert len(before) == len(KINDS[kind][2]) + bool(KINDS[kind][1])
-            await _delete(client, api, kind)
-            if _left(kind) != before:
-                found[api, kind] = _left(kind)
-            await _clean_up(kind)
+    for kind in sorted(kinds):
+        await _make(kind)
+        before = _left(kind)
+        assert len(before) == len(KINDS[kind][2]) + bool(KINDS[kind][1])
+        await _delete(client, kind)
+        assert _left(kind) != before
+        found[kind] = _left(kind)
+        await _clean_up(kind)
     return found
 
 
@@ -116,9 +109,8 @@ async def _clean_up(kind):
 @pytest.mark.skipif(os.geteuid() == 0, reason='root may remove every file')
 async def test_a_delete_is_done_when_the_answer_says_so(web_client):
     deletes = await _deletes(web_client)
-    assert len(deletes) >= 11 and {('old', kind) for kind in ('abilities', 'adversaries', 'agents', 'operations')} <= set(deletes)
     wrong, tried = [], 0  # what a delete leaves on purpose is not tried
-    for (api, kind), rest in deletes.items():
+    for kind, rest in deletes.items():
         for file in KINDS[kind][2]:
             if str(Path('data', file)) in rest:
                 continue
@@ -126,43 +118,42 @@ async def test_a_delete_is_done_when_the_answer_says_so(web_client):
             folder = Path('data', file).parent
             folder.chmod(0o555)
             try:
-                answers = [await _delete(web_client, api, kind) for _ in range(3)]
+                answers = [await _delete(web_client, kind) for _ in range(3)]
             finally:
                 folder.chmod(0o755)
             tried += 1
             assert str(Path('data', file)) in _left(kind)
             if any(status < 300 or status == 404 for status, _ in answers):
-                wrong.append((api, kind, file, answers))
-            status, text = await _delete(web_client, api, kind)
+                wrong.append((kind, file, answers))
+            status, text = await _delete(web_client, kind)
             if status >= 300 or _left(kind) != rest:
-                wrong.append((api, kind, 'again', status, text, _left(kind)))
+                wrong.append((kind, 'again', status, text, _left(kind)))
             await _clean_up(kind)
     assert wrong == []
-    assert tried >= 10
+    assert tried >= 6
 
 
 async def test_every_file_of_the_object_goes(web_client):
     """An update by hand can leave a second file with the same id, and each start loads both. The file in `data` of a kind is
     the example: the objects of a plugin are in folders too."""
     tried = []
-    for api, kind in await _deletes(web_client):
-        if api == 'new' and KINDS[kind][1] and '%s/%s.yml' % (kind, ID) in KINDS[kind][2]:
+    for kind in await _deletes(web_client):
+        if KINDS[kind][1] and '%s/%s.yml' % (kind, ID) in KINDS[kind][2]:
             await _make(kind)
             second = Path('data', kind, 'second', ID + '.yml')
             second.parent.mkdir()
             second.write_text('text')
-            status, text = await _delete(web_client, api, kind)
+            status, text = await _delete(web_client, kind)
             assert status < 300 and not _left(kind), (kind, text)
             tried.append(kind)
     assert len(tried) >= 3
 
 
 async def test_a_file_that_is_gone_already_does_not_stop_a_delete(web_client):
-    for api, kind in await _deletes(web_client):
+    for kind in await _deletes(web_client):
         if KINDS[kind][1]:
             await _make(kind)
             for file in KINDS[kind][2]:
                 Path('data', file).unlink()
-            status, text = await _delete(web_client, api, kind)
-            assert status < 300 and not _left(kind), (api, kind, text)
-            assert api == 'new' or 'completed' in json.loads(text)
+            status, text = await _delete(web_client, kind)
+            assert status < 300 and not _left(kind), (kind, text)

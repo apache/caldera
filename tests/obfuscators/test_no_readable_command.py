@@ -74,7 +74,6 @@ MAKERS = {
     ('app/service/rest_svc.py', 'add_manual_command'): 'a user has typed it',
     ('app/api/v2/managers/operation_api_manager.py', 'create_potential_link'): '_hide_command() hides it, unless a user has typed it',
     ('app/api/v2/managers/agent_api_manager.py', '_explain_refusal'): 'only to see whether there is one, no agent gets it',
-    ('app/api/rest_api.py', 'rest_core'): 'comes from the list of possible steps, which are hidden',
 }
 PLUGINS = re.findall(r'path = (plugins/\S+)', (ROOT / '.gitmodules').read_text())
 FOUND_TODAY = dict(core=(2, 2, 9), plugins=(6, 6, 15))  # classes, modules that are added, shells: without and with all plugins of Caldera

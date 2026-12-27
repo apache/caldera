@@ -16,7 +16,6 @@
 # under the License.
 
 import asyncio
-import base64
 import gc
 import marshmallow as ma
 import os
@@ -24,9 +23,8 @@ import uuid
 import pytest
 
 from aiohttp import web
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-from app.api.rest_api import RestApi
 from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
 from app.objects.c_adversary import Adversary
@@ -876,129 +874,3 @@ class TestRestSvc:
         )
         assert 'subdir' in result[agent_paw]
         assert 'exfil.txt' in result[agent_paw]['subdir']
-
-    def test_is_in_exfil_dir_rejects_sibling_directory(self, event_loop, rest_svc, tmp_path):
-        """Regression test for #3155: RestApi.download_exfil_file must return HTTPNotFound
-        for a path that starts with exfil_dir as a prefix but is actually a sibling directory
-        (e.g. caldera2/somefile when exfil_dir is caldera).
-
-        This test exercises the production is_in_exfil_dir nested function inside
-        RestApi.download_exfil_file rather than re-implementing the logic locally, so the
-        test will fail if that production check is removed or broken.
-        """
-        BaseWorld.apply_config(name='main', config={
-            'app.contact.http': '0.0.0.0',
-            'plugins': [],
-            'crypt_salt': 'BLAH',
-            'api_key': 'ADMIN123',
-            'encryption_key': 'ADMIN123',
-            'exfil_dir': str(tmp_path / 'caldera'),
-        })
-        for name in ('caldera', 'caldera2'):
-            (tmp_path / name).mkdir()
-            (tmp_path / name / 'somefile').write_bytes(b'data')
-        (tmp_path / 'calderaevil').write_bytes(b'data')
-
-        # Build a minimal RestApi instance with mocked services
-        mock_auth_svc = MagicMock()
-        mock_auth_svc.check_permissions = AsyncMock(return_value=None)
-        mock_file_svc = MagicMock()
-        mock_file_svc.read_file = AsyncMock(return_value=('somefile', b'data'))
-
-        services = {
-            'data_svc': MagicMock(),
-            'app_svc': MagicMock(),
-            'auth_svc': mock_auth_svc,
-            'file_svc': mock_file_svc,
-            'rest_svc': MagicMock(),
-        }
-        rest_api = RestApi.__new__(RestApi)
-        rest_api.log = MagicMock()
-        rest_api.data_svc = services['data_svc']
-        rest_api.app_svc = services['app_svc']
-        rest_api.auth_svc = mock_auth_svc
-        rest_api.file_svc = mock_file_svc
-        rest_api.rest_svc = services['rest_svc']
-
-        def make_request(file_path):
-            """Return a mock aiohttp Request with the given file path base64-encoded."""
-            encoded = base64.b64encode(file_path.encode()).decode()
-            req = MagicMock()
-            req.query = {'file': encoded}
-            # Simulate a real aiohttp Request so check_authorization passes the type check
-            from aiohttp.web_request import Request
-            req.__class__ = Request
-            return req
-
-        # Sibling directory caldera2 must be rejected (HTTPNotFound)
-        sibling_request = make_request(str(tmp_path / 'caldera2' / 'somefile'))
-        sibling_response = event_loop.run_until_complete(
-            rest_api.download_exfil_file(sibling_request)
-        )
-        assert sibling_response.status == 404, (
-            "Sibling directory caldera2 must be rejected with 404, got %s" % sibling_response.status
-        )
-
-        # Path calderaevil must also be rejected (starts-with prefix match must require sep)
-        prefix_request = make_request(str(tmp_path / 'calderaevil'))
-        prefix_response = event_loop.run_until_complete(
-            rest_api.download_exfil_file(prefix_request)
-        )
-        assert prefix_response.status == 404, (
-            "Sibling path calderaevil must be rejected with 404, got %s" % prefix_response.status
-        )
-
-        # A legitimate path inside exfil_dir must be accepted (file_svc.read_file is called)
-        good_request = make_request(str(tmp_path / 'caldera' / 'somefile'))
-        event_loop.run_until_complete(rest_api.download_exfil_file(good_request))
-        mock_file_svc.read_file.assert_called_once()
-
-    def test_is_in_exfil_dir_fails_closed_when_exfil_dir_empty(self, event_loop, rest_svc):
-        """An empty exfil_dir names no directory, so no file is inside it and a download
-        is refused with 404.
-        """
-        BaseWorld.apply_config(name='main', config={
-            'app.contact.http': '0.0.0.0',
-            'plugins': [],
-            'crypt_salt': 'BLAH',
-            'api_key': 'ADMIN123',
-            'encryption_key': 'ADMIN123',
-            'exfil_dir': '',
-        })
-
-        mock_auth_svc = MagicMock()
-        mock_auth_svc.check_permissions = AsyncMock(return_value=None)
-        mock_file_svc = MagicMock()
-        mock_file_svc.read_file = AsyncMock(return_value=('outside-exfil-dir.txt', b'file contents'))
-
-        services = {
-            'data_svc': MagicMock(),
-            'app_svc': MagicMock(),
-            'auth_svc': mock_auth_svc,
-            'file_svc': mock_file_svc,
-            'rest_svc': MagicMock(),
-        }
-        rest_api = RestApi.__new__(RestApi)
-        rest_api.log = MagicMock()
-        rest_api.data_svc = services['data_svc']
-        rest_api.app_svc = services['app_svc']
-        rest_api.auth_svc = mock_auth_svc
-        rest_api.file_svc = mock_file_svc
-        rest_api.rest_svc = services['rest_svc']
-
-        def make_request(file_path):
-            encoded = base64.b64encode(file_path.encode()).decode()
-            req = MagicMock()
-            req.query = {'file': encoded}
-            from aiohttp.web_request import Request
-            req.__class__ = Request
-            return req
-
-        response = event_loop.run_until_complete(
-            rest_api.download_exfil_file(make_request('/var/tmp/outside-exfil-dir.txt'))
-        )
-        assert response.status == 404, (
-            "A path outside the exfil directory is refused with 404 when exfil_dir is empty, "
-            "got %s" % response.status
-        )
-        mock_file_svc.read_file.assert_not_called()

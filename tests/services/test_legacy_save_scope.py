@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Tests for legacy saves (PUT /api/rest: RestService.persist_ability, persist_adversary, persist_source,
+"""Tests for saves of the rest service (persist_ability, persist_adversary, persist_source,
 persist_objective) of an object that is already stored: the stored object must match the caller's access, or the
-request answers 403 before anything changes in memory or on disk. In-process callers pass their access as a list
+caller is refused before anything changes in memory or on disk. In-process callers pass their access as a list
 (an operation saving its own source, the gameboard and compass plugins); that form keeps working."""
 import glob
 import os

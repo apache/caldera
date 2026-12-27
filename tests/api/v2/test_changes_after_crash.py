@@ -19,8 +19,8 @@
 after the answer. If the state cannot be saved, the answer is the same and the log has the error. Requests of senders
 that the server does not know save nothing, and new agents still get their first commands.
 
-The routes that delete come from the app, and for the legacy API from the kinds of objects that are stored. The routes that
-make or change an operation, a schedule or a command come from the app too; CHANGES and LEGACY_CHANGES say what to send.
+The routes that delete, and those that make or change an operation, a schedule or a command, come from the app. CHANGES says what
+to send.
 """
 
 import json
@@ -84,14 +84,6 @@ CHANGES = {
     'PUT /schedules/{id}': dict(schedule='1 1 1 1 *', task=dict(
         name='changed', planner=dict(id=NAME), adversary=dict(adversary_id=NAME), source=dict(id=NAME))),
 }
-LEGACY_CHANGES = {
-    'POST operation': dict(op_id=NAME, state='paused'),
-    'PUT chain': dict(link_id=NAME, status=-2),
-    'PUT operations': dict(name='added', planner=NAME, source=NAME, state='paused'),
-    'PUT link': dict(id=NAME, paw=NAME, command='aWQ=', ability=dict(ability_id=NAME), executor=dict(name='sh', platform='linux')),
-    'PUT manual_command': dict(operation=NAME, agent=NAME, executor='sh', command='id'),
-    'PUT schedule': dict(schedule=dict(hour=1, minute=1), operation=dict(name='added', planner=NAME, source=NAME)),
-}
 
 
 def _routes(methods, folders=None):
@@ -110,7 +102,7 @@ class _NoServices(dict):
 
 
 class Server:
-    """Both APIs, with one object of each kind that a user can delete, in the current folder."""
+    """The API, with one object of each kind that a user can delete, in the current folder."""
 
     def _start_services(self):
         AppService(web.Application())
@@ -162,28 +154,19 @@ class Server:
         for folder in ('abilities', 'adversaries', 'sources', 'payloads'):
             Path('data', folder, NAME + ('' if folder == 'payloads' else '.yml')).write_text('')
 
-    async def request(self, method, path, body, refused=None):
+    async def request(self, method, path, body):
         async with self.client.request(method, path, json=body) as response:
-            assert response.status < 300 or response.status == refused, await response.text()
+            assert response.status < 300, await response.text()
 
     async def change(self, request_line):
-        """Sends one of CHANGES or LEGACY_CHANGES."""
-        method, target = request_line.split()
-        if request_line in CHANGES:
-            await self.request(method, _path(target), CHANGES[request_line])
-        else:
-            await self.request(method, '/api/rest', dict(LEGACY_CHANGES[request_line], index=target))
+        """Sends one of CHANGES."""
+        method, path = request_line.split()
+        await self.request(method, _path(path), CHANGES[request_line])
 
     async def delete(self, route):
         """Sends a request that deletes to a route of the v2 API."""
         method, path = route.split()
         await self.request(method, _path(path), None if '{' in path else dict(edge=NAME) if 'relationships' in path else dict(trait=NAME))
-
-    async def delete_legacy(self):
-        """The same request for each kind. Kinds that this API cannot delete stay."""
-        ids = dict(abilities='ability_id', adversaries='adversary_id', agents='paw')
-        for kind in self.services['data_svc'].schema:
-            await self.request('DELETE', '/api/rest', {'index': kind, ids.get(kind, 'id'): NAME}, refused=400)
 
     async def crash(self):
         """What a new process finds. Nothing is saved before."""
@@ -243,18 +226,12 @@ class TestDeleted:
         deleted, back = await _deleted(server)
         assert deleted and not back
 
-    async def test_legacy(self, server):
-        server.before = await server.stored()
-        await server.delete_legacy()
-        deleted, back = await _deleted(server)
-        assert {kind for kind, _ in deleted} >= {'abilities', 'adversaries', 'agents', 'operations'} and not back
-
 
 class TestChanged:
     def test_the_routes_are_found(self):
         assert set(CHANGES) == set(_routes(['PATCH', 'POST', 'PUT'], ('links', 'operations', 'schedules'))) - READS
 
-    @pytest.mark.parametrize('request_line', [*CHANGES, *LEGACY_CHANGES])
+    @pytest.mark.parametrize('request_line', CHANGES)
     async def test_operations_schedules_and_commands(self, server, request_line):
         before = await server.stored()
         await server.change(request_line)
@@ -277,16 +254,16 @@ class TestStateCannotBeSaved:
     def _logged(caplog):
         return sum(record.levelname == 'ERROR' and 'mock error' in record.getMessage() for record in caplog.records)
 
-    @pytest.mark.parametrize('route', [*_routes(['DELETE']), 'legacy'])
+    @pytest.mark.parametrize('route', _routes(['DELETE']))
     async def test_deleted(self, server, failed_save, caplog, route):
         """A route that deletes no more than a file has nothing to save."""
         before = await server.stored()
-        await (server.delete_legacy() if route == 'legacy' else server.delete(route))
+        await server.delete(route)
         assert before.keys() - (await server.stored()).keys()
         assert self._logged(caplog) == failed_save.call_count
         assert failed_save.called or 'payloads' in route
 
-    @pytest.mark.parametrize('request_line', [*CHANGES, *LEGACY_CHANGES])
+    @pytest.mark.parametrize('request_line', CHANGES)
     async def test_changed(self, server, failed_save, caplog, request_line):
         before = await server.stored()
         await server.change(request_line)
@@ -547,4 +524,4 @@ class TestAgentCalls:
             if len(server.services['data_svc'].ram['agents']) > agents:
                 reached.add(path)
         assert problems == {}
-        assert len(routes) >= 151 and len(reached) >= 2
+        assert len(routes) >= 149 and len(reached) >= 2

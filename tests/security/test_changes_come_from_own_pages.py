@@ -38,14 +38,14 @@ READS = ('GET', 'HEAD', 'OPTIONS')
 ANY_METHOD = ('POST', 'PUT', 'DELETE')  # those that a route for every method knows
 OTHER_PAGE = 'http://other.example'
 # Everybody may use these, so there is nothing that a login could add. The last one is the setting for an agent's address.
-# /file/upload is for the files of agents; the payloads that it takes too have a test of their own.
+# /file/upload is for the files of agents, and /unknown stands for the addresses that are gone.
 OPEN = {('POST', '/enter'), ('POST', '/logout'), ('POST', '/beacon'), ('POST', '/file/upload'),
-        *((method, path) for method in ANY_METHOD for path in ('/file/download', 'app.contact.html'))}
+        *((method, path) for method in ANY_METHOD for path in ('/file/download', '/unknown', 'app.contact.html'))}
 # The kinds of body that a page can send. Each call makes a new one.
 BODIES = dict(json=lambda: dict(json=dict(index='agents')), text=lambda: dict(data='{"index": "agents"}'), form=lambda: dict(data=dict(index='agents')),
               files=lambda: dict(data=aiohttp.FormData(dict(index='agents'), default_to_multipart=True)))
 PLUGIN_ROUTE = '/plugin/demo/things'
-CHANGES = [('POST', '/api/rest', dict(index='agents')), ('POST', PLUGIN_ROUTE, dict(name='thing')),
+CHANGES = [('POST', PLUGIN_ROUTE, dict(name='thing')),
            ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
 
 
@@ -152,17 +152,6 @@ class TestWhereAChangeComesFrom:
                                     dict(Origin=OTHER_PAGE, **behind)) == [HTTPStatus.OK, HTTPStatus.FORBIDDEN]
 
 
-async def test_a_payload_is_taken_from_own_pages_only(ask, log_in, own_page, monkeypatch):
-    """The route for the files of agents takes payloads as well, and that part of it needs a login."""
-    save = mock.AsyncMock(side_effect=lambda *_: web.Response())
-    monkeypatch.setattr(BaseService.get_service('file_svc'), 'save_multipart_file_upload', save)
-    login = await log_in()
-    statuses = [(await ask('POST', '/file/upload', caller, headers=dict(Directory='payloads', Origin=origin))).status
-                for caller, origin in ((login, OTHER_PAGE), (None, own_page), (login, own_page))]
-    assert statuses[0] == HTTPStatus.FORBIDDEN and statuses[1] != HTTPStatus.OK and statuses[2] == HTTPStatus.OK
-    assert save.await_count == 1
-
-
 async def test_a_login_without_its_page_counts_for_no_route(api_v2_client, any_body, ask, log_in, monkeypatch):
     """Else its user could read everything, and learn only from a refused change that a new login is needed. The requests name
     another page, so that no change is made, whatever the login is worth."""
@@ -196,7 +185,7 @@ async def test_a_refusal_is_one_line_of_the_log(api_v2_client, any_body, ask, lo
     """Also with a line break in the address, and so is every other line about a request, with and without a login. The addresses
     with a name in them come from the routes of the server."""
     login, requests = await log_in(), {request for request in _all_requests(api_v2_client.app, 'a%0Ab') if 'a%0Ab' in request[1]}
-    changes = {request for request in requests if request[0] not in READS}
+    changes = {request for request in requests if request[0] not in READS and request[1] != '/a%0Ab'}  # that one stands for the addresses that are gone
     assert len(changes) >= 29 and len(requests - changes) >= 44
     caplog.set_level(logging.DEBUG)
     for method, path in sorted(requests):
