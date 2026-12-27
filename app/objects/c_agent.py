@@ -194,7 +194,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
 
     def __setstate__(self, saved):
         self.__dict__.update(saved)
-        self.trusted = bool(self.trusted)  # versions up to 5.4.0 stored 0 for an agent that was no longer trusted
+        self.trusted = bool(self.trusted)  # versions up to 5.3.0 stored 0 for an agent that was no longer trusted
 
     def store(self, ram):
         existing = self.retrieve(ram['agents'], self.unique)
