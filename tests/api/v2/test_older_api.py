@@ -236,9 +236,11 @@ async def test_a_body_that_says_too_little_is_refused(wrong, recorder):
 async def test_too_large_a_body(recorder):
     """The limit is that of the address, the answer the same."""
     too_large = b'{"index": "%s"}' % (b'a' * 27 * 1024 * 1024)
+    answers = []
     for address in (ADDRESS, '/api/v2/agents/red/links'):
         async with recorder.server.client.post(address, data=too_large, headers={'Content-Type': 'application/json', **CALLERS['red']}) as answer:
-            assert (answer.status, answer.reason) == (413, 'Request Entity Too Large'), address
+            answers.append((answer.status, answer.reason, answer.content_type))
+    assert answers[0] == answers[1] and answers[0][0] == 413
 
 
 async def test_a_page_of_another_server_gets_nothing(recorder):
