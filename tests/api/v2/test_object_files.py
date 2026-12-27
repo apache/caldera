@@ -26,15 +26,22 @@ have such ids. The tables hold what the app cannot tell:
 - TEXTS: the field that a request changes, if it is not the name.
 - CHANGED_BY_NAME: what a request changes that names the object by its name.
 - BODIES: what a request sends besides that field, if it is not the content of the file.
+- MOVED_BY: the change with which the file of an object gets another folder.
 
-A server that is killed while it saves an object, or a full disk, leaves the file of the object whole.
+A server that is killed while it saves an object, or a full disk, leaves the file of the object whole. Whichever step of a
+change fails, all is as it was, also a second file with the same id: a plugin can bring one for what a user has in `data`.
 """
 
+import builtins
+import errno
 import glob
 import inspect
+import itertools
+import json
 import os
 import re
 import resource
+import shutil
 import string
 import sys
 from http import HTTPStatus
@@ -54,10 +61,11 @@ from app.objects.c_ability import Ability
 from app.objects.c_adversary import Adversary
 from app.objects.c_objective import Objective
 from app.objects.c_planner import Planner
+from app.objects.c_plugin import Plugin
 from app.objects.c_source import Source
 from app.service.app_svc import AppService
 from app.service.contact_svc import ContactService
-from app.service.data_svc import DataService
+from app.service.data_svc import OWNER_STORE, DataService
 from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
@@ -88,6 +96,9 @@ BODIES = {
     'PATCH /planners/{planner_id}': {},
     'PATCH /sources/{id}': {},
 }
+
+MOVED_BY = {'abilities': dict(tactic='collection')}
+STEPS = ('mkdir', 'remove', 'rename', 'replace', 'rmdir', 'unlink')  # what changes a folder; what writes a file is below
 
 
 def _plural(name):
@@ -144,6 +155,9 @@ class Stored:
         folder = os.path.join('data', kind, FILES[kind][1].get('tactic', ''))
         return os.path.join(folder, object_id if object_id == NAME_OF_ITS_FILE else '%s.yml' % object_id.replace('/', ',,'))
 
+    def text(self, kind, object_id):
+        return next(getattr(obj, self.text_field(kind)) for obj in self.data_svc.ram[kind] if getattr(obj, ID_PROPERTIES[kind]) == object_id)
+
     async def seed(self, kinds, ids=(OF_THE_OTHER_TEAM, *NEW_IDS, *OLD_IDS)):
         for kind in kinds:
             for object_id in ids:
@@ -176,6 +190,13 @@ class Stored:
                     found[kind, getattr(obj, ID_PROPERTIES[kind])] = (str(obj.display), obj.access)
         return found
 
+    def everything_in_order(self):
+        """All files, with those that are hidden, and all objects as each start and each list has them. The list of teams can name a
+        file that is not there: each start leaves it out."""
+        files = {str(path): path.read_bytes() for path in Path().rglob('*') if path.is_file()}
+        teams = {path: team for path, team in json.loads(files.pop(OWNER_STORE)).items() if os.path.exists(path)}
+        return files, teams, {kind: [(str(obj.display), obj.access) for obj in self.data_svc.ram[kind]] for kind in sorted(KINDS)}
+
     @staticmethod
     async def texts_after_restart(kind):
         """(id, text) of the objects of this kind that a new start loads."""
@@ -185,12 +206,12 @@ class Stored:
         found = sorted((getattr(obj, ID_PROPERTIES[kind]), getattr(obj, Stored.text_field(kind))) for obj in data_svc.ram[kind])
         return [entry for entry in found if entry[1] != 'Everything Bagel']
 
-    async def request(self, client, way, kind, object_id):
+    async def request(self, client, way, kind, object_id, **more):
         """Change or delete one object, return whether that was accepted."""
         if way in WAYS_BY_NAME:
             await getattr(self.rest_svc, way)(dict(CHANGED_BY_NAME[way], name=object_id))
             return True
-        body = dict(BODIES.get(way, FILES[kind][1]))
+        body = dict(BODIES.get(way, FILES[kind][1]), **more)
         body[self.text_field(kind)] = 'changed %s' % object_id
         if ' ' not in way:
             data = {ID_PROPERTIES[kind]: object_id} if way.startswith('delete_') else dict(body, id=object_id)
@@ -203,6 +224,7 @@ class Stored:
         method, route = way.split()
         url = URL('/api/v2' + re.sub(r'{\w+}', lambda _: quote(object_id, safe=''), route), encoded=True)
         answer = await client.request(method, url, json=None if method == 'DELETE' else body)
+        self.answer = await answer.text()
         refused = HTTPStatus.NOT_FOUND if set(object_id) & NOT_IN_A_ROUTE else HTTPStatus.BAD_REQUEST
         assert answer.status in (HTTPStatus.OK, HTTPStatus.NO_CONTENT, refused), (object_id, answer.status)
         return answer.status != refused
@@ -326,6 +348,53 @@ class TestTheFileStaysWhole:
         assert path.read_bytes() == before
         assert list(Path('data').rglob('.new_*')) == []
 
+    @pytest.mark.skipif(os.geteuid() == 0, reason='root may change every folder')
+    @pytest.mark.parametrize('way, more', [(way, more) for way in SAVES if way in WAYS for more in ({}, MOVED_BY.get(SAVES[way])) if more is not None], ids=str)
+    async def test_a_folder_that_takes_no_change(self, stored, aiohttp_client, way, more):
+        """The file can be written there, but not removed. Each try does all or nothing, and the object has one file."""
+        kind, object_id = SAVES[way], NEW_IDS[0]
+        await stored.seed({kind, 'objectives'}, [object_id])
+        client = await aiohttp_client(stored.app_svc.application)
+        path = Path(stored.path(kind, object_id))
+        before = [(object_id, getattr(stored.data_svc.ram[kind][0], stored.text_field(kind)))]
+        changed = [(object_id, 'changed %s' % object_id)]
+        path.parent.chmod(0o555)
+        try:
+            for _ in range(3):
+                try:
+                    await stored.request(client, way, kind, object_id, **more)
+                    expected = changed
+                except (OSError, AssertionError):  # the v2 API answers with an error
+                    expected = before
+                self._assert_stored(stored, kind, expected)
+                assert await stored.texts_after_restart(kind) == expected
+        finally:
+            path.parent.chmod(0o755)
+        await stored.request(client, way, kind, object_id, **more)
+        self._assert_stored(stored, kind, changed)
+
+    @staticmethod
+    def _assert_stored(stored, kind, expected):
+        objects = [obj for obj in stored.data_svc.ram[kind] if obj.name not in ('Everything Bagel', 'default')]
+        assert [(getattr(obj, ID_PROPERTIES[kind]), getattr(obj, stored.text_field(kind))) for obj in objects] == expected
+        assert len(list(Path('data', kind).rglob('*.yml'))) == 1
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason='root may change every folder')
+    @pytest.mark.parametrize('way', [way for way in WAYS if way.startswith('DELETE ')])
+    async def test_the_answer_says_why_a_delete_fails(self, stored, aiohttp_client, caplog, way):
+        kind, object_id = WAYS[way], NEW_IDS[0]
+        await stored.seed({kind, 'objectives'}, [object_id])
+        client, path = await aiohttp_client(stored.app_svc.application), Path(stored.path(kind, object_id))
+        path.parent.chmod(0o555)
+        try:
+            with pytest.raises(AssertionError):
+                await stored.request(client, way, kind, object_id)
+        finally:
+            path.parent.chmod(0o755)
+        assert json.loads(stored.answer)['error'] == 'The server cannot change the file %s: Permission denied' % path
+        assert 'Cannot change %s' % path in caplog.text
+        assert await stored.request(client, way, kind, object_id)
+
     async def test_an_ability_that_is_put_back(self, stored, aiohttp_client):
         """The new file cannot be loaded, so the old content comes back."""
         await stored.seed({'abilities', 'objectives'}, NEW_IDS[:1])
@@ -336,3 +405,74 @@ class TestTheFileStaysWhole:
             seen = await self._contents(path, stored.request(client, 'PUT /abilities/{ability_id}', 'abilities', NEW_IDS[0]))
         assert path.read_bytes() == before
         assert len(seen) == 2 and all(yaml.safe_load(content) for content in seen)
+
+
+CHANGES = [(way, more) for way in SAVES if way in WAYS for more in ({}, MOVED_BY.get(SAVES[way])) if more is not None]
+OTHER_FOLDERS = {kind: MOVED_BY[kind]['tactic'] if kind in MOVED_BY else 'second' for kind in KINDS}
+SECOND_FILES = {'one file': None, 'two in data': 'data', 'that of a plugin too': 'plugins/one/data'}
+
+
+class TestWhicheverStepFails:
+    """A request that ends with an error has changed nothing, whichever of its steps fails. An object can have a second file: 5.3.0
+    has moved a changed ability of a plugin to `data`, and an update brings that of the plugin back."""
+
+    @staticmethod
+    async def _seed(stored, kind, folder):
+        """An object, and before it another version of it from a second file in this folder."""
+        for old in ('data', 'plugins'):
+            shutil.rmtree(old, ignore_errors=True)
+        for objects in stored.data_svc.ram.values():
+            objects.clear()
+        stored.data_svc._owners = None
+        await stored.data_svc.store(Plugin(name='one', data_dir=SECOND_FILES['that of a plugin too'], enabled=True))
+        if folder:
+            path = Path(folder, kind, OTHER_FOLDERS[kind], os.path.basename(stored.path(kind, NEW_IDS[0])))
+            path.parent.mkdir(parents=True)
+            content = {**FILES[kind][1], **MOVED_BY.get(kind, {}), 'id': NEW_IDS[0], 'name': NEW_IDS[0], stored.text_field(kind): 'second'}
+            path.write_text(yaml.safe_dump([content] if kind == 'abilities' else content))
+            await stored.load(stored.data_svc, kind, str(path), Access.RED)
+        await stored.seed({kind, 'objectives'}, NEW_IDS[:2])
+
+    @staticmethod
+    def _fail_at(monkeypatch, number, error):
+        """Let that step of all that change a file or a folder fail. Returns the list of the steps that are done."""
+        steps = []
+
+        def step(name, works):
+            def tries(*args, **kwargs):
+                if name != 'open' or set(str(args[1:2] or kwargs.get('mode', 'r'))) & set('wxa+'):
+                    steps.append((name, str(args[0])))
+                    if len(steps) == number:
+                        raise OSError(error, os.strerror(error))
+                return works(*args, **kwargs)
+            return tries
+        for owner, name in [(builtins, 'open'), *((os, name) for name in STEPS)]:
+            monkeypatch.setattr(owner, name, step(name, getattr(owner, name)))
+        return steps
+
+    @pytest.mark.parametrize('error', [errno.EIO, errno.EACCES], ids=errno.errorcode.get)
+    @pytest.mark.parametrize('folder', SECOND_FILES.values(), ids=SECOND_FILES)
+    @pytest.mark.parametrize('way, more', CHANGES, ids=str)
+    async def test_all_or_nothing(self, stored, aiohttp_client, monkeypatch, way, more, folder, error):
+        kind, failed, wrong = SAVES[way], [], []
+        client = await aiohttp_client(stored.app_svc.application)
+        for number in itertools.count(1):
+            await self._seed(stored, kind, folder)
+            before = stored.everything_in_order()
+            with monkeypatch.context() as patch:
+                steps = self._fail_at(patch, number, error)
+                try:
+                    done = await stored.request(client, way, kind, NEW_IDS[0], **more)
+                except (OSError, AssertionError):  # the v2 API answers with an error
+                    done = False
+            if len(steps) < number:  # none has failed
+                break
+            if done:  # without the list of teams, or the file was written in place
+                assert stored.text(kind, NEW_IDS[0]) == 'changed %s' % NEW_IDS[0]
+            else:
+                failed.append(steps[-1])
+                wrong += [] if stored.everything_in_order() == before else [steps[number - 1:]]
+                if ' ' in way:
+                    assert re.fullmatch('The server cannot change the file (data|plugins)/.+: %s' % os.strerror(error), json.loads(stored.answer)['error'])
+        assert done and wrong == []
+        assert failed or error == errno.EACCES  # with that one, a file is written in place

@@ -19,6 +19,7 @@ import copy
 import glob
 import importlib.util
 import inspect
+import itertools
 import json
 import logging
 import pathlib
@@ -598,6 +599,30 @@ class TestDataService:
             assert set(payloads['standard_payloads']) == {'mine.txt', 'two.txt'}
         assert own in data_svc.ram['planners'] and other in data_svc.ram['sources']
         assert not [o for kind in data_svc.schema for o in data_svc.ram[kind] if getattr(o, 'plugin', None) == 'one']
+
+    @pytest.mark.parametrize('own, entries', itertools.product(('own', None), ('abc', 'aba', 'aab')))
+    @pytest.mark.parametrize('order', itertools.permutations(range(3)), ids=str)
+    async def test_payload_settings_of_a_plugin_that_goes(self, data_svc, plugin_on_disk, own, entries, order):
+        """What it has replaced is back: the entry of a plugin that is still there, or that of the user. Only that one is saved."""
+        def in_settings(settings):
+            return settings['standard_payloads'].get('text')
+
+        names = ['p%d' % number for number in range(len(entries))]
+        for name, entry in zip(names, entries):
+            plugin_on_disk(name, **{'data/payloads/settings.yml': 'standard_payloads: {text: %s}\n' % entry})
+        settings = dict(standard_payloads=dict(text=own) if own else {}, special_payloads={}, extensions={})
+        with patch.dict(BaseWorld._app_configuration, payloads=settings):
+            for _ in range(2):
+                there = {}
+                for name, entry in zip(names, entries):
+                    await data_svc.load_plugin_data(Plugin(name=name, data_dir='plugins/%s/data' % name))
+                    there[name] = entry
+                    assert (in_settings(settings), in_settings(data_svc.get_payloads_config_to_save())) == (entry, own)
+                for number in order:
+                    await data_svc.remove_plugin_data(Plugin(name=names[number]))
+                    del there[names[number]]
+                    assert in_settings(settings) == next(reversed(there.values()), own)
+                    assert in_settings(data_svc.get_payloads_config_to_save()) == own
 
     async def test_a_refused_adversary_file_does_not_stop_the_others(self, data_svc, tmp_path):
         (tmp_path / 'adversaries').mkdir()

@@ -69,8 +69,8 @@ class DataServiceInterface(ObjectServiceInterface):
     @abc.abstractmethod
     def remove_plugin_data(self, plugin, undo=False):
         """
-        Take the objects and the payload settings that came from the data files of one plugin away. Does not wait, so
-        no other task runs before it is done.
+        Take the objects and the payload settings that came from the data files of one plugin away. A payload setting that
+        it had replaced is back. Does not wait, so no other task runs before it is done.
 
         :param plugin:
         :param undo: the plugin did not start: an operation does not keep the values that its fact sources have just brought
@@ -92,7 +92,8 @@ class DataServiceInterface(ObjectServiceInterface):
     @abc.abstractmethod
     def get_payloads_config_to_save(self) -> dict:
         """
-        Get the payload settings without the entries from the data files of plugins, which every start reads again
+        Get the payload settings without the entries from the data files of plugins, which every start reads again, and with
+        those that they have replaced
 
         :return: a copy
         """

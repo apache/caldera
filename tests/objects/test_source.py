@@ -25,6 +25,7 @@ import yaml
 
 import server
 from app.api.v2.managers.fact_source_manager import FactSourceApiManager
+from app.api.v2.responses import JsonHttpInternalServerError
 from app.objects.c_source import Source
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
@@ -107,9 +108,10 @@ class TestSourceFacts:
     @pytest.mark.parametrize('send', [_patch, _put, _old_api])
     async def test_a_change_that_cannot_be_saved_keeps_the_learned_score(self, manager, stored, monkeypatch, send):
         """Also when the file, which is as before, is loaded again."""
-        with monkeypatch.context() as full_disk, pytest.raises(OSError, match='mock error'):
+        with monkeypatch.context() as full_disk, pytest.raises((OSError, JsonHttpInternalServerError)) as caught:
             full_disk.setattr(FileSvc, 'save_file', mock.AsyncMock(side_effect=OSError('mock error')))
             await send(manager, _data(SENT))
+        assert 'mock error' in getattr(caught.value, 'text', str(caught.value))
         await manager._data_svc.load_yaml_file(Source, 'data/sources/%s.yml' % SOURCE_ID, BaseWorld.Access.RED)
         assert _stored_score(manager) == LEARNED
 
