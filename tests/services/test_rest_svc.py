@@ -848,17 +848,17 @@ class TestRestSvc:
         assert (config['sleep_min'], config['sleep_max'], config['watchdog'], config['untrusted_timer']) == (7, 8, 0, 90)
         assert config['implant_name'] == 'splunkd'
 
-    def test_list_exfil_files_with_operation_id_returns_correct_files(self, event_loop, rest_svc, data_svc):
-        """Regression test for #3155: _get_operation_exfil_folders must return paw-only keys so
-        list_exfil_files does not filter out every file when an operation_id is supplied.
+    @pytest.mark.parametrize('name', ['%(host)s-%(paw)s', '%(paw)s'])
+    def test_list_exfil_files_with_operation_id_returns_correct_files(self, event_loop, rest_svc, data_svc, name):
+        """An agent names the folder of its files host-paw, or only paw. The list for an operation has both, and not the
+        folder of another agent.
 
         The operation stored in setup_rest_svc_test has id='123' and one agent with paw='123'.
-        We mock file_svc.list_exfilled_files to return a dict keyed by that paw and verify that
-        list_exfil_files does NOT filter it out.
         """
-        agent_paw = '123'
-        # Fake exfil data keyed by paw (the directory naming convention used at upload time)
-        fake_files = {agent_paw: {'subdir': {'exfil.txt': '/tmp/caldera/%s/subdir/exfil.txt' % agent_paw}}}
+        agent = event_loop.run_until_complete(data_svc.locate('operations', match=dict(id='123')))[0].agents[0]
+        folder = name % dict(host=agent.host, paw=agent.paw)
+        fake_files = {each: {'subdir': {'exfil.txt': '/tmp/caldera/%s/subdir/exfil.txt' % each}}
+                      for each in (folder, 'otherhost-456')}
 
         mock_file_svc = MagicMock()
         mock_file_svc.list_exfilled_files.return_value = fake_files
@@ -868,9 +868,5 @@ class TestRestSvc:
         internal_rest_svc.add_service('data_svc', data_svc)
 
         result = event_loop.run_until_complete(internal_rest_svc.list_exfil_files({'operation_id': '123'}))
-        # The agent paw '123' should appear as a key — the file must not be filtered out
-        assert agent_paw in result, (
-            "list_exfil_files filtered out all files; paw key missing from result: %s" % result
-        )
-        assert 'subdir' in result[agent_paw]
-        assert 'exfil.txt' in result[agent_paw]['subdir']
+        assert list(result) == [folder]
+        assert 'exfil.txt' in result[folder]['subdir']
