@@ -19,6 +19,7 @@ import datetime
 import json
 import pathlib
 import shutil
+import sys
 from unittest.mock import AsyncMock
 
 import pytest
@@ -382,11 +383,12 @@ class TestWrongKindsInRequests:
 
 
 FEW = 4  # levels
+MANY = sys.getrecursionlimit() * 6 // 10  # levels, as many as every version of Python reads from JSON
 MARK = 'the value that is looked for'
 
 
 class TestLevelsOfWhatIsKept:
-    """The server saves all its objects in one piece, so a value that it keeps has only so many levels of lists and objects."""
+    """A value that the server keeps has only so many levels of lists and objects."""
 
     @staticmethod
     def get_facts():
@@ -449,8 +451,10 @@ class TestLevelsOfWhatIsKept:
                 accepted += status < 400
                 if is_kept:
                     kept.add((method, path, name))
-                    for kind, depth in ((kind, depth) for kind in ('list', 'object') for depth in DEPTHS):
+                    for kind, depth in ((kind, depth) for kind in ('list', 'object') for depth in (MAX_DEPTH - 1, *DEPTHS)):
                         await ask((method, path), place.body, depth, kind)
+                elif status < 400:
+                    await ask((method, path), place.body, MANY)
         assert len(kept) >= fewest and accepted >= 400 and asked >= 1402, 'Fewer than on the day this test was written: %s, %d, %d' % (kept, accepted, asked)
         assert not faults, '%d of %d\n%s' % (len(faults), asked, '\n'.join(faults))
 

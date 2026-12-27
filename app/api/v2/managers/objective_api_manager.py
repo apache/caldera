@@ -38,7 +38,9 @@ class ObjectiveApiManager(BaseApiManager):
         stored = self._dump_loadable_fields(obj) if in_memory_only else self._read_file(file_path)
         if stored and isinstance(data.get('limits'), dict) and isinstance(stored.get('limits'), dict):
             data['limits'] = {**stored['limits'], **data['limits']}
-        if stored is None or obj.load_schema.validate(copy.deepcopy({**stored, **self._filter_loadable_fields(data, obj_class)})):
+        changes = self._filter_loadable_fields(data, obj_class)
+        self._to_yaml(changes)  # refuses too many levels, also in a part of a goal that is not kept
+        if stored is None or obj.load_schema.validate(copy.deepcopy({**stored, **changes})):
             raise DataValidationError('The file of this objective cannot be read. Send the whole objective with PUT to replace it.',
                                       name=id_property, value=getattr(obj, id_property))
         self._check_limits(obj, data.get('limits', stored.get('limits')))
