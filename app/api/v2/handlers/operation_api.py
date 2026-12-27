@@ -153,7 +153,7 @@ class OperationApi(BaseObjectApi):
                           summary='Delete an operation by operation id',
                           description='Delete one Caldera operation based on the operation id (String UUID), with the '
                                       'results of its commands, the facts that it has learned, and a fact source '
-                                      'with the id of the operation.',
+                                      'of the same owner with the id of the operation.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',
@@ -340,8 +340,9 @@ class OperationApi(BaseObjectApi):
                           description='Update the `command` (String) or `status` (Integer) field within the link with '
                                       'the provided  `link_id` (String UUID) from the operation with the given '
                                       'operation `id` (String UUID). The `command` is plain text and can be changed '
-                                      'until an agent has collected it. The link keeps its ability, unless an '
-                                      '`ability` comes with the new command.',
+                                      'until an agent has collected it. The obfuscator of the operation does not '
+                                      'change it. The link keeps its ability, unless an `ability` comes with the new '
+                                      'command.',
                           parameters=[{
                               'in': 'path',
                               'name': 'id',
