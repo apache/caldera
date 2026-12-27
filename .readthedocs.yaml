@@ -18,7 +18,9 @@ sphinx:
 # https://docs.readthedocs.io/en/stable/guides/reproducible-builds.html
 python:
   install:
+  # Sphinx imports core's own code for the API reference, so both are needed.
   - requirements: requirements.txt
+  - requirements: plugins/fieldmanual/requirements.txt
 
 # Build all formats (incl. pdf, epub)
 formats: all

@@ -1,4 +1,3 @@
-/* eslint-disable */
 /* HELPFUL functions to call */
 
 function restRequest(requestType, data, callback = (r) => {
@@ -231,7 +230,7 @@ function downloadJson(filename, data) {
 
 function downloadReport(endpoint, filename, data = {}, jsonifyData = false) {
     function downloadObjectAsJson(data) {
-        stream('Downloading report: ' + filename);
+        toast('Downloading report: ' + filename, true);
         const parsedData = jsonifyData ? JSON.stringify(data, null, 2) : data;
         let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(parsedData);
         let downloadAnchorNode = document.createElement('a');

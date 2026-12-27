@@ -25,9 +25,10 @@ class Tunnel(BaseWorld):
         except Exception:
             self.log.info('Generating temporary SSH private key. Was unable to use provided SSH private key')
             host_key = asyncssh.generate_private_key('ssh-rsa', comment='temporary key')
+        # Sandcat from Caldera 4 verifies RSA host keys only with SHA-1, which asyncssh offers only on request.
         try:
             await asyncssh.create_server(self.server_factory, addr, int(port),
-                                         server_host_keys=[host_key])
+                                         server_host_keys=[host_key], server_host_key_algs='*', max_startups=None)
         except Exception as e:
             self.log.error('Error starting SSH server: %s' % e)
 
