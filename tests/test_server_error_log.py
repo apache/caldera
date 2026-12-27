@@ -68,7 +68,7 @@ def _quick_traceback(kind, error, *args, **kwargs):
 def _address(resource):
     """An address that this route answers. Some take only addresses of one form."""
     pattern = resource.get_info().get('pattern')
-    addresses = [re.sub(PARAMETER, name, resource.canonical) for name in ('x', 'api/x')]
+    addresses = [re.sub(PARAMETER, name, resource.canonical) for name in ('x', 'api/x', 'api/rest')]
     return next(address for address in addresses if not pattern or pattern.fullmatch(address))
 
 

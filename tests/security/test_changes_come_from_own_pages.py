@@ -45,7 +45,7 @@ OPEN = {('POST', '/enter'), ('POST', '/logout'), ('POST', '/beacon'), ('POST', '
 BODIES = dict(json=lambda: dict(json=dict(index='agents')), text=lambda: dict(data='{"index": "agents"}'), form=lambda: dict(data=dict(index='agents')),
               files=lambda: dict(data=aiohttp.FormData(dict(index='agents'), default_to_multipart=True)))
 PLUGIN_ROUTE = '/plugin/demo/things'
-CHANGES = [('POST', PLUGIN_ROUTE, dict(name='thing')),
+CHANGES = [('POST', '/api/rest', dict(index='agents')), ('POST', PLUGIN_ROUTE, dict(name='thing')),
            ('PATCH', '/api/v2/config/main', dict(prop='ability_refresh', value='60'))]
 
 

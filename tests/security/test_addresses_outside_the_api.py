@@ -27,7 +27,7 @@ OUTSIDE = {
     '/file/upload': 'agents bring their files', '/enter': 'the login form', '/logout': 'ends a login',
     '/': 'the web interface', '/{tail}': 'the web interface', '/gui': 'files of the web interface', '/assets': 'files of the web interface',
     '/api/docs': 'the manual of the API', '/api/docs/swagger.json': 'the manual of the API', '/static/swagger': 'files of that manual',
-    '/{address}': 'says that the addresses of the older API are gone',
+    '/{address}': 'the older API: one address reads, for plugins from before 5.4.0, the others say that they are gone',
 }
 MAY_BE_MISSING = {'/assets'}  # is there when the web interface is built
 FEWEST = 55  # addresses of /api/v2, as many as on the day when this test was written

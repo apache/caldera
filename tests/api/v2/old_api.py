@@ -174,19 +174,19 @@ class Recorder:
             async with self.server.client.request(first.method, first.path, **first.content()) as response:
                 assert response.ok, await response.text()
             self.saves.reset_mock()
-        self.before = await self._look()
+        self.before = await self.look()
         self.known_ids = set(match.group() for match in UUID.finditer(json.dumps(self.before)))
         status, answers = [], []
         for request in requests:
             async with self.server.client.request(request.method, request.path, allow_redirects=False, **request.content()) as response:
                 status.append(response.status)
                 answers.append(await (response.json() if response.content_type == 'application/json' else response.text()))
-        after = await self._look()
+        after = await self.look()
         changes = {path: after.get(path, GONE) for path in {**self.before, **after} if path not in after or after[path] != self.before.get(path, GONE)}
         result = {'status': max(status), **flatten(dict(answer=answers if len(requests) > 1 else answers[0])), **self._join_gone(changes, after)}
         return dict(sorted((self._neutral(path), self._neutral(value)) for path, value in result.items()))
 
-    async def _look(self):
+    async def look(self):
         """Everything that a request can change."""
         objects = {kind: {obj_id: shown for obj_id, shown in map(self._describe, stored)} for kind, stored in self.server.data_svc.ram.items()}
         for kind in ('facts', 'relationships'):

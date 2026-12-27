@@ -31,6 +31,7 @@ from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from tests.api.v2.changes_page import KEYS, USERS, Server
+from tests.api.v2.old_api import Clock, Recorder, add_objects
 
 FOLDERS = ('abilities', 'adversaries', 'backup', 'facts', 'objectives', 'payloads', 'planners', 'results', 'sources')
 
@@ -74,3 +75,13 @@ async def server(start_server):
     server = await start_server()
     await server.store_objects()
     return server
+
+
+@pytest.fixture
+async def recorder(start_server, monkeypatch):
+    """Tells what a request answers and changes, on a server that has something for each thing that the older API did."""
+    Clock.start(monkeypatch)
+    server = await start_server()
+    await server.store_objects()
+    await add_objects(server)
+    return Recorder(server, monkeypatch)

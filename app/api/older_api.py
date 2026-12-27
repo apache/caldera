@@ -1,0 +1,96 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""The addresses of the older API: one still reads, all others say that they are gone.
+
+Who may ask, what a team sees and how a wrong body is answered is the same as for /api/v2, because its parts do the work here.
+"""
+
+import json
+from typing import NoReturn
+
+import marshmallow as ma
+from aiohttp import hdrs, web
+
+from app.api.v2.handlers.base_api import BaseApi
+from app.api.v2.managers.exfil_api_manager import ExfilApiManager
+from app.api.v2.responses import JsonHttpBadRequest
+from app.utility import older_interface
+
+GONE = dict(error='This part of the older API is gone', details=dict(reasons=['/api/v2 has taken its place, and /api/docs describes it']))
+
+
+def refuse() -> NoReturn:
+    raise web.HTTPGone(content_type='application/json', text=json.dumps(GONE))
+
+
+class OlderRequestSchema(ma.Schema):
+    """The body of POST /api/rest. A list takes any field of its objects as a condition."""
+
+    class Meta:
+        unknown = ma.INCLUDE
+
+    index = ma.fields.String(required=True)
+    link_id = ma.fields.String()
+    operation_id = ma.fields.String(allow_none=True)
+
+
+class OlderApi(BaseApi):
+    """Lets plugins that were written before version 5.4.0 read as before. Nothing here changes anything."""
+
+    def __init__(self, services):
+        super().__init__(auth_svc=services.get('auth_svc'))
+        self._data_svc, self._rest_svc = services.get('data_svc'), services.get('rest_svc')
+        self._exfil_manager = ExfilApiManager(data_svc=self._data_svc, file_svc=services.get('file_svc'))
+
+    def add_routes(self, app: web.Application):
+        # The parameter begins right after the first slash, so that aiohttp asks the plugins before this.
+        app.router.add_route(hdrs.METH_POST, '/{address:%s}' % older_interface.ADDRESS[1:], self.read)
+        app.router.add_route(hdrs.METH_ANY, r'/{address:api/(?!v2$|docs$)[^/]+|%s}' % older_interface.DOWNLOAD[1:], self.refuse)
+
+    async def refuse(self, request: web.Request):
+        refuse()
+
+    async def read(self, request: web.Request):
+        if not await self._auth_svc.is_request_authenticated(request):  # as in /api/v2: 401, and no way to the login page
+            raise web.HTTPUnauthorized()
+        try:
+            conditions = OlderRequestSchema().load(json.loads(await request.text()))
+        except ma.ValidationError as e:  # what is no JSON is answered in apispec_request_validation_middleware, as for /api/v2
+            raise web.HTTPUnprocessableEntity(content_type='application/json', text=json.dumps(dict(json=e.messages)))
+        index = conditions.pop('index')
+        if index not in older_interface.READS:
+            await self.refuse(request)
+        access = await self.get_request_permissions(request)
+        if index == 'result':
+            return web.json_response(await self._rest_svc.display_result(conditions, access))
+        if index == 'exfil_files':
+            return web.json_response(await self._exfil_manager.list_files(conditions.get('operation_id')))
+        return web.json_response(self._select(index, await self._rest_svc.display_objects(index, access), conditions))
+
+    def _select(self, index, shown, conditions):
+        """The conditions are compared with what the caller sees, so that they tell nothing more."""
+        if not shown:
+            return shown
+        stored = self._data_svc.ram[index][0]
+        fields = (stored.display_schema or stored.schema).fields
+        # The older API took the name that a field has in the object: `planner_id`, which every answer shows as `id`
+        conditions = [(fields[name].data_key or name if name in fields else name, value) for name, value in conditions.items()]
+        unknown = sorted(name for name, _ in conditions if not any(name in obj for obj in shown))
+        if unknown:
+            raise JsonHttpBadRequest('No object of this list has such a field', details=dict(fields=unknown))
+        return [obj for obj in shown if all(name in obj and obj[name] == value for name, value in conditions)]

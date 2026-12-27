@@ -15,17 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import json
 import logging
 import os
 
 from aiohttp import web
 from aiohttp_jinja2 import render_template
 
+from app.api.older_api import OlderApi, refuse
 from app.utility.base_world import BaseWorld
 from app.utility.object_files import can_be_file_name
-
-GONE = dict(error='The older API is gone', details=dict(reasons=['/api/v2 has taken its place, and /api/docs describes it']))
 
 
 class RestApi(BaseWorld):
@@ -35,6 +33,7 @@ class RestApi(BaseWorld):
         self.app_svc = services.get('app_svc')
         self.auth_svc = services.get('auth_svc')
         self.file_svc = services.get('file_svc')
+        self.older_api = OlderApi(services)
 
     async def enable(self):
         # check if plugin path is present
@@ -49,8 +48,7 @@ class RestApi(BaseWorld):
         # unauthorized API endpoints (agents have no session/API key when they hit these)
         self.app_svc.application.router.add_route('*', '/file/download', self.download_file)
         self.app_svc.application.router.add_route('POST', '/file/upload', self.upload_file)
-        # The addresses of the older API. The parameter begins right after the first slash, so that aiohttp asks the plugins before this.
-        self.app_svc.application.router.add_route('*', r'/{address:api/(?!v2$|docs$)[^/]+|file/download_exfil}', self.gone)
+        self.older_api.add_routes(self.app_svc.application)
         self.app_svc.application.router.add_route('GET', '/{tail:(?!plugin/|api/).*}', self.handle_catch)
 
     async def validate_login(self, request):
@@ -65,12 +63,9 @@ class RestApi(BaseWorld):
     async def handle_catch(self, request):
         return render_template("index.html", request, {})
 
-    async def gone(self, request):
-        raise web.HTTPGone(content_type='application/json', text=json.dumps(GONE))
-
     async def upload_file(self, request):
         if request.headers.get('Directory'):  # how the older web pages sent a payload
-            return await self.gone(request)
+            refuse()
         sender = request.headers.get('X-Request-ID', '')
         paw = self.file_svc.find_uploading_agent(sender)
         if not paw:

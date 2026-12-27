@@ -28,7 +28,7 @@ from dataclasses import replace
 
 import pytest
 
-from tests.api.v2.old_api import ANSWERS, ROUTES, Clock, Recorder, add_objects, compare, read
+from tests.api.v2.old_api import ANSWERS, ROUTES, compare, read
 from tests.api.v2.old_api_cases import CASES, REFUSED
 
 LAST_RELEASE, RECORDED = read(ROUTES), read(ANSWERS)
@@ -38,15 +38,6 @@ REFUSED_BY_V2 = [name for name in HAS_COUNTERPART if REFUSED['answer'] in CASES[
 # Addresses of release 5.3.0 that no case has and that are not in the app of a test, and why.
 GONE = {'/campaign/': 'a page of the older web interface', '/advanced/': 'a page of the older web interface',
         '/assets': 'is there when the pages of the web interface are built', '/beacon': 'a contact adds it', '/weather': 'a contact adds it'}
-
-
-@pytest.fixture
-async def recorder(start_server, monkeypatch):
-    Clock.start(monkeypatch)
-    server = await start_server()
-    await server.store_objects()
-    await add_objects(server)
-    return Recorder(server, monkeypatch)
 
 
 def differences(name, new):

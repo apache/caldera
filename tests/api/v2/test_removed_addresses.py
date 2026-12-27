@@ -16,7 +16,8 @@
 # under the License.
 
 """An address of the older API is answered with 410 and the place of its successor, whoever asks, and changes nothing. No file of ours
-names one. The addresses are those of release 5.3.0, tests/api/v2/old_api_routes.json, so none is forgotten."""
+names one. The addresses are those of release 5.3.0, tests/api/v2/old_api_routes.json, so none is forgotten. One of them still reads:
+test_older_api.py."""
 
 import json
 import re
@@ -27,12 +28,14 @@ import pytest
 from aiohttp import hdrs, web
 
 from app.utility.base_service import BaseService
+from app.utility.older_interface import ADDRESS
 from tests.api.v2.changes_page import KEYS
 from tests.api.v2.old_api import MANUAL, ROUTES, TABLE, read, without_table
 
 ROOT = Path(__file__).resolve().parents[3]
 RELEASE = read(ROUTES)
 METHODS = ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE')
+READS = ('POST', ADDRESS)
 # What release 5.3.0 had and this one has not, and why it needs no answer of its own.
 NOT_THE_API = {'/campaign/': 'a page of the older web interface', '/advanced/': 'a page of the older web interface',
                '/assets': 'is there when the web interface is built', '/beacon': 'a contact adds it', '/weather': 'a contact adds it'}
@@ -73,7 +76,7 @@ async def test_each_one_says_so_and_changes_nothing(with_agent_files):
     gone, before = _gone(server.client.app), _state(server)
     assert {'/api/rest', '/api/agents', '/file/download_exfil'} <= set(gone) and len(gone) >= 17
     for address in gone:
-        for method in METHODS:
+        for method in METHODS if address != ADDRESS else set(METHODS) - {READS[0]}:
             for name, headers in CALLERS.items():
                 for body in BODIES if address == '/api/rest' else [dict(params=dict(file='ZXhmaWwvaG9zdC1yZWQvZm91bmQudHh0'))]:
                     status, content_type, text = await _ask(server, method, address, headers=headers, **body)
@@ -106,7 +109,8 @@ async def test_a_plugin_can_have_an_address_like_one_of_them(with_agent_files):
     await plugin_routes.swap('demo', app)
     assert {(await _ask(with_agent_files, 'POST', address))[::2] for address in own} == {(200, 'the plugin')}
     await plugin_routes.swap('demo', None)
-    assert {(await _ask(with_agent_files, 'POST', address))[0] for address in gone} == {410}
+    assert {(await _ask(with_agent_files, *READS))[0]} == {401}
+    assert {(await _ask(with_agent_files, 'POST', address))[0] for address in gone if address != ADDRESS} == {410}
 
 
 async def test_the_web_page_answers_for_no_address_of_an_api(with_agent_files):
@@ -131,22 +135,26 @@ OTHER_SERVER = re.compile(r'https?://(?!localhost|127\.0\.0\.1|0\.0\.0\.0|[$#{<\
 OLD_API = re.compile(r'(?<!app/)(?<!tests/)(?<![\w.-])api/(?!v2\b|docs\b)[\w{$<*]|\bfile/download_exfil\b')  # app/api is a folder of ours
 
 
+STILL_NAME_ONE = {'app/api/older_api.py': 'answers there', 'app/utility/older_interface.py': 'finds who uses it',
+                  'static/js/shared.js': 'an older page calls restRequest() without an address'}
+
+
 def _names_one(line):
     return bool(OLD_API.search(OTHER_SERVER.sub('', line)))
 
 
 def test_nothing_names_one():
     """The program, the pages, the settings, the tools and the manual, which has a table of the older and the new requests. Of a plugin that is
-    not here nothing can be read."""
+    not here nothing can be read. The files in STILL_NAME_ONE go with the rest of the older API."""
     files = [path for top in ('app', 'static', 'conf', 'tools', 'plugins', 'server.py', 'README.md') for path in (ROOT / top, *(ROOT / top).rglob('*'))
              if path.is_file() and path.suffix in ENDINGS and not NOT_READ & set(path.relative_to(ROOT).parts)]
     assert len(files) >= 150, len(files)
     found = {'%s:%d' % (path.relative_to(ROOT), number): line.strip()[:120] for path in files
              for number, line in enumerate(without_table(path.relative_to(ROOT).as_posix(), path.read_text(encoding='utf-8', errors='replace')).splitlines(), 1)
              if _names_one(line)}
-    here = {place: line for place, line in found.items() if 'self.gone)' not in line}
-    assert len(found) - len(here) == 1, 'the route that answers for them'
+    here = {place: line for place, line in found.items() if place.split(':')[0] not in STILL_NAME_ONE}
     assert here == {}
+    assert {place.split(':')[0] for place in found} == set(STILL_NAME_ONE), 'Take a file that names none off the list'
     assert not (ROOT / MANUAL).is_file() or TABLE in (ROOT / MANUAL).read_text(encoding='utf-8'), 'The table is gone, or has another title'
 
 
