@@ -18,8 +18,8 @@
 """No obfuscator lets a command go out that anybody can read, except the one that is meant to.
 
 The obfuscators and the shells are found: in the code and the abilities of core and of each plugin that is here. Each obfuscator
-gets commands for each shell on each platform, first as it is, then with each of its methods failing. The code of a plugin is looked for
-beside its hook.py and in its folder app.
+gets commands for each of these shells on each platform, and for each shell and platform that only it names, first as it is, then with
+each of its methods failing. The code of a plugin is looked for beside its hook.py and in its folder app.
 """
 import ast
 import importlib
@@ -77,7 +77,7 @@ MAKERS = {
     ('app/api/rest_api.py', 'rest_core'): 'comes from the list of possible steps, which are hidden',
 }
 PLUGINS = re.findall(r'path = (plugins/\S+)', (ROOT / '.gitmodules').read_text())
-FOUND_TODAY = dict(core=(2, 2, 4), plugins=(6, 6, 15))  # classes, modules that are added, shells: without and with all plugins of Caldera
+FOUND_TODAY = dict(core=(2, 2, 9), plugins=(6, 6, 15))  # classes, modules that are added, shells: without and with all plugins of Caldera
 
 
 def find_code():
@@ -180,14 +180,18 @@ def find_users(tree):
             yield name
 
 
+def makes_link(tree):
+    """True if the code calls the class of a link or loads one with its schema. Not found: the class under another name."""
+    calls = [ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    return any(re.fullmatch(r'(.*\.)?Link|(.*\W)?Link(Schema)?\b.*\.load', call, re.DOTALL) for call in calls)
+
+
 def find_makers():
     """The functions of core that make a link, which is a command for an agent: (file, function). The file of the class itself is left out."""
     for path in sorted((ROOT / 'app').rglob('*.py')):
         for function in ast.walk(ast.parse(path.read_text())):
-            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and path.name != 'c_link.py':
-                calls = {ast.unparse(node.func) for node in ast.walk(function) if isinstance(node, ast.Call)}
-                if calls & {Link.__name__, Link.__name__ + '.load'}:
-                    yield path.relative_to(ROOT).as_posix(), function.name
+            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and path.name != 'c_link.py' and makes_link(function):
+                yield path.relative_to(ROOT).as_posix(), function.name
 
 
 def find_shells():
@@ -356,7 +360,8 @@ class TestEveryObfuscator:
         known = shells_of(load(module))
         if module == PLAIN:
             pytest.skip('It is meant to change nothing, see the next test.')
-        for platform, shell in itertools.product(PLATFORMS, SHELLS):
+        named = {(platform, shell) for platform, shells in (known or {}).items() for shell in shells}
+        for platform, shell in sorted({*itertools.product(PLATFORMS, SHELLS), *named}):
             unknown = known is not None and shell not in known.get(platform, ())
             await check(module, platform, shell, 'it does not know the shell %s on %s' % (shell, platform) if unknown else None)
 
@@ -397,6 +402,15 @@ class TestWhoUsesThem:
     def test_every_place_that_makes_a_command_is_known(self):
         """A place that forgets the obfuscator is in no list of those that run one."""
         assert set(find_makers()) == set(MAKERS), 'Hide the command, or say in MAKERS why not.'
+
+    @pytest.mark.parametrize('line', ['Link(command=text)', 'c_link.Link(command=text)', 'Link.load(data)', 'c_link.Link.load(data)', 'LinkSchema().load(data)',
+                                      'Link.schema.load(data)', 'links = [LinkSchema(partial=True).load(data) for data in rows]'])
+    def test_each_way_to_make_a_command_is_found(self, line):
+        assert makes_link(ast.parse(line))
+
+    @pytest.mark.parametrize('line', ['LinkSchema(many=True).dump(links)', 'LinkResultSchema().load(data)', 'json.load(file)', 'operation.add_link(link)', 'link.load(data)'])
+    def test_a_line_that_makes_none_is_not(self, line):
+        assert not makes_link(ast.parse(line))
 
     @pytest.mark.parametrize('line', [
         'await svc.obfuscate_commands(agent, name, links)',
