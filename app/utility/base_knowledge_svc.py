@@ -297,7 +297,7 @@ class BaseKnowledgeService(BaseService):
             # Pickle is only used to load a local file that caldera creates. Pickled data is not
             # received over the network.
             ram = pickle.loads(store)  # nosec
-            saved_constraints = ram.pop('constraints', {})
+            saved_constraints = ram.pop('constraints', None) or {}
             self.fact_ram['constraints'] = {}
             for key in ram.keys():
                 self.fact_ram[key] = []

@@ -1,4 +1,5 @@
 import os
+import pickle
 
 from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_relationship import Relationship
@@ -160,3 +161,18 @@ class TestKnowledgeService:
         module = knowledge_svc._KnowledgeService__loaded_knowledge_module
         fact = (await knowledge_svc.get_facts(dict(trait='stest')))[0]
         assert module.fact_ram['constraints'] == {fact._knowledge_id: dict(test_field='test_value')}
+
+    async def test_restore_state_accepts_empty_list_constraints(self, data_svc, file_svc, knowledge_svc,
+                                                                fire_event_mock, monkeypatch):
+        path = os.path.join('data', 'fact_store_test')
+        monkeypatch.setattr('app.utility.base_knowledge_svc.FACT_STORE_PATH', path)
+        fact = Fact(trait='old', value='store')
+        fact._knowledge_id = 'old-id'
+        store = pickle.dumps(dict(facts=[fact], constraints=[]))
+        await file_svc.save_file('fact_store_test', store, 'data')
+        try:
+            await knowledge_svc.restore_state()
+        finally:
+            os.remove(path)
+        module = knowledge_svc._KnowledgeService__loaded_knowledge_module
+        assert module.fact_ram['constraints'] == {}
