@@ -125,10 +125,11 @@ class TcpSessionHandler(BaseWorld):
                 self.log.error(msg)
                 return 1, '~$ ', msg, ''
 
-            session.write_bytes(str.encode(' '))
-            await asyncio.sleep(0.01)
-            session.write_bytes(str.encode('%s\n' % cmd))
-            response = await self._attempt_connection(session, timeout=timeout)
+            async with session.lock:
+                session.write_bytes(str.encode(' '))
+                await asyncio.sleep(0.01)
+                session.write_bytes(str.encode('%s\n' % cmd))
+                response = await self._attempt_connection(session, timeout=timeout)
             if response:
                 response = json.loads(response)
                 return response.get('status', 1), response.get('pwd', '~$ '), response.get('response', 'No response provided'), response.get('agent_reported_time', '')

@@ -1,3 +1,5 @@
+import asyncio
+
 from app.utility.base_object import BaseObject
 
 
@@ -13,6 +15,7 @@ class TCPSession(BaseObject):
         self.paw = paw
         self._reader = reader
         self._writer = writer
+        self.lock = asyncio.Lock()
 
     def store(self, ram):
         existing = self.retrieve(ram['sessions'], self.unique)

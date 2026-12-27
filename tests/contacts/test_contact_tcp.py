@@ -147,7 +147,7 @@ async def test_send_does_not_block_event_loop():
     async def other_task():
         ran.append(True)
 
-    session = mock.MagicMock(id=1)
+    session = mock.MagicMock(id=1, lock=asyncio.Lock())
     session.read_bytes = mock.AsyncMock(return_value=b'{}')
     handler = TcpSessionHandler(services=None, log=logger)
     handler.sessions = [session]
@@ -155,3 +155,20 @@ async def test_send_does_not_block_event_loop():
     await handler.send(1, 'whoami')
     assert ran
     await task
+
+
+async def test_send_runs_one_command_at_a_time_per_session():
+    events = []
+
+    async def read_bytes(_):
+        events.append('read')
+        await asyncio.sleep(0.01)
+        return b'{}'
+
+    session = TCPSession(id=1, paw='p', reader=None, writer=mock.MagicMock())
+    session.write_bytes = lambda data: events.append(data.decode().strip() or 'start')
+    session.read_bytes = read_bytes
+    handler = TcpSessionHandler(services=None, log=logger)
+    handler.sessions = [session]
+    await asyncio.gather(handler.send(1, 'first'), handler.send(1, 'second'))
+    assert events == ['start', 'first', 'read', 'start', 'second', 'read']
