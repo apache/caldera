@@ -189,7 +189,6 @@ async def test_operation_saves_its_own_source(rest, data_svc):
     assert [s.id for s in again] == [own[0].id]
 
 
-
 async def test_operation_keeps_the_source_it_was_started_with(rest, data_svc):
     """An operation may have the same name as the source it was started with. That source must not be overwritten."""
     svc, created = rest
