@@ -255,7 +255,8 @@ def custom_agent(test_agent, test_executor):
 
 @pytest.fixture
 def op_with_learning_and_seeded(ability, adversary, operation_agent, parse_datestring):
-    sc = Source(id='3124', name='test', facts=[Fact(trait='domain.user.name', value='bob'), Fact(trait='domain.user.name', value='jane', score=0)])
+    sc = Source(id='3124', name='test', facts=[Fact(trait='domain.user.name', value='bob', source='3124'),
+                                               Fact(trait='domain.user.name', value='jane', score=0, source='3124')])
     op = Operation(id='6789', name='testC', agents=[], adversary=adversary, source=sc, use_learning_parsers=True)
     # patch operation to make it 'realistic'
     op.start = parse_datestring(OP_START_TIME)
@@ -935,10 +936,10 @@ class TestOperation:
         assert [item.access.name for item in await knowledge_svc.get_relationships(dict(origin=source.id))] == saved
 
     async def test_operations_that_share_a_deleted_source_keep_their_own_facts(self, data_svc, knowledge_svc, fire_event_mock, adversary):
-        """Operations of the old API hold the same Source object. Each one records its own access."""
+        """They can be made from the same Source object. Each one records its own access."""
         source = Source(id='source-shared', name='source', facts=[Fact(trait='host', value='value')])
         for access in (BaseWorld.Access.RED, BaseWorld.Access.BLUE):
-            await Operation(name='test', agents=[], adversary=adversary, source=source, access=access)._init_source()
+            await (await data_svc.store(Operation(name='test', agents=[], adversary=adversary, source=source, access=access)))._init_source()
 
         assert {fact.access.name for fact in await knowledge_svc.get_facts(dict(source=source.id))} == {'RED', 'BLUE'}
 

@@ -249,6 +249,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def store(self, ram):
         existing = self.retrieve(ram['operations'], self.unique)
         if not existing:
+            self._take_own_copies()
             ram['operations'].append(self)
             self.mark_changed()  # it is new to everybody, however long ago it was made
             return self.retrieve(ram['operations'], self.unique)
@@ -256,6 +257,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
         existing.update('autonomous', self.autonomous)
         existing.update('obfuscator', self.obfuscator)
         return existing
+
+    def _take_own_copies(self):
+        """What the operation was made from can be the stored objects themselves, also in the state that an older version has saved. It
+        changes them while it works: the origin of the facts, the goals that are met. What the user has stored stays as it is."""
+        self.source, self.rules, self.adversary, self.planner, self.objective = deepcopy(
+            (self.source, self.rules, self.adversary, self.planner, self.objective))
 
     def set_start_details(self):
         self.id = self.id if self.id else str(uuid.uuid4())
@@ -860,7 +867,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
     def _describe_value(self, fact, link, places, given):
         """A value that a command used, and where it came from (None if that is not recorded).
 
-        A command gets the facts of the stored source. An operation of the v2 API has its own copy of that source and marks
+        A command gets the facts of the stored source. An operation has its own copy of that source and marks
         only the facts of the copy as seeded, so the origin alone does not tell that a value was given at the start.
         """
         origins = {OriginType.SEEDED: 'start', OriginType.IMPORTED: 'imported', OriginType.USER: 'user', OriginType.LEARNED: 'step'}
@@ -1084,8 +1091,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             if any(source.belongs_to_other_team(self.access) for source in stored):
                 return  # what is stored by this id belongs to the other team, see all_facts()
             if not stored:
-                # the fact source was deleted: what is left of it belongs to the operation, which may share the object with others
-                self.source = deepcopy(self.source)
+                # the fact source was deleted: what is left of it belongs to the operation
                 for item in (*self.source.facts, *self.source.relationships):
                     item.access = self.access
             if self.has_stored_given and not self.has_own_relationships:
