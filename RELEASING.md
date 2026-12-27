@@ -187,7 +187,8 @@ the same commit as that candidate's tag.
   `https://downloads.apache.org/incubator/caldera/`.
 - If you create a GitHub release for the tag, link it to the download page
   and attach no files: the project publishes release files only on the ASF
-  distribution servers.
+  distribution servers. Include the text of the incubation disclaimer in the
+  description of the GitHub release.
 - Do not run the "Create and publish a Docker image" workflow. Publishing
   container images is on hold until the dev list agrees where they are
   published and what they contain. Docker images are not part of the ASF
@@ -195,6 +196,7 @@ the same commit as that candidate's tag.
 - Announce the release from your @apache.org address to announce@apache.org
   (moderated, so it can take hours to appear), with copies to
   dev@caldera.apache.org and general@incubator.apache.org. Link the download
-  page rather than the files, and include the incubation disclaimer.
+  page rather than the files, say in one sentence what Apache Caldera is (the
+  first sentence of the README does), and include the incubation disclaimer.
 - Remove releases that are no longer current from the release directory.
   They stay available on <https://archive.apache.org/dist/incubator/caldera/>.
