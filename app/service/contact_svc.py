@@ -21,6 +21,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from base64 import b64decode
+from typing import Any, Callable
 
 from app.objects.c_agent import Agent
 from app.objects.secondclass.c_instruction import Instruction
@@ -172,7 +173,7 @@ class ContactService(ContactServiceInterface, BaseService):
                 continue
             self.log.debug('Received result for link %s from agent %s via contact %s' % (result['id'], agent.paw,
                                                                                          agent.contact))
-            await self._save(Result(**result))
+            await self._save(Result.read(result))
             access = operation.access if operation else self.Access.RED
             await self.get_service('event_svc').fire_event(exchange='link', queue='completed', agent=agent.display,
                                                            pid=result.get('pid', 0), link_id=result['id'],
@@ -184,7 +185,7 @@ class ContactService(ContactServiceInterface, BaseService):
         try:
             link = await self.get_service('app_svc').find_link(result.id)
             if link:
-                link.pid = int(result.pid)
+                link.pid = self._convert(int, result, 'pid', 0)
                 finish = self.get_service('data_svc').get_current_timestamp()
                 parsing = None
                 try:
@@ -204,11 +205,19 @@ class ContactService(ContactServiceInterface, BaseService):
         except Exception as e:
             self.log.exception(f'Unexpected error occurred while saving link - {e}')
 
+    def _convert(self, function: Callable, result: Result, name: str, default: Any) -> Any:
+        """Convert a field of a result. If it has another form, the log says so, and the rest of the result is kept."""
+        try:
+            return function(getattr(result, name))
+        except (OverflowError, TypeError, ValueError):
+            self.log.warning('The result of link %s has no valid %s: %.100r', result.id, name, getattr(result, name))
+            return default
+
     async def _save_link_result(self, link, result):
         """Store what the agent reported. Returns the coroutine that parses the output, if there is anything to parse."""
-        link.set_result(int(result.status), result.exit_code)
+        link.set_result(self._convert(int, result, 'status', link.states['ERROR']), result.exit_code)
         if result.agent_reported_time:
-            link.agent_reported_time = self.get_timestamp_from_string(result.agent_reported_time)
+            link.agent_reported_time = self._convert(self.get_timestamp_from_string, result, 'agent_reported_time', None)
         if result.output or result.stderr:
             result.output = await self._postprocess_link_result(result.output, link)
             command_results = json.dumps(dict(

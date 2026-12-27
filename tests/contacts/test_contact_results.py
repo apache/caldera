@@ -43,7 +43,7 @@ from app.objects.c_operation import Operation
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_instruction import Instruction
-from app.objects.secondclass.c_link import Link
+from app.objects.secondclass.c_link import Link, LinkSchema
 from app.objects.secondclass.c_result import Result
 from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
@@ -498,6 +498,26 @@ class TestResultsOfGivenCommands:
             await server.send([{name: value for name, value in dict(whole, id=link.id).items() if name not in left_out}])
             assert (RESULTS / link.id).exists() and link.finish, left_out
             assert server.completed()[-1:] == [link.id], left_out
+
+    async def test_result_counts_whatever_its_other_fields_hold(self, server):
+        """The command is over, and its output is kept: nothing else that an agent sends about it takes that away."""
+        others = [field.name for field in inspect.signature(Result).parameters.values() if field.name not in ('id', 'output')]
+        assert len(others) >= 5
+        for name in (*others, 'output', 'unknown'):
+            for value in (*KINDS.values(), '', '12', '2026-01-01 00:00:00', 'NaN', 1e400, {'a': {'b': ['c']}}):
+                link = await server.known_link()
+                await server.send([{**_result(link.id), name: value}])
+                assert link.finish and server.completed()[-1:] == [link.id], (name, value)
+                assert not LinkSchema(partial=True).validate(json.loads(json.dumps(link.schema.dump(link)))), (name, value)
+                if name not in ('output', 'stderr') or name == 'stderr' and not isinstance(value, (str, int, float)):
+                    kept = json.loads(BaseWorld.decode_bytes(server.file_svc.read_result_file(link.id)))
+                    assert kept['stdout'] == 'text', (name, value)
+
+    async def test_status_that_nobody_can_read_is_no_success(self, server):
+        for status, expected in ((0, 'SUCCESS'), ('0', 'SUCCESS'), ('124', 'TIMEOUT'), (None, 'SUCCESS'), ('', 'ERROR'), ('done', 'ERROR'), (1e400, 'ERROR')):
+            link = await server.known_link()
+            await server.send([dict(_result(link.id), status=status)])
+            assert link.status == link.states[expected], status
 
     async def test_result_counts_whatever_the_beacon_says_about_the_agent(self, server):
         """The same by every contact, with a value of each kind in all fields of an agent at once."""
