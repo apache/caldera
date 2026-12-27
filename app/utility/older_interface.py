@@ -18,7 +18,8 @@
 """What is left of the older interface, for plugins that were written before version 5.4.0, and who still uses it.
 
 All of it goes in the next release. These go with it: this file, app/api/older_api.py except for the answer 410, the default address of
-restRequest() in static/js/shared.js, the functions of RestService that FUNCTIONS names, and name_uses() at the start of a plugin.
+restRequest() in static/js/shared.js, the functions of RestService that FUNCTIONS names with what only they use, such as
+gui_modification() of an agent, and name_uses() at the start of a plugin.
 """
 
 import asyncio
