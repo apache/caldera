@@ -21,12 +21,16 @@ import json
 import os
 from unittest import mock
 
+import marshmallow as ma
 import pytest
 
+from app.objects.c_agent import Agent
 from app.service.contact_svc import ContactService
 from app.service.rest_svc import RestService
 from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_result import Result
+from app.utility.depth_limit import MAX_DEPTH
+from tests.many_levels import nested, walk
 
 
 class TestProcessor:
@@ -146,6 +150,40 @@ class TestReportAccess:
         assert [self._count(contact_svc, team, self.APP) for team in (self.RED, self.BLUE)] == [0, 0]
         assert self._count(contact_svc, self.RED, self.BLUE, self.APP) == 2
         assert contact_svc.get_report('HTTP') == contact_svc.report['HTTP']
+
+
+@pytest.mark.usefixtures('app_svc', 'event_svc', 'obfuscator')
+class TestLevelsOfABeacon:
+    """Where a value of an agent is kept as it came, it has only a few levels of lists and objects."""
+
+    FIELDS = sorted({*Agent.schema.fields, 'results', 'unknown'})
+
+    @pytest.fixture
+    def send(self, contact_svc):
+        async def send(profile):
+            with mock.patch.object(contact_svc.get_service('event_svc'), 'fire_event', mock.AsyncMock()):
+                await contact_svc.handle_heartbeat(**{**dict(contact='HTTP', platform='linux', executors=['sh']), **profile})
+        return send
+
+    async def test_every_field(self, send, data_svc):
+        await send(dict(paw='known'))
+        agent, = data_svc.ram['agents']
+        usual, kept = dict(vars(agent)), set()
+        for name in self.FIELDS:
+            for kind in ('list', 'object'):
+                try:
+                    await send({'paw': 'known', name: json.loads(nested(2, kind, '"mark"'))})
+                except Exception:  # noqa: B902  a value of a wrong kind is another matter
+                    pass
+                if any(part == 'mark' for _, part in walk(agent)):
+                    kept.add(name)
+                vars(agent).update(usual)
+                data_svc.ram['agents'][:] = [agent]
+                for paw in ('known', 'new'):
+                    with pytest.raises(ma.ValidationError):
+                        await send({'paw': paw, name: json.loads(nested(2 * MAX_DEPTH, kind))})
+                    assert data_svc.ram['agents'] == [agent] and vars(agent) == usual, name
+        assert len(kept) >= 17, kept
 
 
 class _Contact:

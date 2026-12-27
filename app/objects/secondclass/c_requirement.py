@@ -18,12 +18,13 @@
 import marshmallow as ma
 
 from app.utility.base_object import BaseObject
+from app.utility.depth_limit import check_depth
 
 
 class RequirementSchema(ma.Schema):
 
     module = ma.fields.String(required=True)
-    relationship_match = ma.fields.List(ma.fields.Dict(), required=True)
+    relationship_match = ma.fields.List(ma.fields.Dict(validate=check_depth), required=True)
 
     @ma.post_load()
     def build_requirement(self, data, **kwargs):

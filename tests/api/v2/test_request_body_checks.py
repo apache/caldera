@@ -35,10 +35,13 @@ import pytest
 import app
 from app.api.v2 import make_app
 from app.api.v2.responses import apispec_request_validation_middleware
-from app.objects.c_adversary import MAX_STEP_DEPTH, Adversary, AdversarySchema, StepField, StepSchema
+from app.objects.c_adversary import Adversary, AdversarySchema, StepField, StepSchema
 from app.objects.c_source import Adjustment, SourceSchema
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.rest_svc import RestService
+from app.utility.depth_limit import MAX_DEPTH
+from tests.api.v2.old_api_cases import CASES
+from tests.many_levels import DEPTHS, HERE, nested, text_with
 
 ENTRIES = 4000  # with fewer, the usual cost of an entry hides how the time grows
 
@@ -248,24 +251,12 @@ class TestCharsetOfTheBody:
         assert created['utf-8'] - created['latin-1'] == READ_AS_BYTES
 
 
-HERE = 'the place for the value'
-DEPTHS = (2 * MAX_STEP_DEPTH, 400, 2000, 200000)  # the last ones cannot be read by Python's own reader of JSON
 NEAR_THE_LIMIT = 6  # levels: more than there are calls between the check of a body and the place where a handler reads it again
-
-
-def nested(depth, kind='list'):
-    """The JSON text of this many lists or objects, one inside the other."""
-    start, end = ('[', ']') if kind == 'list' else ('{"a":', '}')
-    return start * depth + '1' + end * depth
 
 
 def is_free_form(field):
     return type(field) in (ma.fields.Raw, ma.fields.Field, StepField) or \
         isinstance(field, ma.fields.Dict) and not field.value_field
-
-
-def text_with(body, depth, kind='list'):
-    return json.dumps(body).replace(json.dumps(HERE), nested(depth, kind))
 
 
 def free_places(schema):
@@ -395,7 +386,7 @@ class TestDepthOfTheBody:
         assert set(answers) == set(request_schemas()) and len(answers) >= 37
 
     async def test_deepest_step_is_kept(self):
-        for depth, accepted in ((MAX_STEP_DEPTH - 1, True), (MAX_STEP_DEPTH, False)):  # the step itself is a level
+        for depth, accepted in ((MAX_DEPTH - 1, True), (MAX_DEPTH, False)):  # the step itself is a level
             step = dict(ability_id='1', later=json.loads(nested(depth)))
             for item in (step, copy.deepcopy(step)):
                 errors = AdversarySchema().validate(dict(atomic_ordering=[item]))
@@ -416,11 +407,22 @@ class TestDepthOfTheBody:
         with pytest.raises(RecursionError):
             await apispec_request_validation_middleware(request, handler)
 
-    @pytest.mark.parametrize('depth', DEPTHS)
+    @pytest.mark.parametrize('depth', (2, *DEPTHS))
     async def test_old_address(self, api_v2_client, api_cookies, depth, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)
         (tmp_path / 'data' / 'adversaries').mkdir(parents=True)
         for item in (dict(atomic_ordering=[dict(ability_id='1', later=HERE)]), dict(atomic_ordering=['1'], later=HERE)):
             body = dict(index='adversaries', id='deep', name='deep', description='', **item)
             async with api_v2_client.put('/api/rest', data=text_with(body, depth), cookies=api_cookies) as resp:
-                assert resp.status in ((200, 400) if 'later' in item else (400,)), (depth, await resp.text())
+                assert resp.status == (200 if depth == 2 else 400), (depth, await resp.text())
+
+    async def test_every_field_of_the_old_address(self, api_v2_client, api_cookies, monkeypatch, tmp_path):
+        """Each request that test_replaces_old_api.py knows, with a value of many levels in the place of one of its fields, or in one more."""
+        monkeypatch.chdir(tmp_path)
+        requests = [case.old for case in CASES.values() if case.old.path == '/api/rest' and case.old.body]
+        assert len({(request.method, request.body['index']) for request in requests}) >= 28
+        for request in requests:
+            for field in {*request.body, 'later'} - {'index'}:
+                body = dict(request.body, **{field: HERE})
+                async with api_v2_client.request(request.method, '/api/rest', data=text_with(body, DEPTHS[0], 'object'), cookies=api_cookies) as resp:
+                    assert (resp.status, 'levels' in await resp.text()) == (400, True), (request.method, body)

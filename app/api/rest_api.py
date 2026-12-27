@@ -28,6 +28,7 @@ from app.objects.secondclass.c_fact import Fact
 from app.objects.secondclass.c_link import Link
 from app.service.auth_svc import check_authorization
 from app.utility.base_world import BaseWorld
+from app.utility.depth_limit import check_depth
 
 CHANGES_WHAT_RUNS = {('PUT', 'operations'), ('POST', 'operation'), ('PUT', 'chain'), ('PUT', 'link'), ('PUT', 'manual_command'),
                      ('PUT', 'schedule'), ('POST', 'task')}
@@ -147,7 +148,7 @@ class RestApi(BaseWorld):
 
     @staticmethod
     async def _read_body(request):
-        """Get the object in a request. Raises ValidationError if it is no JSON object or does not say which kind it is about."""
+        """Get the object in a request. Raises ValidationError if it is no JSON object, does not say which kind it is about, or has too many levels."""
         try:
             data = await request.json()
         except RecursionError as e:
@@ -156,6 +157,7 @@ class RestApi(BaseWorld):
             raise ma.ValidationError('The body is not valid JSON.') from e
         if not isinstance(data, dict) or not isinstance(data.get('index'), str):
             raise ma.ValidationError('The body has to be an object with a text in this field: the kind of object it is about.', 'index')
+        check_depth(data)
         return data
 
     async def _update_chain_data(self, request, data, access):

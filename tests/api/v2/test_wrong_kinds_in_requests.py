@@ -39,8 +39,10 @@ from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.depth_limit import MAX_DEPTH
+from tests.many_levels import DEPTHS, HERE, count_levels, text_with, walk
 from tests.stopped_clock import half_a_day_later, stopped_clock
-from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
+from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_every_place, get_missing_fields, get_places, get_unknown_values, get_value, make_example
 
 
 def make_agent():
@@ -377,3 +379,77 @@ class TestWrongKindsInRequests:
                 faults.append('%s: %s%s' % (json.dumps({field: value}), status, '' if after == before else ', and it changed something'))
             before = after
         assert not faults, '\n'.join(faults)
+
+
+FEW = 4  # levels
+MARK = 'the value that is looked for'
+
+
+class TestLevelsOfWhatIsKept:
+    """The server saves all its objects in one piece, so a value that it keeps has only so many levels of lists and objects."""
+
+    @staticmethod
+    def get_facts():
+        """What the server has beside the stored objects. It is saved in a file of its own, and is another dictionary after a start."""
+        return BaseService.get_service('knowledge_svc')._KnowledgeService__loaded_knowledge_module.fact_ram
+
+    def get_memory(self, api):
+        return [api.data_svc.ram, self.get_facts(), BaseWorld._app_configuration]
+
+    async def start_again(self, api, path):
+        """Save the state, list the objects of the kind that was changed, and restore them -> what did not work."""
+        kind, faults = path.split('/')[3], []
+
+        async def show(when):
+            status, answer = await api.send_text('GET', '/api/v2/' + kind, None)
+            if status != 200 or len(json.loads(answer)) != len(api.data_svc.ram[kind]):
+                faults.append('it cannot be listed %s: %s %s' % (when, status, answer[:80]))
+
+        if kind in OBJECTS:
+            await show('at once')
+        numbers = {name: len(objects) for name, objects in api.data_svc.ram.items() if name not in api.data_svc.NOT_SAVED}
+        try:
+            await api.data_svc.save_state()
+            await BaseService.get_service('knowledge_svc').save_state()
+        except RecursionError as e:
+            return [*faults, 'the state cannot be saved: %s' % e]
+        for name in numbers:
+            api.data_svc.ram[name].clear()
+        await api.data_svc.restore_state()
+        await BaseService.get_service('knowledge_svc').restore_state()
+        if {name: len(api.data_svc.ram[name]) for name in numbers} != numbers:
+            faults.append('not every object is restored')
+        if kind in OBJECTS:
+            await show('after a start')
+        return faults
+
+    @pytest.mark.parametrize('value, fewest', [(HERE, 4), ([dict(ability_id=STORED, later=HERE)], 9), (dict(key=HERE), 4)],
+                             ids=['plain', 'in a list of objects', 'in an object'])
+    async def test_what_is_accepted_can_be_saved_listed_and_restored(self, api, value, fewest):
+        """Put a value with a few levels in every place of every request. Where it is kept, a value with many levels is refused, or kept in a
+        form that has only a few."""
+        usual, asked, accepted, kept, faults = count_levels(self.get_memory(api)), 0, 0, set(), []
+
+        async def ask(route, body, depth, kind='object', inside='1'):
+            await api.reset()
+            for entries in self.get_facts().values():
+                entries.clear()
+            status, answer = await api.send_text(*route, text_with(body, depth, kind, inside))
+            is_kept = any(part == MARK for _, part in walk(self.get_memory(api)))
+            wrong = ['%s' % answer[:80]] if status >= 500 else await self.start_again(api, route[1]) if status < 400 else []
+            if count_levels(self.get_memory(api)) > usual + MAX_DEPTH:
+                wrong.append('it is kept')
+            faults.extend('%s %s %s with %d levels: %s, %s' % (*route, name, depth, status, reason) for reason in wrong)
+            return status, is_kept
+
+        for method, path, schema in api.get_routes():
+            for place in get_every_place(schema, value):
+                asked, name = asked + 1, '.'.join(map(str, place.path))
+                status, is_kept = await ask((method, path), place.body, FEW, inside=json.dumps(MARK))
+                accepted += status < 400
+                if is_kept:
+                    kept.add((method, path, name))
+                    for kind, depth in ((kind, depth) for kind in ('list', 'object') for depth in DEPTHS):
+                        await ask((method, path), place.body, depth, kind)
+        assert len(kept) >= fewest and accepted >= 400 and asked >= 1402, 'Fewer than on the day this test was written: %s, %d, %d' % (kept, accepted, asked)
+        assert not faults, '%d of %d\n%s' % (len(faults), asked, '\n'.join(faults))

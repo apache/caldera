@@ -29,6 +29,7 @@ from app.service.interfaces.i_contact_svc import ContactServiceInterface
 from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.depth_limit import check_depth
 
 STOP_TIMEOUT = 5  # seconds that the contacts get to stop, all together
 
@@ -88,6 +89,7 @@ class ContactService(ContactServiceInterface, BaseService):
 
     @report
     async def handle_heartbeat(self, **kwargs):
+        check_depth(kwargs)
         results = kwargs.pop('results', [])
         old_paw = kwargs.get('paw')
         if old_paw:

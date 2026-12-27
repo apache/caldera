@@ -269,6 +269,15 @@ def get_missing_fields(schema):
             yield Place(name, body, False, (*start, name))
 
 
+def get_every_place(schema, value):
+    """An object that is valid, except that one field has this value: each field at any depth, also one that only the server sets, that only
+    a hook knows or that nobody knows."""
+    example = make_example(schema)
+    for start, part in _find_objects(schema, example):
+        for name in (*(field.data_key or name for name, field in part.fields.items()), *get_hook_names(part), 'unknown'):
+            yield Place(name, _put(example, (*start, name), value), False, (*start, name))
+
+
 def get_unknown_values(schema):
     """An object that is valid, except for one text or one number at any depth: it is of the right kind, but nobody knows it, or a text that
     JSON can write and UTF-8 cannot."""
