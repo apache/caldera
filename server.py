@@ -275,7 +275,7 @@ def init_swagger_documentation(app):
     warnings.filterwarnings("ignore", message="Multiple schemas resolved to the name")
     aiohttp_apispec.setup_aiohttp_apispec(
         app=app,
-        title="Caldera",
+        title="Apache Caldera",
         version=version.get_version(),
         swagger_path="/api/docs",
         url="/api/docs/swagger.json",

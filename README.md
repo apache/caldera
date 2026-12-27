@@ -497,4 +497,6 @@ See the [DISCLAIMER-WIP](DISCLAIMER-WIP) file for the full disclaimer and the li
 
 ## Trademarks
 
+Apache Caldera and Apache are either registered trademarks or trademarks of The Apache Software Foundation in the United States and other countries.
+
 MITRE ATT&CK and ATT&CK are registered trademarks of The MITRE Corporation.
