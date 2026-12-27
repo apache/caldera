@@ -50,6 +50,8 @@ from tests.api.v2.changes_page import NAME, Server
 
 ROUTES = Path(__file__).with_name('old_api_routes.json')
 ANSWERS = Path(__file__).with_name('old_api_answers.json')
+# The end of a page of the manual: a table with the new request for each older one. It has to name the older addresses.
+MANUAL, TABLE = 'plugins/fieldmanual/sphinx-docs/The-REST-API.md', '\n## From the older API to this one\n'
 
 GONE = '(gone)'
 ORDER = '(order)'
@@ -66,6 +68,11 @@ COLLECTED = ('red-red/red/of a contact with folders for operations.txt', 'red/of
 
 def read(path):
     return json.loads(path.read_text())
+
+
+def without_table(name, text):
+    """The text of a file without that table. The name starts at the folder of core."""
+    return text.partition(TABLE)[0] if name == MANUAL else text
 
 
 class Clock(datetime):
