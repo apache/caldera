@@ -30,13 +30,14 @@ from tests.api.v2.changes_page import KEYS
 
 STATES = Link.states.fget(None)
 RUN = Operation.run  # the server of the tests has a stand-in for it
-LINK, ADD = '/operations/{id}/links/{link_id}', '/operations/{id}/potential-links'
+LINK, ADD, AT_AGENT = '/operations/{id}/links/{link_id}', '/operations/{id}/potential-links', '/agents/{paw}/links/{link_id}'
 # Each route that takes the status of a command, and what it does with it
 TAKE_A_STATUS = {
     ('PATCH', LINK): 'sets it',
     ('POST', ADD): 'leaves it out: the operation decides whether a new command waits for the approval of a user',
-    ('PATCH', '/agents/{paw}/links/{link_id}'): 'sets it for a command without an operation: test_agent_links.py',
+    ('PATCH', AT_AGENT): 'sets it, also when an operation has the same command',
 }
+WAYS = [path for method, path in TAKE_A_STATUS if method == 'PATCH']
 # The statuses with which a command still waits for its agent or for a user. With any other one, nobody may ever report on it.
 STILL_OPEN = {'EXECUTE', 'PAUSE'}
 REFUSED = [HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND]
@@ -44,12 +45,19 @@ REFUSED = [HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND]
 
 async def ask(server, method, path, team='red', of='red', **body):
     """Ask a route about the operation of a team."""
-    path = path.format(id=of, link_id=body.pop('link_id', of))
+    path = path.format(id=of, paw=of, link_id=body.pop('link_id', of))
     return await server.request(method, '/api/v2' + path, team, **(dict(json=body) if body else {}))
 
 
 async def add_command(server, team='red', of='red', **values):
     return await ask(server, 'POST', ADD, team, of, paw=of, executor=dict(name='sh', platform='linux', command='whoami'), **values)
+
+
+async def set_status(server, way, link, status, team='red'):
+    """Ask for a status of a command of an operation. For the way below the agent, the agent has the same command itself."""
+    if way == AT_AGENT:
+        server.get('agents', team).links.append(link)
+    return await ask(server, 'PATCH', way, team, team, link_id=link.id, status=status)
 
 
 def test_every_route_that_takes_a_status_is_in_the_table(server):
@@ -61,11 +69,12 @@ def test_every_route_that_takes_a_status_is_in_the_table(server):
 
 
 @pytest.mark.parametrize('team', KEYS)
+@pytest.mark.parametrize('way', WAYS)
 @pytest.mark.parametrize('status, state', [('EXECUTE', 'approved'), ('DISCARD', 'discarded')])
-async def test_who_decided_is_recorded(server, team, status, state):
+async def test_who_decided_is_recorded(server, team, way, status, state):
     link, = server.get('operations', team).chain
     link.status = STATES['PAUSE']
-    answer = await ask(server, 'PATCH', LINK, team, team, status=STATES[status])
+    answer = await set_status(server, way, link, STATES[status], team)
     assert (answer[0], link.status) == (HTTPStatus.OK, STATES[status])
     given = {key: value for key, value in link.decision.items() if key != 'set_at'}
     assert given == dict(state=state, set_by=team, set_by_type='api_key')
@@ -85,10 +94,10 @@ async def test_only_the_team_of_the_operation_decides(server, team, other):
             changed, 1 + changed, 'paused' if changed else 'running')
 
 
-@pytest.mark.parametrize('added', [False, True], ids=['step', 'added command'])
+@pytest.mark.parametrize('added, way', [(False, LINK), (True, LINK), (False, AT_AGENT)], ids=['step', 'added command', 'step, asked below its agent'])
 @pytest.mark.parametrize('status', STATES)
 @pytest.mark.parametrize('collected', [False, True], ids=['queued', 'running'])
-async def test_operation_goes_on_after_any_status_that_a_user_sets(server, monkeypatch, added, status, collected):
+async def test_operation_goes_on_after_any_status_that_a_user_sets(server, monkeypatch, added, way, status, collected):
     """The agent never answers. So all that the operation learns about its step, and then about the clean-up of the step, is the
     status that somebody sets. The same holds for a command that a user adds, while the others succeed."""
     operation, sleep, sent = server.get('operations', 'red'), asyncio.sleep, {}
@@ -111,7 +120,7 @@ async def test_operation_goes_on_after_any_status_that_a_user_sets(server, monke
             for link_id, name in reversed(wanted.items()):
                 sent[link_id] = link = next(link for link in operation.chain if link.id == link_id)
                 link.collect = datetime.now(timezone.utc) if collected else None
-                answer = await ask(server, 'PATCH', LINK, link_id=link_id, status=STATES[name])
+                answer = await set_status(server, way, link, STATES[name])
                 assert (answer[0], link.status) == (HTTPStatus.OK, STATES[name]), answer
         await sleep(0.01)
     ended = run.done()
@@ -127,12 +136,13 @@ async def test_operation_goes_on_after_any_status_that_a_user_sets(server, monke
     assert {link['id']: link['status'] for link in shown['chain']} == {link.id: link.status for link in sent.values()}
 
 
+@pytest.mark.parametrize('way', WAYS)
 @pytest.mark.parametrize('status', ['approved', '-2', 7, 0.0, True, [0], {}, None], ids=repr)
-async def test_status_that_no_link_has_is_refused(server, status):
+async def test_status_that_no_link_has_is_refused(server, way, status):
     """A new command does not get the status of the request at all."""
     operation = server.get('operations', 'red')
     before = [link.display for link in operation.chain]
-    answer = await ask(server, 'PATCH', LINK, status=status)
+    answer = await set_status(server, way, operation.chain[0], status)
     assert answer[0] in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY), answer
     assert [link.display for link in operation.chain] == before
     answer = await add_command(server, status=status)
