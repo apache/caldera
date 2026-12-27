@@ -334,8 +334,9 @@ class BaseKnowledgeService(BaseService):
             ram = pickle.loads(store)  # nosec
             # Start from the schema's own empty shape so each part has the right type (the object
             # lists and the constraints map), then re-add every stored object with its constraints.
-            # The constraints map is keyed by _knowledge_id, so it is not a list of objects to load.
-            saved_constraints = ram.get('constraints', {})
+            # The constraints map is keyed by _knowledge_id, so it is not a list of objects to load. A version that
+            # restored every part as a list has saved an empty list in its place.
+            saved_constraints = ram.get('constraints') or {}
             self.fact_ram = copy.deepcopy(self.schema)
             for key in ram.keys():
                 handle = self._load_wrapper(key)

@@ -134,7 +134,7 @@ class ScheduleApi(BaseObjectApi):
     '''Overridden Methods'''
 
     async def create_object(self, request: web.Request):
-        data = await request.json()
+        data = self.load_json(await request.text())
         await self._error_if_object_with_id_exists(data.get(self.id_property))
         access = await self.get_request_permissions(request)
         return await self._create_and_dump_schedule(data, access)

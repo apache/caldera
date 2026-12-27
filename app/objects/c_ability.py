@@ -27,6 +27,7 @@ from app.objects.secondclass.c_executor import Executor, ExecutorSchema
 from app.objects.secondclass.c_requirement import RequirementSchema
 from app.utility.base_object import BaseObject
 from app.utility.base_world import AccessSchema
+from app.utility.depth_limit import check_depth
 
 MANUAL_COMMAND = 'Manual Command'  # The name of the ability that a command without one gets.
 
@@ -108,6 +109,7 @@ class Ability(FirstClassObjectInterface, BaseObject):
             self.access = self.Access(access)
         self.additional_info = additional_info or dict()
         self.additional_info.update(**kwargs)
+        check_depth(self.additional_info)
         self.tags = set(tags) if tags else set()
         self.plugin = plugin
         self.delete_payload = delete_payload

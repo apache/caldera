@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import json
 import aiohttp_apispec
 
 from aiohttp import web
@@ -363,7 +362,7 @@ class OperationApi(BaseObjectApi):
         operation_id = request.match_info.get('id')
         link_id = request.match_info.get('link_id')
         access = await self.get_request_permissions(request)
-        data = await request.json()
+        data = self.load_json(await request.text())
         link = await self._api_manager.update_operation_link(operation_id, link_id, data, access,
                                                              await self._auth_svc.get_requester(request))
         await self.save_state()
@@ -423,7 +422,7 @@ class OperationApi(BaseObjectApi):
     async def create_potential_link(self, request: web.Request):
         operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
-        data = await request.json()
+        data = self.load_json(await request.text())
         potential_link = await self._api_manager.create_potential_link(operation_id, data, access)
         await self.save_state()
         return web.json_response(potential_link)
@@ -479,7 +478,7 @@ class OperationApi(BaseObjectApi):
         return web.json_response(potential_links)
 
     async def create_object(self, request: web.Request):
-        data = await request.json()
+        data = self.load_json(await request.text())
         await self._error_if_object_with_id_exists(data.get(self.id_property))
         access = await self.get_request_permissions(request)
         return await self._api_manager.create_object_from_schema(self.schema, data, access)
@@ -492,8 +491,8 @@ class OperationApi(BaseObjectApi):
         return obj
 
     async def _read_output_parameter_(self, request: web.Request):
-        raw_body = await request.read()
+        raw_body = await request.text()
         output = False
         if raw_body:
-            output = json.loads(raw_body).get('enable_agent_output', False)
+            output = self.load_json(raw_body).get('enable_agent_output', False)
         return output

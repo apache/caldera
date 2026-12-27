@@ -25,11 +25,11 @@ import marshmallow as ma
 from app.objects.c_planner import Planner
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
+from app.utility.depth_limit import check_depth
 
 
 DEFAULT_OBJECTIVE_ID = '495a9828-cab1-44dd-a0ca-66e58177d8cc'
 STEP_PLATFORMS = ('darwin', 'linux', 'windows')
-MAX_STEP_DEPTH = 20  # the fields that this version knows need six levels
 
 Step = namedtuple('Step', 'step_id ability_id values position group', defaults=(None, None))
 
@@ -90,23 +90,13 @@ class StepField(ma.fields.Raw):
     def _deserialize(self, value, attr, data, **kwargs):
         if not isinstance(value, dict):
             return ma.fields.String().deserialize(value, attr, data, **kwargs)
-        if self._is_deeper_than(value, MAX_STEP_DEPTH):
-            raise ma.ValidationError('A step can have %d levels of lists and objects.' % MAX_STEP_DEPTH)
+        check_depth(value)
         step = STEP_SCHEMA.load(copy.deepcopy(value))
         try:
             json.dumps(step)
         except TypeError as e:
             raise ma.ValidationError('A step can only hold what JSON can hold: %s.' % e)
         return step
-
-    @staticmethod
-    def _is_deeper_than(value, limit):
-        """Goes down level by level, so that the depth of the value does not matter."""
-        level = [value]
-        for _ in range(limit):
-            level = [part for holder in level for part in (holder.values() if isinstance(holder, dict) else holder)
-                     if isinstance(part, (dict, list))]
-        return bool(level)
 
 
 class AdversarySchema(ma.Schema):

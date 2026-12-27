@@ -285,3 +285,40 @@ class TestKnowledgeService:
             assert module.fact_ram['constraints'] == expected_constraints
         finally:
             module.fact_ram = saved
+
+    @pytest.mark.parametrize('empty', [[], {}, None], ids=['as a list', 'as a mapping', 'left out'])
+    async def test_restore_state_keeps_every_other_part_beside_an_empty_one(self, data_svc, file_svc, knowledge_svc, fire_event_mock,
+                                                                            tmp_path, monkeypatch, empty):
+        """Type test: a part of the store without entries may be saved in any form that a version has used, or be left out.
+
+        Version 5.3.0 restores every part as a list, so after its second start it saves the constraints as an empty list.
+        The parts come from the store itself, so a new one is tested without a change here.
+        """
+        module = knowledge_svc._KnowledgeService__loaded_knowledge_module
+        marker = Fact('beside', 'an empty part', source='a')
+        saved = module.fact_ram
+        monkeypatch.chdir(tmp_path)
+        os.mkdir('data')
+        monkeypatch.setattr('app.utility.base_knowledge_svc.FACT_STORE_PATH', os.path.join('data', 'fact_store'))
+        assert len(module.schema) >= 4 and 'constraints' in module.schema
+        try:
+            for part in module.schema:
+                module.fact_ram = copy.deepcopy(module.schema)
+                await knowledge_svc.add_fact(copy.copy(marker))
+                await knowledge_svc.add_relationship(Relationship(source=marker, edge='beside', target=marker))
+                await knowledge_svc.add_rule(Rule(action='BLOCK', trait='beside', match='.*'))
+                expected = {name: 0 if name == part else len(content) for name, content in module.fact_ram.items()}
+                module.fact_ram[part] = empty
+                if empty is None:
+                    del module.fact_ram[part]
+                await knowledge_svc.save_state()
+                module.fact_ram = copy.deepcopy(module.schema)  # forget everything, as a fresh server would
+                await knowledge_svc.restore_state()
+                assert {name: len(content) for name, content in module.fact_ram.items()} == expected, part
+                assert {name: type(content) for name, content in module.fact_ram.items()} == \
+                    {name: type(content) for name, content in module.schema.items()}, part
+                # and what it holds now can be used: a new fact gets its constraints
+                await knowledge_svc.add_fact(Fact('new', part), constraints=dict(limit='value'))
+                assert list(module.fact_ram['constraints'].values()) == [dict(limit='value')], part
+        finally:
+            module.fact_ram = saved

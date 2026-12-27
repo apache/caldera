@@ -19,6 +19,7 @@ import datetime
 import json
 import pathlib
 import shutil
+import sys
 from unittest.mock import AsyncMock
 
 import pytest
@@ -39,8 +40,10 @@ from app.objects.secondclass.c_goal import Goal
 from app.objects.secondclass.c_link import Link
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
+from app.utility.depth_limit import MAX_DEPTH
+from tests.many_levels import DEPTHS, HERE, count_levels, text_with, walk
 from tests.stopped_clock import half_a_day_later, stopped_clock
-from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_missing_fields, get_places, get_unknown_values, get_value, make_example
+from tests.wrong_kinds import KINDS, STORED, get_deep_places, get_every_place, get_missing_fields, get_places, get_unknown_values, get_value, make_example
 
 
 def make_agent():
@@ -128,12 +131,12 @@ class Api:
         """Send a body, also `null`, to the stored object."""
         return await self.send_text(method, path, json.dumps(body))
 
-    async def send_text(self, method, path, text):
+    async def send_text(self, method, path, text, content_type='application/json'):
         for name in ('id', 'paw', 'ability_id', 'adversary_id', 'planner_id', 'link_id', 'name'):
             path = path.replace('{%s}' % name, STORED)
         page = str(self.client.make_url('')).rstrip('/')  # a browser names it with every request that is no GET
         resp = await self.client.request(method, path, cookies=self.cookies, data=text,
-                                         headers={'Content-Type': 'application/json', 'Origin': page})
+                                         headers={'Content-Type': content_type, 'Origin': page})
         return resp.status, await resp.text()
 
     def get_state(self):
@@ -377,3 +380,115 @@ class TestWrongKindsInRequests:
                 faults.append('%s: %s%s' % (json.dumps({field: value}), status, '' if after == before else ', and it changed something'))
             before = after
         assert not faults, '\n'.join(faults)
+
+
+FEW = 4  # levels
+MANY = sys.getrecursionlimit() * 6 // 10  # levels, as many as every version of Python reads from JSON
+MARK = 'the value that is looked for'
+
+
+class TestLevelsOfWhatIsKept:
+    """A value that the server keeps has only so many levels of lists and objects."""
+
+    @staticmethod
+    def get_facts():
+        """What the server has beside the stored objects. It is saved in a file of its own, and is another dictionary after a start."""
+        return BaseService.get_service('knowledge_svc')._KnowledgeService__loaded_knowledge_module.fact_ram
+
+    def get_memory(self, api):
+        return [api.data_svc.ram, self.get_facts(), BaseWorld._app_configuration]
+
+    async def start_again(self, api, path):
+        """Save the state, list the objects of the kind that was changed, and restore them -> what did not work."""
+        kind, faults = path.split('/')[3], []
+
+        async def show(when):
+            status, answer = await api.send_text('GET', '/api/v2/' + kind, None)
+            if status != 200 or len(json.loads(answer)) != len(api.data_svc.ram[kind]):
+                faults.append('it cannot be listed %s: %s %s' % (when, status, answer[:80]))
+
+        if kind in OBJECTS:
+            await show('at once')
+        numbers = {name: len(objects) for name, objects in api.data_svc.ram.items() if name not in api.data_svc.NOT_SAVED}
+        try:
+            await api.data_svc.save_state()
+            await BaseService.get_service('knowledge_svc').save_state()
+        except RecursionError as e:
+            return [*faults, 'the state cannot be saved: %s' % e]
+        for name in numbers:
+            api.data_svc.ram[name].clear()
+        await api.data_svc.restore_state()
+        await BaseService.get_service('knowledge_svc').restore_state()
+        if {name: len(api.data_svc.ram[name]) for name in numbers} != numbers:
+            faults.append('not every object is restored')
+        if kind in OBJECTS:
+            await show('after a start')
+        return faults
+
+    @pytest.mark.parametrize('value, fewest', [(HERE, 4), ([dict(ability_id=STORED, later=HERE)], 9), (dict(key=HERE), 4)],
+                             ids=['plain', 'in a list of objects', 'in an object'])
+    async def test_what_is_accepted_can_be_saved_listed_and_restored(self, api, value, fewest):
+        """Put a value with a few levels in every place of every request. Where it is kept, a value with many levels is refused, or kept in a
+        form that has only a few."""
+        usual, asked, accepted, kept, faults = count_levels(self.get_memory(api)), 0, 0, set(), []
+
+        async def ask(route, body, depth, kind='object', inside='1'):
+            await api.reset()
+            for entries in self.get_facts().values():
+                entries.clear()
+            status, answer = await api.send_text(*route, text_with(body, depth, kind, inside))
+            is_kept = any(part == MARK for _, part in walk(self.get_memory(api)))
+            wrong = ['%s' % answer[:80]] if status >= 500 else await self.start_again(api, route[1]) if status < 400 else []
+            if count_levels(self.get_memory(api)) > usual + MAX_DEPTH:
+                wrong.append('it is kept')
+            faults.extend('%s %s %s with %d levels: %s, %s' % (*route, name, depth, status, reason) for reason in wrong)
+            return status, is_kept
+
+        for method, path, schema in api.get_routes():
+            for place in get_every_place(schema, value):
+                asked, name = asked + 1, '.'.join(map(str, place.path))
+                status, is_kept = await ask((method, path), place.body, FEW, inside=json.dumps(MARK))
+                accepted += status < 400
+                if is_kept:
+                    kept.add((method, path, name))
+                    for kind, depth in ((kind, depth) for kind in ('list', 'object') for depth in (MAX_DEPTH - 1, *DEPTHS)):
+                        await ask((method, path), place.body, depth, kind)
+                elif status < 400:
+                    await ask((method, path), place.body, MANY)
+        assert len(kept) >= fewest and accepted >= 400 and asked >= 1402, 'Fewer than on the day this test was written: %s, %d, %d' % (kept, accepted, asked)
+        assert not faults, '%d of %d\n%s' % (len(faults), asked, '\n'.join(faults))
+
+
+class TestCharsetOfTheBody:
+    WORD = 'valu\u00e9'
+    CHARSETS = ('utf-8', 'latin-1', 'utf-16', 'cp500')  # the last one writes no letter as the others do, so it shows the reading of every body
+
+    async def ask(self, api, route, body):
+        """Send the body to the stored objects, in each charset -> for each: the status, and whether the answer and what is stored have the word."""
+        results = {}
+        for charset in self.CHARSETS:
+            await api.reset()
+            text = json.dumps(body, ensure_ascii=False).encode(charset)
+            status, answer = await api.send_text(*route, text, 'application/json; charset=' + charset)
+            results[charset] = status, json.dumps(self.WORD)[1:-1] in answer, any(part == self.WORD for _, part in walk(api.data_svc.ram))
+        return results
+
+    async def test_a_body_means_the_same_in_every_charset(self, api):
+        """The check of a body and the handler both read it in the charset that the header names. So does a handler whose request has no
+        check of the body. The word is put in the place of one value after the other, until a handler takes the body."""
+        routes = {(method, path): [*(place.body for place in get_every_place(schema, self.WORD)), make_example(schema)]
+                  for method, path, schema in api.get_routes()}
+        with_check, taken, faults = set(routes), set(), []
+        for route in api.client.app.router.routes():
+            if route.resource.canonical.startswith('/api/v2/'):
+                routes.setdefault((route.method, route.resource.canonical), [dict(trait=self.WORD)])
+        for route, bodies in routes.items():
+            for body in bodies:
+                results = await self.ask(api, route, body)
+                if len(set(results.values())) > 1:
+                    faults.append('%s %s %s: %s' % (*route, body, results))
+                if results['utf-8'][0] < 300:
+                    taken.add(route)
+                    break
+        assert not faults, '\n'.join(faults)
+        assert not with_check - taken and len(with_check) >= 37 and len(routes) >= 135, 'Fewer than on the day this test was written'

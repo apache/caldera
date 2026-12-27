@@ -22,9 +22,11 @@ change here. Each route gets a handler that fails.
 """
 
 import asyncio
+import io
 import logging
 import os
 import re
+import sys
 from contextlib import contextmanager
 from unittest import mock
 
@@ -37,6 +39,7 @@ import server
 PARAMETER = r'{(\w+)(?::(?:[^{}]|{[^{}]*})*)?}'
 LEVELS = next(action.choices for action in server._get_parser()._actions if action.dest == 'logLevel')
 SHOWS_ERRORS = [level for level in LEVELS if getattr(logging, level) <= logging.ERROR]
+HALVES_OF_PAIRS = ('\ud800', '\udbff', '\udc00', '\udcff', '\udfff')  # JSON can write them, and Python reads a name of a file that is no UTF-8 so
 
 
 class Unexpected(Exception):
@@ -110,6 +113,33 @@ class TestServerErrorLog:
             await asyncio.wait([task])
             del task  # The loop reports an error that nobody asked for.
             assert 'failure of a job' in capsys.readouterr().out
+
+    @pytest.mark.parametrize('encoding', ['utf-8', 'latin-1', 'ascii'])
+    async def test_a_text_that_the_output_cannot_write(self, api_v2_client, monkeypatch, encoding):
+        """The log has the number of such a character, and every line is there. The text comes from the body of a request, and gets into the log
+        as a line, as a value in a line, and with an error that nothing handles."""
+        async def handler(request):
+            text = await request.json()
+            logging.error('line ' + text)
+            logging.error('value %s', text)
+            raise Unexpected('error ' + text)
+
+        route = next(route for route in api_v2_client.app.router.routes() if route.method == 'POST')
+        monkeypatch.setattr(route, '_handler', handler)
+        monkeypatch.setattr(sys, 'stdout', io.TextIOWrapper(io.BytesIO(), encoding=encoding))
+        texts = (*HALVES_OF_PAIRS, '\u00e9', '\u20ac', '\U0001f600')
+        with _log_of_the_server('INFO'), mock.patch.object(Traceback, 'from_exception', _quick_traceback):
+            for number, text in enumerate(texts):
+                response = await api_v2_client.post(route.resource.canonical, json='%s of %d.' % (text, number), headers=dict(KEY='ADMIN123'))
+                assert response.status == 500
+                logging.info('after %d.', number)
+            sys.stdout.flush()
+            log = sys.stdout.buffer.getvalue().decode(encoding)
+        for number, text in enumerate(texts):
+            shown = text.encode(encoding, 'backslashreplace').decode(encoding)
+            for line in ('line %s of %d.', 'value %s of %d.', 'Unexpected: error %s of %d.'):
+                assert line % (shown, number) in log
+            assert 'after %d.' % number in log
 
     async def test_an_answered_request_is_not_in_the_log(self, api_v2_client, capsys):
         with _log_of_the_server('INFO'):

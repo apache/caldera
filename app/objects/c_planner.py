@@ -22,6 +22,7 @@ import marshmallow as ma
 
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
+from app.utility.depth_limit import check_depth
 from app.objects.secondclass.c_fact import Fact, FactSchema
 
 
@@ -37,7 +38,7 @@ class PlannerSchema(ma.Schema):
     planner_id = ma.fields.String(data_key='id', dump_only=True)
     name = ma.fields.String()
     module = ma.fields.String(dump_only=True)
-    params = ma.fields.Dict()
+    params = ma.fields.Dict(validate=check_depth)
     description = ma.fields.String()
     stopping_conditions = ma.fields.List(ma.fields.Nested(FactSchema()))
     ignore_enforcement_modules = ma.fields.List(ma.fields.String())

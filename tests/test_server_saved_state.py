@@ -32,6 +32,7 @@ import gc
 import inspect
 import json
 import os
+import pickle
 import re
 import shutil
 import signal
@@ -375,6 +376,17 @@ class TestStopWhileLoading:
         with pytest.raises(Exception, match='pickle|load key|unpickling'):
             saved_server.run(files=broken)
         assert saved_server.read_files() == broken
+
+    def test_the_facts_that_an_older_version_saved_are_loaded(self, saved_server):
+        """Version 5.3.0 restores each part of the facts as a list and saves it like that when it ends, the constraints too."""
+        path, file_svc = saved_server.folder / 'data' / 'fact_store', FileSvc()
+        saved_server.write_files(saved_server.files)
+        parts = pickle.loads(file_svc._read(path))
+        file_svc._save(path, pickle.dumps({name: list(content) for name, content in parts.items()}))
+        assert not parts['constraints'] and len(parts) >= 4
+        assert saved_server.run(files=saved_server.read_files())
+        assert saved_server.exit_code == 0
+        assert saved_server.lost(saved_server.new) == []
 
     @pytest.mark.parametrize('name', ['object_store', 'fact_store'])
     def test_a_state_with_another_encryption_key_stays(self, caplog, saved_server, name):

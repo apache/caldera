@@ -215,8 +215,9 @@ class BaseApiManager(BaseWorld):
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
         """Save data as YAML and reload from disk into memory. The file stays as it is if the new one could not be loaded."""
+        content = self._to_yaml(data)
         obj_type.load(copy.deepcopy(data))
-        await self._file_svc.save_file(file_path, yaml.dump(data, encoding='utf-8', sort_keys=False), '', encrypt=False)
+        await self._file_svc.save_file(file_path, content, '', encrypt=False)
         await self._data_svc.load_yaml_file(obj_type, file_path, access)
 
     @staticmethod
@@ -241,6 +242,14 @@ class BaseApiManager(BaseWorld):
         executor.command = command
         link.ability = (ability or link.ability).with_executor(executor)
         link.executor, link.command, link.plaintext_command = executor, encoded_command, encoded_command
+
+    @staticmethod
+    def _to_yaml(data: Any) -> bytes:
+        """The content of a data file. The fields that a schema does not know are in it too, so they can have any depth."""
+        try:
+            return yaml.dump(data, encoding='utf-8', sort_keys=False)
+        except RecursionError:
+            raise JsonHttpBadRequest('This has too many levels of lists and objects')
 
     @staticmethod
     def _create_default_logger():

@@ -194,7 +194,7 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(LinkSchema, description="The updated link.")
     async def update_agent_link(self, request: web.Request):
         access = await self.get_request_permissions(request)
-        link = await self._api_manager.update_agent_link(request.match_info['paw'], request.match_info['link_id'], await request.json(),
+        link = await self._api_manager.update_agent_link(request.match_info['paw'], request.match_info['link_id'], self.load_json(await request.text()),
                                                          access, await self._auth_svc.get_requester(request))
         await self.save_state()
         return web.json_response(link)

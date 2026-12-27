@@ -186,7 +186,7 @@ class FileServiceInterface(abc.ABC):
         :param src_fle:
         :param arch: Compile architecture selection (defaults to AMD64)
         :param ldflags: A string of ldflags to use when building the go executable
-        :param cflags: A string of CFLAGS to pass to the go compiler
+        :param cflags: Variables for the go compiler, such as 'CGO_ENABLED=1 CC=clang'. Without CGO_ENABLED, neither here nor in the environment, there is no C code
         :param buildmode: GO compiler buildmode flag
         :param build_dir: The path to build should take place in
         :return:

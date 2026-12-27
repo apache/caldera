@@ -53,3 +53,9 @@ class Result(BaseObject):
         self.pid = pid
         self.status = status
         self.agent_reported_time = agent_reported_time
+
+    @classmethod
+    def read(cls, sent: dict) -> 'Result':
+        """Read a result as an agent sends it. A field counts as not sent if nobody knows it, or if it has no text and no number."""
+        return cls(**{'output': '', **{name: value for name, value in sent.items()
+                                       if name in cls.schema.fields and isinstance(value, (str, int, float))}})

@@ -26,7 +26,8 @@ class Handle:
     @staticmethod
     async def run(message, services, caller):
         callback = message.pop('callback', None)
-        message['executors'] = [e for e in message.get('executors', '').split(',') if e]
+        if isinstance(message.get('executors'), str):
+            message['executors'] = [e for e in message['executors'].split(',') if e]
         message['contact'] = 'udp'
         await services.get('contact_svc').handle_heartbeat(**message)
 

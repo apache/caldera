@@ -16,7 +16,6 @@
 # under the License.
 
 import abc
-import json
 
 from aiohttp import web
 
@@ -64,7 +63,7 @@ class BaseObjectApi(BaseApi):
         return self._api_manager.dump_object_with_filters(obj, include, exclude)
 
     async def create_object(self, request: web.Request):
-        data = await request.json()
+        data = self.load_json(await request.text())
 
         await self._error_if_object_with_id_exists(data.get(self.id_property))
 
@@ -72,7 +71,7 @@ class BaseObjectApi(BaseApi):
         return self._api_manager.create_object_from_schema(self.schema, data, access)
 
     async def create_on_disk_object(self, request: web.Request):
-        data = await request.json()
+        data = self.load_json(await request.text())
 
         await self._error_if_object_with_id_exists(data.get(self.id_property))
 
@@ -151,9 +150,9 @@ class BaseObjectApi(BaseApi):
 
     async def _parse_common_data_from_request(self, request) -> (dict, dict, str, dict, dict):
         data = {}
-        raw_body = await request.read()
+        raw_body = await request.text()
         if raw_body:
-            data = json.loads(raw_body)
+            data = self.load_json(raw_body)
 
         obj_id = request.match_info.get(self.id_property, '')
         if obj_id:
