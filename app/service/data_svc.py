@@ -133,6 +133,7 @@ class DataService(DataServiceInterface, BaseService):
                            schedules=[], plugins=[], obfuscators=[], objectives=[], data_encoders=[])
         self.ram = copy.deepcopy(self.schema)
         self._plugin_payloads = {}  # what the payload files of each plugin added to the payloads configuration
+        self._replaced_payloads = {section: {} for section in PAYLOADS_CONFIG_SECTIONS}  # entries of nobody else that it has replaced there
         self._plugin_payload_functions = {}  # and to the functions of the file service that give a payload
         self._broken_files = None  # while the files of one plugin are read: why some were not loaded, or only in part, by their path
         self._file_of = None  # and the file that each object comes from, by the id() of the object
@@ -322,7 +323,10 @@ class DataService(DataServiceInterface, BaseService):
             await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name], undo)
         sections = self._plugin_payloads.pop(plugin.name, None)
         if sections:
-            self._remove_payload_entries(self.get_config(name='payloads'), sections)
+            config = self.get_config(name='payloads')
+            self._remove_payload_entries(config, sections)
+            for others in (*reversed(self._plugin_payloads.values()), self._replaced_payloads):
+                self._put_back_payload_entries(config, sections, others)
         for name, function in self._plugin_payload_functions.pop(plugin.name, {}).items():
             functions = self.get_service('file_svc').special_payloads
             if functions.get(name) is function:  # it can be a function of core, which tells nothing about the plugin
@@ -359,6 +363,7 @@ class DataService(DataServiceInterface, BaseService):
         config = copy.deepcopy(self.get_config(name='payloads'))
         for sections in self._plugin_payloads.values():
             self._remove_payload_entries(config, sections)
+        self._put_back_payload_entries(config, self._replaced_payloads, self._replaced_payloads)
         return config
 
     async def _remove_objects(self, ram_key, removed, undo=False):
@@ -421,6 +426,13 @@ class DataService(DataServiceInterface, BaseService):
             current = config.get(section) or {}
             for name in [name for name, value in entries.items() if current.get(name) == value]:
                 del current[name]
+
+    @staticmethod
+    def _put_back_payload_entries(config, sections, others):
+        """Where an entry of these sections has been taken out of the payload settings, put that of the others there, if they have one."""
+        for section, entries in sections.items():
+            current = config.get(section) or {}
+            config[section] = {**{name: entry for name, entry in others[section].items() if name in entries}, **current}
 
     async def store(self, c_object):
         try:
@@ -885,10 +897,22 @@ class DataService(DataServiceInterface, BaseService):
             except Exception as e:
                 self.log.error('Failed to load all of payload file %s: %s: %s', filename, type(e).__name__, e)
                 self._note_broken_file(filename, e)
+        self._note_replaced_payloads(payload_config)
         self._plugin_payloads[plugin.name] = payload_config
         self._plugin_payload_functions.setdefault(plugin.name, {}).update(  # reading the files again can add the same function
             {name: function for name, function in functions.items() if before.get(name) is not function})
         self._update_payload_config(payload_config, plugin.name)
+
+    def _note_replaced_payloads(self, updates):
+        """Keep the entries of the payload settings that these replace, except those that a plugin has brought."""
+        for section, entries in updates.items():
+            current, replaced = self.get_config(name='payloads').get(section) or {}, self._replaced_payloads[section]
+            for name, entry in entries.items():
+                of_plugins = [sections[section][name] for sections in self._plugin_payloads.values() if name in sections[section]]
+                if not of_plugins:
+                    replaced.pop(name, None)  # it is from an earlier time
+                if name in current and current[name] not in [entry, *of_plugins]:
+                    replaced[name] = current[name]
 
     def _update_payload_config(self, updates, curr_plugin_name):
         payload_config = self.get_config(name='payloads')

@@ -249,6 +249,7 @@ FILES = {
     'payloads/built': 'program',
     'payloads/deep/secret.exe.xored': 'program',
 }
+PAYLOAD_SETTINGS = yaml.safe_load(FILES['data/payloads/demo.yml'])
 WITHOUT_PARTS = "description = address = ''\nlive = ('on', 'off')\n\n\nasync def enable(services):\n    pass\n"  # hook.py of another plugin
 
 
@@ -519,12 +520,20 @@ async def get(client, path):
         return resp.status, await resp.text()
 
 
+@pytest.fixture
+def own_payloads(app_svc):
+    """A user has payload settings of his own with the names that the plugin uses."""
+    for section, entries in PAYLOAD_SETTINGS.items():
+        config = BaseWorld.get_config(name='payloads')
+        config[section] = {**(config[section] or {}), **{name: 'of a user' for name in entries}}
+
+
 def demo_parts():
     return sys.modules['plugins.demo.app.parts']
 
 
 class TestOnOffReload:
-    async def test_everything_leaves_and_comes_back(self, api_v2_client, plugin_svc, add_plugin, shape, settings, outside):
+    async def test_everything_leaves_and_comes_back(self, api_v2_client, plugin_svc, add_plugin, shape, settings, outside, own_payloads):
         demo = await add_plugin(on=False, **FILES)
         off = shape()
         await plugin_svc.switch(demo, True)
@@ -552,7 +561,7 @@ class TestOnOffReload:
         await plugin_svc.switch(demo, False)
         assert held_code_of('demo') == []
 
-    async def test_start_that_fails_at_any_point_leaves_nothing(self, api_v2_client, plugin_svc, add_plugin, shape, settings):
+    async def test_start_that_fails_at_any_point_leaves_nothing(self, api_v2_client, plugin_svc, add_plugin, shape, settings, own_payloads):
         demo = await add_plugin(on=False, **FILES)
         before, saved, tried = shape(), settings.read_text(), 0
         import plugins.demo.app.parts as parts
