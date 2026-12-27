@@ -67,6 +67,7 @@ LATER = 'This goes in the next release. Use instead: %s'
 PROGRAM, PAGES = ('.py',), ('.html', '.js', '.mjs', '.vue')
 NOT_READ = {'data', 'dist', 'docs', 'node_modules', 'payloads', 'test', 'tests'}  # folders of a plugin whose files ask this server for nothing
 MOST_PLACES = 10  # in one line of the log
+MOST_SENDERS = 100  # lines about somebody who is no plugin: a client that has signed in can give itself any name
 MAY_USE = re.compile(rb'rest_svc|api/rest|download_exfil|restRequest')
 FUNCTION_CALL = re.compile(r'''(?<![a-zA-Z0-9])_?rest_svc[\s\\'")\]]{0,40}\.(%s)\b''' % '|'.join(FUNCTIONS))
 ADDRESS_NAMED = re.compile(r'(?<!\w)/?(%s)(?![\w/-])' % '|'.join(address[1:] for address in (ADDRESS, DOWNLOAD)))
@@ -120,13 +121,15 @@ def _find_caller(frame) -> tuple[str, str, int]:
 
 
 async def name_request(method: str, address: str, plugin: Optional[str], sender: str, index: Optional[str] = None) -> None:
-    """Name in the log who sent a request to the older API: once for each plugin and thing that it asks for.
+    """Name in the log who sent a request to the older API: once for each plugin or other sender and each thing that it asks for.
 
     :param plugin: The plugin whose page sent it, None if it came from somewhere else
     :param sender: What the log says in place of the plugin
     :param index: What it reads, None for a request that is refused
     """
-    if _is_new(plugin, method, address, index):
+    if not plugin and sum(what[0] is None for what in _named) >= MOST_SENDERS:
+        return
+    if _is_new(*([plugin] if plugin else [None, sender]), method, address, index):
         uses = await _in_thread(find_uses, plugin) if plugin else []
         places = [str(use) for use in uses if use.what == address and use.method in (method, None) and (index is None or use.index in (index, None))]
         _write('%s asks %s %s %s%s. %s', 'The plugin %s' % plugin if plugin else sender, method, address,

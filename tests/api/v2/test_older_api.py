@@ -299,13 +299,23 @@ class TestTheLogNamesWhoAsks:
         assert self.status == 410
 
     async def test_who_is_no_plugin(self, ask_from):
-        """A page that nobody knows and a program are named once for each thing that they read. What anybody can send without a login is not."""
-        lines = [await ask_from(page, dict(index='agents')) for page in ('/plugin/off/gui', '/plugin/[bold]unknown', '/exfilledfiles', None)]
-        assert len(lines[0]) == 1 and lines[0][0].startswith("The page '/plugin/off/gui' asks POST /api/rest for \"agents\". ") and lines[1:] == [[], [], []]
-        assert (await ask_from(None, dict(index='sources')))[0].startswith("A program ('Python/")
+        """Each page that nobody knows and each program is named once for each thing that it reads. What anybody can send without a login is not."""
+        senders = {'/plugin/off/gui': "The page '/plugin/off/gui'", '/plugin/[bold]unknown': "The page '/plugin/[bold]unknown'",
+                   '/exfilledfiles': "The page '/exfilledfiles'", None: "A program ('Python/"}
+        for index in ('agents', 'sources'):
+            for page, start in senders.items():
+                [line], again = [await ask_from(page, dict(index=index)) for _ in range(2)]
+                assert line.startswith(start) and ' asks POST /api/rest for "%s". This goes' % index in line and again == [], (page, index)
         assert [await ask_from(page, dict(index='planners'), team='nobody') for page in ('/plugin/demo/gui', '/x', None)] == [[], [], []]
         assert [await ask_from(page, {}, 'PUT') for page in ('/plugin/off/gui', '/plugin/unknown', None)] == [[], [], []]
         assert [await ask_from('/plugin/demo/gui', {}, method) for method in ('MADE-UP', 'ANOTHER')] == [[], []]
+
+    async def test_a_client_cannot_fill_the_log(self, ask_from, monkeypatch):
+        """With a new name for each request. What a plugin does is named all the same."""
+        monkeypatch.setattr(older_interface, 'MOST_SENDERS', 5)
+        lines = [await ask_from('/page/%d' % number, dict(index='agents')) for number in range(12)]
+        assert [len(found) for found in lines] == [1] * 5 + [0] * 7 and self.status == 200
+        assert len(await ask_from('/plugin/demo/gui', dict(index='agents'))) == 1
 
     async def test_each_page_of_a_plugin_is_known(self, ask_from, monkeypatch):
         """The older page, the one in the web interface, and an address of its own. Some plugins write their name with capitals."""
