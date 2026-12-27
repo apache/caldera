@@ -224,6 +224,7 @@ class Stored:
         method, route = way.split()
         url = URL('/api/v2' + re.sub(r'{\w+}', lambda _: quote(object_id, safe=''), route), encoded=True)
         answer = await client.request(method, url, json=None if method == 'DELETE' else body)
+        self.answer = await answer.text()
         refused = HTTPStatus.NOT_FOUND if set(object_id) & NOT_IN_A_ROUTE else HTTPStatus.BAD_REQUEST
         assert answer.status in (HTTPStatus.OK, HTTPStatus.NO_CONTENT, refused), (object_id, answer.status)
         return answer.status != refused
@@ -378,6 +379,22 @@ class TestTheFileStaysWhole:
         assert [(getattr(obj, ID_PROPERTIES[kind]), getattr(obj, stored.text_field(kind))) for obj in objects] == expected
         assert len(list(Path('data', kind).rglob('*.yml'))) == 1
 
+    @pytest.mark.skipif(os.geteuid() == 0, reason='root may change every folder')
+    @pytest.mark.parametrize('way', [way for way in WAYS if way.startswith('DELETE ')])
+    async def test_the_answer_says_why_a_delete_fails(self, stored, aiohttp_client, caplog, way):
+        kind, object_id = WAYS[way], NEW_IDS[0]
+        await stored.seed({kind, 'objectives'}, [object_id])
+        client, path = await aiohttp_client(stored.app_svc.application), Path(stored.path(kind, object_id))
+        path.parent.chmod(0o555)
+        try:
+            with pytest.raises(AssertionError):
+                await stored.request(client, way, kind, object_id)
+        finally:
+            path.parent.chmod(0o755)
+        assert json.loads(stored.answer)['error'] == 'The server cannot change the file %s: Permission denied' % path
+        assert 'Cannot change %s' % path in caplog.text
+        assert await stored.request(client, way, kind, object_id)
+
     async def test_an_ability_that_is_put_back(self, stored, aiohttp_client):
         """The new file cannot be loaded, so the old content comes back."""
         await stored.seed({'abilities', 'objectives'}, NEW_IDS[:1])
@@ -455,5 +472,7 @@ class TestWhicheverStepFails:
             else:
                 failed.append(steps[-1])
                 wrong += [] if stored.everything_in_order() == before else [steps[number - 1:]]
+                if ' ' in way:
+                    assert re.fullmatch('The server cannot change the file (data|plugins)/.+: %s' % os.strerror(error), json.loads(stored.answer)['error'])
         assert done and wrong == []
         assert failed or error == errno.EACCES  # with that one, a file is written in place

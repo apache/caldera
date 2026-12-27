@@ -37,6 +37,7 @@ import pytest
 from app.api.v2 import make_app
 from app.api.v2.errors import DataValidationError
 from app.api.v2.handlers.base_object_api import BaseObjectApi
+from app.api.v2.responses import JsonHttpInternalServerError
 from app.objects.c_adversary import DEFAULT_OBJECTIVE_ID
 from app.service.app_svc import AppService
 from app.service.data_svc import DataService, OWNER_STORE
@@ -239,7 +240,7 @@ class TestChangeThatFails:
         await stored.create(kind, BaseWorld.Access.RED)
         full_disk = mock.AsyncMock(side_effect=OSError('mock error'))
         monkeypatch.setattr(FileSvc, 'save_file', full_disk)
-        ways = await self._check_each_way(stored, kind, {}, OSError)
+        ways = await self._check_each_way(stored, kind, {}, (OSError, JsonHttpInternalServerError))
         assert full_disk.await_count == len(ways) >= 2
 
     @pytest.mark.parametrize('kind', KINDS)

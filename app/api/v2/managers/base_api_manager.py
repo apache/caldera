@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import contextlib
 import copy
 import logging
 import os
@@ -23,11 +24,11 @@ import uuid
 import yaml
 
 from marshmallow.schema import SchemaMeta
-from typing import Any, List
+from typing import Any, Iterator, List
 from base64 import b64encode, b64decode
 
 from app.api.v2.errors import DataValidationError
-from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden
+from app.api.v2.responses import JsonHttpBadRequest, JsonHttpForbidden, JsonHttpInternalServerError
 from app.objects.secondclass.c_link import Link
 from app.utility.base_world import BaseWorld
 from app.utility.object_files import find_object_file, holds_object
@@ -175,12 +176,30 @@ class BaseApiManager(BaseWorld):
     async def remove_object_from_disk_by_id(self, identifier: str, ram_key: str):
         """Remove the file of an object, and any other one of this name: each start loads all of them, also from the plugins."""
         while file_path := await find_object_file(self._file_svc, identifier, ram_key):
-            os.remove(file_path)
+            self._remove_file(file_path)
         # A disk that ignores upper and lower case opens a file by a name that is not in its folder's list. That file
         # can belong to another object, so its content decides.
         path = os.path.join('data', ram_key, f'{identifier}.yml')
         if os.path.exists(path) and holds_object(path, identifier):
+            self._remove_file(path)
+
+    def _remove_file(self, path: str):
+        with self._explain_file_errors(path):
             os.remove(path)
+
+    async def _save_file(self, path: str, data: Any):
+        content = yaml.dump(data, encoding='utf-8', sort_keys=False)
+        with self._explain_file_errors(path):
+            await self._file_svc.save_file(path, content, '', encrypt=False)
+
+    @contextlib.contextmanager
+    def _explain_file_errors(self, path: str) -> Iterator[None]:
+        """Let the answer say which file the server cannot change, and why, and not only that there is an error."""
+        try:
+            yield
+        except OSError as e:
+            self.log.error('Cannot change %s: %s', path, e)
+            raise JsonHttpInternalServerError(f'The server cannot change the file {path}: {e.strerror or e}') from e
 
     @staticmethod
     def _sanitize_id(obj_id) -> str:
@@ -214,7 +233,7 @@ class BaseApiManager(BaseWorld):
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
         """Save data as YAML and reload from disk into memory. The file stays as it is if the new one could not be loaded."""
         obj_type.load(copy.deepcopy(data))
-        await self._file_svc.save_file(file_path, yaml.dump(data, encoding='utf-8', sort_keys=False), '', encrypt=False)
+        await self._save_file(file_path, data)
         await self._data_svc.load_yaml_file(obj_type, file_path, access)
 
     @staticmethod

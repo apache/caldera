@@ -336,7 +336,8 @@ class AbilityApiManager(BaseApiManager):
     def _create_ability_filepath(self, tactic: str, obj_id: str):
         tactic_dir = os.path.join('data', 'abilities', tactic)
         if not os.path.exists(tactic_dir):
-            os.makedirs(tactic_dir)
+            with self._explain_file_errors(tactic_dir):
+                os.makedirs(tactic_dir)
         return os.path.join(tactic_dir, '%s.yml' % obj_id)
 
     async def _save_in_tactic_folder(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
@@ -348,13 +349,13 @@ class AbilityApiManager(BaseApiManager):
         with self._put_back_after_an_error(new_path):
             await self._save_and_reload_object(new_path, data, obj_type, access)
             if os.path.exists(file_path) and not os.path.samefile(new_path, file_path):
-                os.remove(file_path)
+                self._remove_file(file_path)
 
     async def _save_and_reload_object(self, file_path: str, data: dict, obj_type: type, access: BaseWorld.Access):
         """Save an ability to its file and load it from there. If it cannot be loaded, e.g. because of a value of another
         type, the file and the stored abilities are put back as they were."""
         with self._put_back_after_an_error(file_path):
-            await self._file_svc.save_file(file_path, yaml.dump([data], encoding='utf-8', sort_keys=False), '', encrypt=False)
+            await self._save_file(file_path, [data])
             await self._data_svc.remove('abilities', dict(ability_id=data['id']))
             await self._data_svc.load_ability_file(file_path, access)
             if not self.find_object('abilities', dict(ability_id=data['id'])):
