@@ -107,7 +107,7 @@ def _name_callers(function: Callable, instead: str) -> Callable:
     @functools.wraps(function)
     def call(*args, **kwargs):  # not a coroutine: one that becomes a task does not know any more who made it
         module, file, line = _find_caller(sys._getframe(1))
-        if _is_new(function.__name__, file, line):
+        if _take_note(function.__name__, file, line):
             who = 'The plugin %s' % module.split('.')[1] if module.startswith('plugins.') else 'Something that is no plugin'
             _write('%s calls rest_svc.%s() (%s, line %d). %s', who, function.__name__, _shorten(file), line, LATER % instead)
         return function(*args, **kwargs)
@@ -130,7 +130,7 @@ async def name_request(method: str, address: str, plugin: Optional[str], sender:
     """
     if not plugin and sum(what[0] is None for what in _named) >= MOST_SENDERS:
         return
-    if _is_new(*([plugin] if plugin else [None, sender]), method, address, index):
+    if _take_note(*([plugin] if plugin else [None, sender]), method, address, index):
         uses = await _in_thread(find_uses, plugin) if plugin else []
         places = [str(use) for use in uses if use.what == address and use.method in (method, None) and (index is None or use.index in (index, None))]
         _write('%s asks %s %s %s%s. %s', 'The plugin %s' % plugin if plugin else sender, method, address,
@@ -194,7 +194,8 @@ async def _in_thread(work: Callable, *args):
     return await asyncio.get_running_loop().run_in_executor(None, work, *args)
 
 
-def _is_new(*what) -> bool:
+def _take_note(*what) -> bool:
+    """True if the log has not named this yet."""
     is_new = what not in _named
     _named.add(what)
     return is_new

@@ -136,7 +136,8 @@ OLD_API = re.compile(r'(?<!app/)(?<!tests/)(?<![\w.-])api/(?!v2\b|docs\b)[\w{$<*
 
 
 STILL_NAME_ONE = {'app/api/older_api.py': 'answers there', 'app/utility/older_interface.py': 'finds who uses it',
-                  'static/js/shared.js': 'an older page calls restRequest() without an address'}
+                  'static/js/shared.js': 'an older page calls restRequest() without an address',
+                  'plugins/fieldmanual/sphinx-docs/Update-Your-Own-Plugin.md': 'tells people with a plugin of their own what to change'}
 
 
 def _names_one(line):
@@ -154,7 +155,8 @@ def test_nothing_names_one():
              if _names_one(line)}
     here = {place: line for place, line in found.items() if place.split(':')[0] not in STILL_NAME_ONE}
     assert here == {}
-    assert {place.split(':')[0] for place in found} == set(STILL_NAME_ONE), 'Take a file that names none off the list'
+    there = {name for name in STILL_NAME_ONE if (ROOT / name).is_file() or not name.startswith('plugins/')}
+    assert {place.split(':')[0] for place in found} == there, 'Take a file that names none off the list'
     assert not (ROOT / MANUAL).is_file() or TABLE in (ROOT / MANUAL).read_text(encoding='utf-8'), 'The table is gone, or has another title'
 
 
