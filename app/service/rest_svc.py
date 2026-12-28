@@ -632,4 +632,4 @@ class RestService(RestServiceInterface, BaseService):
 
     async def _get_operation_exfil_folders(self, operation_id):
         op = (await self.get_service('data_svc').locate('operations', match=dict(id=operation_id)))[0]
-        return [a.paw for a in op.agents]
+        return ['%s-%s' % (a.host, a.paw) for a in op.agents]

@@ -410,16 +410,17 @@ class TestRestSvc:
         assert agent_config.get('deadman_abilities') == want
 
     def test_list_exfil_files_with_operation_id_returns_correct_files(self, event_loop, rest_svc, data_svc):
-        """Regression test for #3155: _get_operation_exfil_folders must return paw-only keys so
-        list_exfil_files does not filter out every file when an operation_id is supplied.
+        """Agents upload to a folder named host-paw, so _get_operation_exfil_folders must return the same
+        name, or list_exfil_files filters out every file when an operation_id is supplied.
 
         The operation stored in setup_rest_svc_test has id='123' and one agent with paw='123'.
-        We mock file_svc.list_exfilled_files to return a dict keyed by that paw and verify that
-        list_exfil_files does NOT filter it out.
+        We mock file_svc.list_exfilled_files to return a dict keyed by that folder and by the folder
+        of another agent, and verify that only the other agent is filtered out.
         """
-        agent_paw = '123'
-        # Fake exfil data keyed by paw (the directory naming convention used at upload time)
-        fake_files = {agent_paw: {'subdir': {'exfil.txt': '/tmp/caldera/%s/subdir/exfil.txt' % agent_paw}}}
+        agent = event_loop.run_until_complete(data_svc.locate('operations', match=dict(id='123')))[0].agents[0]
+        folder = '%s-%s' % (agent.host, agent.paw)
+        fake_files = {name: {'subdir': {'exfil.txt': '/tmp/caldera/%s/subdir/exfil.txt' % name}}
+                      for name in (folder, 'otherhost-456')}
 
         mock_file_svc = MagicMock()
         mock_file_svc.list_exfilled_files.return_value = fake_files
@@ -429,12 +430,8 @@ class TestRestSvc:
         internal_rest_svc.add_service('data_svc', data_svc)
 
         result = event_loop.run_until_complete(internal_rest_svc.list_exfil_files({'operation_id': '123'}))
-        # The agent paw '123' should appear as a key — the file must not be filtered out
-        assert agent_paw in result, (
-            "list_exfil_files filtered out all files; paw key missing from result: %s" % result
-        )
-        assert 'subdir' in result[agent_paw]
-        assert 'exfil.txt' in result[agent_paw]['subdir']
+        assert list(result) == [folder]
+        assert 'exfil.txt' in result[folder]['subdir']
 
     def test_is_in_exfil_dir_rejects_sibling_directory(self, event_loop, rest_svc):
         """Regression test for #3155: RestApi.download_exfil_file must return HTTPNotFound
