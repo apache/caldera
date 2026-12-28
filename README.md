@@ -362,7 +362,7 @@ log redactor; software versions and recognized plugin presence remain visible.
 
 ### Update an installation
 
-1. Stop the server and keep the whole old folder, here `../caldera-old`: it is your way back. In the parent folder, copy it there: `mkdir caldera-old && cp -Rp caldera/. caldera-old`, with the name of your folder for `caldera`. If this says that `caldera-old` exists, rename that one first and run it again; otherwise step 5 brings back older data.
+1. Agents that use the SSH tunnel leave it while the server is away, and then contact the address of the server directly. If they must not do that, kill them on the agents page first, and wait until each has made contact once more (at most its longest sleep time). Then stop the server and keep the whole old folder, here `../caldera-old`: it is your way back. In the parent folder, copy it there: `mkdir caldera-old && cp -Rp caldera/. caldera-old`, with the name of your folder for `caldera`. If this says that `caldera-old` exists, rename that one first and run it again; otherwise step 5 brings back older data.
 1. In the old folder, list the abilities, profiles and settings that were changed in the plugins (`!!` marks a file or folder that Git ignores):
    ```Bash
    for p in plugins/*; do echo "$p"; git -C "$p" status --short --ignored -- conf data; done
