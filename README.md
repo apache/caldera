@@ -70,6 +70,7 @@ Enabled by default: access, atomic, compass, debrief, fieldmanual, manx, respons
 ### More
 These plugins are maintained in their own repositories. Install the ones you need from there.
 - **[Arsenal](https://github.com/mitre-atlas/arsenal)** (MITRE ATLAS techniques and profiles)
+- **[BASTION](https://github.com/seosamuel02/caldera-bastion)** (Wazuh SIEM detection validation)
 - **[BountyHunter](https://github.com/fkie-cad/bountyhunter)** (The Bounty Hunter)
 - **[Caldera for OT](https://github.com/mitre/caldera-ot)** (ICS/OT capabilities for Caldera)
 - **[CalTack](https://github.com/mitre/caltack.git)** (embedded ATT&CK website)
