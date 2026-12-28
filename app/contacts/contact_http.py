@@ -35,6 +35,11 @@ class Contact(BaseWorld):
         self.app_svc.application.router.add_route('POST', '/beacon', self._beacon)
 
     async def _beacon(self, request):
+        """Answer an agent that calls.
+
+        :param request: request whose body is the profile of the agent as JSON in base64, also with results of commands
+        :return: 200 with paw, sleep, watchdog and instructions as JSON in base64; 400 without a text if the beacon could not be handled, which the log names
+        """
         try:
             profile = json.loads(self.contact_svc.decode_bytes(await request.read()))
             profile['paw'] = profile.get('paw')
@@ -53,3 +58,4 @@ class Contact(BaseWorld):
             return web.Response(text=self.contact_svc.encode_string(json.dumps(response)))
         except Exception as e:
             self.log.error('Malformed beacon: %s' % e)
+            return web.Response(status=400)

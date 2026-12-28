@@ -85,7 +85,7 @@ class Server:
         json.dumps(values)
 
     async def _beacon(self, paw, **more):
-        """What the agent gets, None for no answer."""
+        """What the agent gets, None if its beacon is refused."""
         beacon = dict(paw=paw, platform='linux', executors=['sh'], server='http://localhost:8888', group='red', deadman_enabled=True, **more)
         request = SimpleNamespace(read=mock.AsyncMock(return_value=b64encode(json.dumps(beacon).encode())))
         self._answering = True
@@ -93,7 +93,7 @@ class Server:
             answer = await Contact(self.services)._beacon(request)
         finally:
             self._answering = False
-        return answer and json.loads(b64decode(answer.text))
+        return json.loads(b64decode(answer.text)) if answer.status == 200 else None
 
     def get_config(self, real, prop=None, name=None):
         if self._answering:
