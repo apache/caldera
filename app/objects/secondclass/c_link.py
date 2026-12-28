@@ -225,6 +225,16 @@ class Link(BaseObject):
         return self.status in [self.states['DISCARD'], self.states['SUCCESS'],
                                self.states['ERROR'], self.states['TIMEOUT']]
 
+    def was_for_deleted_agent(self, agent) -> bool:
+        """
+        A deleted agent that calls again is a new agent with the same paw. The commands that the deleted one had collected do not go
+        over to it, and neither does the cleanup that was planned for the deleted one.
+        :param agent: the agent that is on the server now
+        :return: True if this link was for the deleted agent
+        """
+        since = self.decide if self.cleanup else self.collect
+        return bool(since) and since < agent.created
+
     def is_valid_status(self, status):
         return status in self.states.values()
 

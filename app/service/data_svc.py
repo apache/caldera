@@ -148,7 +148,12 @@ class DataService(DataServiceInterface, BaseService):
 
     async def remove(self, object_name, match):
         try:
+            removed = [obj for obj in self.ram[object_name] if obj.match(match)]
             self.ram[object_name][:] = [obj for obj in self.ram[object_name] if not obj.match(match)]
+            if object_name == 'agents':
+                # this comes last, because the filter can ask for trusted agents
+                for agent in removed:
+                    agent.trusted = False
         except Exception as e:
             self.log.error('[!] REMOVE: %s' % e)
 

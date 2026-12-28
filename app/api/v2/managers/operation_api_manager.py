@@ -109,7 +109,8 @@ class OperationApiManager(BaseApiManager):
                               host=agent.host, deadman=data.get('deadman', False), used=data.get('used', []),
                               relationships=data.get('relationships', [])))
         link.apply_id(agent.host)
-        await operation.apply(link)
+        if await operation.apply(link) is None:
+            raise JsonHttpNotFound(f'Agent {agent.paw} was not found.')
         return link.display
 
     async def get_potential_links(self, operation_id: str, access: dict, paw: str = None):

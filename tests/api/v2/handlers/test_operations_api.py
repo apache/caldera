@@ -367,7 +367,7 @@ class TestOperationsApi:
 
     async def test_create_potential_link_with_globals(self, api_v2_client, api_cookies, mocker, async_return):
         with mocker.patch('app.objects.c_operation.Operation.apply') as mock_apply:
-            mock_apply.return_value = async_return(None)
+            mock_apply.return_value = async_return('789')
             payload = {
                 "paw": "123",
                 "executor": {
@@ -386,7 +386,7 @@ class TestOperationsApi:
 
     async def test_create_potential_link(self, api_v2_client, api_cookies, mocker, async_return):
         with mocker.patch('app.objects.c_operation.Operation.apply') as mock_apply:
-            mock_apply.return_value = async_return(None)
+            mock_apply.return_value = async_return('789')
             payload = {
                 "paw": "123",
                 "executor": {
@@ -402,6 +402,18 @@ class TestOperationsApi:
             assert result['id']
             assert result['ability']['name'] == 'Manual Command'
             assert result['executor']['platform'] == payload['executor']['platform']
+
+    async def test_create_potential_link_for_deleted_agent(self, api_v2_client, api_cookies, test_operation, test_agent):
+        operation = (await BaseService.get_service('data_svc').locate('operations', match=dict(id=test_operation['id'])))[0]
+        operation.state = operation.states['RUNNING']
+        links_before = list(operation.chain)
+        resp = await api_v2_client.delete(f'/api/v2/agents/{test_agent.paw}', cookies=api_cookies)
+        assert resp.status == HTTPStatus.NO_CONTENT
+        assert test_agent.paw in [agent.paw for agent in operation.agents]
+        payload = {'paw': test_agent.paw, 'executor': {'platform': 'linux', 'name': 'sh', 'command': 'ls -a'}}
+        resp = await api_v2_client.post(f'/api/v2/operations/{operation.id}/potential-links', cookies=api_cookies, json=payload)
+        assert resp.status == HTTPStatus.NOT_FOUND
+        assert operation.chain == links_before
 
     async def test_unauthorized_create_potential_links(self, api_v2_client):
         payload = {
