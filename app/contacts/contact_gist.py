@@ -142,11 +142,15 @@ class Contact(BaseWorld):
             return []
 
     async def handle_uploads(self, upload_gist_info):
+        """Keep the parts of uploaded files, and save each file that is complete in the folder of the agent that sent it.
+
+        :param upload_gist_info: what get_uploads() returns
+        """
         for upload in upload_gist_info:
             try:
                 file_contents = upload[0]
                 metadata = upload[1].split(':')
-                paw_info = upload[2].split('-')
+                paw_info = upload[2].split('-', 1)  # a paw can have a '-' too
                 if len(paw_info) < 2 or len(metadata) < 5:
                     self.log.error('Parsing GIST upload data failed. Paw information not provided.')
                     continue
