@@ -54,6 +54,8 @@ LOCAL_CONF_PATH = 'conf/local.yml'
 PLAIN_NAME = re.compile(r'[a-z0-9_][a-z0-9_.-]{0,127}', re.ASCII | re.IGNORECASE)  # of a setting that may be a part of a command
 PLAIN_NAME_RULE = 'a name of letters, digits, ".", "_" and "-", without "." or "-" at its start'
 AGENT_NAMES = ('implant_name', 'architecture')  # the settings of new agents that become a part of commands
+# the settings that conf/agents.yml got after 5.3.0, each with its shipped value
+ADDED_AGENT_SETTINGS = dict(architecture='amd64')
 SECRET_OPTIONS = ('api_key_blue', 'api_key_red', 'app.contact.ftp.pword', 'app.contact.tunnel.ssh.user_password',
                   'crypt_salt', 'encryption_key')
 HASHED_OPTIONS = ('api_key_blue', 'api_key_red')
@@ -138,6 +140,16 @@ def each_user(users: Optional[dict]) -> Iterator[Tuple[str, str, Any]]:
 def is_plain_name(value: Any) -> bool:
     """Whether value is a text that can be part of a command as it is: up to 128 letters, digits, '.', '_' and '-', without '.' or '-' at its start."""
     return isinstance(value, str) and PLAIN_NAME.fullmatch(value) is not None
+
+
+def add_new_agent_settings(config: Any) -> Any:
+    """
+    Fill in what a file of an older version lacks, for example after an update that keeps the folder conf/.
+
+    :param config: what the configuration file for agents holds
+    :return: these settings, before them each of ADDED_AGENT_SETTINGS that is not there; anything else than a mapping as it is
+    """
+    return {**ADDED_AGENT_SETTINGS, **config} if isinstance(config, dict) else config
 
 
 def warn_about_agent_names(config: Any) -> None:

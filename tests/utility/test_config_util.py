@@ -30,8 +30,8 @@ from argon2 import PasswordHasher
 from rich.console import Console
 from rich.logging import RichHandler
 
-from app.utility.config_util import AGENT_NAMES, HASHED_OPTIONS, SECRET_OPTIONS
-from app.utility.config_util import hash_config_creds, verify_hash, ensure_local_config, make_secure_config, select_ability_ids, \
+from app.utility.config_util import ADDED_AGENT_SETTINGS, AGENT_NAMES, HASHED_OPTIONS, SECRET_OPTIONS
+from app.utility.config_util import add_new_agent_settings, hash_config_creds, verify_hash, ensure_local_config, make_secure_config, select_ability_ids, \
     warn_about_agent_names
 
 
@@ -178,6 +178,13 @@ class TestConfigUtil:
         assert select_ability_ids(['red'], ['blue', 'shared', 'none'], abilities, user) == ['red', 'blue']
         assert select_ability_ids(['blue', 'red', 'blue'], ['red', 'blue'], abilities, user) == ['blue', 'red']
         assert select_ability_ids(['blue', 'none'], ['red'], abilities, None) == ['blue']
+
+    def test_only_a_missing_setting_for_agents_is_added(self):
+        """A value that is there stays, whatever it is. Something else than settings stays too."""
+        own = dict.fromkeys(ADDED_AGENT_SETTINGS, 'own')
+        for config in ({**own, 'sleep_min': 5}, dict.fromkeys(ADDED_AGENT_SETTINGS), dict.fromkeys(ADDED_AGENT_SETTINGS, ''), ['x'], 'x', None):
+            assert add_new_agent_settings(config) == config
+        assert add_new_agent_settings(dict(sleep_min=5)) == {**ADDED_AGENT_SETTINGS, 'sleep_min': 5}
 
     @pytest.mark.parametrize('name', AGENT_NAMES)
     def test_an_agent_name_that_is_not_plain_is_named_in_the_log(self, caplog, name):

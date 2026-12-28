@@ -62,7 +62,7 @@ try:
     from app.utility.background_task import run_in_background
     from app.utility.base_object import AppConfigGlobalVariableIdentifier
     from app.utility.base_world import BaseWorld
-    from app.utility.config_util import ensure_local_config, warn_about_agent_names, write_file
+    from app.utility.config_util import add_new_agent_settings, ensure_local_config, warn_about_agent_names, write_file
 except Exception:
     old_packages = doctor.find_old_packages(Path())
     if not old_packages:
@@ -422,7 +422,7 @@ if __name__ == "__main__":
                            overwrite_path=main_config_path)
     logging.info("Using main config from %s" % main_config_path)
     # a file with only comments holds no settings
-    BaseWorld.apply_config("agents", next(iter(BaseWorld.strip_yml("conf/agents.yml")), None) or {})
+    BaseWorld.apply_config("agents", add_new_agent_settings(next(iter(BaseWorld.strip_yml("conf/agents.yml")), None) or {}))
     BaseWorld.apply_config("payloads", BaseWorld.strip_yml("conf/payloads.yml")[0])
     warn_about_agent_names(BaseWorld.get_config(name="agents"))
 

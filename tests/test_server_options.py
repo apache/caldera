@@ -55,7 +55,7 @@ from app.service.event_svc import EventService
 from app.service.file_svc import FileSvc
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from app.utility.config_util import verify_hash
+from app.utility.config_util import ADDED_AGENT_SETTINGS, verify_hash
 
 ROOT = Path(server.__file__).resolve().parent
 MAGMA = Path(server.MAGMA_PATH)
@@ -64,6 +64,8 @@ VALUES = dict(environment='default', plugins='example', uiDevHost='localhost')  
 # Settings that this test cannot change: the first two take a free port, the next two are needed to read what was saved before,
 # the last one has to name a module.
 FIXED = {'host', 'port', 'encryption_key', 'crypt_salt', 'auth.login.handler.module'}
+
+LAST_RELEASE_AGENT_SETTINGS = {'bootstrap_abilities', 'deployments', 'implant_name', 'sleep_max', 'sleep_min', 'untrusted_timer', 'watchdog'}  # conf/agents.yml of 5.3.0
 
 
 def _options():
@@ -82,7 +84,7 @@ class Installation:
 
     def __init__(self, monkeypatch):
         self.monkeypatch = monkeypatch
-        self.answers, self.settings, self.npm, self.effects = {}, {}, [], {}  # of the last run
+        self.answers, self.texts, self.settings, self.npm, self.effects = {}, {}, {}, [], {}  # of the last run
         for name in ('conf', 'data', 'plugins', 'static'):
             Path(name).mkdir()
         for path in (ROOT / 'conf').glob('*.yml'):
@@ -158,7 +160,7 @@ class Installation:
 
         async def use():
             try:
-                texts = await self._ask(addresses[0])
+                self.texts = texts = await self._ask(addresses[0])
                 self.settings = dict(BaseWorld.get_config())
                 self._note_effects(texts, set_up_log.call_args.kwargs['level'])
                 if meanwhile:
@@ -482,4 +484,15 @@ class TestChangedSettings:
         installation.run(meanwhile=lambda: BaseWorld.set_config('agents', 'untrusted_timer', 5))
         assert _statuses(installation.answers)['agent'] == _statuses(installation.answers)['deploy'] == 200
         installation.run()
-        assert BaseWorld.get_config(name='agents') == yaml.safe_load(path.read_text()) == dict(untrusted_timer=5)
+        assert BaseWorld.get_config(name='agents') == yaml.safe_load(path.read_text()) == {**ADDED_AGENT_SETTINGS, 'untrusted_timer': 5}
+
+    def test_every_new_setting_for_agents_is_there_after_an_update(self, installation):
+        """With the file of the last release in the place of the shipped one, each setting has its shipped value, also in the commands that start an agent."""
+        installation.use_shipped_settings()
+        path = Path('conf/agents.yml')
+        shipped = yaml.safe_load(path.read_text())
+        path.write_text(yaml.safe_dump({name: value for name, value in shipped.items() if name in LAST_RELEASE_AGENT_SETTINGS}))
+        installation.run()
+        assert BaseWorld.get_config(name='agents') == shipped
+        fields = json.loads(installation.texts['deploy'])['app_config']
+        assert {name: fields.get('agents.%s' % name) for name in shipped} == shipped
