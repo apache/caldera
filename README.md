@@ -65,8 +65,10 @@ These plugins are separate repositories under [github.com/mitre](https://github.
 - **[Stockpile](https://github.com/mitre/stockpile)** (technique and profile storehouse)
 - **[Training](https://github.com/mitre/training)** (certification and training course)
 
+Enabled by default: access, atomic, compass, debrief, fieldmanual, manx, response, sandcat, stockpile and training. Add others to the `plugins` list in `conf/local.yml`.
+
 ### More
-These plugins are not included in this repository or its source release. They are maintained in their own repositories; install the ones you need yourself.
+These plugins are maintained in their own repositories. Install the ones you need from there.
 - **[Arsenal](https://github.com/mitre-atlas/arsenal)** (MITRE ATLAS techniques and profiles)
 - **[BountyHunter](https://github.com/fkie-cad/bountyhunter)** (The Bounty Hunter)
 - **[Caldera for OT](https://github.com/mitre/caldera-ot)** (ICS/OT capabilities for Caldera)
@@ -79,13 +81,16 @@ These requirements are for the computer running the core framework:
 
 * Any Linux or MacOS
   * Python 3.11+ (with Pip3)
+* Caldera can also run on Windows; this setup is not fully tested.
 * Recommended hardware to run on is 8GB+ RAM and 2+ CPUs
-* Recommended: [GoLang 1.26+](https://go.dev/doc/install) to dynamically compile GoLang-based agents. GoLang 1.21 to 1.25 also works when the computer has Internet access: it then downloads the newer version by itself.
+* Recommended: [GoLang 1.26+](https://go.dev/doc/install) to dynamically compile GoLang-based agents. GoLang 1.21 to 1.25 downloads that version by itself when the computer has Internet access.
 * Node.js 22.12 or later, to build the web UI. Node.js 26 LTS is recommended.
+
+Agents run on Windows, Linux and MacOS.
 
 ## Installation
 
-Note: we HIGHLY recommend installing Caldera in a Python virtual environment to avoid issues with pip packages. You can use an existing environment if you wish or create a new one from scratch:
+Note: we HIGHLY recommend installing Caldera in a Python virtual environment. Use an existing one or create it:
 ```Bash
 python3 -m venv .calderavenv
 source .calderavenv/bin/activate
@@ -99,7 +104,7 @@ tar -xzf apache-caldera-x.x.x-incubating-src.tar.gz
 cd apache-caldera-x.x.x-incubating
 ```
 
-The archive holds the core framework only. The plugin directories in it are empty, and the server needs the plugins to start. The file `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
+The archive holds the core framework. The server needs the plugins to start: `plugin-revisions.txt` in the archive lists the repository and the exact commit of each plugin for that release. To fetch them, run this in the top directory of the unpacked archive:
 ```Bash
 grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do
     if [ ! -e "$dir/.git" ]; then
@@ -109,13 +114,13 @@ grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do
     git -C "$dir" checkout --detach "$commit" || break
 done
 ```
-If a plugin cannot be fetched, the loop stops after the error message from Git. Run it again to continue: plugins that were already cloned are reused.
+The loop stops at an error message from Git. Run it again to continue.
 
 Continue with [Install and start](#install-and-start).
 
 ### Get the development version
 
-To work on Caldera itself, clone the Git repository instead. Its branches hold unreleased code that has not been voted on; use a release for anything else. The recursive clone also fetches the plugins, at the commits that the core repository pins:
+To work on Caldera itself, clone the Git repository. Its branches hold unreleased code for developers, before the vote of the project; use a release for everything else. The recursive clone also fetches the plugins, at the commits that the core repository pins:
 ```Bash
 git clone https://github.com/apache/caldera.git --recursive
 cd caldera
@@ -130,10 +135,9 @@ pip3 install -r requirements.txt
 pip3 install -r plugins/fieldmanual/requirements.txt
 pip3 install -r plugins/training/requirements.txt
 pip3 install lxml==6.2.1
-python3 tools/fetch_webfonts.py
 python3 server.py --insecure --build
 ```
-The fieldmanual, training and debrief plugins, which are enabled by default, need the packages in the second to fourth line. The `fetch_webfonts.py` step installs icon fonts for plugins from elsewhere; you can leave it out. All are explained below.
+The second to fourth line install the packages of the fieldmanual, training and debrief plugins, which are enabled by default.
 
 Full steps:
 First, install the PIP requirements:
@@ -141,174 +145,123 @@ First, install the PIP requirements:
 pip3 install -r requirements.txt
 ```
 
-LDAP login is optional. To use it, also install the LDAP requirements, which are kept in a separate file because the `ldap3` package is licensed under the LGPL 3.0:
+To use LDAP login, also install the LDAP requirements. They have their own file because the `ldap3` package is licensed under the LGPL 3.0:
 ```Bash
 pip3 install -r requirements-ldap.txt
 ```
 
-Some plugins have their own `requirements.txt`. Install it for each one you enable, except as noted for debrief and stockpile below. The fieldmanual plugin is enabled by default and builds the documentation with its requirements:
-```Bash
-pip3 install -r plugins/fieldmanual/requirements.txt
-```
-The training plugin is enabled by default and needs its requirements. The debrief plugin needs `reportlab` from the same file:
-```Bash
-pip3 install -r plugins/training/requirements.txt
-```
-The debrief plugin is enabled by default and does not load without `reportlab` and `lxml`:
-```Bash
-pip3 install lxml==6.2.1
-```
-The debrief plugin's `requirements.txt` also lists `svglib`, which draws the graphs in debrief's PDF reports. `svglib` is licensed under the LGPL 3.0 and is optional: without it, debrief still builds PDF reports, with a note in place of each graph. To add the graphs, install the plugin's full requirements:
-```Bash
-pip3 install -r plugins/debrief/requirements.txt
-```
-The stockpile plugin, also enabled by default, loads without its `requirements.txt`. Only its `.donut` payloads need `donut-shellcode`, which does not install on ARM Macs, and only its `steganography` obfuscator needs `requests`.
+Some plugins have their own `requirements.txt`. Install it for each one you enable. These plugins are enabled by default:
 
-These commands apply to an installation on the host. The Docker images include neither `ldap3` nor `svglib`. See [Docker Installation](#docker-installation) for how to add them to an image. They do not include `donut-shellcode` either, so stockpile's `.donut` payloads do not work there.
+* Fieldmanual builds the documentation:
+  ```Bash
+  pip3 install -r plugins/fieldmanual/requirements.txt
+  ```
+* Training, and `reportlab` for debrief:
+  ```Bash
+  pip3 install -r plugins/training/requirements.txt
+  ```
+* Debrief needs `lxml` and `reportlab`:
+  ```Bash
+  pip3 install lxml==6.2.1
+  ```
+  `svglib` is optional and draws the graphs in debrief's PDF reports; a report made with the packages above has a note in place of each graph. `svglib` is licensed under the LGPL 3.0. To add the graphs, install the plugin's full requirements:
+  ```Bash
+  pip3 install -r plugins/debrief/requirements.txt
+  ```
+* Stockpile loads with the core packages. Its `requirements.txt` adds `donut-shellcode` for `.donut` payloads and `requests` for the `steganography` obfuscator. On ARM Macs, install `requests` alone.
 
-The web interface and the plugins that come with Caldera do not need the Font Awesome Free 5.15.3 web fonts. Other plugins that bring an HTML page of their own can draw icons with them. The fonts are licensed under the SIL Open Font License 1.1 and are not included in this repository or in the source release. Install them into `static/css/webfonts/` with:
+These commands are for an installation on the host. For an image, see [Docker Installation](#docker-installation).
+
+Other plugins that bring an HTML page of their own can draw icons with the Font Awesome Free 5.15.3 web fonts, which are licensed under the SIL Open Font License 1.1. To install the fonts into `static/css/webfonts/`:
 ```Bash
 python3 tools/fetch_webfonts.py
 ```
-The script downloads the `@fortawesome/fontawesome-free` 5.15.3 package from the npm registry and checks its SHA-512 digest before it copies the fonts. Without network access, download `fontawesome-free-5.15.3.tgz` elsewhere and run `python3 tools/fetch_webfonts.py --from-file fontawesome-free-5.15.3.tgz`. Without the fonts, Caldera works, but icons on those pages show as empty boxes. The Docker image installs them while it is built.
+The script downloads the `@fortawesome/fontawesome-free` 5.15.3 package from the npm registry and checks its SHA-512 digest. For a computer without Internet access, download `fontawesome-free-5.15.3.tgz` elsewhere and run `python3 tools/fetch_webfonts.py --from-file fontawesome-free-5.15.3.tgz`. The Docker image installs the fonts while it is built.
 
 Finally, start the server.
 ```Bash
 python3 server.py --insecure --build
 ```
 
-The first start takes longer. The atomic plugin, enabled by default, downloads the Atomic Red Team library from github.com (about 140 MB, more than 500 MB on disk) and imports it. The log does not show this, and the web interface answers only when the log says `All systems ready`. Without network access, Caldera starts without the atomic abilities and tries again at the next start.
+At the first start, the atomic plugin, enabled by default, downloads the Atomic Red Team library from github.com (about 140 MB, more than 500 MB on disk) and imports it. The web interface answers when the log says `All systems ready`. Without Internet access, Caldera starts with the abilities of the other plugins and tries the download again at the next start.
 
-The `--build` flag automatically installs any VueJS UI dependencies, bundles the UI into a dist directory and is served by the Caldera server. Use the `--build` flag again after you update Caldera, add a plugin or change the UI; without it, the server keeps showing the UI that was built last. Once started, log into http://localhost:8888 using the default credentials red/admin. Then go into Plugins -> Training and complete the capture-the-flag style training course to learn how to use Caldera.
+The `--build` flag automatically installs any VueJS UI dependencies, bundles the UI into a dist directory and is served by the Caldera server. Use the `--build` flag again after you update Caldera, add a plugin or change the UI. Once started, log into http://localhost:8888 using the default credentials red/admin. Then go into Plugins -> Training and complete the capture-the-flag style training course to learn how to use Caldera.
 
-With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. Without it, the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds only their hashes. To set your own, stop the server, write the new value into the file as plain text and start the server again. Data that was saved with `--insecure` cannot be read without it: the first start without it then ends, so start again with `--fresh`, which moves that data to `data/backup`. The passwords and keys that were shown stay valid.
+With `--insecure`, the server uses the accounts and keys in `conf/default.yml`. For your own accounts, start it with `python3 server.py --build`: the first start creates `conf/local.yml` with random passwords and keys, and shows the login passwords and API keys once; the file holds their hashes. To change one, stop the server, write the new value into the file as plain text and start the server again.
+
+Data that was saved with `--insecure` is encrypted with the key in `conf/default.yml`. When there is such data, the first start with `conf/local.yml` ends: start again with `--fresh`, which moves that data to `data/backup`. The passwords and keys that were shown stay valid.
 
 To update an installation, see [Update an installation](#update-an-installation).
-
-If you prefer to not use the new VueJS UI, revert to Caldera v4.2.0. Correspondingly, do not use the `--build` flag for earlier versions as not required.
 
 **Additionally, please note [security recommendations](#security) for deploying Caldera.**
 
 ### Install packages only for the plugins you use
 
-The dependency installer reads the enabled plugins and installs the core packages
-together with those that each plugin lists in its own `requirements.txt`. For debrief
-this includes the optional `svglib`, which is licensed under the LGPL 3.0. In an
-active virtual environment, from the Caldera directory:
+The dependency installer installs the core packages together with those that each
+enabled plugin lists in its own `requirements.txt`. For debrief this includes the
+optional `svglib`, which is licensed under the LGPL 3.0. In an active virtual
+environment, from the Caldera directory:
 
 ```Bash
 python3 -B -m app.utility.install_dependencies            # show the plan
 python3 -B -m app.utility.install_dependencies --install  # run pip
 ```
 
-Without `--install` nothing is installed. The plugins come from `conf/local.yml`,
-or from `conf/default.yml` before the first server start; use `--config` for another
-file. Reading a configuration needs PyYAML. In a new environment, name the plugins
-instead:
+The plugins come from `conf/local.yml`, or from `conf/default.yml` before the first
+server start; use `--config` for another file. In a new environment, name the plugins:
 
 ```Bash
 python3 -B -m app.utility.install_dependencies --plugins sandcat,stockpile --install
 ```
 
-All files go to pip in one call, so that it can find versions that fit together. If
-one package cannot be installed, pip installs none of them, not even the core ones.
-For example, Stockpile's `donut-shellcode` does not install on ARM Macs. You can leave
-out the packages of such a plugin. Stockpile still loads without its packages, but
-its `.donut` payloads and its `steganography` obfuscator need them:
+On ARM Macs, leave out the packages of stockpile, which hold `donut-shellcode`:
 
 ```Bash
 python3 -B -m app.utility.install_dependencies --skip-requirements stockpile --install
 ```
 
-Every selected plugin must be checked out. Its code is not run. Packages that are
-already installed are not removed, and packages listed in core's `requirements.txt`
-are always included. `--json` prints the plan as JSON. LDAP login, the icon fonts
-and the web interface have their own steps above.
+All files go to pip in one call: pip installs every package of the plan, or stops with
+an error and installs none. LDAP login, the icon fonts and the web interface have their
+own steps above.
 
-The server tries to load every directory in `plugins/`, enabled or not. To load only
-the plugins in the plan, pass the `--plugins` list that the installer prints to
-`server.py`.
+The server loads every directory in `plugins/`. To load only the plugins in the plan,
+pass the `--plugins` list that the installer prints to `server.py`.
 
 ### Installation diagnostics
 
-From the Caldera directory, run the installation doctor before starting the server
-or when troubleshooting an incomplete installation:
+Run the installation doctor before starting the server or when troubleshooting, from
+the Caldera directory:
 
 ```Bash
 python3 -B -m app.utility.doctor
 python3 -B -m app.utility.doctor -E default --json
 ```
 
-The doctor checks the server platform, Python version, installed Python package
-versions, plugin entrypoints, whether the plugins and the built Magma interface
-are as new as this version of Caldera needs, and access to the local
-`conf` and data directories. It names required settings that the configuration
-lacks. It reports Go availability and, when the interface needs building, Node.js
-and npm availability.
+The doctor checks the platform, Python and its packages, the plugins, the configuration,
+the built web interface, Go, Node.js and npm, and access to the `conf` and `data`
+directories. It only reads, and keeps credentials out of its output.
 
-Node.js is compared with the versions that Magma and its locked Vite accept, and
-Go with the `go` line in Sandcat's `gocat/go.mod`. A version that does not fit is
-a `WARN`, because the server starts without them. So is a requirement the doctor
-cannot read or evaluate: it understands comparisons such as `>=22.12.0`, caret
-ranges such as `^20.19.0`, and `||` between them. The npm version is only
-displayed. The Go check does not download another toolchain.
+`-E` selects `conf/<environment>.yml`. The default is `local`, or `default` before the
+first server start. `--json` prints the report as JSON.
 
-It runs without importing the server or executing plugin code, and does not
-install dependencies, generate credentials, or change configuration or operation
-data. Missing `packaging` or `PyYAML` is reported without preventing the other
-checks from running. `-B` also prevents Python from writing bytecode caches.
-
-`-E` selects `conf/<environment>.yml`. The default is `local`; if `local.yml` has
-not been generated yet, the doctor checks `default.yml` and reports a warning.
-Credentials and YAML error excerpts are not printed.
-
-Results use `PASS`, `WARN`, and `FAIL`, with suggested actions for problems. `FAIL`
-means an unsupported or broken installation, such as a stray file in `plugins/`
-that makes the server exit, or old plugins or web pages that an update has left
-behind. `WARN` means the server starts without a feature, for example when the web
-interface or a plugin's packages are missing. The
-exit code is **0** when no checks fail (warnings are allowed), **1** when a check
-fails, and **2** for invalid command arguments. `--json` emits the same checks and
-summary as JSON. LDAP dependencies are checked, as warnings, when LDAP is
-configured. Requirement files with pip directives, URLs,
-or extras are reported as unchecked rather than installed or followed.
-
-These are installation checks, not a server health test: they do not verify
-network reachability, import every package, or execute abilities.
+Each result is `PASS`, `WARN` or `FAIL`, with a suggested action. `WARN` names a feature
+that needs a package or a program. `FAIL` names a part to repair. The exit code is **0**
+when no check fails, **1** when a check fails, and **2** for invalid command arguments.
 
 ### Validate a main configuration
 
 Check a main server configuration before starting Caldera:
 
 ```Bash
-python3 -B -m app.utility.config_validator conf/default.yml
-python3 -B -m app.utility.config_validator conf/local.yml --json
+python3 -B -m app.utility.config_validator
+python3 -B -m app.utility.config_validator conf/default.yml --json
 ```
 
-With no file argument, the validator checks `conf/local.yml`. A missing file is
-reported as an error; it does not fall back to a different configuration.
-Text diagnostics use `file:line:column`, identify the field and suggest a fix.
-For example, a boolean or out-of-range `port` is rejected with a recommendation
-to use an integer from 1 to 65535. Missing fields are reported at the start of
-the file (line 1, column 1). JSON contains `file`, `valid` and a list of structured `problems`.
-Exit codes are 0 for valid checked fields, 1 for validation/read/dependency errors,
-and 2 for invalid command arguments.
-
-The validator checks YAML syntax, duplicate explicit keys (including nested
-mappings), required `host`, `port`, `plugins`, `users`, `ability_refresh`,
-`requirements`, `crypt_salt` and `encryption_key` fields, common string settings, positive interval/upload
-settings, a positive (possibly fractional) `session_expiration_days`, the
-`requirements` mapping (each entry a mapping with a `version`), user mappings, plugin names and host trait lists. Unknown extension keys and YAML merges are allowed. It accepts
-UTF-8 files up to 1 MiB and uses PyYAML from `requirements.txt`; missing PyYAML
-produces a diagnostic. Credential values and source excerpts are not printed.
-
-The validator is stricter than the server about numbers: the server converts
-quoted values such as `port: "8888"` or `ability_refresh: "60"`, but the
-validator rejects them. Write numbers without quotes.
-
-Validation does not start the server or change the file. It checks the main
-configuration structure, not plugin-specific schemas, network connectivity or
-credential validity. The server's startup behavior is unchanged.
+The validator reads `conf/local.yml` or the file you name. It checks the YAML syntax, the
+required fields and the type of each main setting, and prints file, line, column, field
+and a suggested fix, with credentials left out. Write numbers without quotes, as in
+`port: 8888`. The exit code is **0** for a valid file, **1** for a problem, and **2** for
+invalid command arguments.
 
 ### Support diagnostic bundle
 
@@ -320,49 +273,16 @@ python3 -B -m app.utility.support_bundle -E local --output support-bundle.zip
 python3 -B -m app.utility.support_bundle --log logs/server.log --output support-with-log-summary.zip
 ```
 
-The collector works independently of server startup and reports missing
-dependencies instead of importing the server or executing plugins. PyYAML is
-optional for collection; if unavailable, configuration status says so. `-E`
-selects a name in `conf/`; missing `local.yml` falls back to `default.yml` and is
-marked in the report. Nothing is uploaded. Review the preview before sharing.
-
-The archive contains only generated JSON reports:
-
-- `manifest.json`: schema version, UTC collection time and omission policy.
-- `environment.json`: OS family/architecture, Python and Caldera versions,
-  current commit SHA when the Caldera folder is the root of a Git repository, a fixed list of public package versions,
-  and Node/npm/Go version probe results. Custom version strings are omitted.
-- `configuration.json`: bounded numeric main settings, host-binding category,
-  recognized enabled plugin names and credential-field presence booleans.
-  Quoted decimals such as `ability_refresh: "60"` are reported as the numbers
-  Caldera applies, and `session_expiration_days` may be fractional.
-  Arbitrary configuration fields, values, custom plugin names and users are omitted.
-- `plugins.json`: entrypoint presence for known plugins and Magma build presence.
-- `filesystem.json`: directory presence/access checks for the current process.
-- `logs/summary-N.json`: counts of severity tokens and fixed failure categories
-  for each explicitly selected log. These are approximate text counts, not parsed events.
-
-Raw configuration, raw log lines, source filenames, absolute paths, hostnames,
-usernames, environment variables, Git remotes, sessions, operation data, SSH
-keys and payload contents are not copied. Logs are deliberately summarized
-instead of using a secret-pattern denylist, which could miss unlabelled tokens.
-The collector reads regular files only: at most 1 MiB of configuration and the last 1 MiB of each of
-up to five explicitly named log files. Missing or invalid inputs produce safe
-status fields without source excerpts. Version commands time out after five
-seconds; Go probing disables toolchain downloads.
-
-Without `--output`, the command only prints a preview. With `--output`, it
-exclusively creates a new `.zip`, refuses existing files, and prints its SHA-256.
-On POSIX the archive requests mode 0600 (effective permissions depend on the filesystem and umask); it is not
-encrypted. Exit code 0 means preview/archive collection succeeded, including
-reports with unavailable inputs; 1 means archive creation failed; 2 indicates
-invalid arguments. No raw intermediate files are created. This is a bounded
-support snapshot, not a full installation health check or a general-purpose
-log redactor; software versions and recognized plugin presence remain visible.
+The report holds the versions of the system, Python, Caldera and its packages, the main
+numeric settings, the names of enabled Caldera plugins, access to the directories, and
+counts of severities and failure types in up to five logs that you name.
+Credentials, log lines, file paths, host names, user names, operation data and payloads
+stay out of it. The report stays on your computer and the ZIP is unencrypted: review
+the preview before sharing.
 
 ### Update an installation
 
-1. Agents that use the SSH tunnel leave it while the server is away, and then contact the address of the server directly. If they must not do that, kill them on the agents page first, and wait until each has made contact once more (at most its longest sleep time). Then stop the server and keep the whole old folder, here `../caldera-old`: it is your way back. In the parent folder, copy it there: `mkdir caldera-old && cp -Rp caldera/. caldera-old`, with the name of your folder for `caldera`. If this says that `caldera-old` exists, rename that one first and run it again; otherwise step 5 brings back older data.
+1. Agents that use the SSH tunnel leave it while the server is away, and then contact the address of the server directly. To prevent this, kill them on the agents page first, and wait until each has made contact once more (at most its longest sleep time). Then stop the server with Ctrl+C and keep the whole old folder, here `../caldera-old`: it is your way back. In the parent folder, copy it there: `mkdir caldera-old && cp -Rp caldera/. caldera-old`, with the name of your folder for `caldera`. If this says that `caldera-old` exists, rename that one first and run it again, so that step 5 brings back your present data.
 1. In the old folder, list the abilities, profiles and settings that were changed in the plugins (`!!` marks a file or folder that Git ignores):
    ```Bash
    for p in plugins/*; do echo "$p"; git -C "$p" status --short --ignored -- conf data; done
@@ -374,28 +294,28 @@ log redactor; software versions and recognized plugin presence remain visible.
    git checkout x.x.x
    git submodule update --init --recursive
    ```
-   For the development version, run `git checkout master` and `git pull` instead of the second and third line. The last line is still needed: `git pull` alone leaves the plugins at their old commits.
-1. Check the plugins, because the server also starts with old ones; it names them then in an `ERROR` line. Git clone: no line of `git submodule status` may start with `+` or `-`. Source package: this must print nothing:
+   For the development version, run `git checkout master` and `git pull` in place of the second and third line. The first line sets your changes aside, and the last one updates the plugins.
+1. Check the plugins. Git clone: every line of `git submodule status` starts with a space; if one starts with `+` or `-`, run the last command of step 3 again. Source package: this prints the plugins that are still to be fetched, see [Get a release](#get-a-release):
    ```Bash
    grep -v '^#' plugin-revisions.txt | while read -r dir commit url; do git -C "$dir" rev-parse HEAD | grep -q "$commit" || echo "$dir"; done
    ```
 1. In the new version, run `cp -Rp ../caldera-old/conf ../caldera-old/data .` to bring back your accounts, settings (`conf/default.yml` if you start with `--insecure`) and data. Then copy the files from step 2 that you changed yourself.
-1. Repeat [Install and start](#install-and-start) in your virtual environment, with `--build`, but leave out `--insecure` if your accounts are in `conf/local.yml`. After the packages and before the server, run the [doctor](#installation-diagnostics):
+1. Repeat [Install and start](#install-and-start) in your virtual environment, with `--build`. Leave out `--insecure` if your accounts are in `conf/local.yml`. After the packages and before the server, run the [doctor](#installation-diagnostics):
    ```Bash
    python3 -B -m app.utility.doctor
    ```
-   No line may start with `[FAIL]`, except the one of `web-ui`, because `--build` makes the web pages anew. A `[WARN]` line about the `requirements.txt` of fieldmanual, training or debrief means that packages of this plugin are missing or in the wrong version; only `svglib` is optional.
+   Correct what a `[FAIL]` line names; `--build` corrects the one of `web-ui`. Install the packages that a `[WARN]` line names for fieldmanual, training or debrief; `svglib` is optional.
 
-   The release notes say what else a version needs.
+   The release notes list the further steps of a version.
 
-Do not leave out a part of the last step:
+Both parts of the last step are needed:
 
-* **The packages.** With those of 5.3.0, the server stops at once and names them. With others that are too old it can start, but without some functions. For example, when AsyncSSH is too old, the log says `Error starting SSH server` and there is no SSH tunnel. After about 45 seconds, the agents that use the tunnel then contact the address of the server directly, in plain HTTP if it starts with `http://`.
-* **`--build`.** Without it, a Git clone keeps showing the web interface that was built last, and the server names it in an `ERROR` line. A new source package then has no web interface.
+* **The packages.** With those of 5.3.0, the server stops at once and names them. When AsyncSSH is too old, the log says `Error starting SSH server` and the SSH tunnel is closed. After about 45 seconds, the agents that use the tunnel then contact the address of the server directly, in plain HTTP if it starts with `http://`.
+* **`--build`.** It makes the web interface of the new version.
 
-Agents that use the SSH tunnel also leave it after three failed contacts, for example while the server is away for an update, and do not go back to it by themselves. Start them again.
+Agents that use the SSH tunnel also leave it after three failed contacts, for example while the server is away for an update. Start them again to bring them back to the tunnel.
 
-At each start, an `ERROR` line names plugins, Python packages and built web pages that are older than this version of Caldera needs, and says how to update them. Plugins that do not belong to Caldera are not compared, and neither is a plugin without its `.git` folder.
+At each start, an `ERROR` line names the Caldera plugins, Python packages and built web pages that need an update, and says how to update them.
 
 ## Docker Installation
 
@@ -406,8 +326,6 @@ docker run -it -p 8888:8888 caldera
 ```
 
 Adjust the port forwarding (`-p`) and build args (`--build-arg`) as desired to make ports accessible or change the Caldera variant. The ports that you expose depend on which contacts you plan on using (see `Dockerfile` and `docker-compose.yml` for reference).
-
-No Apache Caldera container image is published yet, so build the image yourself as shown above.
 
 To gracefully terminate your docker container, do the following:
 ```sh
@@ -422,7 +340,7 @@ There are two variants available, *full* and *slim*. The *slim* variant doesn't 
 
 The `emu` plugin's emulation plans use third-party tools that its `download_payloads.sh` script fetches. Some of their licenses do not allow redistribution, so images leave them out by default. To include them in an image for your own use, add `--build-arg EMU_PAYLOADS=true` to `docker build`, and do not redistribute that image. You can also run the script in a running container: `docker exec <container ID> sh -c 'cd plugins/emu && ./download_payloads.sh'`.
 
-The Docker images of version 5.4.0 and later leave out two packages that are licensed under the LGPL 3.0: `ldap3`, which LDAP login needs, and `svglib`, which draws the graphs in the PDF reports of the debrief plugin. Without `svglib`, debrief still builds PDF reports, with a note in place of each graph. Installing those packages on the host does not add them to a container. To use these features with Docker, build your own image on top of the Caldera image you built and install the files you need. Both files are in the image's working directory, `/usr/src/app`. Save the following as `Dockerfile.extended`, keeping only the lines you need:
+Two packages that are licensed under the LGPL 3.0 are installed separately: `ldap3` for LDAP login, and `svglib` for the graphs in the PDF reports of the debrief plugin. To use them with Docker, build your own image on top of the Caldera image you built. Save the following as `Dockerfile.extended`, keeping only the lines you need:
 ```Dockerfile
 FROM caldera
 # LDAP login
@@ -435,14 +353,14 @@ Then build and run it:
 docker build -t caldera-extended -f Dockerfile.extended .
 docker run -it -p 8888:8888 caldera-extended
 ```
-The `FROM` line names the image built above (`caldera`); use your own image name if you chose another.
+The `FROM` line names the image built above (`caldera`).
 
 **Docker Container Notes**
 - The Caldera container will automatically generate keys/usernames/password on first start and show the login passwords and API keys once, in its output (`docker logs <container ID>`). The configuration file holds only their hashes.
 - If you wish to override the default configuration or avoid automatically generated keys/passwords, consider bind-mounting your own configuration file with the `-v <your_path>/conf.yml:/usr/src/app/conf/local.yml` flag.
 - Data stored by Caldera is ephemeral by default. If you wish to make it persistent, use docker volumes and/or bind mounts (`-v <path_to_your_data_or_volume_name>:/usr/src/app/data/`). Ensure that the directory structure is the same as in the `data/` directory on GitHub, as Caldera will refuse to create these sub-directories if they are missing. Lastly, make sure that the configuration file is also made persistent to prevent issues with encryption keys.
-- The `builder` plugin will not work within Docker.
-- If you wish to modify data used by the `atomic` plugin, clone the `Atomic Red Team` repository outside the container, apply your modifications and bind-mount it (`-v`) to `/usr/src/app/plugins/atomic/data/atomic-red-team` within the container.
+- The `builder` plugin runs on a host with Docker.
+- If you wish to modify data used by the `atomic` plugin, clone the `Atomic Red Team` repository outside the container, delete the `.git` folder of the clone, apply your modifications and bind-mount it (`-v`) to `/usr/src/app/plugins/atomic/data/atomic-red-team` within the container. With the `.git` folder in place, the import updates the clone to the latest commit on GitHub and replaces your modifications.
 - If you wish to modify data used by `emu`, clone the `adversary_emulation_library` repository locally and bind-mount it (`-v`) to `/usr/src/app/plugins/emu/data/adversary-emulation-plans`.
 
 **Additionally, please note [security recommendations](#security) for deploying Caldera.**
@@ -466,7 +384,7 @@ Your Caldera server is available at http://localhost:8888 as usual, but there wi
 
 The Caldera team highly recommends standing up the Caldera server on a secure environment/network, and not exposing it to the internet. The Caldera server does not have a hardened and thoroughly pentested web application interface, but only basic authentication and security features. Run Caldera only on secure environments and do not rely on Caldera's own security protocols for proper cyber security.
 
-Every new agent first runs the "Bootstrap Abilities" of the agent settings (agents page, Configuration). By default this is "Avoid logs" of the stockpile plugin: on Linux and macOS it empties the `~/.bash_history` of the user who runs the agent, and nothing brings it back. To keep that file, remove the ability there before you start an agent.
+Every new agent first runs the "Bootstrap Abilities" of the agent settings (agents page, Configuration). By default this is "Avoid logs" of the stockpile plugin: on Linux and MacOS it empties the `~/.bash_history` of the user who runs the agent, and nothing brings it back. To keep that file, remove the ability there before you start an agent.
 
 ### Vulnerability Disclosures
 
