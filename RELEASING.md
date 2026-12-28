@@ -115,7 +115,7 @@ signing key. `--no-sign` gives a dry run that cannot be released.
 svn checkout --depth empty https://dist.apache.org/repos/dist/dev/incubator/caldera caldera-dev
 cd caldera-dev
 mkdir <VERSION>-<RC>
-cp /path/to/caldera/dist/<VERSION>/apache-caldera-<VERSION>-incubating-src.tar.gz* <VERSION>-<RC>/
+cp /path/to/caldera/dist/<VERSION>/apache-caldera-<VERSION>-incubating-src.tar.gz{,.asc,.sha512} <VERSION>-<RC>/
 svn add <VERSION>-<RC>
 svn commit -m "Stage Apache Caldera (incubating) <VERSION> <RC>"
 ```
