@@ -27,9 +27,10 @@ from datetime import date
 import pytest
 
 from tests.all_plugins.ask_pages import RED, ask, data_svc
+from tests.all_plugins.plugin_files import API
 
-ISSUE = ('POST', '/plugin/training/certificate/issue')
-ISSUE_BYTES = ('POST', '/plugin/training/certificate/issue-bytes')
+ISSUE = ('POST', API + 'training/certificate/issue')
+ISSUE_BYTES = ('POST', API + 'training/certificate/issue-bytes')
 
 
 class NameNotDrawn(Exception):

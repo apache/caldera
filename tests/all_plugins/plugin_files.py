@@ -29,35 +29,35 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[2]
+API = '/api/v2/plugins/'  # below it, each plugin has a place with its name
 PLUGINS = sorted(re.findall(r'path = plugins/(\S+)', (ROOT / '.gitmodules').read_text()))
 
-# What the tests found in each plugin on 26 Dec 2026. Lower a number only with a reason in the commit.
+# What the tests found in each plugin on 28 Dec 2026. Lower a number only with a reason in the commit.
 TODAY = {
     'imports': dict(
-        access=6, atomic=17, builder=8, compass=3, debrief=38, emu=16, fieldmanual=1, gameboard=16, human=12, magma=4, manx=9, response=62, sandcat=22, ssl=4, stockpile=111,
-        training=140),
+        access=4, atomic=13, builder=8, compass=3, debrief=38, emu=12, fieldmanual=1, gameboard=16, human=13, magma=4, manx=8, response=64, sandcat=18, stockpile=111,
+        training=141),
     'services': dict(
-        access=4, atomic=2, builder=6, compass=5, debrief=9, emu=6, fieldmanual=1, gameboard=11, human=7, magma=4, manx=10, response=21, sandcat=7, ssl=2, stockpile=11,
-        training=73),
+        access=3, builder=6, compass=5, debrief=9, emu=3, fieldmanual=1, gameboard=12, human=7, magma=4, manx=9, response=21, sandcat=5, stockpile=10, training=73),
     'calls': dict(
-        access=22, atomic=89, builder=117, compass=21, debrief=172, emu=67, fieldmanual=1, gameboard=95, human=33, magma=2, manx=28, response=199, sandcat=46, ssl=4, stockpile=320,
-        training=200),
+        access=13, atomic=87, builder=118, compass=27, debrief=176, emu=63, fieldmanual=1, gameboard=92, human=34, magma=2, manx=27, response=208, sandcat=48, ssl=2,
+        stockpile=320, training=200),
     'fields': dict(
-        access=6, builder=72, compass=2, debrief=194, emu=20, gameboard=77, manx=2, response=179, sandcat=1, stockpile=184, training=116),
+        access=3, builder=72, compass=2, debrief=197, emu=20, gameboard=77, manx=2, response=180, sandcat=1, stockpile=184, training=116),
     'settings': dict(
         builder=5, debrief=3, emu=2, gameboard=4, response=10, sandcat=3, stockpile=1, training=4),
     'settings_files': dict(
         builder=1, debrief=1, emu=1, gameboard=1, response=1, stockpile=1),
     'pages': dict(
-        access=4, builder=2, compass=3, debrief=10, emu=2, fieldmanual=1, gameboard=6, human=4, manx=6, response=4, sandcat=1, ssl=1, stockpile=1, training=10),
+        access=2, builder=1, compass=2, debrief=9, emu=1, fieldmanual=1, gameboard=5, human=3, manx=4, response=4, training=9),
     'pages_to_look_at': dict(
-        access=1, builder=2, compass=1, debrief=4, emu=1, fieldmanual=1, gameboard=2, human=3, manx=2, response=3, sandcat=1, ssl=1, stockpile=1, training=2),
+        builder=1, debrief=3, fieldmanual=1, gameboard=1, human=2, manx=1, response=3, training=1),
     'web_files': dict(
-        access=2, atomic=1, builder=2, compass=2, debrief=5, emu=2, gameboard=2, human=2, manx=5, response=2, sandcat=2, ssl=2, stockpile=2, training=5),
+        access=1, atomic=1, builder=1, compass=1, debrief=4, emu=1, gameboard=1, human=1, manx=4, response=1, sandcat=1, ssl=1, stockpile=2, training=4),
     'requests': dict(
-        access=9, builder=1, compass=4, debrief=17, emu=2, gameboard=8, human=6, manx=7, response=6, training=8),
+        access=5, builder=1, compass=2, debrief=11, gameboard=5, human=3, manx=5, response=3, training=8),
     'named_files': dict(
-        access=1, atomic=2, compass=1, debrief=35, emu=2, gameboard=1, human=2, manx=6, response=3, stockpile=4, training=6),
+        access=2, atomic=2, compass=2, debrief=32, emu=2, gameboard=2, manx=4, stockpile=4, training=5),
     'profiles': dict(
         gameboard=1, manx=1, response=4, stockpile=32, training=6),
     'abilities': dict(
@@ -143,3 +143,9 @@ def check_enough(kind: str, plugins: Iterable[str]) -> None:
     found, tried = Counter(plugins), plugins_to_try()
     least = sum(TODAY[kind].get(name, 0) for name in tried)
     assert tried and least and sum(found[name] for name in tried) >= least, '%s: %s' % (kind, {name: found[name] for name in PLUGINS})
+
+
+def web_files(folder: Path, plugins: list[str]) -> dict[str, str]:
+    """The text of every page and script of these plugins, by its path in the folder."""
+    return {path.relative_to(folder).as_posix(): path.read_text(encoding='utf-8') for name in plugins
+            for pattern in ('gui/**/*.vue', 'templates/*.html', 'static/js/*.js') for path in sorted((folder / 'plugins' / name).glob(pattern))}

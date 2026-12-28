@@ -31,7 +31,7 @@ from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
 from app.utility.config_util import HASHED_OPTIONS, each_user
 from tests.all_plugins.ask_pages import BLUE, RED, add_things, answers, ask, data_svc, is_refused, pages, plugin_of_page, usual_requests
-from tests.all_plugins.plugin_files import ROOT, check_enough, plugin_of
+from tests.all_plugins.plugin_files import API, ROOT, check_enough, plugin_of, web_files
 
 CALLERS = [dict(), dict(KEY='wrong'), dict(Cookie='%s=made-up' % COOKIE_SESSION)]  # nobody who may use Caldera
 
@@ -41,28 +41,15 @@ OPEN = {
     ('GET', '/plugin/fieldmanual/gui'): 'opens the manual, which is the same for everybody',
 }
 
-# What does not work and is known. The test fails when it works again.
-KNOWN = {
-    ('GET', '/plugin/stockpile/gui'): 'the plugin has no page with that name, and nothing links to it',
-}
 NOT_ASKED = {
-    ('GET', '/plugin/training/certificate/download'): 'takes a link that the server has made; test_certificates.py follows one',
+    ('GET', API + 'training/certificate/download'): 'takes a link that the server has made; test_certificates.py follows one',
 }
-KNOWN_LOST_FILES = {
-    ('plugins/training/templates/' + page, '/training/' + name): 'the plugin serves this folder as /plugin/training/assets'
-    for page, name in (*((page, 'css/%s.css' % style) for page in ('certificate_solution_guide.html', 'flag_solution_guide.html') for style in ('markdown', 'training')),
-                       ('training.html', 'img/badges/defaultlock.png'))
+ONLY_BLUE = {  # a page that the red team gets no answer from
+    ('POST', API + 'response/update'): 'the agents that respond are those of the blue team',
 }
 KNOWN_LOST_SETTINGS = {
-    'plugins/emu/conf/default.yml': 'its service puts the settings of core in their place; no code uses them',
     'plugins/stockpile/conf/default.yml': 'nothing reads it',
 }
-
-
-def web_files(folder: Path, plugins: list[str]) -> dict[str, str]:
-    """The text of every page and script of these plugins, by its path in the folder."""
-    return {path.relative_to(folder).as_posix(): path.read_text(encoding='utf-8') for name in plugins
-            for pattern in ('gui/**/*.vue', 'templates/*.html', 'static/js/*.js') for path in sorted((folder / 'plugins' / name).glob(pattern))}
 
 
 class TestPluginsOnAServer:
@@ -83,7 +70,7 @@ class TestPluginsOnAServer:
     async def test_every_page_needs_a_login(self, server):
         refused = {page: [await is_refused(server, *page, headers) for headers in CALLERS] for page in pages()}
         check_enough('pages', map(plugin_of_page, refused))
-        assert {page for page in refused if not all(refused[page])} == {*OPEN, *KNOWN} & set(pages())
+        assert {page for page in refused if not all(refused[page])} == set(OPEN) & set(pages())
 
     async def test_every_websocket_needs_permission(self, server, monkeypatch):
         """Whatever listens at the port of the websockets, for core or for a plugin, is out of reach for the same callers."""
@@ -101,20 +88,24 @@ class TestPluginsOnAServer:
         assert ends and {way for way, code in ends.items() if code != websockets.CloseCode.POLICY_VIOLATION} == set()
 
     @pytest.mark.usefixtures('quiet')
-    async def test_every_page_opens_and_does_its_work(self, server):
-        """A page to look at opens without anything asked for. Every page accepts at least one request about things that exist."""
+    @pytest.mark.parametrize('team', [BaseWorld.Access.RED, BaseWorld.Access.BLUE])
+    async def test_every_page_opens_and_does_its_work(self, server, team):
+        """A page to look at opens without anything asked for. Every page accepts at least one request about things of the caller's team, but
+        for those that only the blue team can use: they refuse the red team whatever it asks."""
+        headers, blue_only = (BLUE, set()) if team == BaseWorld.Access.BLUE else (RED, set(ONLY_BLUE) & set(pages()))
         looked_at = [page for page, route in pages().items() if route.method == 'GET' and '{' not in page[1] and page not in NOT_ASKED]
-        failed = {page: answer for page in looked_at if (answer := await ask(server, *page, None, RED))[0] >= 500}
+        failed = {page: answer for page in looked_at if (answer := await ask(server, *page, None, headers))[0] >= 500}
         check_enough('pages_to_look_at', map(plugin_of_page, looked_at))
-        await add_things()
-        asked = {page: await answers(server, page) for page in pages() if page not in NOT_ASKED}
+        await add_things(team)
+        asked = {page: await answers(server, page, headers) for page in pages() if page not in NOT_ASKED}
         check_enough('pages', map(plugin_of_page, [*asked, *(page for page in NOT_ASKED if page in pages())]))
         works = {pages()[page] for page, found in asked.items() if any(status < 400 for status, _ in found)}  # a route may take GET and POST
         failed.update({page: found[0] for page, found in asked.items() if pages()[page] not in works})
-        assert set(failed) == set(KNOWN) & set(pages()), failed
+        assert {page: asked[page] for page in blue_only if {status for status, _ in asked[page]} != {403}} == {}
+        assert {page: answer for page, answer in failed.items() if page not in blue_only} == {}
 
     async def test_every_address_that_a_page_uses_exists(self, server, copy_of_caldera, plugin_names):
-        """`this.$api.post('/plugin/a/b')` and `apiV2('POST', '/plugin/a/b')` say how. For any other address one way to ask is enough."""
+        """`this.$api.post('/api/v2/plugins/a/b')` and `apiV2('POST', '/api/v2/plugins/a/b')` say how. For any other address one way to ask is enough."""
         call = re.compile(r"""(?:\$api\.(\w+)\(\s*|apiV2\(\s*['"](\w+)['"],\s*)?['"`]/?((?:plugins?|api)/[^'"`\s]+)['"`]""")
         files = web_files(copy_of_caldera, plugin_names)
         calls = {(file, (found[1] or found[2] or '').upper(), re.sub(r'\$\{.*?\}', 'x', found[3]).split('?')[0])
@@ -146,7 +137,7 @@ class TestPluginsOnAServer:
                 if not any(path.with_name(path.name + ending).is_file() for ending in ('', '.js', '.vue')):
                     lost.add((file, name))
         check_enough('named_files', (file.split('/')[1] for file in named))
-        assert lost == {(file, name) for file, name in KNOWN_LOST_FILES if file.split('/')[1] in plugin_names}
+        assert lost == set()
 
 
 class TestSecretSettings:
@@ -182,7 +173,7 @@ class TestSecretSettings:
         check_enough('pages', map(plugin_of_page, {page for page, _ in texts}))
         shown = {(*page, name) for page, text in texts for name, value in secrets.items() if value in text}
         if 'debrief' in plugin_names:
-            assert ('GET', '/plugin/debrief/graph', 'app.contact.shown') in shown  # the settings that are not secret
+            assert ('GET', API + 'debrief/graph', 'app.contact.shown') in shown  # the settings that are not secret
         assert {name for *_, name in shown} <= {'app.contact.shown'}, shown
 
 

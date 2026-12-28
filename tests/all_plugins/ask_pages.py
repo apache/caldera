@@ -42,7 +42,7 @@ from app.objects.secondclass.c_link import Link
 from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
-from tests.all_plugins.plugin_files import plugin_of
+from tests.all_plugins.plugin_files import API, plugin_of
 
 RED, BLUE = dict(KEY='ADMIN123'), dict(KEY='BLUEADMIN123')  # of conf/default.yml
 OWN = 'x'  # the name and the id of one thing of every kind, see add_things()
@@ -101,18 +101,19 @@ def examples() -> dict[tuple[str, str], object]:
     badge = certificate and next(badge for badge in certificate.badges if badge.flags)
     layer = dict(name='own', techniques=[dict(techniqueID='T1000', tactic='discovery', score=1)])
     found = {
-        ('POST', '/plugin/compass/adversary'): a_file('file', json.dumps(layer).encode()),
-        ('POST', '/plugin/debrief/logo'): a_file('header-logo', b'own'),
-        ('POST', '/plugin/manx/command'): dict(session=1, cmd=OWN),
-        ('POST', '/plugin/debrief/pdf'): {'graphs': {}, 'operations': [OWN], 'report-sections': ['statistics']},
-        ('POST', '/plugin/responder/update'): dict(adversary_id=OWN),
+        ('POST', API + 'compass/adversary'): a_file('file', json.dumps(layer).encode()),
+        ('POST', API + 'debrief/logo'): a_file('header-logo', b'own'),
+        ('POST', API + 'human/humans'): dict(name=OWN, platform='linux', tasks=[], task_interval=1, task_count=1, task_cluster_interval=1),
+        ('POST', API + 'manx/command'): dict(session=1, cmd=OWN),
+        ('POST', API + 'debrief/pdf'): {'graphs': {}, 'operations': [OWN], 'report-sections': ['statistics']},
+        ('POST', API + 'response/update'): dict(adversary_id=OWN),
         ('POST', '/plugins/emu/beacons'): dict(guid=OWN, platform='linux', hostName=OWN, user=OWN, pid=1, ppid=1),
         **({} if not certificate else {
-            ('POST', '/plugin/training/flags'): dict(name=certificate.name),
-            ('POST', '/plugin/training/reset_flag'): dict(name=certificate.name),
-            ('POST', '/plugin/training/certificate/issue'): dict(certificate=certificate.name, name=OWN),
-            ('POST', '/plugin/training/certificate/issue-bytes'): dict(certificate=certificate.name, name=OWN),
-            ('POST', '/plugin/training/certificate/reset'): dict(certificate=certificate.name),
+            ('POST', API + 'training/flags'): dict(name=certificate.name),
+            ('POST', API + 'training/reset_flag'): dict(name=certificate.name),
+            ('POST', API + 'training/certificate/issue'): dict(certificate=certificate.name, name=OWN),
+            ('POST', API + 'training/certificate/issue-bytes'): dict(certificate=certificate.name, name=OWN),
+            ('POST', API + 'training/certificate/reset'): dict(certificate=certificate.name),
             ('GET', '/plugin/training/solution-guides/certificates/{cert_name}'): dict(cert_name=certificate.name),
             ('GET', '/plugin/training/solution-guides/certificates/{cert_name}/badges/{badge_name}/flags/{flag_name}'): dict(
                 cert_name=certificate.name, badge_name=badge.name, flag_name=badge.flags[0].name),
