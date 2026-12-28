@@ -51,7 +51,7 @@ PLUGINS = sorted(path.name for path in ROOT.glob('plugins/*') if (path / 'hook.p
 def planner_modules() -> list[str]:
     """Every module of core and of the plugins that has a planner."""
     paths = [path for folder in (ROOT / 'app', *(ROOT / 'plugins' / name / 'app' for name in PLUGINS)) for path in folder.rglob('*.py')]
-    return sorted('.'.join(path.relative_to(ROOT).with_suffix('').parts) for path in paths if '\nclass LogicalPlanner' in path.read_text())
+    return sorted('.'.join(path.relative_to(ROOT).with_suffix('').parts) for path in paths if re.search(r'^class LogicalPlanner\b', path.read_text(), re.M))
 
 
 def planner_settings() -> dict[str, dict]:
