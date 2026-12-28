@@ -27,6 +27,7 @@ from app.utility.base_world import BaseWorld
 
 
 class KnowledgeService(KnowledgeServiceInterface, BaseService):
+    """The service that keeps what the server knows: facts, relationships between them, and rules. Its store does the work; new and changed facts also send an event."""
 
     def __init__(self):
         self.log = self.add_service('knowledge_svc', self)
@@ -43,6 +44,11 @@ class KnowledgeService(KnowledgeServiceInterface, BaseService):
             return await self.__loaded_knowledge_module._add_fact(fact, constraints)
 
     async def update_fact(self, criteria, updates):
+        """Change every stored fact that matches, and send the event 'updated' for facts before that.
+
+        :param criteria: fields that a fact must have, with their values
+        :param updates: fields to change, with their new values
+        """
         # events are sent as JSON: name the origin type, as Fact.display does, and leave out the internal ids
         event_updates = {k: v.name if isinstance(v, OriginType) else v for k, v in updates.items()}
         event_criteria = criteria and {k: v for k, v in criteria.items() if k != '_knowledge_id'}
@@ -72,6 +78,11 @@ class KnowledgeService(KnowledgeServiceInterface, BaseService):
         return False
 
     async def record_access(self, source_ids: set, access: BaseWorld.Access):
+        """Note the access of facts and relationships, so that it stays known when what they came from is deleted. Those that have one of their own already keep it.
+
+        :param source_ids: ids that the facts have as their source and the relationships as their origin
+        :param access: the access to note
+        """
         return await self.__loaded_knowledge_module._record_access(source_ids, access)
 
     # -- Relationships --

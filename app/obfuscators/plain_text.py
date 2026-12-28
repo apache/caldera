@@ -19,6 +19,13 @@ from app.utility.base_obfuscator import BaseObfuscator
 
 
 class Obfuscation(BaseObfuscator):
+    """The obfuscator "plain-text", which leaves commands as they are."""
 
     def run(self, link, **kwargs):
+        """Get the command that the agent runs: that of the link as plain text, without line breaks.
+
+        :param link: the Link, its command in base64
+        :param kwargs: not used
+        :return: the command as text
+        """
         return self.decode_bytes(link.command)

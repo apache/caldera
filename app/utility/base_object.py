@@ -33,6 +33,7 @@ class ChangeClock:
 
     @classmethod
     def next_moment(cls) -> int:
+        """Return the moment for a change that happens now, in microseconds since 1970. Each call gives a higher number than the one before."""
         now = time.time_ns() // 1000
         cls._last = now if now > cls._last else cls._last + 1
         return cls._last
@@ -44,6 +45,10 @@ class ChangeClock:
 
 
 class BaseObject(BaseWorld):
+    """Base of the objects that the server works with, such as agents, abilities, operations and facts.
+
+    It gives them an access (which team they belong to), a time of creation, the moment of their last change, and loading and showing by their schema.
+    """
 
     schema = None
     display_schema = None
@@ -63,6 +68,7 @@ class BaseObject(BaseWorld):
         self._created = self.get_current_timestamp()
 
     def __setattr__(self, name, value):
+        """Set the attribute name to value and note the moment as the last change of the object, unless the class lists the name in UNNOTED."""
         super().__setattr__(name, value)
         if name not in self.UNNOTED:
             self.__dict__['_changed_at'] = ChangeClock.next_moment()
@@ -184,6 +190,13 @@ class BaseObject(BaseWorld):
         return {self.access, access} == {self.Access.RED, self.Access.BLUE}
 
     def replace_app_props(self, encoded_string):
+        """Put the values of the `app.` settings into a command, where it has names such as `#{app.contact.http}`.
+
+        The settings in CONTACT_SECRETS are not replaced. Line breaks of the command are left out.
+
+        :param encoded_string: the command in base64
+        :return: the new command in base64, or None without a command
+        """
         if encoded_string:
             decoded_test = self.decode_bytes(encoded_string)
             for k, v in self.get_config().items():

@@ -59,6 +59,9 @@ class OperationOutputRequestSchema(ma.Schema):
 
 
 class OperationSchema(ma.Schema):
+    """An operation as JSON, as the API shows it and as a schedule keeps it for its task. Loading gives an Operation. A request cannot set
+    its agents, links, start and objective.
+    """
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -88,6 +91,7 @@ class OperationSchema(ma.Schema):
 
     @ma.pre_load()
     def remove_properties(self, data, **_):
+        """Drop from data what a request may not set: host_group, start, chain and objective. Returns data."""
         if isinstance(data, dict):
             data.pop('host_group', None)
             data.pop('start', None)
@@ -118,6 +122,11 @@ class OperationSchemaAlt(OperationSchema):
 
 
 class Operation(FirstClassObjectInterface, BaseObject):
+    """One run of an adversary profile against a group of agents: its settings, the links that the agents get, its state and what it found.
+
+    The data service stores it. run() takes it from its start to its end, while a planner adds the links.
+    """
+
     EVENT_EXCHANGE = 'operation'
     EVENT_QUEUE_STATE_CHANGED = 'state_changed'
     EVENT_QUEUE_COMPLETED = 'completed'
@@ -163,6 +172,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
 
     @staticmethod
     def is_valid_jitter(jitter: str) -> bool:
+        """True if jitter is a text of two whole numbers with a slash between them, such as '2/8': the range in seconds of the pause for each command."""
         return isinstance(jitter, str) and bool(re.fullmatch('[0-9]+/[0-9]+', jitter))
 
     @property
@@ -247,6 +257,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
             self.rules = source.rules
 
     def store(self, ram):
+        """Add this operation to the stored ones, or pass its state, autonomous and obfuscator on to the stored one with the same id.
+
+        A new one gets its own copies of its fact source, adversary, planner and objective first.
+
+        :param ram: the stored objects of the server, as lists by kind
+        :return: the stored operation
+        """
         existing = self.retrieve(ram['operations'], self.unique)
         if not existing:
             self._take_own_copies()
@@ -270,6 +287,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         self.start = datetime.now(timezone.utc)
 
     def add_link(self, link):
+        """Put link at the end of the chain, and note the time and its agent. This checks nothing: apply() waits until the operation takes new links."""
         link.added_at = self.get_current_timestamp()
         self.chain.append(link)
         self._remember_agents({link.paw})
@@ -284,6 +302,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
             self.untrusted_agents.add(agent.paw)
 
     async def all_facts(self):
+        """Collect the facts that this operation may use: those of its fact source, then those that are stored for the operation itself.
+
+        Facts with a score of 0 or less, and facts of the other team, are left out. If its fact source is not stored any more, its own copy counts.
+
+        :return: list of Fact
+        """
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
         data_svc_handle = BaseService.get_service('data_svc')
         seeded_facts = []
@@ -323,6 +347,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return False
 
     async def all_relationships(self):
+        """Collect the relationships that this operation may use: those of its fact source, then those that are stored for the operation itself.
+
+        :return: list of Relationship, without those of the other team
+        """
         seeded_relationships = []
         if self.source and (not self.source.belongs_to_other_team(self.access) or  # else it has to be stored, as in all_facts()
                             await BaseService.get_service('data_svc').locate('sources', match=dict(id=self.source.id))):
@@ -332,14 +360,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return seeded_relationships + await self._stored_relationships(self.id)
 
     async def _stored_relationships(self, source_id):
+        """Get the relationships that were stored for source_id, the id of an operation or a fact source, without those of the other team."""
         found = await BaseService.get_service('knowledge_svc').get_relationships(criteria=dict(origin=source_id))
         return await self._without_other_team(found, source_id)
 
     @staticmethod
     def _ends(relationships):
+        """What tells relationships apart: a list with the source, edge and target of each of them, in the same order."""
         return [(item.source, item.edge, item.target) for item in relationships]
 
     def _with_missing(self, relationships, others):
+        """Join two lists: all of relationships, then those of others whose source, edge and target are not among them yet."""
         known = self._ends(relationships)
         return relationships + [item for item, ends in zip(others, self._ends(others)) if ends not in known]
 
@@ -351,6 +382,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         :param deleted: its stored facts and relationships go away too
         """
         def content(facts):
+            """What users set in facts, as lists that can be compared: trait, value and the fields in Fact.SET_BY_USERS of each fact."""
             return [[getattr(fact, name) for name in ('trait', 'value', *Fact.SET_BY_USERS)] for fact in facts]
 
         kept = copy(self.source)  # others may hold the same object
@@ -493,6 +525,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
             self._discard_refused_links()
 
     def _discard_refused_links(self):
+        """Discard the links that no agent has collected yet and that the operation may not hand out any more. allows_link() decides that and keeps the reason."""
         for link in self.chain:
             if not link.collect and link.status in (link.states['EXECUTE'], link.states['PAUSE']):
                 self.allows_link(link)
@@ -503,9 +536,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         from the moment the agent got it or, as long as it did not, from the later of `begin` and the moment it could. An agent
         that got several commands starts them one after the other, with the pause of each (its jitter) in between."""
         def _to_seconds(moment):  # whole seconds: a date has an upper limit, a timeout or a jitter has none
+            """Turn moment, a datetime in UTC, into whole seconds since 1970."""
             return int(moment.replace(tzinfo=timezone.utc).timestamp())
 
         def _get_start(link):
+            """The second from which the time of link counts: when the agent got it, else the later of `begin` and the moment it could get it."""
             return _to_seconds(link.collect) if link.collect else max(_to_seconds(begin), _to_seconds(link.given_at))
 
         now, next_start = _to_seconds(datetime.now(timezone.utc)), 0
@@ -563,9 +598,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return any(agent.trusted for agent in self.agents if agent.paw == paw)
 
     async def is_closeable(self):
+        """True if the operation can be closed once its planner is done: it is finished, or it may close by itself (auto_close)."""
         return await self.is_finished() or self.auto_close
 
     async def is_finished(self):
+        """True if the operation takes no more steps: it was stopped or deleted, has ended, has reached its objective, or a limit ends it."""
         return self._is_over() or await self._is_objective_completed() or self.is_ended_by_limit()
 
     def _is_over(self) -> bool:
@@ -577,6 +614,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return self.state in self.get_finished_states() or await self._is_objective_completed()
 
     async def _is_objective_completed(self):
+        """Check the goals of the objective against all facts of the operation, which also updates the progress of each goal. False without an objective or goals."""
         return bool(self.objective and self.objective.completed(await self.all_facts()))
 
     def link_status(self):
@@ -650,6 +688,14 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return skipped_steps
 
     async def report(self, file_svc, data_svc, output=False):
+        """Describe the whole operation: its settings, facts and progress, the commands of each agent, and what was skipped and why.
+
+        :param file_svc: reads the outputs of the commands
+        :param data_svc: gives the abilities, and the objective if the operation has none yet
+        :param output: True to add the output of each command
+        :return: dict that can be saved as JSON; `steps` has the commands by the paw of the agent
+        :raises Exception: whatever went wrong, after it was logged
+        """
         try:
             if not self.objective:  # it is set when the operation starts to run
                 await self._load_objective(data_svc)
@@ -796,6 +842,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
             execution.cancel()
 
     async def run(self, services):
+        """Take the operation from its start to its end: load its facts and objective, let the planner work, clean up, close it and save its event log.
+
+        It also goes on with an operation that the server has restored. An error is logged and does not reach the caller. If the operation has not
+        ended yet, the error ends it, and `stopped_because` tells why.
+
+        :param services: the services of the server by name
+        """
         data_svc = services.get('data_svc')
         try:
             start_error = await self.get_start_error(data_svc)
@@ -949,10 +1002,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
             return False
 
     def _has_ended(self):
+        """True if the operation is finished or ran out of time, so that nothing more can come of its links."""
         return self.state in [self.states['FINISHED'], self.states['OUT_OF_TIME']]
 
     @staticmethod
     def _has_started(run):
+        """True if an agent collected the command of run, an entry made by _describe_run(), or if the command has a result."""
         return bool(run['times']['collected'] or run['times']['finished'])
 
     def _count_detections(self, runs):
@@ -961,6 +1016,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return {state: states.count(state) for state in ('detected', 'not_detected', 'unknown')}
 
     def _to_text(self, moment):
+        """Write moment, a datetime, in the time format of the reports. None stays None."""
         return moment.strftime(self.TIME_FORMAT) if moment else None
 
     async def _note_steps_left_out(self, planner):
@@ -1028,6 +1084,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
             await asyncio.sleep(5)
 
     async def write_event_logs_to_disk(self, file_svc, data_svc, output=False):
+        """Save the event log of the operation as JSON, in the folder event_logs of the setting `reports_dir`. LOG_FILE is the name of the file.
+
+        :param file_svc: writes the file, and reads the outputs of the commands
+        :param data_svc: is passed on to event_logs()
+        :param output: True to add the output of each command
+        """
         event_logs = await self.event_logs(file_svc, data_svc, output=output)
         event_logs_dir = await file_svc.create_exfil_sub_directory('%s/event_logs' % self.get_config('reports_dir'))
         file_name = self.LOG_FILE % self.id
@@ -1039,18 +1101,35 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await file_svc.save_file(file_name, logs_dumps.encode(), dest_dir, encrypt=False)
 
     async def _load_objective(self, data_svc):
+        """Give the operation its own copy of the objective of its adversary. One that it has already, as after a restart, stays.
+
+        :param data_svc: data service that holds the objectives
+        """
         if not self.objective:  # A resumed operation keeps its own copy, with its progress and its limits.
             self.objective = deepcopy(await self._find_objective(data_svc))
             if self.objective:
                 self.objective.mark_changed()  # it is new here, however long the server knows the one it is a copy of
 
     async def _find_objective(self, data_svc):
+        """Look up the objective that the adversary names. If the default objective is not stored by its id, the one named 'default' counts.
+
+        :param data_svc: data service that holds the objectives
+        :return: the stored objective, or None if there is none
+        """
         found = await data_svc.locate('objectives', match=dict(id=self.adversary.objective))
         if not found and self.adversary.objective == DEFAULT_OBJECTIVE_ID:
             found = await data_svc.locate('objectives', match=dict(name='default'))
         return found[0] if found else None
 
     async def _convert_link_to_event_log(self, link, file_svc, data_svc, output=False):
+        """Describe one link for the event log, with its times, its result, its agent, ability, operation and ATT&CK technique.
+
+        :param link: link of this operation
+        :param file_svc: file service that reads the output of the link
+        :param data_svc: data service that holds the agents
+        :param output: True adds the output of the command, if there is one
+        :return: dictionary of values that can be written as JSON
+        """
         event_dict = dict(link_id=link.id,
                           command=self.decode_bytes(link.command),
                           plaintext_command=self.decode_bytes(link.plaintext_command),
@@ -1085,6 +1164,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
                 for name, value in results.items()}
 
     async def _init_source(self):
+        """Put the facts and relationships of the operation's fact source into the knowledge service, and mark the facts given at the start as seeded.
+
+        Does nothing without a source, if the stored source belongs to the other team, or if a start before has stored them already.
+        If the source was deleted meanwhile, what the operation has of it gets the access of the operation.
+        """
         # seed knowledge_svc with source facts
         if self.source:
             knowledge_svc_handle = BaseService.get_service('knowledge_svc')
@@ -1135,6 +1219,10 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return cleanup_count
 
     async def _cleanup_operation(self, services):
+        """Plan the clean-up commands and wait until they have ended. If that takes too long, the state becomes 'out_of_time'.
+
+        :param services: services of the server by name; planning_svc makes the clean-up links
+        """
         cleanup_count = await self._plan_cleanup(services)
         if cleanup_count:
             logging.debug(f'Starting cleanup for operation {self.id}')
@@ -1155,6 +1243,13 @@ class Operation(FirstClassObjectInterface, BaseObject):
                                               stopping_conditions=self.planner.stopping_conditions)
 
     async def _save_new_source(self, services):
+        """Save the facts and relationships that the links found as a fact source with the name of the operation, for use in later operations.
+
+        The source that this operation saved before is updated; without one, or if it was deleted, a new id is made and kept in saved_source_id.
+        Relationships with a value that a step of the profile gave are left out.
+
+        :param services: services of the server by name; uses data_svc and rest_svc
+        """
         def fact_to_dict(f):
             if f:
                 return dict(trait=f.trait, value=f.value, score=f.score)
@@ -1176,6 +1271,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
         await services.get('rest_svc').persist_source(dict(access=[access]), data)
 
     def _remember_agents(self, paws):
+        """Keep the agents whose paw is in paws in agents_used, so that their details stay known when they leave the operation."""
         self.agents_used = {**self.agents_used, **{agent.paw: agent for agent in self.agents if agent.paw in paws}}
 
     async def update_operation_agents(self, services):
@@ -1195,6 +1291,11 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
 
     async def _get_all_possible_abilities_by_agent(self, data_svc):
+        """Collect the abilities that each agent of the operation could have run: those of the profile, and those of its links that came from elsewhere.
+
+        :param data_svc: data service that holds the abilities
+        :return: {paw: {'all_abilities': list of abilities}}; an ability can be in a list more than once
+        """
         abilities = [ab for ab_id in self.adversary.ability_ids
                      for ab in await data_svc.locate('abilities', match=dict(ability_id=ab_id))]
         abilities_by_agent = {a.paw: {'all_abilities': list(abilities)} for a in self.agents}
@@ -1215,6 +1316,18 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return next(filter(None, notes), None)
 
     def _check_reason_skipped(self, agent, ability, op_facts, state, agent_executors, agent_ran, links=None, step=None):
+        """Find out why an agent has no result for an ability. Of several reasons, the first in the order of the checks counts.
+
+        :param agent: agent of the operation
+        :param ability: ability that the agent was to run
+        :param op_facts: names of the facts (traits) that commands can use
+        :param state: state of the operation, for example 'finished'
+        :param agent_executors: names of the executors that the agent has
+        :param agent_ran: ids of the abilities that the agent has finished
+        :param links: links to look for the ability in; None for all of the operation
+        :param step: step of the profile whose recorded reason counts; None for any step with this ability
+        :return: dictionary with reason, reason_id (see Reason), ability_id and ability_name; None if the agent ran the ability
+        """
         if ability.ability_id in agent_ran:
             return
         note = self._find_note(agent, ability, step)
@@ -1263,6 +1376,17 @@ class Operation(FirstClassObjectInterface, BaseObject):
                         ability_id=ability.ability_id, ability_name=ability.name)
 
     def _check_reason_step_skipped(self, agent, step, ability, links, op_traits):
+        """Find out why an agent has no result for a step of the profile. Adds to _check_reason_skipped() the reasons that only a step can have.
+
+        These are a step without a value for the platform of the agent, and a singleton ability that has run already.
+
+        :param agent: agent of the operation
+        :param step: step of the profile, with its values by platform
+        :param ability: ability of the step
+        :param links: links that the agent got for this step
+        :param op_traits: set with the names of all facts of the operation
+        :return: dictionary with reason, reason_id (see Reason), ability_id and ability_name
+        """
         given = set(value['trait'] for value in step.values.get(agent.platform, []))
         other = set(value['trait'] for values in step.values.values() for value in values) - given
         variables = [variable for executor in ability.find_executors(agent.executors, agent.platform) if executor.command
@@ -1298,6 +1422,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     operation_adversary=self.adversary.name)
 
     def _emit_state_change_event(self, from_state, to_state):
+        """Tell the listeners of the event service that the state of the operation has changed.
+
+        :param from_state: state before
+        :param to_state: state now
+        :return: the task that sends the event; nobody has to wait for it
+        """
         event_svc = BaseService.get_service('event_svc')
 
         return run_in_background(
@@ -1324,6 +1454,12 @@ class Operation(FirstClassObjectInterface, BaseObject):
                     technique_id=ability.technique_id)
 
     async def _get_agent_info_for_event_log(self, agent_paw, data_svc):
+        """Describe the agent of a link for the event log.
+
+        :param agent_paw: paw of the agent
+        :param data_svc: data service that holds the agents; for a deleted one the copy in the operation is used
+        :return: dictionary with the details of the agent, empty if neither of them knows it
+        """
         agent_search_results = await data_svc.locate('agents', match=dict(paw=agent_paw))
         if not agent_search_results:
             # The agent was deleted: the operation keeps its own copy of it, with the details it recorded.
@@ -1346,6 +1482,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
                         created=agent.created.strftime(BaseObject.TIME_FORMAT))
 
     class Reason(Enum):
+        """Why an agent did not run an ability or a step of the profile. The reports show the number as `reason_id`."""
+
         PLATFORM = 0
         EXECUTOR = 1
         PRIVILEGE = 2

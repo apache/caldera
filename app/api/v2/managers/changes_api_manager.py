@@ -45,12 +45,18 @@ class ChangesApiManager(BaseApiManager):
     change, and the caller brings back a marker that tells how far it has got."""
 
     def __init__(self, data_svc, file_svc):
+        """Start with no waiting request and a new id for this start of the server, so that markers of an earlier start are not used.
+
+        :param data_svc: the service that holds the objects
+        :param file_svc: the service for files, as every manager gets it
+        """
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self._start_id = uuid.uuid4().hex  # moments are only good in the server that has given them
         self._waiting = 0
 
     @property
     def wait_seconds(self) -> int:
+        """Seconds that a request may wait for a change, from the setting live_updates_wait_seconds."""
         return self._get_setting('live_updates_wait_seconds', 1, DEFAULT_WAIT_SECONDS)
 
     @contextmanager
@@ -120,6 +126,12 @@ class ChangesApiManager(BaseApiManager):
 
     @staticmethod
     def _describe_operation(operation, has_new_goals):
+        """Describe a changed operation for the web interface, with the number of its links and the moment of its last change.
+
+        :param operation: the operation
+        :param has_new_goals: true if its objective has changed too; then the progress towards the goals is added
+        :return: dictionary for the JSON answer, with an empty text for each value that is None
+        """
         described = dict(ChangedOperationSchema().dump(operation), links_total=len(operation.chain), changed_at=operation.last_change())
         if has_new_goals:
             described['progress'] = operation.progress
@@ -140,6 +152,13 @@ class ChangesApiManager(BaseApiManager):
                         yield moment, tie, kind, position
 
     def _write_marker(self, moment, tie, ids):
+        """Write the marker that a caller brings back with its next request; _read_marker reads it.
+
+        :param moment: the moment up to which the caller has all changes
+        :param tie: digest of the last change it got at that moment, '' if no change was left out
+        :param ids: digest of the ids it knows, '' if it is to get them with the next answer
+        :return: the marker as text, valid until the server stops
+        """
         return '-'.join([self._start_id, str(moment), tie, ids])
 
     def _read_marker(self, text):
@@ -152,6 +171,7 @@ class ChangesApiManager(BaseApiManager):
 
     @staticmethod
     def _get_digest(value):
+        """Shorten a value that JSON can hold to a text of 16 characters, the same for equal values, to compare it without keeping it."""
         return blake2b(json.dumps(value).encode(), digest_size=8).hexdigest()
 
     def _get_setting(self, name, lowest, otherwise):

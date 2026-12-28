@@ -21,6 +21,7 @@ from aiohttp import web
 
 
 class AuthServiceInterface(abc.ABC):
+    """What the auth service offers to core and plugins: logging in and out, and who sends a request and what that caller may access. AuthService implements it."""
 
     @abc.abstractmethod
     def apply(self, app, users):

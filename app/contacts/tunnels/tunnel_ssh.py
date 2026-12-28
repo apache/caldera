@@ -41,7 +41,13 @@ Contacts = namedtuple('Contacts', ['names', 'ports', 'address'])
 
 
 class Tunnel(BaseWorld):
+    """The SSH server through which agents can reach the contacts of this server. The contact service starts it; SSHServerTunnel serves each client."""
+
     def __init__(self, services):
+        """Reads the account that agents sign in with from the configuration. The server starts to listen only with start().
+
+        :param services: services of the server by name, handed to the server side of each client
+        """
         self.name = 'ssh_tunneling'
         self.description = 'Accept tunneled SSH messages'
         self.log = self.create_logger('tunnel_ssh')
@@ -51,6 +57,10 @@ class Tunnel(BaseWorld):
         self._contacts = None
 
     async def start(self):
+        """Let the SSH server listen at the address in app.contact.tunnel.ssh.socket. The contact service runs this in the background.
+
+        If the host key of the settings cannot be read, a temporary one is made. An SSH server that does not start is only logged.
+        """
         ssh_endpoint = self.get_config('app.contact.tunnel.ssh.socket')
         addr, port = ssh_endpoint.split(':')
         host_key_filename = self.get_config('app.contact.tunnel.ssh.host_key_file')
@@ -72,6 +82,7 @@ class Tunnel(BaseWorld):
             self.log.error('Error starting SSH server: %s' % e)
 
     def server_factory(self):
+        """Make the SSHServerTunnel for a new client; asyncssh calls this for each connection."""
         return SSHServerTunnel(self.services, self._user_name, self._user_password, self._contacts)
 
     def _read_contacts(self):
@@ -105,6 +116,13 @@ class SSHServerTunnel(asyncssh.SSHServer):
     """
 
     def __init__(self, services, user_name, user_password, contacts):
+        """Made by Tunnel.server_factory() for each client that connects.
+
+        :param services: services of the server by name
+        :param user_name: name of the only account that may sign in
+        :param user_password: password of that account
+        :param contacts: a Contacts tuple with the names, ports and address that the tunnel leads to
+        """
         super().__init__()
         self.services = services
         self.log = BaseWorld.create_logger('ssh_server')
@@ -121,6 +139,7 @@ class SSHServerTunnel(asyncssh.SSHServer):
         return (username, '') != self._account
 
     def validate_password(self, username, password):
+        """True if username and password are those of the account in the settings, and the password is not empty."""
         return bool(password) and (username, password) == self._account
 
     def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
@@ -137,11 +156,13 @@ class SSHServerTunnel(asyncssh.SSHServer):
         return self._conn.forward_connection(self._contacts.address, dest_port)
 
     def connection_made(self, conn):
+        """Keep conn, the asyncssh connection of the client, and the address of the client for the log."""
         self._conn = conn
         self._client = conn.get_extra_info('peername')
         self.log.debug('SSH tunnel client %s connected', self._client)
 
     def connection_lost(self, exc):
+        """Log that the client is gone. exc is the error that has ended the connection, or None if it was closed as usual."""
         if exc is None:
             self.log.debug('SSH tunnel client %s left', self._client)
         else:

@@ -22,6 +22,7 @@ from app.utility.base_object import BaseObject
 
 
 class VisibilitySchema(ma.Schema):
+    """The form in which a link shows its visibility: the score, and the offset of each adjustment."""
 
     score = ma.fields.Integer()
     adjustments = ma.fields.List(ma.fields.Pluck(AdjustmentSchema, 'offset'))
@@ -32,6 +33,7 @@ class VisibilitySchema(ma.Schema):
 
 
 class Visibility(BaseObject):
+    """How easily a defender could notice the command of a link, from 1 to 100. It starts at 50, and the adjustments of the fact source change it."""
 
     MIN_SCORE = 1
     MAX_SCORE = 100
@@ -57,5 +59,9 @@ class Visibility(BaseObject):
         self.adjustments = []
 
     def apply(self, adjustment):
+        """Add an adjustment, whose offset counts for the score from now on.
+
+        :param adjustment: an Adjustment of a fact source
+        """
         self.adjustments.append(adjustment)
         self.mark_changed()

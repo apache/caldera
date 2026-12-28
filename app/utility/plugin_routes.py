@@ -35,6 +35,7 @@ class PluginRoutes(web.AbstractResource):
     canonical = '/'
 
     def __init__(self, drain_timeout=5):
+        """Start without routes. drain_timeout is the number of seconds that requests and shutdown handlers of old routes get to end."""
         super().__init__()
         self.log = logging.getLogger('plugin_routes')
         self.drain_timeout = drain_timeout
@@ -68,6 +69,11 @@ class PluginRoutes(web.AbstractResource):
         return await self._end(old) if old is not None else 0
 
     async def resolve(self, request):
+        """Find the route of an enabled plugin for a request. aiohttp calls this. The request counts as open until it is answered.
+
+        :param request: the request
+        :return: the match and an empty set, or None and the methods that the address allows
+        """
         return self._take(request, await self._router.resolve(request))
 
     async def resolve_of(self, name: str, request: web.Request) -> tuple:
@@ -76,6 +82,13 @@ class PluginRoutes(web.AbstractResource):
         return (None, set()) if app is None else self._take(request, await app.router.resolve(request), app)
 
     def _take(self, request, match, app=None):
+        """Pass on what a router has found for a request, and note that the application is answering it until its task ends.
+
+        :param request: request that was looked up
+        :param match: what the router returned for it
+        :param app: application whose router it was; None for the common router of all plugins
+        :return: match and an empty set, or None and the methods that the address allows if there is no route
+        """
         if match.http_exception is not None:
             return None, getattr(match.http_exception, 'allowed_methods', set())
         if app is None:
@@ -88,6 +101,7 @@ class PluginRoutes(web.AbstractResource):
 
     @staticmethod
     def _index(apps):
+        """Build one router for the resources of all apps. Returns it with a mapping of each resource to its application."""
         router, owners = web.UrlDispatcher(), {}
         for app in apps.values():
             for resource in app.router.resources():
@@ -96,6 +110,11 @@ class PluginRoutes(web.AbstractResource):
         return router, owners
 
     async def _end(self, app):
+        """End an application whose routes are gone. Its requests get drain_timeout seconds, and as long again after they are cancelled.
+
+        :param app: web.Application of a plugin
+        :return: number of requests and shutdown handlers that are still running
+        """
         stuck = await self._run(app.shutdown)  # the plugin closes its own websockets here
         left = self._requests[app] - {asyncio.current_task()}
         if left:
@@ -109,6 +128,11 @@ class PluginRoutes(web.AbstractResource):
         return len(left) + stuck
 
     async def _run(self, signal):
+        """Run a signal of an application, its shutdown or cleanup, with a time limit. An error in it is logged.
+
+        :param signal: coroutine function that sends the signal
+        :return: 1 if it is still running after it was cancelled, else 0
+        """
         try:
             await run_with_limit(signal, self.drain_timeout, self.drain_timeout)
         except TimeLimitExceeded as e:
@@ -119,21 +143,35 @@ class PluginRoutes(web.AbstractResource):
         return 0
 
     def __iter__(self):
+        """Go through the routes of all enabled plugins; aiohttp lists them with the routes of core."""
         return iter(self._router.routes())
 
     def __len__(self):
+        """Number of routes of all enabled plugins."""
         return len(self._router.routes())
 
     def get_info(self):
+        """Describe this resource to aiohttp: an empty dictionary, because it has no address of its own."""
         return {}
 
     def raw_match(self, path):
+        """Tell aiohttp that no other route can join this resource, whatever its path is."""
         return False
 
     def add_prefix(self, prefix):
+        """Refuse to be moved below a prefix, because these routes belong on the root router.
+
+        :param prefix: not used
+        :raises RuntimeError: always
+        """
         raise RuntimeError('Plugin routes belong on the root router')
 
     def url_for(self, **kwargs):
+        """Refuse to build an address, because these routes have many.
+
+        :param kwargs: not used
+        :raises RuntimeError: always
+        """
         raise RuntimeError('Plugin routes have no single address')
 
 
@@ -146,32 +184,52 @@ class PluginApiRoutes(web.AbstractResource):
     """
 
     def __init__(self, path: str, app_svc):
+        """Take the address of this resource as path, and the app service as app_svc, whose plugin_routes has the routes of the plugins."""
         super().__init__()
         self._path = path
         self._app_svc = app_svc
 
     @property
     def canonical(self):
+        """Address of this resource, with the prefix of the API in front of it once aiohttp has added that."""
         return self._path
 
     async def resolve(self, request):
+        """Find the route for a request among those of the plugin that the address names. aiohttp calls this.
+
+        :param request: the request
+        :return: the match and an empty set, or None and the methods that the address allows
+        """
         name, below, _ = request.rel_url.path_safe.removeprefix(self._path + '/').partition('/')
         return await self._app_svc.plugin_routes.resolve_of(unquote(name), request) if below else (None, set())
 
     def __iter__(self):
+        """List no routes here."""
         return iter(())  # they are listed on the root router, with all routes of the plugins
 
     def __len__(self):
+        """Always 0, as __iter__ lists no routes."""
         return 0
 
     def get_info(self):
+        """Describe this resource to aiohttp: an empty dictionary."""
         return {}
 
     def raw_match(self, path):
+        """Tell aiohttp that no other route can join this resource, whatever its path is."""
         return False
 
     def add_prefix(self, prefix):  # aiohttp says here where the API is
+        """Put a prefix in front of the address. aiohttp calls this when the API is added to the root application.
+
+        :param prefix: address of the API, such as /api/v2
+        """
         self._path = prefix + self._path
 
     def url_for(self, **kwargs):
+        """Refuse to build an address, because the routes below this resource have many.
+
+        :param kwargs: not used
+        :raises RuntimeError: always
+        """
         raise RuntimeError('Plugin routes have no single address')

@@ -22,12 +22,14 @@ from app.utility.base_object import BaseObject
 
 
 class ParserSchema(ma.Schema):
+    """A parser of an executor as JSON: the module that reads the output, and what it makes of it. Loading gives a Parser."""
 
     module = ma.fields.String(required=True)
     parserconfigs = ma.fields.List(ma.fields.Nested(ParserConfigSchema()), required=True)
 
     @ma.post_load()
     def build_parser(self, data, **kwargs):
+        """Make a Parser from the checked data. None if kwargs say that only a part of the fields was loaded."""
         return None if kwargs.get('partial') is True else Parser(**data)
 
     @ma.post_dump()

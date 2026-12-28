@@ -53,12 +53,14 @@ CATEGORIES = {'missing_plugin': 'Problem locating the', 'plugin_import_error': '
 
 
 def safe_version(value):
+    """Return value if it is a plain version number, such as '3.12.1', else None, so that no other text gets into the report."""
     if isinstance(value, str) and re.fullmatch(r'\d+(?:\.\d+){1,3}(?:(?:a|b|rc)\d+)?', value):
         return value
     return None
 
 
 def present(path, directory=False):
+    """Tell whether path is a file, or a folder if directory is True. None if the system does not allow a look at it."""
     try:
         return path.is_dir() if directory else path.is_file()
     except OSError:
@@ -66,6 +68,13 @@ def present(path, directory=False):
 
 
 def probe(command, root, pattern):
+    """Run a program for at most five seconds, and take from its output only what a pattern allows.
+
+    :param command: list of the program and its arguments
+    :param root: the folder that it runs in
+    :param pattern: regular expression; its first group is the value
+    :return: dict of `status`, which is 'available', 'unavailable' or 'missing', and `value`, which is None unless it is available
+    """
     executable = shutil.which(command[0])
     if executable is None:
         return {'status': 'missing', 'value': None}
@@ -82,6 +91,11 @@ def probe(command, root, pattern):
 
 
 def environment_report(root):
+    """Collect the system, the git commit, and the versions of Caldera, Python, the Python packages and the tools.
+
+    :param root: the folder of Caldera
+    :return: dict for environment.json; what is not known is None or 'other', and each tool has 'available', 'missing' or 'unavailable' as its status
+    """
     packages = {}
     for name in PACKAGES:
         try:
@@ -119,6 +133,11 @@ def session_days(value):
 
 
 def numeric_configuration(config):
+    """Report the settings that are numbers, such as `port`, if their value is in the valid range.
+
+    :param config: dict of the main settings
+    :return: dict with the names and values of the valid ones, and with only the names of the others
+    """
     report = {'numeric_settings': {}, 'invalid_numeric_fields': []}
     for name, (minimum, maximum) in NUMBERS.items():
         if name not in config:
@@ -140,6 +159,11 @@ def numeric_configuration(config):
 
 
 def plugin_configuration(config):
+    """Tell which plugins of Caldera the settings turn on. A name in the setting `plugins` that is not in PLUGINS is not reported.
+
+    :param config: dict of the main settings
+    :return: dict with these names, and whether the setting is a list and was too long to look at all of it
+    """
     report = {}
     plugins = config.get('plugins')
     report['plugins_is_list'] = isinstance(plugins, list)
@@ -159,6 +183,12 @@ def project_configuration(config):
 
 
 def configuration_report(root, environment):
+    """Read a settings file and report what it holds without its texts.
+
+    :param root: the folder of Caldera
+    :param environment: the name of a file in conf without .yml; for 'local', default.yml is read if there is no local.yml
+    :return: dict with `status`, which is 'readable' or says why nothing else is reported
+    """
     path = root / 'conf' / f'{environment}.yml'
     fallback = environment == 'local' and present(path) is False
     if fallback:
@@ -202,6 +232,13 @@ def log_report(path):
 
 
 def collect(root, environment='local', logs=()):
+    """Put together everything that the support bundle has. Nothing is written here.
+
+    :param root: the folder of Caldera
+    :param environment: the name of the settings file, see configuration_report()
+    :param logs: paths of log files; each gets a summary without its lines and its name
+    :return: dict from the name of each JSON file in the bundle to its content
+    """
     entries = {'environment.json': environment_report(root), 'configuration.json': configuration_report(root, environment),
                'plugins.json': {name: {'entrypoint_present': present(root / 'plugins' / name / 'hook.py')} for name in PLUGINS}}
     entries['plugins.json']['magma']['built_index_present'] = present(root / 'plugins/magma/dist/index.html')
@@ -237,6 +274,12 @@ def write_bundle(output, entries):
 
 
 def main(argv=None):
+    """Run the command line: show the report as JSON, or write it to a new ZIP file if there is an --output.
+
+    :param argv: list of arguments; None for those of the process
+    :return: the exit code: 0, or 1 if the file cannot be written
+    :raises SystemExit: the arguments are not valid, or ask for the help
+    """
     parser = argparse.ArgumentParser(description='Preview allowlisted support diagnostics or create a ZIP. Raw logs and configurations are excluded.')
     parser.add_argument('-E', '--environment', default='local', help='Configuration name in conf/ (default local, falling back to default).')
     parser.add_argument('--log', action='append', type=Path, default=[], help='Summarize a log tail; repeat up to five times. Text and filenames are excluded.')

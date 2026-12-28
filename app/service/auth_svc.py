@@ -67,6 +67,7 @@ def for_all_public_methods(decorator):
 
 
 def _decorate_public_methods(decorator, cls):
+    """Replace each public method that cls itself defines with decorator(method), and return cls. See for_all_public_methods."""
     own_public = {name: getattr(cls, name) for name in vars(cls) if not name.startswith('_')}
     for name, member in own_public.items():
         if callable(member):
@@ -82,6 +83,10 @@ def check_authorization(func):
     does not pass an aiohttp request there comes from other code in the server and is not checked.
     """
     async def guarded(*args, **kwargs):
+        """Check the request, if args has one right after self, then call func with args and kwargs and return its result.
+
+        A refused request raises the response of the authentication service, and func does not run.
+        """
         if len(args) > 1 and type(args[1]) is web_request.Request:
             await args[0].auth_svc.check_permissions('app', args[1])
         return await func(*args, **kwargs)
@@ -99,9 +104,12 @@ def is_address_of_server(address: str, request: web.Request) -> bool:
 
 
 class AuthService(AuthServiceInterface, BaseService):
+    """Knows who may use the server: its users, their sessions, the API keys and the login handler. The web handlers ask it about each request."""
+
     User = namedtuple('User', ['username', 'password', 'permissions'])
 
     def __init__(self):
+        """Start without users and login handlers; apply() and set_login_handlers() add them. Registers itself as auth_svc."""
         self.user_map = dict()
         self.log = self.add_service('auth_svc', self)
         self._login_handler = None
@@ -117,6 +125,11 @@ class AuthService(AuthServiceInterface, BaseService):
         return self._default_login_handler
 
     async def apply(self, app, users):
+        """Create the users and set up the login sessions of the web server. The server calls this once, at its start.
+
+        :param app: the web application that gets the users and the sessions
+        :param users: the setting `users`: for each group a dict of user names and passwords
+        """
         for group, username, password in each_user(users):
             await self.create_user(username, password, group)
         app.user_map = self.user_map
@@ -173,6 +186,11 @@ class AuthService(AuthServiceInterface, BaseService):
         self.user_map[username] = self.User(username, password, permissions)
 
     async def logout_user(self, request):
+        """End the login that request has. A logout is remembered for LOGOUT_SECONDS, so that another request that still waits learns of it.
+
+        :param request: the request of the user
+        :raises web.HTTPFound: always, it leads to the start page
+        """
         if await self.request_has_valid_user_session(request):
             now = time.monotonic()
             self._logouts = {login: end for login, end in self._logouts.items() if end > now}
@@ -340,6 +358,13 @@ class AuthService(AuthServiceInterface, BaseService):
         return origin is None or is_address_of_server(origin, request)
 
     async def get_permissions(self, request):
+        """Tell the access of the sender of a request: that of the user who is logged in, else that of the API key.
+
+        :param request: the request, with a session or an API key
+        :return: the values of Access, first that of the group; empty if the request has neither a known user nor a valid key
+        :raises KeyError: the user is in a group that core does not know
+        :raises web.HTTPServiceUnavailable: too many requests with an unknown API key are waiting
+        """
         identity_policy = request.config_dict.get(aiohttp_security_api.IDENTITY_KEY)
         identity = await identity_policy.identify(request)
         if identity in self.user_map:
@@ -364,6 +389,7 @@ class AuthService(AuthServiceInterface, BaseService):
         return await self.get_permissions(request)
 
     def _get_login_digest(self, request):
+        """Return a digest of the login cookie of the request, so that a login can be recognized without keeping the cookie. The key is new at each start."""
         return hmac.digest(self._digest_key, request.cookies.get(COOKIE_SESSION, '').encode(errors='surrogateescape'), 'sha256')
 
     async def get_requester(self, request: web.Request) -> tuple[str | None, str | None]:
@@ -443,6 +469,7 @@ class LoginPolicy(SessionIdentityPolicy):
         (await get_session(request))[LOGIN_PAGE] = request.headers.get('Origin')
 
     async def forget(self, request, response):
+        """Take the user, and the page that the login came from, out of the session of request. The response is not changed here."""
         await super().forget(request, response)
         (await get_session(request)).pop(LOGIN_PAGE, None)
 

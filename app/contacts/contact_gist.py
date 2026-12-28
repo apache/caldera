@@ -39,6 +39,11 @@ def api_access(func):
 
 
 class Contact(BaseWorld):
+    """Lets agents reach the server through private gists of a GitHub account, whose token is the setting `app.contact.gist`.
+
+    Every 15 seconds it collects the results, beacons and files that agents have posted, and posts instructions and payloads for them.
+    """
+
     # Reference: https://github.blog/changelog/2021-03-31-authentication-token-format-updates-are-generally-available/
     VALID_TOKEN_FORMATS = ['^[a-fA-F0-9]{40,255}$', '^ghp_[A-Za-z0-9_]{36,251}$']
 
@@ -90,6 +95,7 @@ class Contact(BaseWorld):
             self.log.info('No Github Gist personal API token provided. Gist C2 contact will not be started.')
 
     def _start_operation_loop(self):
+        """Start the loop that asks GitHub for beacons, results and uploads, as a background task that nobody waits for."""
         run_in_background(self.gist_operation_loop(), 'The loop of the gist contact')
 
     async def gist_operation_loop(self):

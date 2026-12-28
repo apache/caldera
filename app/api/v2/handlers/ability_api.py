@@ -29,12 +29,18 @@ from app.objects.c_ability import Ability, AbilitySchema
 
 
 class AbilityApi(BaseObjectApi):
+    """The routes below /api/v2/abilities: list, read, create, upload, change, replace and delete abilities, in memory and in their files."""
+
     def __init__(self, services):
         super().__init__(description='ability', obj_class=Ability, schema=AbilitySchema, ram_key='abilities',
                          id_property='ability_id', auth_svc=services['auth_svc'])
         self._api_manager = AbilityApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
 
     def add_routes(self, app: web.Application):
+        """Register the routes for abilities.
+
+        :param app: the web application of the v2 API, whose paths begin below /api/v2
+        """
         router = app.router
         router.add_get('/abilities', self.get_abilities)
         router.add_get('/abilities/{ability_id}', self.get_ability_by_id)
@@ -88,6 +94,13 @@ class AbilityApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(AbilitySchema(many=True),
                                      description='The created abilities, in the order of the file.')
     async def create_abilities_of_file(self, request: web.Request):
+        """Create all abilities of an uploaded YAML file, or none if one of them is refused.
+
+        :param request: its form has one file in the field 'file'
+        :return: response with the list of the new abilities, in the order of the file
+        :raises JsonHttpBadRequest: there is not exactly one file, it cannot be read, or an ability in it is refused
+        :raises JsonHttpRequestEntityTooLarge: the file, or what would be stored from it, is too large
+        """
         access = await self.get_request_permissions(request)
         uploads = (await request.post()).getall('file')
         if len(uploads) != 1 or not isinstance(uploads[0], web.FileField):

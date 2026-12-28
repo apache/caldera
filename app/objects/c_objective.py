@@ -34,6 +34,7 @@ class LimitsSchema(ma.Schema):
 
 
 class ObjectiveSchema(ma.Schema):
+    """An objective as JSON: its goals and its limits. percentage and run_every_step are only shown. Loading gives an Objective."""
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -48,6 +49,7 @@ class ObjectiveSchema(ma.Schema):
 
     @ma.pre_load
     def remove_properties(self, data, **_):
+        """Drop `percentage` from data, because it is only shown. Returns data."""
         if isinstance(data, dict):
             data.pop('percentage', None)
         return data
@@ -101,6 +103,14 @@ class Objective(FirstClassObjectInterface, BaseObject):
         return bool(self.goals) and all([goal.satisfied(facts) for goal in self.goals])
 
     def __init__(self, id='', name='', description='', goals=None, limits=None):
+        """Make an objective. All arguments may be left out.
+
+        :param id: Unique id; an empty one is replaced by a new UUID
+        :param name: Name that the pages show
+        :param description: What the objective is about
+        :param goals: List of Goal objects that an operation is to reach
+        :param limits: Limits of an operation by name, `max_steps` and `max_minutes`; empty means that there are none
+        """
         super().__init__()
         self.id = id if id else str(uuid.uuid4())
         self.name = name
@@ -109,12 +119,24 @@ class Objective(FirstClassObjectInterface, BaseObject):
         self.limits = limits if limits else {}
 
     def takes_limits(self, limits: dict | None) -> bool:
+        """True if this objective can have these limits. One that all teams share can have none, so there it is only true for None or an empty dict."""
         return not limits or self.access != self.Access.APP
 
     def block(self, why: str) -> None:
+        """Take the limits away and mark the objective as blocked: no operation starts with it or takes new steps.
+
+        :param why: the reason, as the end of a sentence that starts with the name of the objective, such as 'cannot be read'
+        """
         self.limits, self.why_blocked = None, why
 
     def store(self, ram):
+        """Add this objective to the stored ones, or pass its values on to the stored one with the same id.
+
+        One that all teams share is blocked if it has limits, and the log says so.
+
+        :param ram: the stored objects of the server, as lists by kind
+        :return: the stored objective
+        """
         existing = self.retrieve(ram['objectives'], self.unique)
         if not existing:
             ram['objectives'].append(self)
@@ -129,6 +151,7 @@ class Objective(FirstClassObjectInterface, BaseObject):
         return existing
 
     def _block_shared_limits(self):
+        """Block this objective, with a warning in the log, if it is shared by all teams and has limits."""
         if not self.takes_limits(self.limits):
             self.block(self.NO_SHARED_LIMITS)
             logging.warning('Operations with the objective %s will not start: it %s.', self.id, self.why_blocked)

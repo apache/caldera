@@ -27,11 +27,15 @@ from app.api.v2.security import require_same_site
 
 
 class ChangesApi(BaseApi):
+    """The request POST /api/v2/changes, with which the web pages and scripts wait for changes of operations and agents. ChangesApiManager finds the changes."""
+
     def __init__(self, services):
+        """Serves the endpoint that tells pages and scripts what has changed. Of services it uses auth_svc, data_svc and file_svc."""
         super().__init__(auth_svc=services['auth_svc'])
         self._api_manager = ChangesApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
 
     def add_routes(self, app: web.Application):
+        """Register the route for changes on `app`, the application of the v2 API."""
         router = app.router
         router.add_post('/changes', self.get_changes)
 
@@ -46,6 +50,13 @@ class ChangesApi(BaseApi):
     @aiohttp_apispec.request_schema(ChangesRequestSchema)
     @aiohttp_apispec.response_schema(ChangesSchema, description='The changes, and the `cursor` to ask for the next ones.')
     async def get_changes(self, request: web.Request):
+        """Answer with what has changed since an earlier answer. If there is nothing new, the request waits for a change, but no longer than the settings allow.
+
+        :param request: the request, its body in the form of ChangesRequestSchema
+        :return: json response in the form of ChangesSchema, with a `cursor` for the next request
+        :raises JsonHttpForbidden: the request comes neither from a page of this server nor from a script with an API key
+        :raises aiohttp.web.HTTPUnauthorized: the login ended while the request waited
+        """
         access = await self.get_request_permissions(request)
         require_same_site(request)
         question = await self.parse_json_body(request, ChangesRequestSchema())

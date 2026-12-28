@@ -21,6 +21,7 @@ class TimeLimitExceeded(TimeoutError):
     """The function did not end in time. `task` is still running when it also ignored being cancelled."""
 
     def __init__(self, message, task):
+        """Take the message for the log and the user, and the asyncio task that ran the function."""
         super().__init__(message)
         self.task = task
 
@@ -32,6 +33,7 @@ async def run_with_limit(function, limit: float, grace: float):
     cancellation inside the function becomes a normal error, so it can neither end the server nor the caller.
     """
     async def guarded():
+        """Run the function and return its result. An exit() in it becomes a RuntimeError."""
         try:
             return await function()
         except SystemExit as e:

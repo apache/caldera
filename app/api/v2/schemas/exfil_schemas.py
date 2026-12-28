@@ -19,11 +19,15 @@ from marshmallow import fields, schema
 
 
 class ExfilFilesQuerySchema(schema.Schema):
+    """The query of the list of files that agents have sent: `operation_id` limits it to the agents of one operation."""
+
     operation_id = fields.String(required=False, load_default=None, metadata={
         'description': 'The id of an operation: only the files of its agents are listed.'})
 
 
 class ExfilFileRequestSchema(schema.Schema):
+    """The part of the address that names the file to download, as one of the files that agents have sent."""
+
     name = fields.String(required=True, metadata={
         'description': 'The names that the list has on the way to the file, with a `/` between them, as in `host-paw/operation/file.txt` '
                        'or `paw/file.txt`.'})

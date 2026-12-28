@@ -31,6 +31,7 @@ from app.utility.base_service import BaseService
 
 
 class AgentFieldsSchema(ma.Schema):
+    """The fields of an agent, without making an Agent of them. It checks what an agent reports and what a user changes; AgentSchema extends it to load agents."""
 
     paw = ma.fields.String(allow_none=True)
     sleep_min = ma.fields.Integer()
@@ -69,10 +70,12 @@ class AgentFieldsSchema(ma.Schema):
 
     @ma.pre_load
     def remove_nulls(self, in_data, **_):
+        """Before loading, leave out each field of in_data that is None, so that it counts as not given. What is no dictionary is returned as it is."""
         return {k: v for k, v in in_data.items() if v is not None} if isinstance(in_data, dict) else in_data
 
     @ma.pre_load
     def remove_properties(self, data, **_):
+        """Before loading, take the fields out of data that only the server sets: display_name, created, last_seen, links and status. So a shown agent can be loaded."""
         if isinstance(data, dict):
             data.pop('display_name', None)
             data.pop('created', None)
@@ -90,6 +93,9 @@ class AgentSchema(AgentFieldsSchema):
 
 
 class Agent(FirstClassObjectInterface, BaseObject):
+    """A program on a target that calls the server, gets commands and sends their results. It holds what the program last reported, the settings that a user can change,
+    and the links that it got without an operation.
+    """
 
     schema = AgentSchema()
     load_schema = AgentSchema(partial=['paw', 'origin_link_id'])
@@ -117,6 +123,10 @@ class Agent(FirstClassObjectInterface, BaseObject):
 
     @property
     def status(self):
+        """Whether the agent still calls: 'alive', 'dead', or 'pending kill' if it is to stop and has not been told yet.
+
+        It is dead when it was told to stop, or has been silent for longer than its sleep_max and the setting untrusted_timer together.
+        """
         now = datetime.now(timezone.utc)
         untrusted_buffer = self.get_seconds('untrusted_timer', name='agents')
         time_diff = (now - self.last_seen).total_seconds()
@@ -150,6 +160,15 @@ class Agent(FirstClassObjectInterface, BaseObject):
                  trusted=True, executors=(), privilege='User', exe_name='unknown', contact='unknown', paw=None,
                  proxy_receivers=None, proxy_chain=None, origin_link_id='', deadman_enabled=False,
                  available_contacts=None, host_ip_addrs=None, upstream_dest=None, pending_contact=None):
+        """An agent as its first beacon describes it. Without a paw it gets a random one. The group 'blue' makes it an agent of the blue team, any other of the red team.
+
+        sleep_min and sleep_max are the shortest and longest pause between two beacons, watchdog the time without a server before it ends (0: never), all in seconds.
+        platform, host, username, architecture, location (path of its file), exe_name, pid, ppid and privilege ('User' or 'Elevated') describe the host and the process.
+        server is the address of Caldera, upstream_dest that of the next hop to it (default: the server). executors are the names of the shells it can use.
+        contact is the way it calls in, available_contacts are all it knows, pending_contact is the one it is to change to. host_ip_addrs are the addresses of its host.
+        proxy_receivers maps a peer-to-peer protocol to the addresses it listens on. proxy_chain lists the hops to the server, each as paw, address and protocol.
+        trusted is False for an agent that operations leave out. origin_link_id is the link whose command started it. deadman_enabled tells if it can run abilities before it ends.
+        """
         super().__init__()
         self.paw = paw if paw else self.generate_name(size=6)
         self.host = host
@@ -193,10 +212,16 @@ class Agent(FirstClassObjectInterface, BaseObject):
         self._stop_delivered = False
 
     def __setstate__(self, saved):
+        """Restores an agent from the attributes in saved, the state that pickle kept, and makes sure that `trusted` is True or False."""
         self.__dict__.update(saved)
         self.trusted = bool(self.trusted)  # versions up to 5.3.0 stored 0 for an agent that was no longer trusted
 
     def store(self, ram):
+        """Add this agent to the stored ones. If one with the same paw is stored, that one stays and only takes over the fields in SETTINGS.
+
+        :param ram: the stored objects of the data service, by kind
+        :return: the stored agent
+        """
         existing = self.retrieve(ram['agents'], self.unique)
         if not existing:
             ram['agents'].append(self)
@@ -284,6 +309,7 @@ class Agent(FirstClassObjectInterface, BaseObject):
             self.update(k, v)
 
     async def kill(self):
+        """Mark the agent to stop. With its next beacon it gets a watchdog of 1 and a sleep time of 3 seconds; until then its status is 'pending kill'."""
         self.update('watchdog', 1)
         self.update('sleep_min', 3)
         self.update('sleep_max', 3)
@@ -310,9 +336,19 @@ class Agent(FirstClassObjectInterface, BaseObject):
         return needed in known and known.get(self.privilege, self.Privileges.User).value >= known[needed].value
 
     async def bootstrap(self, data_svc):
+        """Give the agent the abilities of the setting bootstrap_abilities. The contact service calls this at the first beacon of a new agent.
+
+        :param data_svc: the data service, to look up the abilities
+        """
         await self._task_configured_abilities(data_svc, 'bootstrap_abilities')
 
     async def deadman(self, data_svc):
+        """Give the agent the abilities of the setting deadman_abilities, which it keeps and runs right before it ends.
+
+        The contact service calls this at the first beacon of a new agent that supports it.
+
+        :param data_svc: the data service, to look up the abilities
+        """
         await self._task_configured_abilities(data_svc, 'deadman_abilities', deadman=True)
 
     async def task(self, abilities, obfuscator, facts=(), deadman=False, notes=None):

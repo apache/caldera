@@ -39,6 +39,7 @@ NO_STATUS_SET = object()
 
 
 class DecisionSchema(ma.Schema):
+    """Who approved or discarded a link, and when, as JSON. A link shows it, and so do the steps of an operation."""
 
     state = ma.fields.String(validate=ma.validate.OneOf(['approved', 'discarded']))
     set_by = ma.fields.String()
@@ -47,6 +48,7 @@ class DecisionSchema(ma.Schema):
 
 
 class DetectionSchema(ma.Schema):
+    """A mark that says whether the defenders noticed a command, with a note and evidence, as JSON. The server adds who set it and when."""
 
     state = ma.fields.String(required=True, validate=ma.validate.OneOf(['detected', 'not_detected', 'unknown']))
     note = ma.fields.String(load_default='', validate=ma.validate.Length(max=2000))
@@ -58,6 +60,7 @@ class DetectionSchema(ma.Schema):
 
 
 class LinkSchema(ma.Schema):
+    """A link as JSON: one command for one agent, with its ability, its state, its result and the facts it used and found. Loading gives a Link."""
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -96,6 +99,7 @@ class LinkSchema(ma.Schema):
 
     @ma.pre_load()
     def fix_ability(self, link, **_):
+        """Replace an Ability object in link by its JSON form, because loading only takes plain data. Returns link."""
         if isinstance(link, dict) and isinstance(link.get('ability'), Ability):
             ability = link.pop('ability')
             link['ability'] = ability.schema.dump(ability)
@@ -103,6 +107,7 @@ class LinkSchema(ma.Schema):
 
     @ma.pre_load()
     def fix_executor(self, link, **_):
+        """Replace an Executor object in link by its JSON form, because loading only takes plain data. Returns link."""
         if isinstance(link, dict) and isinstance(link.get('executor'), Executor):
             executor = link.pop('executor')
             link['executor'] = executor.schema.dump(executor)
@@ -110,6 +115,7 @@ class LinkSchema(ma.Schema):
 
     @ma.pre_load()
     def remove_properties(self, data, **_):
+        """Drop from data the fields that the server sets itself, such as decide, collect, finish, facts and output. Returns data."""
         if isinstance(data, dict):
             data.pop('unique', None)
             data.pop('decide', None)
@@ -128,6 +134,7 @@ class LinkSchema(ma.Schema):
 
     @ma.post_dump()
     def prepare_dump(self, data, **_):
+        """Leave agent_reported_time and refused out of data if they have no value. Returns data."""
         if data.get('agent_reported_time', None) is None:
             data.pop('agent_reported_time', None)
         if not data.get('refused'):
@@ -136,6 +143,10 @@ class LinkSchema(ma.Schema):
 
 
 class Link(BaseObject):
+    """One command for one agent, with the ability it comes from, its status, its result and the facts it used and found.
+
+    An operation keeps its links in its chain. An agent has links of its own for commands that it gets without an operation.
+    """
 
     schema = LinkSchema()
     display_schema = LinkSchema(exclude=['jitter'])
@@ -201,10 +212,12 @@ class Link(BaseObject):
 
     @property
     def detection(self) -> dict | None:
+        """The newest mark that says whether the command was noticed, as a dict with the fields of DetectionSchema; None if there is none."""
         return self.detections[-1] if self.detections else None
 
     @property
     def outcome(self) -> dict:
+        """How the command ended and what was decided about it, for the reports: step_id, exit_code, fail_reason, cleans, decision and detection."""
         return LinkSchema(only=['step_id', 'exit_code', 'fail_reason', 'cleans', 'decision', 'detection']).dump(self)
 
     @property
@@ -237,6 +250,14 @@ class Link(BaseObject):
 
     def __init__(self, command='', plaintext_command='', paw='', ability=None, executor=None, status=-3, score=0, jitter=0, cleanup=0, id='',
                  pin=0, host=None, deadman=False, used=None, relationships=None, agent_reported_time=None, step_id=None):
+        """A command for one agent. It counts as decided now, and gets its result, facts and process id later.
+
+        command is the text to run and plaintext_command the same before obfuscation, both base64. paw and host name the agent.
+        ability and executor are where the command comes from. id is '' until apply_id() gives one. step_id is the step of the profile, None without one.
+        status is one of `states`; -3 lets the agent collect it. jitter is the pause after it in seconds. score helps a planner to choose. cleanup is 1 for a clean-up command.
+        used and relationships are lists of the facts and relationships the command was made from. pin is a process id that a plugin ties to the link, 0 for none.
+        deadman marks a command that the agent runs just before it ends. agent_reported_time is when the agent says it ran the command.
+        """
         super().__init__()
         self.id = str(id)
         self.command = command
@@ -266,6 +287,7 @@ class Link(BaseObject):
             self.step_id = step_id
 
     def __eq__(self, other):
+        """Links are equal if the same agent runs the same ability with the same facts. Anything in other that is not a Link differs."""
         if isinstance(other, Link):
             return other.paw == self.paw and other.ability.ability_id == self.ability.ability_id \
                    and self.used_the_same(other)
@@ -275,11 +297,19 @@ class Link(BaseObject):
         """Whether both have the same values for each trait, wherever these come from: an agent can find a value that was given before.
         Earlier versions did not save the traits in a fixed order."""
         def by_trait(facts):  # the order of those of one trait counts: the first one is in the command
+            """The unique names of facts, sorted by trait. Facts of the same trait keep their order."""
             return [fact.unique for fact in sorted(facts, key=lambda fact: str(fact.trait))]
 
         return len(self.used) == len(other.used) and by_trait(self.used) == by_trait(other.used)
 
     async def parse(self, operation, result):
+        """Let each parser of the executor read the output of a command that succeeded, and store the facts and relationships it finds.
+
+        A parser can tell that the command failed: the link then gets the status ERROR. A parser that has an error itself is logged and left out.
+
+        :param operation: the operation of the link, or None if the agent got the link without one
+        :param result: the output of the command as base64 text
+        """
         if self.status != 0:
             return
         for parser in self.executor.parsers:
@@ -310,6 +340,7 @@ class Link(BaseObject):
         return self._chained_at
 
     def note_chained(self) -> None:
+        """Remember the moment at which an operation took this link into its chain; `chained_at` tells it to whoever looks for changes."""
         self._chained_at = ChangeClock.next_moment()
 
     def can_ignore(self):
@@ -351,6 +382,11 @@ class Link(BaseObject):
         return 'waiting' if self.status == self.states['PAUSE'] else 'queued'
 
     def set_result(self, status: int, exit_code: int | str | None) -> None:
+        """Record how the command ended, and work out fail_reason from it. The caller sets `finish`.
+
+        :param status: one of the numbers in `states`
+        :param exit_code: the exit code of the command; None or an empty text if the agent has sent none
+        """
         self.status = status
         self.exit_code = str(exit_code) if exit_code not in (None, '') else None
         if status == self.states['TIMEOUT']:
@@ -388,9 +424,15 @@ class Link(BaseObject):
                 self.finish = None
 
     def add_detection(self, mark: dict, requester: tuple[str | None, str | None]) -> None:
+        """Add a mark that says whether the command was noticed. The newest one counts; not more than MAX_DETECTIONS are kept.
+
+        :param mark: dict with the state, note and evidence of DetectionSchema
+        :param requester: who sets it, as (name, type), see AuthService.get_requester()
+        """
         self.detections = [*self.detections, dict(mark, **self._set_by(requester))][-self.MAX_DETECTIONS:]
 
     def is_valid_status(self, status):
+        """True if status is one of the numbers in `states`. Only an int counts, so True and 0.0 do not."""
         return type(status) is int and status in self.states.values()  # True and 0.0 are equal to a status, too
 
     def replace_origin_link_id(self):
@@ -398,10 +440,17 @@ class Link(BaseObject):
         self.command = self.encode_string(decoded_cmd.replace(self.RESERVED['origin_link_id'], self.id))
 
     def _set_by(self, requester):
+        """Note who did something and that it was now. requester is a pair of name and type, as AuthService.get_requester() gives it. Returns set_by, set_by_type and set_at."""
         name, requester_type = requester
         return dict(set_by=name, set_by_type=requester_type, set_at=self.get_current_timestamp())
 
     def _emit_status_change_event(self, from_status, to_status):
+        """Tell the listeners of the event service that the status of the link has changed.
+
+        :param from_status: number of the status before
+        :param to_status: number of the status now
+        :return: the task that sends the event; nobody has to wait for it
+        """
         event_svc = BaseService.get_service('event_svc')
 
         return run_in_background(
@@ -433,6 +482,13 @@ class Link(BaseObject):
         return given is not None and str(given.value).strip() == str(fact.value).strip()
 
     async def create_relationships(self, relationships, operation):
+        """Store relationships that the output of this link shows, and the facts at both of their ends.
+
+        One that has no edge, or no trait at its source, is not stored itself.
+
+        :param relationships: list of Relationship; each gets its origin and access here
+        :param operation: the operation of the link, or None if the agent got the link without one
+        """
         for relationship in relationships:
             relationship.origin = operation.id if operation else self.id
             relationship.access = await self._access_of_findings(operation)
@@ -468,6 +524,16 @@ class Link(BaseObject):
         return owners == {access}
 
     async def save_fact(self, operation, fact, score, relationship):
+        """Keep a fact that the output of this link shows, in the link and in the knowledge service.
+
+        A fact that is known already gets this link, its agent and the relationship added, if it may tell them to everybody who sees it.
+        A value that the profile step gave to the link, and a fact without a trait or a value, are not kept.
+
+        :param operation: the operation of the link, or None if the agent got the link without one
+        :param fact: the Fact that was found; its source is set here
+        :param score: the score that a new fact gets; it becomes 0 if a user has turned off this value in the fact source
+        :param relationship: the relationship it was found in, as the text of Relationship.shorthand; empty if there is none
+        """
         if self.is_step_value(fact):
             return
         knowledge_svc_handle = BaseService.get_service('knowledge_svc')
@@ -528,6 +594,13 @@ def _criteria_for(facts, criteria):
 
 
 async def update_scores(operation, increment, used, facts):
+    """Raise the score of the facts that a command used, by what it helped to find. The knowledge service gets the new scores too.
+
+    :param operation: the operation whose facts are searched, or None to search `facts`
+    :param increment: the number that is added to a score
+    :param used: the facts that the command used
+    :param facts: list of Fact that is searched without an operation
+    """
     knowledge_svc_handle = BaseService.get_service('knowledge_svc')
     for uf in used:
         all_facts = await operation.all_facts() if operation else facts

@@ -41,6 +41,11 @@ class KnowledgeScope:
     """
 
     def __init__(self, manager: BaseApiManager, access: dict):
+        """Note which teams own each operation, fact source, agent and direct link, so that many facts can be checked in one go.
+
+        :param manager: finds the stored objects and works out the team of the caller
+        :param access: the access of the caller, as {'access': (...)}
+        """
         self._allowed = set(access['access'])
         team = manager._get_allowed_from_access(access)
         self.team = team if team in self._allowed else BaseWorld.Access.APP
@@ -62,15 +67,26 @@ class KnowledgeScope:
                 owners.intersection_update({BaseWorld.Access.APP})
 
     def includes_source(self, source: str) -> bool:
+        """Whether the caller may access each object with this id. True as well for an id that no known object has.
+
+        :param source: id of an operation, a fact source, an agent or a link
+        """
         return self._owners.get(source, set()) <= self._allowed
 
     def includes(self, item) -> bool:
+        """Whether the caller may access an item, a Fact or a Relationship. A relationship counts only if both of its facts do."""
         if isinstance(item, Relationship):
             ends = [end for end in (item.source, item.target) if isinstance(end, Fact)]
             return self._includes(item, item.origin) and all(self._includes(end, end.source) for end in ends)
         return self._includes(item, item.source)
 
     def _includes(self, item, source) -> bool:
+        """Tell whether the caller may access one fact or relationship.
+
+        :param item: the fact or relationship; its recorded team decides
+        :param source: id of the object it belongs to, which decides if no team is recorded
+        :return: True if the caller may access it
+        """
         return item.access in self._allowed and (item.access != BaseWorld.Access.APP or self.includes_source(source))
 
     def access_to_record(self, source: str, item=None) -> BaseWorld.Access:
@@ -89,12 +105,20 @@ class KnowledgeScope:
 
 
 class FactApiManager(BaseApiManager):
+    """Does the work behind the requests for facts and relationships: finds, adds, changes and deletes what the caller may access in the knowledge service."""
+
     def __init__(self, data_svc, file_svc, knowledge_svc):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self.knowledge_svc = knowledge_svc
 
     @staticmethod
     async def extract_data(request: web.Request):
+        """Read the body of a request as JSON.
+
+        :param request: the request
+        :return: what the body holds, or None if it is empty
+        :raises JsonHttpBadRequest: the body is no JSON, or has too many levels
+        """
         fact_data = None
         raw_body = await request.text()
         if raw_body:
@@ -161,6 +185,11 @@ class FactApiManager(BaseApiManager):
 
     @staticmethod
     def _convert_fact_values(values: dict) -> dict:
+        """Convert checked values from a request to the types that a fact stores.
+
+        :param values: {name of a field of the fact schema: value as JSON has it}
+        :return: the same names with the converted values
+        """
         return {name: Fact.schema.fields[name].deserialize(value) for name, value in values.items()}
 
     def verify_source_access(self, source: str, access: dict):
@@ -169,15 +198,33 @@ class FactApiManager(BaseApiManager):
             raise JsonHttpForbidden(f'Cannot access facts and relationships due to insufficient permissions: {source}')
 
     async def find_facts(self, criteria: dict, access: dict) -> list:
+        """Find the facts that match and that the caller may access.
+
+        :param criteria: the values to look for, by field of a fact
+        :param access: access values of the caller under 'access'
+        :return: list of Fact objects
+        """
         scope = KnowledgeScope(self, access)
         return [fact for fact in await self.knowledge_svc.get_facts(criteria=criteria) if scope.includes(fact)]
 
     async def find_relationships(self, criteria: dict, access: dict) -> list:
+        """Find the relationships that match and that the caller may access.
+
+        :param criteria: the values to look for, by field of a relationship
+        :param access: access values of the caller under 'access'
+        :return: list of Relationship objects
+        """
         scope = KnowledgeScope(self, access)
         return [relationship for relationship in await self.knowledge_svc.get_relationships(criteria=criteria)
                 if scope.includes(relationship)]
 
     async def add_fact(self, fact: Fact, access: dict):
+        """Add a fact to the knowledge service and record on it the team that its source belongs to.
+
+        :param fact: the Fact; its `source` names the operation, fact source or agent that it belongs to
+        :param access: access values of the caller under 'access'
+        :raises JsonHttpForbidden: the caller may not access that source
+        """
         self.verify_source_access(fact.source, access)
         scope = KnowledgeScope(self, access)
         fact.access = scope.access_to_record(fact.source)
@@ -187,6 +234,12 @@ class FactApiManager(BaseApiManager):
         await self.knowledge_svc.add_fact(fact)
 
     async def add_relationship(self, relationship: Relationship, access: dict):
+        """Add a relationship to the knowledge service and record on it the team that its origin belongs to.
+
+        :param relationship: the Relationship; its `origin` names the operation, fact source or agent that it belongs to
+        :param access: access values of the caller under 'access'
+        :raises JsonHttpForbidden: the caller may not access that origin
+        """
         self.verify_source_access(relationship.origin, access)
         relationship.access = KnowledgeScope(self, access).access_to_record(relationship.origin)
         await self.knowledge_svc.add_relationship(relationship)
@@ -255,6 +308,11 @@ class FactApiManager(BaseApiManager):
         return [(item, scope.access_to_record(new, item)) for item, new in moves]
 
     async def verify_operation_state(self, new_fact):
+        """Check that a new fact does not go to an operation that has finished.
+
+        :param new_fact: the Fact; if its `source` is no operation, there is nothing to check
+        :raises InvalidOperationStateError: the operation has finished
+        """
         operation = await self._data_svc.locate('operations', match=dict(id=new_fact.source))
         if operation and await operation[0].is_finished():
             raise InvalidOperationStateError("Cannot add fact to finished operation.")

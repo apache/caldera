@@ -43,6 +43,11 @@ LINK_ORIGIN = ('paw', 'host', 'decide', 'executor.platform')  # the fields of a 
 
 
 class OperationApiManager(BaseApiManager):
+    """Does the work behind the requests for operations: finds those that a caller may access, creates, checks and changes them, and handles their links.
+
+    ScheduleApiManager extends it, because a schedule holds an operation.
+    """
+
     def __init__(self, services):
         super().__init__(data_svc=services['data_svc'], file_svc=services['file_svc'])
         self.services = services
@@ -59,11 +64,28 @@ class OperationApiManager(BaseApiManager):
         return event_logs
 
     async def get_operation_steps(self, operation_id: str, access: dict) -> dict:
+        """Get what became of each step of an operation.
+
+        :param operation_id: id of the operation
+        :param access: search for objects of the caller, with its access values under 'access'
+        :return: dictionary in the form of OperationStepsSchema, see Operation.steps_report()
+        :raises JsonHttpNotFound: there is no operation with this id
+        :raises JsonHttpForbidden: the caller may not access it
+        """
         operation = await self.get_operation_object(operation_id, access)
         return await operation.steps_report(self._data_svc)
 
     async def create_object_from_schema(self, schema: SchemaMeta, data: dict,
                                         access: BaseWorld.Access, existing_operation: Operation = None):
+        """Create an operation, store it and start it in the background.
+
+        :param schema: not used, OperationSchema reads the data
+        :param data: fields of the operation; planner, adversary and source are given by their ids
+        :param access: access values of the caller under 'access'; they decide the team of the operation
+        :param existing_operation: operation to check the new state against; without it the rules for a new one count
+        :return: the stored Operation
+        :raises JsonHttpBadRequest: the id is in use or cannot be in a file name, or the operation cannot start with these values
+        """
         if data.get('id') and await self._data_svc.is_fact_source_id(data['id'], self._get_allowed_from_access(access)):
             raise JsonHttpBadRequest(f'The id is in use already, choose another one for the operation: {data["id"]}')
         if data.get('id') and not can_be_file_name(Operation.LOG_FILE % data['id']):
@@ -92,6 +114,14 @@ class OperationApiManager(BaseApiManager):
             return new_obj
 
     async def update_object(self, obj: Any, data: dict):
+        """Change a stored operation that has not finished. A planner in the data is ignored, and of the objective only the limits count.
+
+        :param obj: the Operation to change
+        :param data: the new values by field; planner and objective are taken out of it
+        :return: the stored Operation
+        :raises JsonHttpBadRequest: the operation has finished, or a value cannot be used
+        :raises JsonHttpForbidden: a limit would be raised
+        """
         await self.validate_operation_state(data, obj)
         self.validate_run_settings(data)
         # An operation's planner is fixed at creation time and isn't part of
@@ -144,6 +174,18 @@ class OperationApiManager(BaseApiManager):
 
     async def set_operation_link_detection(self, operation_id: str, link_id: str, mark: dict, access: dict,
                                            requester: tuple) -> dict:
+        """Record whether defenders saw the command of a link, and fire the event detection_changed in the background.
+
+        :param operation_id: id of the operation
+        :param link_id: id of a link in its chain
+        :param mark: dictionary with state, note and evidence, as DetectionSchema loads it
+        :param access: access values of the caller under 'access'
+        :param requester: name and type of the caller, see AuthService.get_requester()
+        :return: the link as a dictionary
+        :raises JsonHttpNotFound: there is no such operation or link
+        :raises JsonHttpForbidden: the caller may not access the operation
+        :raises JsonHttpBadRequest: no agent has collected the command yet
+        """
         operation = await self.get_operation_object(operation_id, access)
         link = self.search_operation_for_link(operation, link_id)
         if not (link.collect or link.finish):
@@ -159,6 +201,18 @@ class OperationApiManager(BaseApiManager):
 
     async def update_operation_link(self, operation_id: str, link_id: str, link_data: dict, access: BaseWorld.Access,
                                     requester: tuple = (None, None)):
+        """Change the command or the status of a link that has not finished.
+
+        :param operation_id: id of the operation
+        :param link_id: id of a link in its chain
+        :param link_data: may have `command` as plain text, `ability` for the new command, and `status`; other fields are ignored
+        :param access: access values of the caller under 'access'
+        :param requester: name and type of the caller, recorded when the status approves or discards the link
+        :return: the link as a dictionary
+        :raises JsonHttpNotFound: there is no such operation or link
+        :raises JsonHttpForbidden: the caller may not access it, it has finished, or an agent has collected its command already
+        :raises JsonHttpBadRequest: the status is unknown or the command is empty
+        """
         operation = await self.get_operation_object(operation_id, access)
         link = self.search_operation_for_link(operation, link_id)
         if link.access not in access['access']:
@@ -287,6 +341,14 @@ class OperationApiManager(BaseApiManager):
         return part_id
 
     async def _construct_and_dump_planner(self, planner_id: str, access: BaseWorld.Access, own: Planner = None):
+        """Find the planner for an operation and describe it as the operation schema loads it.
+
+        :param planner_id: id of the planner, empty for the default one
+        :param access: the team of the operation; planners of this team and those without a team can be used
+        :param own: the planner that the operation has already, used if it has this id and is not stored any more
+        :return: the planner as a dictionary
+        :raises JsonHttpBadRequest: there is no such planner
+        """
         usable = (access, self.Access.APP)
         match = dict(planner_id=planner_id) if planner_id else dict(name=DEFAULT_PLANNER)
         planner = await self.services['data_svc'].locate('planners', match=dict(match, access=usable))
@@ -297,6 +359,14 @@ class OperationApiManager(BaseApiManager):
         return PlannerSchema().dump(planner[0])
 
     async def _construct_and_dump_adversary(self, adversary_id: str, access: BaseWorld.Access, own: Adversary = None):
+        """Find the adversary for an operation and describe it as the operation schema loads it.
+
+        :param adversary_id: id of the adversary; empty or NO_ADVERSARY gives an empty profile if none is stored under it
+        :param access: the team of the operation; adversaries of this team and those without a team can be used
+        :param own: the adversary that the operation has already, used if it has this id and is not stored any more
+        :return: the adversary as a dictionary
+        :raises JsonHttpBadRequest: there is no adversary with the given id
+        """
         usable = (access, self.Access.APP)
         adv = await self.services['data_svc'].locate('adversaries', match=dict(adversary_id=adversary_id, access=usable))
         if not adv and own and own.adversary_id == adversary_id:
@@ -311,6 +381,14 @@ class OperationApiManager(BaseApiManager):
         return AdversarySchema().dump(adv)
 
     async def _construct_and_dump_source(self, source_id: str, access: BaseWorld.Access, own: Source = None):
+        """Find the fact source for an operation and describe it as the operation schema loads it.
+
+        :param source_id: id of the fact source, empty for the default one
+        :param access: the team of the operation; sources of this team and those without a team can be used
+        :param own: the source that the operation has already, used if it has this id and is not stored any more
+        :return: the fact source as a dictionary
+        :raises JsonHttpBadRequest: there is no such fact source
+        """
         usable = (access, self.Access.APP)
         match = dict(id=source_id) if source_id else dict(name=DEFAULT_SOURCE)
         source = await self.services['data_svc'].locate('sources', match=dict(match, access=usable))
@@ -346,6 +424,11 @@ class OperationApiManager(BaseApiManager):
         raise JsonHttpNotFound(f'Link {link_id} was not found in Operation {operation.id}')
 
     def validate_link_data(self, link_data: dict):
+        """Check that the data for a new link names an agent and an executor with a command. The command may be missing if a plugin makes it for the language of the executor.
+
+        :param link_data: the body of the request
+        :raises JsonHttpBadRequest: `executor`, its `name`, its `command` or `paw` is missing
+        """
         if not link_data.get('executor'):
             raise JsonHttpBadRequest('\'executor\' is a required field for link creation.')
         if not link_data['executor'].get('name'):
@@ -357,6 +440,7 @@ class OperationApiManager(BaseApiManager):
 
     @staticmethod
     def _require_command(command: str):
+        """Refuse a link without a command: raises JsonHttpBadRequest if `command` is empty or None."""
         if not command:
             raise JsonHttpBadRequest('\'command\' is a required field for link executor.')
 
@@ -489,6 +573,13 @@ class OperationApiManager(BaseApiManager):
         return hosts
 
     def build_executor(self, data: dict, agent: Agent):
+        """Make the executor for a command that a user adds.
+
+        :param data: fields of the executor; a missing timeout becomes 60 seconds, a missing platform that of the agent
+        :param agent: the Agent that is to run the command
+        :return: the Executor
+        :raises marshmallow.ValidationError: a field has no valid value
+        """
         if not data.get('timeout'):
             data['timeout'] = 60
         if data.get('platform') is None:
@@ -497,6 +588,13 @@ class OperationApiManager(BaseApiManager):
         return executor
 
     def build_ability(self, data: dict, executor: Executor):
+        """Make the ability for a command that a user adds. Fields that data does not have get values that mark a manual command.
+
+        :param data: fields of the ability, filled up in place; its executors are replaced
+        :param executor: the one Executor that the ability gets
+        :return: the Ability, which is not stored
+        :raises marshmallow.ValidationError: a field has no valid value
+        """
         if not data.get('ability_id'):
             data['ability_id'] = str(uuid.uuid4())
         if not data.get('tactic'):

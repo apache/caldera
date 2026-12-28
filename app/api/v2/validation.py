@@ -60,14 +60,17 @@ def check_not_empty_string(value, name=None):
 
 
 def _is_whole_number(value, minimum, maximum):
+    """Tell whether the text `value` is a whole number from `minimum` to `maximum`: at most 9 digits, without a sign or leading zeros."""
     return re.fullmatch('0|[1-9][0-9]{0,8}', value) is not None and minimum <= int(value) <= maximum
 
 
 def _is_host_name(value):
+    """Tell whether the text `value` can be the name of a host: plain characters, less than 254 of them, and not in the form of an IP address."""
     return HOST_NAME.fullmatch(value) is not None and len(value) < 254 and not IP_ADDRESS.fullmatch(value)
 
 
 def _is_host(value):
+    """Tell whether the text `value` is a host name or a valid IP address, IPv4 or IPv6 without brackets."""
     if not IP_ADDRESS.fullmatch(value):
         return _is_host_name(value)
     try:
@@ -77,11 +80,13 @@ def _is_host(value):
 
 
 def _is_host_and_port(value):
+    """Tell whether the text `value` is a host name or an IPv4 address, a colon and a port from 1 to 65535. IPv6 addresses are not taken."""
     host, _, port = value.rpartition(':')
     return ':' not in host and _is_host(host) and _is_whole_number(port, 1, 65535)
 
 
 def _is_http_address(value):
+    """Tell whether the text `value` is an http or https address: a host, then a port and a path if wanted, but no user name, query or fragment."""
     try:
         return HTTP_ADDRESS.fullmatch(value) is not None and urlsplit(value).port != 0
     except ValueError:  # an IPv6 address or a port that does not exist
@@ -91,12 +96,30 @@ def _is_http_address(value):
 # The functions below take the text of a new value -> the value to store. Names, addresses and paths have plain characters only.
 
 def _checked(value, valid, message, name):
+    """Pass on a value that has been checked, or refuse it with a message for the user.
+
+    :param value: the text that was checked
+    :param valid: the result of the check
+    :param message: what the value must be, the end of the sentence "Value must be ..."
+    :param name: name of the setting for the error, None if it has none
+    :return: the value, unchanged
+    :raises DataValidationError: valid is false
+    """
     if not valid:
         raise DataValidationError(message=f'Value must be {message}', name=name, value=value)
     return value
 
 
 def check_whole_number(value, name=None, minimum=1, maximum=999999999):
+    """Check the text of a setting that is a whole number.
+
+    :param value: the text
+    :param name: name of the setting, for the error
+    :param minimum: lowest number that is allowed
+    :param maximum: highest number that is allowed
+    :return: the number
+    :raises DataValidationError: it is no such number
+    """
     return int(_checked(value, _is_whole_number(value, minimum, maximum),
                         f'a whole number from {minimum} to {maximum}', name))
 
@@ -109,18 +132,42 @@ def check_days(value, name=None):
 
 
 def check_http_address(value, name=None):
+    """Check that value is an address that begins with http:// or https://, with a host and, if wanted, a port and a path, and return it.
+
+    :param value: the text of the new value
+    :param name: name of the setting, for the error
+    :raises DataValidationError: it is not
+    """
     return _checked(value, _is_http_address(value), 'an address like http://10.10.10.10:8888', name)
 
 
 def check_host_name(value, name=None):
+    """Check that value is a host name, not an IP address, and return it.
+
+    :param value: the text of the new value
+    :param name: name of the setting, for the error
+    :raises DataValidationError: it is not
+    """
     return _checked(value, _is_host_name(value), 'a host name', name)
 
 
 def check_host(value, name=None):
+    """Check that value is a host name or an IP address, and return it.
+
+    :param value: the text of the new value
+    :param name: name of the setting, for the error
+    :raises DataValidationError: it is not
+    """
     return _checked(value, _is_host(value), 'a host name or an IP address', name)
 
 
 def check_host_and_port(value, name=None):
+    """Check that value is a host name or IPv4 address with a port from 1 to 65535, such as 0.0.0.0:7010, and return it.
+
+    :param value: the text of the new value
+    :param name: name of the setting, for the error
+    :raises DataValidationError: it is not
+    """
     return _checked(value, _is_host_and_port(value), 'a host and a port like 0.0.0.0:7010', name)
 
 
@@ -131,11 +178,23 @@ def check_ip_address_and_port(value, name=None):
 
 
 def check_web_path(value, name=None):
+    """Check that value is a path such as /weather that does not begin like one of the paths of the server itself, and return it.
+
+    :param value: the text of the new value
+    :param name: name of the setting, for the error
+    :raises DataValidationError: it is not
+    """
     valid = WEB_PATH.fullmatch(value) is not None and value.split('/')[1] not in SERVER_PATHS
     return _checked(value, valid, 'a path like /weather that the server does not use itself', name)
 
 
 def check_plain_name(value, name=None):
+    """Check that value is a name of letters, digits, dots, underscores and hyphens that does not begin with a dot or a hyphen, and return it.
+
+    :param value: the text of the new value
+    :param name: name of the setting, for the error
+    :raises DataValidationError: it is not
+    """
     return _checked(value, is_plain_name(value), PLAIN_NAME_RULE, name)
 
 

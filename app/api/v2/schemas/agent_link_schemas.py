@@ -21,6 +21,8 @@ from app.objects.secondclass.c_fact import FactSchema
 
 
 class AgentLinkRequestSchema(ma.Schema):
+    """The body of POST /api/v2/agents/{paw}/links, which gives an agent an ability without an operation."""
+
     ability_id = ma.fields.String(required=True)
     obfuscator = ma.fields.String(required=True, metadata=dict(description='The name of one of the `/obfuscators`.'))
     facts = ma.fields.List(ma.fields.Nested(FactSchema()), load_default=list, metadata=dict(

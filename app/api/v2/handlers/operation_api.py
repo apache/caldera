@@ -31,7 +31,13 @@ from app.objects.secondclass.c_link import DetectionSchema, LinkSchema
 
 
 class OperationApi(BaseObjectApi):
+    """The requests below /api/v2/operations: operations with their reports, steps, hosts, links and potential links. OperationApiManager does the work."""
+
     def __init__(self, services):
+        """Set up the handlers for operations, with a manager for operations and one for their facts and relationships.
+
+        :param services: the running services by name
+        """
         super().__init__(description='operation', obj_class=Operation, schema=OperationSchema, ram_key='operations',
                          id_property='id', auth_svc=services['auth_svc'])
         self._api_manager = OperationApiManager(services)
@@ -39,6 +45,7 @@ class OperationApi(BaseObjectApi):
                                                 knowledge_svc=services['knowledge_svc'])
 
     def add_routes(self, app: web.Application):
+        """Register the routes for operations and their links on `app`, the application of the v2 API."""
         router = app.router
         router.add_get('/operations', self.get_operations)
         router.add_get('/operations/summary', self.get_operations_summary)
@@ -98,6 +105,11 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(OperationSchemaAlt(many=True, partial=True),
                                      description='The response is a list of all operations.')
     async def get_operations_summary(self, request: web.Request):
+        """Answer with all operations that the caller may access, each with its agents and hosts, but without chain, host group, source and visibility.
+
+        :param request: the request; `sort`, `include` and `exclude` in its query choose the order and the fields
+        :return: json response with a list, sorted by name if the query says nothing else
+        """
         remove_props = ['chain', 'host_group', 'source', 'visibility']
         access = await self.get_request_permissions(request)
         query = request['querystring']
@@ -123,6 +135,12 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='The response is the newly-created operation report.')
     async def create_operation(self, request: web.Request):
+        """Create an operation from the body of a request, start it and save the state.
+
+        :param request: the request, its body in the form of OperationSchema
+        :return: json response with the new operation
+        :raises JsonHttpBadRequest: the id is in use, or the operation cannot start with these values
+        """
         operation = await self.create_object(request)
         await self.save_state()
         return web.json_response(operation.display)
@@ -144,6 +162,14 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(OperationSchema(partial=True),
                                      description='The response is the updated operation, including user modifications.')
     async def update_operation(self, request: web.Request):
+        """Change an operation that has not finished, for example its state, autonomy, obfuscator or limits, and save the state.
+
+        :param request: the request, with the id of the operation in its address and the new values in its body
+        :return: json response with the operation after the change
+        :raises JsonHttpNotFound: the caller has no operation with this id
+        :raises JsonHttpBadRequest: the operation has finished, or a value cannot be used
+        :raises JsonHttpForbidden: a limit would be raised
+        """
         operation = await self.update_object(request)
         await self.save_state()
         return web.json_response(operation.display)
@@ -163,6 +189,12 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(OperationSchema,
                                      description='There is an empty response from a successful delete request.')
     async def delete_operation(self, request: web.Request):
+        """Delete an operation with its results, facts and relationships, and save the state.
+
+        :param request: the request, with the id of the operation in its address
+        :return: empty response with status 204
+        :raises JsonHttpNotFound: the caller has no operation with this id
+        """
         operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
         await self._api_manager.delete_operation(operation_id, access)
@@ -231,6 +263,13 @@ class OperationApi(BaseObjectApi):
                           }])
     @aiohttp_apispec.response_schema(OperationStepsSchema, description='The steps of the operation with their results.')
     async def get_operation_steps(self, request: web.Request):
+        """Answer with the steps of an operation, each with the commands it led to, and with why other agents got none.
+
+        :param request: the request, with the id of the operation in its address
+        :return: json response in the form of OperationStepsSchema
+        :raises JsonHttpNotFound: there is no operation with this id
+        :raises JsonHttpForbidden: the caller may not access it
+        """
         operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
         steps = await self._api_manager.get_operation_steps(operation_id, access)
@@ -250,6 +289,13 @@ class OperationApi(BaseObjectApi):
                           }])
     @aiohttp_apispec.response_schema(OperationHostsSchema, description='The agents and hosts of the operation.')
     async def get_operation_hosts(self, request: web.Request):
+        """Answer with the agents and hosts on which an operation has links.
+
+        :param request: the request, with the id of the operation in its address
+        :return: json response in the form of OperationHostsSchema
+        :raises JsonHttpNotFound: there is no operation with this id
+        :raises JsonHttpForbidden: the caller may not access it
+        """
         operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
         hosts = await self._api_manager.get_operation_hosts(operation_id, access)
@@ -359,6 +405,14 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(LinkSchema,
                                      description='The updated link after a successful `PATCH` request.')
     async def update_operation_link(self, request: web.Request):
+        """Change the command or the status of a link, for example to approve or discard it, and save the state.
+
+        :param request: the request, with the ids of operation and link in its address, and `command`, `status` or both in its body
+        :return: json response with the link after the change
+        :raises JsonHttpNotFound: there is no such operation or link
+        :raises JsonHttpForbidden: the caller may not access it, or the link can no longer be changed in this way
+        :raises JsonHttpBadRequest: the status is unknown or the command is empty
+        """
         operation_id = request.match_info.get('id')
         link_id = request.match_info.get('link_id')
         access = await self.get_request_permissions(request)
@@ -391,6 +445,14 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.request_schema(DetectionSchema)
     @aiohttp_apispec.response_schema(LinkSchema, description='The link with its new mark.')
     async def set_operation_link_detection(self, request: web.Request):
+        """Record whether defenders saw the command of a link, and save the state.
+
+        :param request: the request, with the ids of operation and link in its address and the mark in its body, in the form of DetectionSchema
+        :return: json response with the link and its new mark
+        :raises JsonHttpNotFound: there is no such operation or link
+        :raises JsonHttpForbidden: the caller may not access the operation
+        :raises JsonHttpBadRequest: no agent has collected the command yet
+        """
         operation_id = request.match_info.get('id')
         link_id = request.match_info.get('link_id')
         access = await self.get_request_permissions(request)
@@ -420,6 +482,14 @@ class OperationApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(LinkSchema,
                                      description='Response contains the newly assigned Link object.')
     async def create_potential_link(self, request: web.Request):
+        """Add a command by hand to an operation, for one of its agents, and save the state.
+
+        :param request: the request, with the id of the operation in its address; its body has `paw`, `executor` and, for a step, `ability`
+        :return: json response with the new link
+        :raises JsonHttpBadRequest: a part is missing, or the agent cannot run the command
+        :raises JsonHttpNotFound: there is no such operation, or the agent is not in it
+        :raises JsonHttpForbidden: the caller may not access the operation, or it takes no such command now
+        """
         operation_id = request.match_info.get('id')
         access = await self.get_request_permissions(request)
         data = self.load_json(await request.text())
@@ -478,6 +548,12 @@ class OperationApi(BaseObjectApi):
         return web.json_response(potential_links)
 
     async def create_object(self, request: web.Request):
+        """Create and start the operation that the body of a request describes. create_operation() uses it.
+
+        :param request: the request, its body in the form of OperationSchema
+        :return: the new Operation
+        :raises JsonHttpBadRequest: the id is in use, or the operation cannot start with these values
+        """
         data = self.load_json(await request.text())
         await self._error_if_object_with_id_exists(data.get(self.id_property))
         access = await self.get_request_permissions(request)
@@ -491,6 +567,7 @@ class OperationApi(BaseObjectApi):
         return obj
 
     async def _read_output_parameter_(self, request: web.Request):
+        """Tell whether a report is to hold the output of the commands: the value of `enable_agent_output` in the JSON body of the request, False without it."""
         raw_body = await request.text()
         output = False
         if raw_body:

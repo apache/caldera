@@ -52,6 +52,8 @@ class Contact(BaseWorld):
 
 
 class DnsPacket:
+    """A DNS message without answers: its header and its question. The DNS contact reads each query of an agent into one."""
+
     query_response_flag = 0x8000        # 1000 0000  0000 0000
     authoritative_resp_flag = 0x0400    # 0000 0100  0000 0000
     truncated_flag = 0x0200             # 0000 0010  0000 0000
@@ -100,6 +102,7 @@ class DnsPacket:
         return self.flags & self.response_code_mask
 
     def __str__(self):
+        """Return the header and the question of the packet as text, one field on each line."""
         return '\n'.join([
             'Qname: %s' % self.qname,
             'Is query: %s' % self.is_query(),
@@ -195,6 +198,8 @@ class DnsAnswerObj:
 
 
 class DnsResponse(DnsPacket):
+    """A DNS message with answers, which the DNS contact makes for a query and sends back as bytes."""
+
     standard_pointer = 0xc00c
     max_txt_size = 255
     default_ttl = 300
@@ -212,6 +217,7 @@ class DnsResponse(DnsPacket):
             + self._get_answer_bytes(byteorder=byteorder)
 
     def __str__(self):
+        """Return the text of the packet, followed by its answers, each one indented."""
         output = [super().__str__(), 'Answers:']
         for answer in self.answers:
             answer_str_tabbed = '\n    '.join(str(answer).split('\n'))
@@ -265,6 +271,12 @@ class DnsResponseCodes(Enum):
 
 
 class Handler(asyncio.DatagramProtocol):
+    """Receives the DNS queries of agents and answers them.
+
+    A message of an agent comes in pieces in the names of several queries. The handler joins them and passes beacons and uploaded files on to core.
+    Instructions and payloads wait here until the agent has fetched them in TXT answers.
+    """
+
     _remaining_data_suffix = 0x2e  # .
     _completed_data_suffix = 0x2c  # ,
 
@@ -278,7 +290,15 @@ class Handler(asyncio.DatagramProtocol):
         FileUploadData = 'ud'
 
     class TunneledMessage:
+        """A message of an agent that arrives in pieces, one in each DNS query. The handler keeps it until all pieces are there."""
+
         def __init__(self, message_id, message_type, num_chunks):
+            """Start an empty message, to which add_chunk() adds the pieces as they arrive.
+
+            :param message_id: id that the agent gave the message, the first label of each of its queries
+            :param message_type: a MessageType, what the agent wants with the message
+            :param num_chunks: number of pieces that make the message complete
+            """
             self.message_id = message_id
             self.message_type = message_type
             self.chunks = {}  # the pieces that arrived, by their index
@@ -286,6 +306,12 @@ class Handler(asyncio.DatagramProtocol):
             self.completed_chunks = 0
 
         def add_chunk(self, chunk_index, contents):
+            """Keep a piece of the message. An empty one, and one that has arrived already, is ignored.
+
+            :param chunk_index: place of the piece in the message, from 0
+            :param contents: the piece as bytes
+            :raises ValueError: the message has no such place
+            """
             if chunk_index not in range(self.required_chunks):
                 raise ValueError('Data chunk index %d is outside a message of %d chunks'
                                  % (chunk_index, self.required_chunks))
@@ -297,6 +323,7 @@ class Handler(asyncio.DatagramProtocol):
             return self.completed_chunks == self.required_chunks
 
         def export_contents(self):
+            """Return the whole message as bytes, its pieces in order. A piece that is missing raises KeyError, see is_complete."""
             return b''.join(self.chunks[index] for index in range(self.required_chunks))
 
     class StoredResponse:
@@ -323,7 +350,16 @@ class Handler(asyncio.DatagramProtocol):
             self.request_contents = request_contents
 
     class FileUploadRequest:
+        """A file that an agent has announced: its name, the folder for it and the paw of the agent. The data that follows has the same request id."""
+
         def __init__(self, request_id, requesting_paw, directory, filename):
+            """Keep what an agent said about a file until the data of the file arrives.
+
+            :param request_id: message id of the request; the message with the data has the same one
+            :param requesting_paw: paw of the agent
+            :param directory: name of the folder for the file below the folder for uploads
+            :param filename: name of the file at the agent
+            """
             self.request_id = request_id
             self.requesting_paw = requesting_paw
             self.directory = directory
@@ -370,6 +406,11 @@ class Handler(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data, addr):
+        """Answer one DNS query. asyncio calls it for each packet; the work goes on in the background, and errors there are logged.
+
+        :param data: the packet as bytes
+        :param addr: address and port of the sender, which get the answer
+        """
         run_in_background(self._handle_msg(data, addr), 'A message to the dns contact')
 
     async def _handle_msg(self, data, addr):
@@ -491,6 +532,11 @@ class Handler(asyncio.DatagramProtocol):
         return self._generate_nxdomain_response(request_context.dns_request)
 
     async def _process_upload_data(self, request_context):
+        """Save the data of a file that the agent has announced before. The request id becomes part of the file name.
+
+        :param request_context: ClientRequestContext with the request id, the DNS query and the content of the file
+        :return: DnsResponse that says the server is ready, or NXDOMAIN if no upload was announced with this id
+        """
         # Make sure we are expecting this upload
         upload_request = self.pending_uploads.get(request_context.request_id)
         if upload_request:
@@ -524,6 +570,11 @@ class Handler(asyncio.DatagramProtocol):
             return saveto_dir
 
     async def _process_payload_request(self, request_context):
+        """Fetch the payload that an agent asks for, and keep its content and name in base64 until the agent collects them with TXT queries.
+
+        :param request_context: ClientRequestContext with the request id, the DNS query and a json text that names the `file`
+        :return: DnsResponse that says the payload is ready, or NXDOMAIN if no file was named or none could be fetched
+        """
         payload_metadata = self._unpack_json(request_context.request_contents)
         if payload_metadata:
             filename = payload_metadata.get('file')

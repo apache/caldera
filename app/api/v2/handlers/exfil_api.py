@@ -28,11 +28,18 @@ from app.api.v2.schemas.exfil_schemas import ExfilFileRequestSchema, ExfilFilesQ
 
 
 class ExfilApi(BaseApi):
+    """The routes below /api/v2/exfil_files: list and download the files that agents have sent to the server."""
+
     def __init__(self, services):
+        """Take the authentication, data and file service from services, a mapping of service name to service."""
         super().__init__(auth_svc=services['auth_svc'])
         self._api_manager = ExfilApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
 
     def add_routes(self, app: web.Application):
+        """Register the routes for the files of agents.
+
+        :param app: the web application of the v2 API, whose paths begin below /api/v2
+        """
         router = app.router
         router.add_get('/exfil_files', self.get_exfil_files)
         router.add_get('/exfil_files/{name:(?s:.+)}', self.download_exfil_file)
@@ -48,6 +55,12 @@ class ExfilApi(BaseApi):
                                      404: {'description': 'There is no operation with this id.'}})
     @aiohttp_apispec.querystring_schema(ExfilFilesQuerySchema)
     async def get_exfil_files(self, request: web.Request):
+        """List the files that agents have sent.
+
+        :param request: its query can have an operation_id, for only the files of the agents of that operation
+        :return: response with the names of the files and their paths, below the folders of their agents
+        :raises JsonHttpNotFound: there is no such operation
+        """
         return web.json_response(await self._api_manager.list_files(request['querystring'].get('operation_id')))
 
     @aiohttp_apispec.docs(tags=['exfil_files'],
@@ -57,6 +70,12 @@ class ExfilApi(BaseApi):
                           responses={200: {'description': 'The content of the file.'}, 404: {'description': 'There is no such file.'}})
     @aiohttp_apispec.match_info_schema(ExfilFileRequestSchema)
     async def download_exfil_file(self, request: web.Request):
+        """Send the content of a file that an agent has sent.
+
+        :param request: its address ends with the names that get_exfil_files() has on the way to the file, with '/' between them
+        :return: response with the decrypted content, as a download
+        :raises JsonHttpNotFound: there is no such file, or it was encrypted with another key
+        """
         # Not from match_info: a file name can hold bytes that are no text, and aiohttp leaves these as they are in the address
         address = request.match_info.route.resource.canonical
         name = unquote(request.rel_url.raw_path.split('/', address.count('/'))[-1], errors='surrogateescape')

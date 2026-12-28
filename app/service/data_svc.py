@@ -102,6 +102,7 @@ class _WithoutCode:
     """An object of the saved state that cannot be loaded, because the code of its plugin is gone."""
 
     def __new__(cls, *args, **kwargs):
+        """Make an empty object of the class, whatever args and kwargs the saved state has for it."""
         return super().__new__(cls)
 
 
@@ -109,10 +110,21 @@ class _StateUnpickler(pickle.Unpickler):
     """Reads the saved state also when a plugin that does not start any more has left objects of its own classes in it."""
 
     def __init__(self, state: bytes):
+        """Prepare to read a saved state.
+
+        :param state: content of the state file, already decrypted
+        """
         super().__init__(io.BytesIO(state))
         self.error = None  # the first import that failed
 
     def find_class(self, module, name):
+        """Import the class of a saved object; for one of a plugin that is off or gone, make a stand-in, a subclass of _WithoutCode.
+
+        :param module: dotted name of the module of the class
+        :param name: name of the class
+        :return: the class or its stand-in; `error` keeps the first import that failed
+        :raises Exception: the import failed for code of core, or of a plugin that is there and stays on at the next start
+        """
         try:
             return super().find_class(module, name)
         except Exception as e:
@@ -124,10 +136,15 @@ class _StateUnpickler(pickle.Unpickler):
 
 
 class DataService(DataServiceInterface, BaseService):
+    """The store of the server: holds agents, abilities, adversaries, operations and all other objects in memory, in `ram`.
+
+    It reads the data files of the plugins and of `data/`, and saves its state for the next start. Core and plugins get it as `data_svc`.
+    """
 
     NOT_SAVED = ('plugins', 'obfuscators')  # every start fills these again
 
     def __init__(self):
+        """Register the service as data_svc, with an empty list for each kind of object in `ram`. The data files are read later, by load_data()."""
         self.log = self.add_service('data_svc', self)
         self.schema = dict(agents=[], planners=[], adversaries=[], abilities=[], sources=[], operations=[],
                            schedules=[], plugins=[], obfuscators=[], objectives=[], data_encoders=[])
@@ -206,6 +223,10 @@ class DataService(DataServiceInterface, BaseService):
         return tarball_path
 
     async def save_state(self):
+        """Write the objects in memory to `data/object_store`, which restore_state reads at the next start.
+
+        Plugins and obfuscators are left out, because every start makes them again. The old file stays until the new one is complete.
+        """
         # The kinds that each start makes again are left out
         ram = {kind: objects for kind, objects in self.ram.items() if kind not in self.NOT_SAVED}
         # Written beside the last saved state, which stays complete until the new one is
@@ -231,6 +252,12 @@ class DataService(DataServiceInterface, BaseService):
         self.log.debug('There are %s jobs in the scheduler' % len(self.ram['schedules']))
 
     def _read_state(self, store):
+        """Unpickle a saved state, without the objects of plugins whose code is gone. If no file of a plugin has some of those, the state as it was goes into a backup.
+
+        :param store: content of the state file, already decrypted
+        :return: {kind: list of objects}, as in `ram`
+        :raises Exception: the state cannot be read, or an object that stays holds one whose code is gone
+        """
         # Pickle is only used to load a local file that caldera creates. Pickled data is not
         # received over the network.
         unpickler = _StateUnpickler(store)
@@ -284,12 +311,23 @@ class DataService(DataServiceInterface, BaseService):
             self.ram[collection] = []
 
     async def load_data(self, plugins=()):
+        """Start to read the data files of the plugins, and return before they are read. See reload_data to wait for them.
+
+        :param plugins: the plugins to read; without any, all that are turned on. The files in `data/` are always read too
+        """
         run_in_background(self._load(plugins), 'Loading the data of the plugins')
 
     async def reload_data(self, plugins=()):
         await self._load(plugins)
 
     async def load_plugin_data(self, plugin: Plugin) -> list:
+        """Read the data files of one plugin while the server runs, and add what is new to the stored objects.
+
+        A stored object with the same id is not changed. `plugin.broken_files` says afterwards which files were not read, or only in part.
+
+        :param plugin: the plugin to read, as it is stored; its adversaries are checked afterwards
+        :return: the stored objects that have the id of an object in these files and do not belong to the plugin
+        """
         async_tasks = []
         loader = copy.copy(self)  # reads into a store of its own, so that nothing stored here is overwritten
         loader.ram, loader._broken_files, loader._file_of = copy.deepcopy(self.schema), {}, {}
@@ -319,6 +357,13 @@ class DataService(DataServiceInterface, BaseService):
         return taken
 
     async def remove_plugin_data(self, plugin: Plugin, undo: bool = False) -> None:
+        """Take away the objects, payload settings and payload functions that came from the data files of a plugin.
+
+        Payload settings that the plugin had replaced get their earlier value back.
+
+        :param plugin: the plugin that is turned off or did not start; its `broken_files` are emptied
+        :param undo: True if the plugin did not start: operations then do not keep the values of its fact sources
+        """
         for ram_key in self.schema:
             await self._remove_objects(ram_key, [obj for obj in self.ram[ram_key] if getattr(obj, 'plugin', None) == plugin.name], undo)
         sections = self._plugin_payloads.pop(plugin.name, None)
@@ -334,6 +379,12 @@ class DataService(DataServiceInterface, BaseService):
         plugin.broken_files = ()
 
     async def remove_data_of_other_plugins(self, names: Iterable[str]) -> None:
+        """Take away the restored objects and payload settings of plugins that do not start. The server calls it between restore_state and load_data.
+
+        What has a file in `data/` stays, because a user made or changed it, and belongs to no plugin from then on.
+
+        :param names: names of the plugins that start; upper and lower case are the same
+        """
         names, any_removed = {name.lower() for name in names}, False
         others = [folder for folder in glob.glob('plugins/*/data') if pathlib.PurePath(folder).parts[1].lower() not in names]
         for ram_key in [key for key in self.schema if key not in self.NOT_SAVED]:
@@ -360,6 +411,10 @@ class DataService(DataServiceInterface, BaseService):
             await self.create_or_update_everything_adversary()
 
     def get_payloads_config_to_save(self) -> dict:
+        """Get the payload settings as they belong in `conf/payloads.yml`: without what the plugins added, with what they replaced.
+
+        :return: a copy; the settings in use do not change
+        """
         config = copy.deepcopy(self.get_config(name='payloads'))
         for sections in self._plugin_payloads.values():
             self._remove_payload_entries(config, sections)
@@ -367,6 +422,12 @@ class DataService(DataServiceInterface, BaseService):
         return config
 
     async def _remove_objects(self, ram_key, removed, undo=False):
+        """Take objects out of the store. Their facts stay with the team that they belonged to.
+
+        :param ram_key: kind of the objects, a key of `ram`
+        :param removed: the objects themselves
+        :param undo: True when a plugin that did not start is taken back; the operations then do not get a copy of its fact sources
+        """
         ids = set(map(id, removed))
         self.ram[ram_key][:] = [obj for obj in self.ram[ram_key] if id(obj) not in ids]
         for obj in removed:
@@ -398,6 +459,11 @@ class DataService(DataServiceInterface, BaseService):
         self._broken_files[path] = '%s could not be loaded completely: %s' % (path, reason)
 
     def _note_refused_object(self, filename, reason='an object in it cannot be stored'):
+        """Note that an object of a data file was left out while a plugin is turned on, in the log and for the user who turns it on.
+
+        :param filename: path of the file
+        :param reason: why, in words that come after the name of the file
+        """
         if self._broken_files is not None:  # while a plugin is turned on, not at a normal start, where the store itself logs
             self.log.error('Failed to load all of file %s: %s', filename, reason)
         self._note_broken_file(filename, reason)
@@ -453,6 +519,14 @@ class DataService(DataServiceInterface, BaseService):
             self.log.error('[!] SEARCH: %s' % e)
 
     async def remove(self, object_name, match):
+        """Remove all stored objects of a kind that fit. An error is logged and not raised.
+
+        A removed operation is marked as deleted, so that it ends. Unfinished operations drop the cleanup of a removed agent.
+        Operations keep the values of a removed fact source, and the facts of a removed object stay with its team.
+
+        :param object_name: the kind, a key of `ram` such as 'agents'
+        :param match: values that the fields must have, as BaseObject.match reads them; None or an empty one fits every object
+        """
         try:
             removed = [obj for obj in self.ram[object_name] if obj.match(match)]
             self.ram[object_name][:] = [obj for obj in self.ram[object_name] if not obj.match(match)]
@@ -506,6 +580,13 @@ class DataService(DataServiceInterface, BaseService):
             await knowledge_svc.record_access(source_ids - in_use - {WILDCARD_STRING}, access)
 
     async def load_ability_file(self, filename, access):
+        """Read the abilities of a YAML file and store them; stored ones with the same id are updated.
+
+        An error is logged and not raised. Abilities that stand before it in the file are stored already.
+
+        :param filename: path of the file; a path in `plugins/` also says which plugin the abilities belong to
+        :param access: access that the abilities get. For APP and a file in `data/`, the team that was saved for the file counts
+        """
         try:
             access = self._get_owner(filename, access)
             for entries in self.strip_yml(filename):
@@ -565,12 +646,24 @@ class DataService(DataServiceInterface, BaseService):
         return errors
 
     async def read_ability_file(self, filename: str, access: BaseWorld.Access) -> List[Ability]:
+        """Make the abilities of a YAML file as load_ability_file does, but store none of them.
+
+        :param filename: path of the file
+        :param access: access that the abilities get
+        :return: the abilities up to the first error in the file; the log has the error
+        """
         reader = copy.copy(self)  # reads into a store of its own, as in load_plugin_data
         reader.ram, reader._owners, reader._loading = copy.deepcopy(self.schema), {}, True
         await reader.load_ability_file(filename, access)
         return reader.ram['abilities']
 
     async def store_with_file(self, c_object: BaseObject, filename: str) -> BaseObject:
+        """Store an object whose file is written already, and save which team the file belongs to, for the next start.
+
+        :param c_object: the object; if its access is APP, it gets the team that was saved for the file, if there is one
+        :param filename: path of its file
+        :return: the stored object, or None if it was refused; the log has the reason
+        """
         c_object.access = self._get_owner(filename, c_object.access)
         stored = await self.store(c_object)
         self._keep_owner(filename, stored)
@@ -617,6 +710,13 @@ class DataService(DataServiceInterface, BaseService):
             raise ma.ValidationError(f'The code of an ability has to be UTF-8 text, the file {code} is not.', 'code') from e
 
     async def load_executors_from_platform_dict(self, platforms):
+        """Make the executors of an ability from the `platforms` part of its file.
+
+        :param platforms: {platforms: {shells: settings}}; a key can hold several names with commas between them, such as 'darwin,linux'
+        :return: list with one executor for each pair of platform and shell
+        :raises ValueError: the timeout is no whole number, or the payloads or uploads are no list of names
+        :raises marshmallow.ValidationError: `code` names a file that is not UTF-8 text
+        """
         executors = []
         for platform_names, platform_executors in platforms.items():
             for executor_names, executor in platform_executors.items():
@@ -679,6 +779,12 @@ class DataService(DataServiceInterface, BaseService):
         await self.load_yaml_file(Objective, filename, access)
 
     async def load_yaml_file(self, object_class, filename, access):
+        """Read the objects of a YAML file and store them; stored ones with the same id are updated. Errors of reading and checking are raised.
+
+        :param object_class: class of the objects, such as Adversary or Source
+        :param filename: path of the file; a path in `plugins/` also says which plugin the objects belong to
+        :param access: access that the objects get. For APP and a file in `data/`, the team that was saved for the file counts
+        """
         access = self._get_owner(filename, access)
         for src in self.strip_yml(filename):
             obj = object_class.load(object_class.convert_file_data(src))
@@ -708,6 +814,7 @@ class DataService(DataServiceInterface, BaseService):
             self._save_owners()
 
     def _save_owners(self):
+        """Write the teams of the files in data/ to the owner store, without the shared ones. An error of the disk is only logged."""
         self._owners_to_save = False
         try:
             with open(NEW_OWNER_STORE, 'w', encoding='utf-8') as f:
@@ -717,6 +824,7 @@ class DataService(DataServiceInterface, BaseService):
             self.log.error('Failed to save the teams of the files in data/: %s' % e)
 
     def _read_owners(self):
+        """Return {path of a file in data/: its access} from the owner store, for the files that still exist. Empty if there is no store or it cannot be read."""
         if not os.path.exists(OWNER_STORE):
             return {}
         try:
@@ -728,6 +836,7 @@ class DataService(DataServiceInterface, BaseService):
 
     @staticmethod
     def _owner_key(filename):
+        """Return the path in filename in the form that the owner store uses: without '.' and '..' parts, and with '/' on every system."""
         return pathlib.PurePath(os.path.normpath(filename)).as_posix()
 
     async def create_or_update_everything_adversary(self):
@@ -765,6 +874,10 @@ class DataService(DataServiceInterface, BaseService):
             self.log.debug(f"Failed to create everything adversary: {e}")
 
     async def _load(self, plugins=()):
+        """Read the data files of the plugins and of data/, then check what was loaded. Files that cannot be read are logged and left out.
+
+        :param plugins: list of Plugin objects, to which one for data/ is added; without any, all enabled plugins with a data folder
+        """
         async_tasks = []
         if not plugins:
             plugins = [p for p in await self.locate('plugins') if p.data_dir and p.enabled]
@@ -789,6 +902,11 @@ class DataService(DataServiceInterface, BaseService):
         await self._verify_data_sets()
 
     async def _load_plugin(self, plug, async_tasks):
+        """Read all data files of a plugin, one kind after the other. An error that ends this early is logged and noted for the plugin.
+
+        :param plug: the Plugin, whose name, data_dir and access are used
+        :param async_tasks: list that gets the tasks that read the ability files; the caller waits for them with _finish_tasks()
+        """
         try:
             await self._load_payloads(plug)
             await self._load_abilities(plug, async_tasks)
@@ -802,6 +920,7 @@ class DataService(DataServiceInterface, BaseService):
             self._note_broken_file('plugins/%s/data' % plug.name, e)
 
     async def _finish_tasks(self, async_tasks):
+        """Wait for each task in async_tasks. An error in one is logged at debug level and does not hold up the others."""
         for task in async_tasks:
             try:
                 await task
@@ -809,6 +928,7 @@ class DataService(DataServiceInterface, BaseService):
                 self.log.debug(repr(e), exc_info=True)
 
     async def _load_adversaries(self, plugin):
+        """Store the adversaries in the data folder of a plugin, also from subfolders, with the access of the plugin. A file that cannot be loaded is logged and noted."""
         for filename in self._find_files('%s/adversaries/**/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Adversary, filename, plugin.access)
@@ -817,6 +937,11 @@ class DataService(DataServiceInterface, BaseService):
                 self._note_broken_file(filename, e)
 
     async def _load_abilities(self, plugin, tasks=None):
+        """Start one task for each ability file in the data folder of a plugin, also in subfolders.
+
+        :param plugin: the Plugin; its access goes to the abilities
+        :param tasks: list that gets the tasks, so that the caller can wait for them
+        """
         tasks = [] if tasks is None else tasks
         for filename in self._find_files('%s/abilities/**/*.yml' % plugin.data_dir):
             tasks.append(asyncio.get_event_loop().create_task(self.load_ability_file(filename, plugin.access)))
@@ -837,6 +962,7 @@ class DataService(DataServiceInterface, BaseService):
         return ps
 
     async def _load_sources(self, plugin):
+        """Store the fact sources in the data folder of a plugin with the access of the plugin. A file that cannot be loaded is logged and noted."""
         for filename in self._find_files('%s/sources/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Source, filename, plugin.access)
@@ -845,6 +971,10 @@ class DataService(DataServiceInterface, BaseService):
                 self._note_broken_file(filename, e)
 
     async def _load_objectives(self, plugin):
+        """Store the objectives in the data folder of a plugin with the access of the plugin.
+
+        If a file cannot be loaded, its objectives are blocked, so that no operation runs without the limits in them.
+        """
         for filename in self._find_files('%s/objectives/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Objective, filename, plugin.access)
@@ -873,6 +1003,10 @@ class DataService(DataServiceInterface, BaseService):
             objective.block(Objective.why_blocked)
 
     async def _load_payloads(self, plugin):
+        """Add the payload settings of a plugin, from its payloads/*.yml files, to the settings and the file service.
+
+        It also keeps what the plugin added and replaced, so that this can be undone when the plugin is turned off. A file that cannot be loaded is logged and noted.
+        """
         payload_config = dict(
             standard_payloads=dict(),
             special_payloads=dict(),
@@ -943,6 +1077,7 @@ class DataService(DataServiceInterface, BaseService):
                                  config_section_name, curr_plugin_name)
 
     async def _load_planners(self, plugin):
+        """Store the planners in the data folder of a plugin with the access of the plugin. A file that cannot be loaded is logged and noted."""
         for filename in self._find_files('%s/planners/*.yml' % plugin.data_dir):
             try:
                 await self.load_yaml_file(Planner, filename, plugin.access)
@@ -951,6 +1086,7 @@ class DataService(DataServiceInterface, BaseService):
                 self._note_broken_file(filename, e)
 
     async def _load_extensions(self):
+        """Offer each entry in the `extensions` section of the payload settings to the file service, which takes only those that are functions."""
         payload_config = self._app_configuration.get("payloads", {})
         extensions_config = payload_config.get("extensions", {})
         for entry in extensions_config:
@@ -960,6 +1096,7 @@ class DataService(DataServiceInterface, BaseService):
                 self.log.debug("Failed to load payload extensions")
 
     async def _load_packers(self, plugin):
+        """Import the packer modules of a plugin and give the file service those whose check_dependencies() says that they can run. A module that fails is logged and noted."""
         plug_packers = dict()
         for module in self._find_files('plugins/%s/app/packers/**.py' % plugin.name):
             try:
@@ -972,6 +1109,7 @@ class DataService(DataServiceInterface, BaseService):
         self.get_service('file_svc').packers.update(plug_packers)
 
     async def _load_data_encoders(self, plugins):
+        """Store the data encoder of each module in app/data_encoders of core and of these plugins. A module that cannot be loaded is logged and noted."""
         glob_paths = ['app/data_encoders/**.py'] + \
                      ['plugins/%s/app/data_encoders/**.py' % plugin.name for plugin in plugins]
         for glob_path in glob_paths:
@@ -1018,6 +1156,7 @@ class DataService(DataServiceInterface, BaseService):
         await self._verify_adversary_profiles()
 
     async def _verify_abilities(self):
+        """Fill in the required fields that an ability lacks, and log each payload that an ability names but that cannot be found."""
         special_extensions = [special_payload for special_payload in
                               self.get_service('file_svc').special_payloads if special_payload.startswith('.')]
         for ability in await self.locate('abilities'):
@@ -1028,12 +1167,21 @@ class DataService(DataServiceInterface, BaseService):
                 self.log.error('Failed to look for the payloads of ability %s: %r', ability.ability_id, e)
 
     def fill_required_fields(self, ability: Ability) -> None:
+        """Give the name, description, tactic, technique id and technique name of an ability the text 'auto-generated' where they are empty.
+
+        :param ability: the ability, changed in place; each filled field is logged as a warning
+        """
         for field in ('name', 'description', 'tactic', 'technique_id', 'technique_name'):
             if not getattr(ability, field):
                 setattr(ability, field, 'auto-generated')
                 self.log.warning('Missing required field in ability %s: %s' % (ability.ability_id, field))
 
     async def _verify_payloads(self, ability, special_extensions):
+        """Log a warning for each payload of an ability that cannot be found.
+
+        :param ability: the Ability; what its own code builds is not looked for
+        :param special_extensions: file endings such as '.donut', whose payloads are made when an agent asks for them
+        """
         for executor in ability.executors:
             for payload in executor.payloads:
                 payload_name = payload
@@ -1058,6 +1206,7 @@ class DataService(DataServiceInterface, BaseService):
             adv.verify(log=self.log, abilities=self.ram['abilities'], objectives=self.ram['objectives'])
 
     def _get_plugin_name(self, filename):
+        """Return the name of the folder after `plugins` in the path filename, or '' if the file belongs to no plugin."""
         path_components = pathlib.PurePath(filename).parts
         num_parts = len(path_components)
         for i, part in enumerate(path_components):
@@ -1066,6 +1215,7 @@ class DataService(DataServiceInterface, BaseService):
         return ''
 
     async def get_facts_from_source(self, fact_source_id):
+        """Return the facts of the fact source with the id fact_source_id. The list is empty if there is none, or more than one, which is logged."""
         fact_sources = await self.locate('sources', match=dict(id=fact_source_id))
         if len(fact_sources) == 0:
             return []
@@ -1075,9 +1225,20 @@ class DataService(DataServiceInterface, BaseService):
         return fact_sources[0].facts
 
     async def locate_by_fact_source(self, source_id: str) -> list:
+        """Find the operations and fact sources with the id source_id, which facts name as their source and relationships as their origin.
+
+        :param source_id: the id
+        :return: list of the operations first, then the fact sources
+        """
         return [obj for name in ('operations', 'sources') for obj in await self.locate(name, match=dict(id=source_id))]
 
     async def is_fact_source_id(self, source_id: str, access: BaseWorld.Access) -> bool:
+        """Tell whether an id is taken, so that a new operation or fact source with it would get facts of something else.
+
+        :param source_id: the id to look for
+        :param access: access of the new object
+        :return: True if an operation, a fact source, an agent or a link of an agent has the id, or if it is a fact source in an operation of the other team
+        """
         return bool(await self.locate_by_fact_source(source_id)) or \
             any(source_id in (agent.paw, *(link.id for link in agent.links)) for agent in await self.locate('agents')) or \
             any(operation.source and operation.source.id == source_id and operation.belongs_to_other_team(access)

@@ -55,8 +55,13 @@ V2_NAMES = dict(platforms=('executors',), technique=('technique_id', 'technique_
 
 @names_callers
 class RestService(RestServiceInterface, BaseService):
+    """The service that creates, changes, shows and deletes objects for core's managers and for plugins.
+
+    Most methods take the caller's access as a mapping such as {'access': (group, ...)}. Without a group in it nothing is allowed; None stands for trusted code of the server.
+    """
 
     def __init__(self):
+        """Register this as `rest_svc`, and keep the messages of asyncio below a warning out of the log."""
         logging.getLogger('asyncio').setLevel(logging.WARNING)
         self.log = self.add_service('rest_svc', self)
 
@@ -153,6 +158,12 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def update_planner(self, data):
+        """Give a planner new stopping conditions, in memory and in its file.
+
+        :param data: 'name' of the planner and 'stopping_conditions', a list of facts of which the trait and the value are used
+        :raises marshmallow.ValidationError: the conditions are missing or are no list of facts, or the planner could not be loaded again with them
+        :raises aiohttp.web.HTTPBadRequest: there is no planner with this name
+        """
         self._check_required(data, 'stopping_conditions')
         found = await self.get_service('data_svc').locate('planners', dict(name=data.get('name')))
         if not found:
@@ -224,6 +235,12 @@ class RestService(RestServiceInterface, BaseService):
         return r
 
     async def delete_agent(self, data, access=None):
+        """Take agents out of the memory of the server.
+
+        :param data: fields that an agent must have, with their values; it has to hold the paw unless access is None
+        :param access: access of the caller; if it does not cover every agent that is found, none is removed
+        :return: always the same text, also if nothing was removed
+        """
         if access is None:
             await self.get_service('data_svc').remove('agents', data)
         else:
@@ -233,14 +250,32 @@ class RestService(RestServiceInterface, BaseService):
         return 'Delete action completed'
 
     async def delete_ability(self, data, access=None):
+        """Delete an ability from memory, and its file, also when that belongs to a plugin.
+
+        :param data: fields that the ability must have, with their values; its ability_id names the file
+        :param access: access of the caller; if it does not cover every ability that is found, none is deleted
+        :return: always the same text, also if nothing was deleted
+        """
         return await self._delete_data_from_memory_and_disk(ram_key='abilities', identifier='ability_id',
                                                             data=data, access=access)
 
     async def delete_adversary(self, data, access=None):
+        """Delete an adversary from memory, and its file, also when that belongs to a plugin.
+
+        :param data: fields that the adversary must have, with their values; its adversary_id names the file
+        :param access: access of the caller; if it does not cover every adversary that is found, none is deleted
+        :return: always the same text, also if nothing was deleted
+        """
         return await self._delete_data_from_memory_and_disk(ram_key='adversaries', identifier='adversary_id',
                                                             data=data, access=access)
 
     async def delete_operation(self, data, access=None):
+        """Delete operations with their result files, their facts and relationships, and the fact source that was saved for them.
+
+        :param data: fields that an operation must have, with their values; it has to hold the id unless access is None. Empty data deletes nothing
+        :param access: access of the caller; if it does not cover every operation that is found, none is deleted
+        :return: always the same text, also if nothing was deleted
+        """
         # No-op when the caller supplied no criteria. With a caller's access the data must name the operation's
         # id; the trusted in-process path (access=None) may delete by any field, e.g. by name (training).
         if not data:
@@ -273,6 +308,12 @@ class RestService(RestServiceInterface, BaseService):
         await knowledge_svc.delete_relationship(criteria=dict(_knowledge_id=own))
 
     async def display_objects(self, object_name, data):
+        """List stored objects in the form that users see. An adversary shows its abilities and its objective in full instead of their ids.
+
+        :param object_name: name of the list in the data service, such as 'abilities' or 'adversaries'
+        :param data: fields that an object must have, with their values; an 'access' in it also limits what an adversary shows
+        :return: list of dictionaries
+        """
         results = [o.display for o in await self.get_service('data_svc').locate(object_name, match=data)]
         return await self._explode_display_results(object_name, results, data)
 
@@ -329,6 +370,15 @@ class RestService(RestServiceInterface, BaseService):
         return link
 
     async def display_operation_report(self, data, access=None):
+        """Get the report of an operation, or its event log.
+
+        :param data: 'op_id'; 'format', which is 'full-report' (the default) or 'event-logs'; 'agent_output', true to include the output of the commands
+        :param access: access of the caller
+        :return: the report as a dictionary, the event log as a list, or an empty text for any other format
+        :raises marshmallow.ValidationError: there is no 'op_id'
+        :raises aiohttp.web.HTTPNotFound: there is no such operation
+        :raises aiohttp.web.HTTPForbidden: the operation is outside the access of the caller
+        """
         self._check_required(data, 'op_id')
         op_id = data.pop('op_id')
         operations = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
@@ -349,10 +399,24 @@ class RestService(RestServiceInterface, BaseService):
                                     output=data.get('agent_output'))
 
     async def download_contact_report(self, contact, access=None):
+        """Get what the agents of one contact were given to run.
+
+        :param contact: a mapping whose 'contact' is the name of a contact as the report has it, such as 'HTTP'
+        :param access: access of the caller; the entries of other agents are left out
+        :return: a dictionary whose 'contacts' has the list of entries, or an empty dictionary if the report does not have this contact
+        """
         contact_svc, name = self.get_service('contact_svc'), contact.get('contact')
         return dict(contacts=contact_svc.get_report(name, access) if name in contact_svc.report else dict())
 
     async def update_agent_data(self, data, access=None):
+        """Change the settings of an agent or, without a paw, the defaults for all new agents.
+
+        :param data: 'paw' and the settings of the agent that change; without a paw, all the defaults that _update_global_props() takes
+        :param access: access of the caller
+        :return: the agent as users see it, or the whole configuration for agents; None if the caller has no such agent or no access at all
+        :raises marshmallow.ValidationError: an agent has no such setting, or it cannot have this value
+        :raises aiohttp.web.HTTPBadRequest: a default cannot have this value
+        """
         if self._names_no_group(access):
             return None
         paw = data.pop('paw', None)
@@ -390,6 +454,17 @@ class RestService(RestServiceInterface, BaseService):
             raise ma.ValidationError(dict(command=['Not a text in base64.']))
 
     async def create_operation(self, access, data):
+        """Create an operation, store it and start it in the background.
+
+        What data leaves out gets its default: adversary_id, the names of planner and source, group, state, jitter, obfuscator, visibility, autonomous, auto_close,
+        use_learning_parsers.
+
+        :param access: access of the caller, which decides the team of the operation
+        :param data: 'name' and any of the fields above; most of them are taken out of it
+        :return: list with the new operation as users see it
+        :raises marshmallow.ValidationError: there is no name, or the adversary or the objective does not allow a start
+        :raises aiohttp.web.HTTPBadRequest: one of the other values cannot be used
+        """
         operation = await self._build_operation_object(access, data)
         start_error = await operation.get_start_error(self.get_service('data_svc'))
         if start_error:
@@ -444,6 +519,15 @@ class RestService(RestServiceInterface, BaseService):
         return await agent.capabilities(await self.get_service('data_svc').locate('abilities'))
 
     async def get_potential_links(self, op_id, paw=None, access=None):
+        """Work out which commands could be added to an operation, from the abilities that its adversary does not have. They replace its potential links.
+
+        :param op_id: id of the operation
+        :param paw: paw of the only agent to look at; without it, all agents of the operation
+        :param access: access of the caller
+        :return: a dictionary whose 'links' has the links as users see them, or an empty list if the operation has ended
+        :raises aiohttp.web.HTTPNotFound: there is no such operation
+        :raises aiohttp.web.HTTPForbidden: the operation is outside the access of the caller
+        """
         operations = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
         if not operations:
             raise web.HTTPNotFound(body='Operation not found')
@@ -489,6 +573,12 @@ class RestService(RestServiceInterface, BaseService):
         return link_id
 
     async def add_manual_command(self, access, data):
+        """Add a command that a user typed to an operation. If the operation is not autonomous, the command waits for approval.
+
+        :param access: mapping with the access that the operation and the agent must have
+        :param data: 'operation' (its id), 'agent' (its paw), 'executor' (its name, such as 'sh') and 'command' as plain text
+        :return: a dictionary with the id of the new link under 'link', or with the reason under 'error' if nothing was added
+        """
         for parameter in ['operation', 'agent', 'executor', 'command']:
             if parameter not in data.keys():
                 return dict(error='Missing parameter: %s' % parameter)
@@ -524,6 +614,16 @@ class RestService(RestServiceInterface, BaseService):
         return dict(link=link.unique)
 
     async def task_agent_with_ability(self, paw, ability_id, obfuscator, facts=(), access=None):
+        """Give an agent the command of an ability without an operation.
+
+        :param paw: paw of the agent
+        :param ability_id: id of the ability
+        :param obfuscator: name of the obfuscator for the command
+        :param facts: Fact objects with values for the variables in the command; they are kept as facts of the agent
+        :param access: access of the caller, which the agent and the ability must match
+        :return: list of the new links; empty if there is no such agent or ability, or if the agent cannot run it
+        :raises aiohttp.web.HTTPBadRequest: there is no such obfuscator, or a known reason kept the command from being made
+        """
         if self._names_no_group(access):
             return []
         await self._check_obfuscator(obfuscator)
@@ -564,6 +664,17 @@ class RestService(RestServiceInterface, BaseService):
         return await self.get_service('data_svc').locate('agents', match=match)
 
     async def update_operation(self, op_id, state=None, autonomous=None, obfuscator=None, *, access=None):
+        """Change the state, the mode or the obfuscator of an operation; what is not given stays.
+
+        :param op_id: id of the operation
+        :param state: one of the states of an operation; 'finished' also sets the time of its end
+        :param autonomous: any true value switches between running alone and asking for approval
+        :param obfuscator: name of the obfuscator for its next commands
+        :param access: access of the caller
+        :raises aiohttp.web.HTTPNotFound: there is no such operation
+        :raises aiohttp.web.HTTPForbidden: the operation is outside the access of the caller
+        :raises aiohttp.web.HTTPBadRequest: there is no such state or obfuscator, or the state of an operation that has finished is to change
+        """
         operation = await self.get_service('data_svc').locate('operations', match=dict(id=op_id))
         if not operation:
             raise web.HTTPNotFound(body='Operation not found')
@@ -587,6 +698,12 @@ class RestService(RestServiceInterface, BaseService):
             self.log.debug('Updated operation=%s obfuscator to %s' % (op_id, operation[0].obfuscator))
 
     async def get_agent_configuration(self, data, access=None):
+        """Get what is needed to show the start commands of agents.
+
+        :param data: fields that an ability must have, with their values, such as its ability_id
+        :param access: access of the caller; other abilities are left out
+        :return: 'abilities', one entry for each executor, and 'app_config', the settings for agents and those of app without the secrets of contacts
+        """
         abilities = [] if self._names_no_group(access) else \
             await self.get_service('data_svc').locate('abilities', {**data, **(access or {})})
 
@@ -628,6 +745,14 @@ class RestService(RestServiceInterface, BaseService):
         return await self.get_service('planning_svc').sort_links(potential_links)
 
     async def _build_operation_object(self, access, data):
+        """Make an operation from the fields of a request, without storing or starting it. Fields that are missing get the defaults of the server.
+
+        :param access: Access of the caller; its groups decide the team of the operation and which objects it may use
+        :param data: Fields of the request, `name` is required; most are taken out of it on the way
+        :return: The new Operation, with a copy of the adversary, or an empty one if the id is not found
+        :raises web.HTTPBadRequest: planner, fact source or obfuscator is not found, or another option has a value that is not possible
+        :raises marshmallow.ValidationError: the name is missing, or the planner cannot run this adversary
+        """
         self._check_required(data, 'name')
         name = data.pop('name')
         group = data.pop('group', '')
@@ -668,10 +793,18 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     def _check_state(state):
+        """Check the state that a request gives an operation.
+
+        :raises web.HTTPBadRequest: state is none of the states of an operation
+        """
         if state not in Operation.get_states():
             raise web.HTTPBadRequest(body='state must be one of {}'.format(Operation.get_states()))
 
     async def _check_obfuscator(self, name):
+        """Check that a request names an obfuscator that is loaded.
+
+        :raises web.HTTPBadRequest: no obfuscator has this name; the answer lists those there are
+        """
         obfuscators = await self.get_service('data_svc').locate('obfuscators')
         if name not in [obfuscator.name for obfuscator in obfuscators]:
             raise web.HTTPBadRequest(body='obfuscator must be one of {}'.format([obfuscator.name for obfuscator in obfuscators]))
@@ -691,9 +824,14 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     async def _write_to_yaml(file_path, content):
+        """Write content, plain values such as dictionaries and lists, as YAML to file_path. A file that is there is replaced.
+
+        :raises OSError: the file cannot be written
+        """
         write_file(file_path, yaml.dump(content))
 
     async def _get_file_path(self, planner_id):
+        """Find the file of the planner with the id planner_id. If it has none yet, this is the path in data/planners where it is to be saved."""
         file_path = await find_object_file(self.get_service('file_svc'), planner_id, 'planners')
         if not file_path:
             file_path = 'data/planners/%s.yml' % planner_id
@@ -844,6 +982,15 @@ class RestService(RestServiceInterface, BaseService):
         return search
 
     async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data, access=None):
+        """Delete the objects that a request names, and the file that one of them comes from.
+
+        :param ram_key: Kind of object, such as 'abilities'; only the folders of this kind are searched for the file
+        :param identifier: Field that holds the id of such an object, such as 'ability_id'
+        :param data: Criteria for the objects to delete, with the id under identifier
+        :param access: Access of the caller, who has to have access to every object found; None is for calls inside the server, without that check
+        :return: The same message whether or not something was deleted
+        :raises OSError: the file cannot be removed; the objects are kept then
+        """
         data_svc = self.get_service('data_svc')
         search = data if access is None else await self._search_for_named_objects(ram_key, identifier, data, access)
         if search is None or not await data_svc.locate(ram_key, match=search):
@@ -859,6 +1006,7 @@ class RestService(RestServiceInterface, BaseService):
 
     @staticmethod
     def _remove_operation_files(op_id, link_ids):
+        """Remove the files in data/results that are named after one of link_ids, and the file in data/facts that is named after op_id."""
         # results are named by link id: remove only those of the operation's own links
         for f in glob.glob('data/results/*'):
             if os.path.basename(f) in link_ids:
@@ -1027,6 +1175,13 @@ class RestService(RestServiceInterface, BaseService):
         return loaded_abilities[0].display
 
     async def _persist_source(self, access, source):
+        """Save a fact source to its file and load it from there. The facts of the request replace the stored ones, even if the file has the same.
+
+        :param access: Access of the caller, which decides the team of a new source
+        :param source: Fields of the source as its file holds them
+        :return: List with the stored source as the API shows it
+        :raises marshmallow.ValidationError: the source could not be loaded from such a file
+        """
         with contextlib.ExitStack() as changes:
             for stored in await self.get_service('data_svc').locate('sources', match=dict(id=source.get('id'))):
                 changes.enter_context(stored.taking_next_facts())
@@ -1046,6 +1201,15 @@ class RestService(RestServiceInterface, BaseService):
             raise ma.ValidationError(dict(limits=['The objective %s.' % Objective.NO_SHARED_LIMITS]))
 
     async def _persist_item(self, access, object_class_name, object_class, item):
+        """Save an object to its file and load it from there. The file holds just the given fields.
+
+        :param access: Access of the caller, which decides the team of a new object; an object that has a file keeps its own
+        :param object_class_name: Kind of object, such as 'sources', also the name of its folder in data/
+        :param object_class: Class of the object, such as Source
+        :param item: Fields of the object; without an id it gets a new one
+        :return: List with the stored object as the API shows it
+        :raises marshmallow.ValidationError: the object could not be loaded from such a file
+        """
         if not item.get('id') or not item['id']:
             item['id'] = str(uuid.uuid4())
         file_path = await find_object_file(self.get_service('file_svc'), item['id'], object_class_name)
@@ -1062,6 +1226,14 @@ class RestService(RestServiceInterface, BaseService):
         return [i.display for i in await self.get_service('data_svc').locate(object_class_name, dict(id=final['id']))]
 
     async def _save_and_refresh_item(self, file_path, object_class, final, allowed):
+        """Write an object to its file, without encryption, and load it into memory from there.
+
+        :param file_path: File to write
+        :param object_class: Class of the object, such as Adversary
+        :param final: Everything that the file is to hold
+        :param allowed: Team that has access to the loaded object
+        :raises marshmallow.ValidationError: the object could not be loaded from such a file, so nothing is written
+        """
         await self.get_service('file_svc').save_file(file_path, self._to_yaml(object_class, final), '', encrypt=False)
         await self.get_service('data_svc').load_yaml_file(object_class, file_path, allowed)
 
@@ -1104,6 +1276,12 @@ class RestService(RestServiceInterface, BaseService):
             return False
 
     async def _get_operation_exfil_folders(self, operation_id):
+        """Get the names of the folders that can hold the files which the agents of an operation have sent.
+
+        :param operation_id: Id of a stored operation
+        :return: List with two names for each agent: host-paw and paw
+        :raises web.HTTPNotFound: there is no operation with this id
+        """
         operations = await self.get_service('data_svc').locate('operations', match=dict(id=operation_id))
         if not operations:
             raise web.HTTPNotFound(body='Operation not found')

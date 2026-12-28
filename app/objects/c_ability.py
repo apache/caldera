@@ -33,6 +33,7 @@ MANUAL_COMMAND = 'Manual Command'  # The name of the ability that a command with
 
 
 class AbilitySchema(ma.Schema):
+    """The fields of an ability in requests and answers of the API. Loading makes an Ability; unknown fields are ignored."""
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -56,12 +57,20 @@ class AbilitySchema(ma.Schema):
 
     @ma.pre_load
     def fix_id(self, data, **_):
+        """Take the field `id` of data, the raw ability, as `ability_id`, which is the name that the schema knows. Changes data in place and returns it."""
         if isinstance(data, dict) and 'id' in data:
             data['ability_id'] = data.pop('id')
         return data
 
     @ma.post_load
     def build_ability(self, data, **kwargs):
+        """Make the Ability after the fields are checked.
+
+        :param data: the checked fields
+        :param kwargs: marshmallow gives `partial` here
+        :return: the ability, or None for a partial load, which only checks
+        :raises marshmallow.ValidationError: data has an `access`, which only the server gives
+        """
         if 'technique' in data:
             data['technique_name'] = data.pop('technique')
         if kwargs.get('partial') is True:
@@ -72,6 +81,10 @@ class AbilitySchema(ma.Schema):
 
 
 class Ability(FirstClassObjectInterface, BaseObject):
+    """One thing that an agent can do, such as listing the processes: a tactic and technique, with a command for each platform and shell.
+
+    Adversaries list abilities by id. An operation makes links for its agents from their executors.
+    """
 
     schema = AbilitySchema()
     display_schema = AbilitySchema()
@@ -89,6 +102,28 @@ class Ability(FirstClassObjectInterface, BaseObject):
     def __init__(self, ability_id='', name=None, description=None, tactic=None, technique_id=None, technique_name=None,
                  executors=(), requirements=None, privilege=None, repeatable=False, buckets=None, access=None,
                  additional_info=None, tags=None, singleton=False, plugin='', delete_payload=True, **kwargs):
+        """Create an ability: what it does, in terms of ATT&CK, and the commands that do it on each platform.
+
+        :param ability_id: ID of the ability; without one it gets a random UUID
+        :param name: name that users see
+        :param description: text that users see
+        :param tactic: ATT&CK tactic, kept in lower case
+        :param technique_id: ID of the ATT&CK technique
+        :param technique_name: name of the ATT&CK technique
+        :param executors: Executor objects, each with the command for one platform and one program that runs it
+        :param requirements: Requirement objects that decide which facts may be used together in a command
+        :param privilege: privilege that an agent needs to run it, None for any
+        :param repeatable: whether an agent may run the same command more than once in an operation
+        :param buckets: names under which planners group abilities
+        :param access: access value of the team that may see it; without one it keeps the default of all objects
+        :param additional_info: further fields as a mapping, which can also be read as attributes of the ability
+        :param tags: words that mark the ability, kept as a set
+        :param singleton: whether a command that has succeeded once is not run again in the operation, by any agent
+        :param plugin: name of the plugin that it comes from
+        :param delete_payload: whether the agent is told to delete the payloads after the command
+        :param kwargs: any other fields; they are added to additional_info
+        :raises marshmallow.ValidationError: additional_info has too many levels of lists and mappings
+        """
         super().__init__()
         self.ability_id = ability_id if ability_id else str(uuid.uuid4())
         self.tactic = tactic.lower() if tactic else None
@@ -121,6 +156,13 @@ class Ability(FirstClassObjectInterface, BaseObject):
             raise AttributeError(item)
 
     def store(self, ram):
+        """Add this ability to the stored ones, or update the stored one with the same id. That one keeps its access.
+
+        A new ability whose name is taken gets ' (2)' behind its name.
+
+        :param ram: the stored objects by kind; `abilities` is used
+        :return: the stored ability
+        """
         existing = self.retrieve(ram['abilities'], self.unique)
         if not existing:
             name_match = [x for x in ram['abilities'] if x.name == self.name]

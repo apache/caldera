@@ -39,6 +39,8 @@ DEFAULT_LOGGER_NAME = 'rest_api_manager'
 
 
 class BaseApiManager(BaseWorld):
+    """What the managers behind the /api/v2 handlers share: they find, show, create, change and delete objects, in memory and in their files."""
+
     def __init__(self, data_svc, file_svc, logger=None):
         self._data_svc = data_svc
         self._file_svc = file_svc
@@ -72,10 +74,24 @@ class BaseApiManager(BaseWorld):
 
     @classmethod
     def dump_object_with_filters(cls, obj: Any, include: List[str] = None, exclude: List[str] = None) -> dict:
+        """Show the wanted fields of a stored object.
+
+        :param obj: an object with `display`
+        :param include: the names of the fields to show; None or empty for all
+        :param exclude: the names of the fields to leave out, also if `include` has them
+        :return: dict of the fields
+        """
         return cls.filter_fields(obj.display, include, exclude)
 
     @staticmethod
     def filter_fields(dumped: dict, include: List[str] = None, exclude: List[str] = None) -> dict:
+        """Keep the wanted fields of an object that is a dict already.
+
+        :param dumped: the fields of the object; the others are removed from it
+        :param include: the names of the fields to keep; None or empty for all
+        :param exclude: the names of the fields to leave out, also if `include` has them
+        :return: the same dict
+        """
         if include:
             exclude_attributes = list(set(dumped.keys()) - set(include))
             exclude = set(exclude + exclude_attributes) if exclude else exclude_attributes
@@ -91,6 +107,18 @@ class BaseApiManager(BaseWorld):
         return obj.store(self._data_svc.ram)
 
     async def create_on_disk_object(self, data: dict, access: dict, ram_key: str, id_property: str, obj_class: type):
+        """Create an object: save its data as a YAML file in the folder data, and load it from there.
+
+        :param data: the fields of the object; it gets an id if it has none, and characters that an id may not have are taken out
+        :param access: the access of the caller as {'access': (...)}; it decides which team the object belongs to
+        :param ram_key: the kind of the object, such as 'abilities'
+        :param id_property: the name of the field that has the id
+        :param obj_class: the class of the object
+        :return: the stored object
+        :raises JsonHttpBadRequest: an object of this kind has the id already
+        :raises DataValidationError: the id is no text, or cannot be the name of a file
+        :raises JsonHttpInternalServerError: the file cannot be written
+        """
         obj_id = data.get(id_property) or str(uuid.uuid4())
         obj_id = self._sanitize_id(obj_id)
         data[id_property] = obj_id
@@ -116,6 +144,12 @@ class BaseApiManager(BaseWorld):
             return new_obj
 
     def update_object(self, obj: Any, data: dict):
+        """Change some fields of an object in memory. Its class decides in store() which fields of a stored object can change.
+
+        :param obj: the stored object
+        :param data: the new values by the name of the field; fields that are only shown are ignored
+        :return: the stored object
+        """
         dumped_obj = obj.schema.dump(obj)
         dumped_obj.update(self._filter_loadable_fields(data, type(obj)))
         return self.replace_object(obj, dumped_obj)
@@ -130,6 +164,16 @@ class BaseApiManager(BaseWorld):
             return new_obj
 
     async def update_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str, obj_class: type):
+        """Change some fields of an object in its file, and load it from there.
+
+        :param obj: the stored object; without a file its data comes from memory
+        :param data: the new values by the name of the field; fields that are only shown are ignored
+        :param ram_key: the kind of the object, such as 'abilities'
+        :param id_property: the name of the field that has the id
+        :param obj_class: the class of the object
+        :return: the stored object
+        :raises JsonHttpInternalServerError: the file cannot be written
+        """
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
 
@@ -185,10 +229,12 @@ class BaseApiManager(BaseWorld):
             self._remove_file(path)
 
     def _remove_file(self, path: str):
+        """Delete the file at this path. If the disk refuses, JsonHttpInternalServerError names the file and the reason."""
         with self._explain_file_errors(path):
             os.remove(path)
 
     async def _save_file(self, path: str, content: bytes):
+        """Write content, unencrypted, to the file at this path. If the disk refuses, JsonHttpInternalServerError names the file and the reason."""
         with self._explain_file_errors(path):
             await self._file_svc.save_file(path, content, '', encrypt=False)
 
@@ -232,6 +278,7 @@ class BaseApiManager(BaseWorld):
 
     @staticmethod
     def _check_file_name(obj_id: str):
+        """Raise DataValidationError if no file can be named after obj_id, for example because it is too long."""
         if not can_be_file_name(obj_id + FILE_TYPE):
             raise DataValidationError(message='Invalid id: it cannot be the name of a file, for example because it is too long', name='id', value=obj_id)
 

@@ -51,6 +51,8 @@ COMPARISONS = {'>=': operator.ge, '<=': operator.le, '>': operator.gt, '<': oper
 
 @dataclass(frozen=True)
 class Check:
+    """The result of one check of the installation: what was checked, PASS, WARN or FAIL as status, a message, and what to do about it."""
+
     name: str
     status: str
     message: str
@@ -218,6 +220,13 @@ def node_constraints(root):
     A range which cannot be read is None, so that the other one is still checked.
     """
     def read(name, *keys, default=None):
+        """Read one text from a JSON file of the Magma plugin.
+
+        :param name: path of the file in the folder of the plugin
+        :param keys: the keys that lead to the text, the outermost first
+        :param default: what to take if the last key is missing
+        :return: the text, or None if the file cannot be read or has something else there
+        """
         try:
             value = json.loads((root / 'plugins' / 'magma' / name).read_text(encoding='utf-8'))
             for key in keys[:-1]:
@@ -355,6 +364,7 @@ def check_plugin_revisions(root):
 
 
 def is_page_source(path):
+    """Whether path is a file that counts as a source of the web pages. Hidden files do not."""
     return os.path.isfile(path) and not path.name.startswith('.')
 
 
@@ -396,6 +406,11 @@ def find_old_pages(root):
 
 
 def check_web_pages(root):
+    """Check that the web pages are built, and that no source of them has changed since.
+
+    :param root: folder of Caldera, as a Path
+    :return: one Check: FAIL for old pages, WARN if they are missing or their sources cannot be read, else PASS
+    """
     if not os.path.isfile(root / WEB_PAGES):
         return Check('web-ui', 'WARN', 'The built Magma web interface is missing; the server starts without it.',
                      'After installing dependencies and plugins, run: python3 server.py --build')
@@ -423,6 +438,12 @@ def find_old_parts(root, with_pages=True):
 
 
 def diagnose(root, environment='local'):
+    """Check an installation: system, Python, packages, settings, plugins, web pages, tools and folders. Nothing is changed, and the server is not started.
+
+    :param root: folder of Caldera, as a Path
+    :param environment: name of the settings file in conf/, without .yml; 'local' falls back to default.yml
+    :return: list of Check
+    """
     checks = []
     system = platform.system()
     tested = system in ('Linux', 'Darwin')
@@ -477,6 +498,12 @@ def diagnose(root, environment='local'):
 
 
 def main(argv=None):
+    """Run the doctor from the command line and print its report, as text or as JSON.
+
+    :param argv: the options; those of the command line if it is None
+    :return: exit code, 1 if a check has failed, else 0
+    :raises SystemExit: the options cannot be used, or ask for help
+    """
     parser = argparse.ArgumentParser(description='Diagnose a Caldera installation without starting the server or modifying its files.')
     parser.add_argument('-E', '--environment', default='local', help='Configuration name in conf/ (default: local, falling back to default).')
     parser.add_argument('--json', action='store_true', help='Print a JSON report instead of text.')

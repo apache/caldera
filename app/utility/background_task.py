@@ -37,6 +37,7 @@ def run_in_background(work: Coroutine, what: str) -> asyncio.Task:
 
 
 def _end(what, task):
+    """Forget a background task that has ended, and log its error if it had one. what names the work at the start of the line."""
     _running.discard(task)
     error = None if task.cancelled() else task.exception()
     if error is not None and not isinstance(error, KeyboardInterrupt):  # that one stops the server, as it should

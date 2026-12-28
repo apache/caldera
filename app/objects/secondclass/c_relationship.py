@@ -22,6 +22,7 @@ from app.objects.secondclass.c_fact import Fact, FactSchema
 
 
 class RelationshipSchema(ma.Schema):
+    """A relationship between two facts as JSON: a source, an edge and a target. Only the source is required. Loading gives a Relationship."""
 
     unique = ma.fields.String(dump_only=True)
     source = ma.fields.Nested(FactSchema, required=True)
@@ -32,6 +33,7 @@ class RelationshipSchema(ma.Schema):
 
     @ma.pre_load
     def remove_unique(self, data, **_):
+        """Drop `unique` from data, because it is only shown. Returns data."""
         if isinstance(data, dict):
             data.pop('unique', None)
         return data
@@ -47,12 +49,17 @@ class RelationshipUpdateSchema(ma.Schema):
 
 
 class Relationship(BaseObject):
+    """Tells how two facts belong together: `edge` is the word that leads from the fact `source` to the fact `target`, such as 'has'.
+
+    Parsers find them in the output of commands, fact sources can bring them, and the requirements of abilities look for them.
+    """
 
     schema = RelationshipSchema()
     load_schema = RelationshipSchema(exclude=['unique'])
 
     @property
     def unique(self):
+        """Text made of both facts and the edge, so that the same relationship is recognized."""
         return self.hash('%s%s%s' % (self.source.unique, self.edge, getattr(self.target, 'unique', None)))
 
     @classmethod
@@ -85,6 +92,14 @@ class Relationship(BaseObject):
         return stub
 
     def __init__(self, source, edge=None, target=None, score=1, origin=None):
+        """Create a relationship between two facts, such as a process ID that has a GUID.
+
+        :param source: Fact on the left side; None stands for an empty fact
+        :param edge: words that say how source and target belong together
+        :param target: Fact on the right side; None stands for an empty fact
+        :param score: weight of the relationship, a whole number
+        :param origin: ID of the operation or fact source that it belongs to
+        """
         super().__init__()
         self.source = source or Fact('', None)
         self.edge = edge

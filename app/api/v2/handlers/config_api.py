@@ -27,6 +27,8 @@ from app.api.v2.managers.config_api_manager import (
 
 
 class ConfigApi(BaseApi):
+    """Serves `/api/v2/config`: shows the configurations of the server without sensitive settings, and changes some of the main and agent settings."""
+
     def __init__(self, services):
         super().__init__(auth_svc=services['auth_svc'])
         self._api_manager = ConfigApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
@@ -64,6 +66,12 @@ class ConfigApi(BaseApi):
                                      description='The response consists of data from the Agent configuration file '
                                                  'dumped in the AgentConfigUpdateSchema format.')
     async def update_agents_config(self, request):
+        """Change the settings for new agents, such as the sleep times and the abilities that they start with.
+
+        :param request: its JSON body has fields of AgentConfigUpdateSchema; those that it leaves out stay
+        :return: JSON response with the agent settings after the change
+        :raises DataValidationError: a value is not valid, and then nothing is changed; the answer is a 400
+        """
         schema = AgentConfigUpdateSchema()
         data = await self.parse_json_body(request, schema)
         access = await self.get_request_permissions(request)
@@ -85,6 +93,13 @@ class ConfigApi(BaseApi):
                                       'server is stopped. Plugins are turned on and off with PATCH /api/v2/plugins/{name}.')
     @aiohttp_apispec.request_schema(ConfigUpdateSchema)
     async def update_main_config(self, request):
+        """Change one setting of the main configuration, see CHANGEABLE_CONFIG_PROPS for those that can be changed.
+
+        :param request: its JSON body has `prop`, the name of the setting, and `value`, the new value as text
+        :return: JSON response with the main configuration, without sensitive settings
+        :raises JsonHttpForbidden: the setting cannot be changed here, or the configuration does not have it
+        :raises DataValidationError: the server cannot use the value; the answer is a 400
+        """
         data = await self.parse_json_body(
             request,
             schema=ConfigUpdateSchema()

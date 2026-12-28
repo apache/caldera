@@ -27,8 +27,13 @@ from app.utility.object_files import agent_folder, can_be_file_name
 
 
 class RestApi(BaseWorld):
+    """The web routes outside /api/v2: the start page, login and logout, and the files that agents fetch and send. The server makes one at its start."""
 
     def __init__(self, services):
+        """Keep the services that the login pages, the file routes and the older API use.
+
+        :param services: the running services by name; app_svc, auth_svc and file_svc are used here
+        """
         self.log = logging.getLogger('rest_api')
         self.app_svc = services.get('app_svc')
         self.auth_svc = services.get('auth_svc')
@@ -36,6 +41,10 @@ class RestApi(BaseWorld):
         self.older_api = OlderApi(services)
 
     async def enable(self):
+        """Add these routes to the web application, and the built files of the Magma plugin if there are any.
+
+        The last route answers every other GET request with the start page, except below /plugin/ and /api/.
+        """
         # check if plugin path is present
         if os.path.exists("plugins/magma/dist/assets") and (len(os.listdir("plugins/magma/dist/assets")) > 0):
             self.app_svc.application.router.add_static('/assets', 'plugins/magma/dist/assets/', append_version=True)
@@ -64,6 +73,13 @@ class RestApi(BaseWorld):
         return render_template("index.html", request, {})
 
     async def upload_file(self, request):
+        """Store the files that an agent sends, in the folder of the agent and its running operation.
+
+        :param request: multipart request; its header X-Request-ID names the agent as '<host>-<paw>', or by its paw only
+        :return: empty response
+        :raises web.HTTPBadRequest: the header names no known agent or cannot name a folder, or the name of a file is not allowed
+        :raises web.HTTPGone: the request has a header Directory
+        """
         if request.headers.get('Directory'):  # how the older web pages sent a payload
             refuse()
         sender = request.headers.get('X-Request-ID', '')

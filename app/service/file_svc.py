@@ -62,6 +62,7 @@ class FileDecryptionError(Exception):
 
 
 class FileSvc(FileServiceInterface, BaseService):
+    """The service that reads and writes the files of the server: payloads, results, and what agents send. It encrypts and decrypts them, and builds Go programs for plugins."""
 
     def __init__(self):
         self.log = self.add_service('file_svc', self)
@@ -72,6 +73,18 @@ class FileSvc(FileServiceInterface, BaseService):
         self.packers = dict()
 
     async def get_file(self, headers):
+        """Get a payload for an agent, made or changed as the request asks.
+
+        The headers can also have 'name', the name for the download, 'xor_key' and 'x-file-encoding', which change the content, and what the maker of a payload reads,
+        such as 'platform'.
+
+        :param headers: 'file' is the name or id of the payload, with 'packer:' before it to have it packed
+        :return: tuple of the name of the file, its content and the name for the download
+        :raises KeyError: there is no 'file'
+        :raises FileNotFoundError: there is no such payload
+        :raises ValueError: 'name' is not a single file name
+        :raises FileDecryptionError: the file was encrypted with another key
+        """
         headers = CIMultiDict(headers)
         if 'file' not in headers:
             raise KeyError('File key was not provided')
@@ -112,6 +125,17 @@ class FileSvc(FileServiceInterface, BaseService):
         return file_path, contents, display_name
 
     async def save_file(self, filename, payload, target_dir, encrypt=True, encoding=None, keep_existing=False):
+        """Write a file, encrypted if the server encrypts its files.
+
+        :param filename: name of the file, or its path below target_dir
+        :param payload: content as bytes
+        :param target_dir: folder for the file; empty for the folder in which the server runs
+        :param encrypt: False to write the content as it is
+        :param encoding: name of the data encoder that the content went through; it is decoded first
+        :param keep_existing: True to keep a file of the same name; the new one then goes into a folder beside it, whose name ends with a number
+        :return: the folder that was used
+        :raises ValueError: the file would be outside of target_dir
+        """
         if encoding:
             payload = await self._decode_contents(payload, encoding)
         full_path = os.path.join(target_dir, filename)
@@ -221,6 +245,15 @@ class FileSvc(FileServiceInterface, BaseService):
                 return path
 
     async def save_multipart_file_upload(self, request, target_dir, encrypt=True, keep_existing=False):
+        """Save every file of a multipart request, as agents send them.
+
+        :param request: the request; its header x-file-encoding names the data encoder that the files went through
+        :param target_dir: folder for the files
+        :param encrypt: False to write the files as they are
+        :param keep_existing: True to keep files of the same name, see save_file()
+        :return: an empty response, or None if something went wrong, which only the log shows
+        :raises aiohttp.web.HTTPBadRequest: the name of a file has characters that are not allowed
+        """
         try:
             reader = await request.multipart()
             headers = CIMultiDict(request.headers)
@@ -253,12 +286,28 @@ class FileSvc(FileServiceInterface, BaseService):
         return None, await self.walk_file_path('%s' % location, name)
 
     async def read_file(self, name, location='payloads'):
+        """Find a file by its name, in the enabled plugins first, and read it.
+
+        :param name: name of the file; one that is stored with the ending .xored is found too
+        :param location: folder to look in with its subfolders: first below each plugin and its data folder, then below the data folder, then by itself
+        :return: tuple of the name and the content as bytes, readable whatever way it is stored
+        :raises FileNotFoundError: there is no such file
+        :raises FileDecryptionError: the file was encrypted with another key
+        """
         _, file_name = await self.find_file_path(name, location=location)
         if file_name:
             return name, self._read_plain(file_name)
         raise FileNotFoundError
 
     def read_result_file(self, link_id, location='data/results'):
+        """Read the stored output of a command. Output in another form is put into the form of today.
+
+        :param link_id: id of the link, which is the name of the file
+        :param location: folder with the results
+        :return: base64 text of JSON with stdout, stderr and exit_code
+        :raises FileNotFoundError: there is no result, or the id cannot be the name of a file
+        :raises FileDecryptionError: the file was encrypted with another key
+        """
         if not isinstance(link_id, str) or not self._validate_filename(link_id):
             self.log.warning('Result file name is not a plain file name, not reading: %.100r', link_id)
             raise FileNotFoundError('No result file for link id %.100r' % (link_id,))
@@ -276,6 +325,12 @@ class FileSvc(FileServiceInterface, BaseService):
             return self.encode_string(str(results))
 
     def write_result_file(self, link_id, output, location='data/results'):
+        """Store the output of a command, encrypted if the server encrypts its files. With an id that cannot be the name of a file, nothing is written and the log says so.
+
+        :param link_id: id of the link, which becomes the name of the file
+        :param output: base64 text, as read_result_file() returns it
+        :param location: folder with the results
+        """
         if not isinstance(link_id, str) or not self._validate_filename(link_id):
             self.log.warning('Result file name is not a plain file name, not writing: %.100r', link_id)
             return
@@ -295,6 +350,19 @@ class FileSvc(FileServiceInterface, BaseService):
 
     async def compile_go(self, platform, output, src_fle, arch='amd64', ldflags='-s -w', cflags='', buildmode='',
                          build_dir='.', loop=None):
+        """Build a Go program without holding up the server. If the build fails, only the log shows it, and there is no new file.
+
+        :param platform: operating system to build for, as Go names it (GOOS)
+        :param output: path of the program to write
+        :param src_fle: path of the Go source file, seen from build_dir
+        :param arch: processor to build for, as Go names it (GOARCH)
+        :param ldflags: options for the linker, as one text
+        :param cflags: environment variables for the build, such as 'CGO_ENABLED=1 CC=clang', with one space between them
+        :param buildmode: a whole option for the build, such as '-buildmode=c-shared'
+        :param build_dir: folder in which the build runs
+        :param loop: event loop to use instead of the current one
+        :raises OSError: Go is not installed, or build_dir does not exist
+        """
         # Build with a private copy of the environment. A shallow copy of
         # os.environ (copy.copy) stays bound to the process, so setting GOARCH,
         # GOOS or cflags on it would leak those into the running server; a plain
@@ -336,6 +404,11 @@ class FileSvc(FileServiceInterface, BaseService):
         return value
 
     def get_payload_name_from_uuid(self, payload):
+        """Find the payload that has an id in the payload configuration.
+
+        :param payload: id of the payload
+        :return: tuple of its name and the name to show, which is its obfuscation name if it has one; the id twice if no payload has it
+        """
         for t in ['standard_payloads', 'special_payloads']:
             for k, v in self.get_config(prop=t, name='payloads').items():
                 if isinstance(v, dict) and v.get('id') == payload:
@@ -468,20 +541,35 @@ class FileSvc(FileServiceInterface, BaseService):
         return records, unreadable
 
     def _encrypt(self, content):
+        """Return content (bytes) encrypted with the key of the server and marked as such, or as it is when `encrypt_files` is off."""
         if self.encryptor and self.encrypt_output:
             return bytes(FILE_ENCRYPTION_FLAG, 'utf-8') + self.encryptor.encrypt(content)
         return content
 
     def _save(self, filename, content, encrypt=True):
+        """Write a file whole or not at all.
+
+        :param filename: path of the file
+        :param content: bytes of the file; text is only possible with encrypt=False
+        :param encrypt: whether to encrypt the content, if the settings allow it
+        :raises OSError: the file could not be written
+        """
         if encrypt:
             content = self._encrypt(content)
         write_file(filename, content)
 
     def _read_plain(self, filename):
+        """Return the content of the file at the path filename, decrypted, and decoded if its name says that it is xored."""
         contents = self._read(filename)
         return xor_bytes(contents) if self.is_extension_xored(filename) else contents
 
     def _read(self, filename):
+        """Return the content of a file as bytes, decrypted if it was stored encrypted.
+
+        :param filename: path of the file
+        :raises FileDecryptionError: the file was encrypted with another key
+        :raises OSError: the file cannot be opened
+        """
         with open(filename, 'rb') as f:
             buf = f.read()
         if buf.startswith(USER_PAYLOAD_ENCRYPTION_FLAG):
@@ -510,6 +598,12 @@ class FileSvc(FileServiceInterface, BaseService):
         return Fernet(base64.urlsafe_b64encode(generated_key.derive(bytes(self.get_config('encryption_key'), 'utf-8'))))
 
     async def _operate_extension(self, payload, headers):
+        """Have the function for a file ending, such as '.donut', make the payload that an agent asks for.
+
+        :param payload: name of the payload, with an ending that is in special_payloads
+        :param headers: headers of the request, passed on to the function
+        :return: name of the payload file and name to show, as the function gives them; None if it failed, which is logged
+        """
         try:
             target = '.' + payload.split('.')[-1]
             return await self.special_payloads[target](self.get_services(), headers)

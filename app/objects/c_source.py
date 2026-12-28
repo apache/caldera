@@ -29,6 +29,7 @@ from app.utility.base_object import BaseObject
 
 
 class AdjustmentSchema(ma.Schema):
+    """One adjustment of a fact source: the ability ability_id gets offset added to its visibility while the operation has a fact with this trait and value."""
 
     ability_id = ma.fields.String()
     trait = ma.fields.String()
@@ -51,6 +52,7 @@ Adjustment = namedtuple('Adjustment', 'ability_id trait value offset')
 
 
 class SourceSchema(ma.Schema):
+    """The form of a fact source in requests, answers and source files. Loading gives a Source, whose facts and relationships are marked as coming from it."""
 
     id = ma.fields.String()
     name = ma.fields.String()
@@ -81,6 +83,12 @@ class SourceSchema(ma.Schema):
 
     @ma.post_load()
     def build_source(self, data, **kwargs):
+        """Make a Source from checked data; marshmallow calls it at the end of a load.
+
+        :param data: the loaded fields
+        :param kwargs: 'partial' from the load; if it is True, the data may lack fields and is only checked
+        :return: the Source, which remembers the facts it was loaded with, or None for partial data
+        """
         if kwargs.get('partial') is True:
             return None
         source = Source(**data)
@@ -97,6 +105,7 @@ class SourceSchema(ma.Schema):
         :return: input_data with updated facts/relationships (patched in place)
         """
         def get_objects(name):
+            """Return the dictionaries in the list input_data[name]; an empty list if the field is missing or no list."""
             value = input_data.get(name)
             return [y for y in value if isinstance(y, dict)] if isinstance(value, (list, tuple)) else []
 
@@ -111,6 +120,7 @@ class SourceSchema(ma.Schema):
 
 
 class Source(FirstClassObjectInterface, BaseObject):
+    """A fact source: the facts, relationships, rules and adjustments with which an operation starts."""
 
     schema = SourceSchema()
     display_schema = SourceSchema()

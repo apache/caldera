@@ -26,7 +26,10 @@ from app.api.v2.managers.base_api_manager import BaseApiManager
 
 
 class ObjectiveApiManager(BaseApiManager):
+    """Changes and replaces objectives for the API. It sees to it that an objective that all teams share gets no limits."""
+
     def __init__(self, data_svc, file_svc):
+        """Work on the objectives that data_svc holds in memory and on their files, which file_svc finds and saves."""
         super().__init__(data_svc=data_svc, file_svc=file_svc)
 
     async def update_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str, obj_class: type):
@@ -49,16 +52,32 @@ class ObjectiveApiManager(BaseApiManager):
         return await super().update_on_disk_object(obj, data, ram_key, id_property, obj_class)
 
     async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
+        """Replace an objective and its file.
+
+        :param obj: the stored Objective
+        :param data: all fields of the new one
+        :param ram_key: the kind of the object: 'objectives'
+        :param id_property: the name of the field that has the id
+        :return: the stored objective
+        :raises DataValidationError: there are limits in data, but all teams share this objective
+        """
         self._check_limits(obj, data.get('limits'))
         return await super().replace_on_disk_object(obj, data, ram_key, id_property)
 
     @staticmethod
     def _check_limits(obj: Any, limits: Optional[dict]) -> None:
+        """Refuse limits for an objective that is shared by all teams.
+
+        :param obj: Stored objective that is about to change
+        :param limits: Limits it would get; None or an empty mapping always passes
+        :raises DataValidationError: obj cannot have these limits
+        """
         if not obj.takes_limits(limits):
             raise DataValidationError('The objective %s.' % obj.NO_SHARED_LIMITS, name='limits', value=limits)
 
     @staticmethod
     def _dump_loadable_fields(obj: Any) -> dict:
+        """Get the fields of obj that its file can hold, by name: those that are only shown, such as the percentage, are left out."""
         return {name: value for name, value in obj.schema.dump(obj).items() if not obj.schema.fields[name].dump_only}
 
     def _read_file(self, file_path: str) -> Optional[dict]:

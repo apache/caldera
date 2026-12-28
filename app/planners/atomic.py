@@ -16,6 +16,10 @@
 # under the License.
 
 class LogicalPlanner:
+    """The planner "atomic": each agent gets the steps of the profile one by one, in their order. A step that an agent cannot run now is passed over.
+
+    The next round begins when the commands of the last one have ended. The planner is done when no agent has a step left.
+    """
 
     def __init__(self, operation, planning_svc, stopping_conditions=()):
         self.operation = operation
@@ -50,6 +54,7 @@ class LogicalPlanner:
 
     # Given list of links, returns the link that appears first in the adversary's atomic ordering.
     async def _get_next_atomic_link(self, links):
+        """Return the one of the links that belongs to the earliest step of the adversary profile, or None if no step has a link."""
         step_to_link = {(link.step_id, link.ability.ability_id): link for link in links}
         for step in self.operation.adversary.steps:
             if (step.step_id, step.ability_id) in step_to_link:

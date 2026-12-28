@@ -21,6 +21,7 @@ from app.utility.base_object import BaseObject
 
 
 class ParserConfigSchema(ma.Schema):
+    """What a parser makes of the output of a command: the traits `source` and `target` of the facts, and the `edge` between them. Loading makes a ParserConfig."""
 
     source = ma.fields.String(required=True)
     edge = ma.fields.String(load_default=None)
@@ -29,6 +30,12 @@ class ParserConfigSchema(ma.Schema):
 
     @ma.pre_load
     def check_edge_target(self, in_data, **_):
+        """Before loading, check that a target comes with an edge.
+
+        :param in_data: the fields as they were given
+        :return: the same data
+        :raises marshmallow.ValidationError: it has a target, but its edge is None
+        """
         if isinstance(in_data, dict) and all(k in in_data for k in ['edge', 'target']) \
                 and (in_data['edge'] is None) and (in_data['target'] is not None):
             raise ma.ValidationError('Target provided without an edge.', 'edge')
@@ -36,6 +43,7 @@ class ParserConfigSchema(ma.Schema):
 
     @ma.post_load()
     def build_parserconfig(self, data, **kwargs):
+        """After loading, make a ParserConfig of data. With partial=True in kwargs the result is None."""
         return None if kwargs.get('partial') is True else ParserConfig(**data)
 
     @ma.pre_dump()

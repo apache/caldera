@@ -31,6 +31,8 @@ AGENT_PARTS = ('links',)
 
 
 class ChangesRequestSchema(ma.Schema):
+    """The body of a request to `/api/v2/changes`: from when on, for which kinds of objects, and which operation the caller has open."""
+
     since = ma.fields.String(load_default=None, allow_none=True, validate=ma.validate.Length(max=200), metadata=dict(
         description='The `cursor` of the last answer. Without it the answer is only a new one, to ask with after everything was loaded.'))
     kinds = ma.fields.List(ma.fields.String(validate=ma.validate.OneOf(KINDS)), load_default=list(KINDS),
@@ -40,8 +42,11 @@ class ChangesRequestSchema(ma.Schema):
 
 
 class ChangedOperationSchema(OperationSchema):
+    """An operation in the answer of `/api/v2/changes`. It is shorter than elsewhere, because pages ask for it again and again."""
 
     class Meta:
+        """Leaves out the parts in OPERATION_PARTS, which the answer has as lists of their own."""
+
         exclude = OPERATION_PARTS
 
     # These can be long and seldom change. An answer has all of the profile and the fact source once, apart: see ChangesSchema.
@@ -57,18 +62,28 @@ class ChangedOperationSchema(OperationSchema):
 
 
 class ChangedAgentSchema(AgentSchema):
+    """An agent in the answer of `/api/v2/changes`, without its links."""
 
     class Meta:
+        """Leaves out the parts in AGENT_PARTS."""
+
         exclude = AGENT_PARTS
 
 
 class ChangedIdsSchema(ma.Schema):
+    """The ids of all objects of the wanted kinds that the caller can see now, and of the agents in the named operation.
+
+    A page finds out with them what is new to it and what is gone.
+    """
+
     operations = ma.fields.List(ma.fields.String())
     agents = ma.fields.List(ma.fields.String(), metadata=dict(description='The paws of the agents that the caller may see.'))
     host_group = ma.fields.List(ma.fields.String(), metadata=dict(description='The paws of the agents of the named operation.'))
 
 
 class ChangesSchema(ma.Schema):
+    """The answer of `/api/v2/changes`: the objects that have changed since the last answer, and the `cursor` to ask with next."""
+
     access = ma.fields.List(ma.fields.String(), metadata=dict(
         description='The kinds of access that the caller has now. When they are not the same as before, for example because somebody else has '
                     'logged in, a page starts anew.'))

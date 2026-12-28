@@ -77,6 +77,11 @@ COLORED = dict(markup=True)  # for a log line whose text holds its own colors
 
 
 def setup_logger(level=logging.DEBUG):
+    """Set up the log of the server on the console, with colors unless they are turned off. Loggers that exist by now are silenced,
+    except aiohttp.server, asyncio and the warnings of markdown_it; warnings of Python go to the log as well.
+
+    :param level: Lowest level that is shown, such as logging.INFO
+    """
     format = "%(message)s"
     datefmt = "%Y-%m-%d %H:%M:%S"
     if no_color():
@@ -127,6 +132,13 @@ def _run_until_done(loop, task):
 
 
 def run_tasks(services, run_vue_server=False):
+    """Run the server until it is told to stop: load the saved state, the contacts, the plugins and their data, then listen for requests.
+    SIGINT and SIGTERM stop it, and the state is saved then if it had been loaded.
+
+    :param services: Services of the server by name
+    :param run_vue_server: Whether to start the development server of the web interface too; any value that counts as true does
+    :raises SystemExit: with code 1 if the saved state cannot be decrypted, or could not be saved at the end
+    """
     teardown = None  # the task that stops the server and saves its state
     stopping = False  # from the KeyboardInterrupt on
     interrupted = []  # not empty from a signal until the loop goes on
@@ -286,10 +298,16 @@ def init_swagger_documentation(app):
 
 
 def get_ui_dev_address() -> str:
+    """Get the address of the development server of the web interface, on the host that --uidev names."""
     return "http://" + args.uiDevHost + ":3000"
 
 
 async def enable_cors(request, response):
+    """Let pages from the development server of the web interface use this server: aiohttp calls this before it sends an answer.
+
+    :param request: Request that is answered, not used
+    :param response: Its answer, which gets the Access-Control headers
+    """
     response.headers["Access-Control-Allow-Origin"] = get_ui_dev_address()
     response.headers["Access-Control-Allow-Credentials"] = "true"
     response.headers["Access-Control-Allow-Methods"] = (
@@ -301,6 +319,7 @@ async def enable_cors(request, response):
 
 
 async def start_vue_dev_server():
+    """Start the development server of the web interface beside this one and do not wait for it. If it cannot start, the log says why."""
     try:
         proc = await asyncio.create_subprocess_exec(
             "npm", "run", "dev", stdout=sys.stdout, stderr=sys.stderr, cwd=MAGMA_PATH
@@ -425,6 +444,7 @@ if __name__ == "__main__":
     event_svc = EventService()
 
     def _get_size_mb(config_key, default):
+        """Read a size in megabytes from the setting config_key of the main configuration; default if it is no whole number above zero."""
         try:
             val = int(BaseWorld.get_config(config_key))
             return val if val > 0 else default

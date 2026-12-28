@@ -52,12 +52,22 @@ class AbilityFileLoader(yaml.SafeLoader):
     values_of_objects = 0
 
     def flatten_mapping(self, node):
+        """Put the values that a mapping takes over with `<<` into it, and count all of them.
+
+        :param node: the mapping of the yaml parser, changed in place
+        :raises JsonHttpRequestEntityTooLarge: the mappings of the file have too many values together
+        """
         super().flatten_mapping(node)
         self.values_of_objects += len(node.value)
         AbilityApiManager.check_size(self.values_of_objects)
 
 
 class AbilityApiManager(BaseApiManager):
+    """Does the work behind the requests for abilities: checks them, keeps each in a file in the folder of its tactic, and stores what is loaded from there.
+
+    It also keeps the adversary up to date that has all abilities.
+    """
+
     def __init__(self, data_svc, file_svc):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
 
@@ -86,6 +96,15 @@ class AbilityApiManager(BaseApiManager):
         return list(abilities.values())
 
     async def replace_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str):
+        """Replace an ability: check the new data, write it to the file and load it again. The file moves if the tactic is another one.
+
+        :param obj: the stored Ability
+        :param data: all fields of the new version, with the id in `ability_id`
+        :param ram_key: kind of the object, 'abilities'
+        :param id_property: name of the field with the id, 'ability_id'
+        :return: the ability as it was loaded
+        :raises JsonHttpBadRequest: a required field is missing, or a value cannot be used
+        """
         self._validate_ability_data(create=True, data=data)
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
@@ -93,10 +112,26 @@ class AbilityApiManager(BaseApiManager):
         return next(self.find_objects(ram_key, {id_property: obj_id}))
 
     async def remove_object_from_memory_by_id(self, identifier: str, ram_key: str, id_property: str):
+        """Remove an ability from the stored ones, not its file, and update the adversary that has all abilities.
+
+        :param identifier: id of the ability
+        :param ram_key: kind of the object, 'abilities'
+        :param id_property: name of the field with the id, 'ability_id'
+        """
         await super().remove_object_from_memory_by_id(identifier, ram_key, id_property)
         await self._data_svc.create_or_update_everything_adversary()
 
     async def update_on_disk_object(self, obj: Any, data: dict, ram_key: str, id_property: str, obj_class: type):
+        """Change some fields of an ability, write it to its file and load it again. The file moves if the tactic is another one.
+
+        :param obj: the stored Ability
+        :param data: the new values by field; fields that are read-only are ignored
+        :param ram_key: kind of the object, 'abilities'
+        :param id_property: name of the field with the id, 'ability_id'
+        :param obj_class: the class Ability
+        :return: the ability as it was loaded
+        :raises JsonHttpBadRequest: a value cannot be used
+        """
         obj_id = getattr(obj, id_property)
         file_path = await self._get_existing_object_file_path(obj_id, ram_key)
         existing_obj_data = AbilitySchema().dump(obj)
@@ -114,6 +149,13 @@ class AbilityApiManager(BaseApiManager):
         return {k: v for k, v in data.items() if k not in left_out}
 
     def _validate_ability_data(self, create: bool, data: dict):
+        """Check the fields of an ability before they are written to its file, and bring them into the form of that file.
+
+        :param create: True if data is a whole ability: name, tactic and executors are required, and a missing id is made up
+        :param data: Fields of the ability, changed in place: `ability_id` becomes `id`, and the tactic gets lower case
+        :raises JsonHttpBadRequest: a required field is missing or empty, or the id or the tactic cannot be the name of a file or folder
+        :raises marshmallow.ValidationError: the requirements do not fit RequirementSchema
+        """
         # Correct ability_id key for ability file saving.
         data['id'] = data.pop('ability_id', '')
 
@@ -182,12 +224,21 @@ class AbilityApiManager(BaseApiManager):
 
     @staticmethod
     def _get_text_of_date(value: Any) -> str:
+        """Used by the JSON encoder for a value that JSON does not have: a date or time that YAML has read becomes its text.
+
+        :raises TypeError: value is of any other kind
+        """
         if isinstance(value, datetime.date):
             return str(value)
         raise TypeError(f'a value of the kind {type(value).__name__} is not possible')
 
     @staticmethod
     def check_size(size: int):
+        """Refuse an ability file, or what is stored from it, that is larger than MAX_ABILITY_FILE_SIZE.
+
+        :param size: the size to check: bytes, or the number of values in the mappings of the file
+        :raises JsonHttpRequestEntityTooLarge: it is over the limit
+        """
         if size > MAX_ABILITY_FILE_SIZE:
             raise JsonHttpRequestEntityTooLarge(f'The file is too large, or what is stored from it. The limit is {MAX_ABILITY_FILE_SIZE} bytes, '
                                                 'and each use of a part that is used again counts')
@@ -292,6 +343,7 @@ class AbilityApiManager(BaseApiManager):
         abilities, size = {}, 0
 
         def write(text: bytes):
+            """Write a part of the YAML text to the open file, unless the files of all abilities together become too large: check_size refuses that."""
             nonlocal size
             size += len(text)
             self.check_size(size)
@@ -333,10 +385,18 @@ class AbilityApiManager(BaseApiManager):
 
     @staticmethod
     def _refuse_ids(reason: str, ids: Any):
+        """Refuse the whole file of abilities if ids holds any. The answer lists them after reason, a phrase such as 'exist already'.
+
+        :raises JsonHttpBadRequest: ids is not empty
+        """
         if ids:
             raise JsonHttpBadRequest(f'Nothing is stored. Abilities with these ids {reason}: {", ".join(sorted(ids))}')
 
     def _create_ability_filepath(self, tactic: str, obj_id: str):
+        """Get the path data/abilities/<tactic>/<obj_id>.yml for the file of an ability. The folder of the tactic is made if it is missing.
+
+        :raises JsonHttpInternalServerError: the folder cannot be made
+        """
         tactic_dir = os.path.join('data', 'abilities', tactic)
         if not os.path.exists(tactic_dir):
             with self._explain_file_errors(tactic_dir):
@@ -382,6 +442,7 @@ class AbilityApiManager(BaseApiManager):
 
     @staticmethod
     def _read_if_there(file_path: str) -> bytes | None:
+        """Read the bytes of the file at file_path, or return None if there is no such file."""
         if not os.path.exists(file_path):
             return None
         with open(file_path, 'rb') as f:

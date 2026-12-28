@@ -41,8 +41,13 @@ class MissingFile(Exception):
 
 
 class Contact(BaseWorld):
+    """The contact 'tcp': agents keep a raw TCP connection open and get their commands over it. The terminal of the plugin manx uses its sessions."""
 
     def __init__(self, services):
+        """Prepare the contact. It opens no port before start().
+
+        :param services: the services of the server by name; contact_svc takes the beacons and results of the agents
+        """
         self.name = 'tcp'
         self.description = 'Accept beacons through a raw TCP socket'
         self.services = services
@@ -57,11 +62,13 @@ class Contact(BaseWorld):
         self.connections = weakref.WeakSet()  # the transport of each connection, whether it became a session or not
 
     async def start(self):
+        """Start the server at the address in app.contact.tcp and the loop that gives commands to agents. Both go on in the background."""
         tcp = self.get_config('app.contact.tcp')
         self.server_task = run_in_background(self.start_server(*tcp.split(':')), 'The server of the tcp contact')
         self.op_loop_task = run_in_background(self.operation_loop(), 'The command loop of the tcp contact')
 
     async def stop(self):
+        """End the server, all its connections and every task of this contact, and wait until the tasks have ended."""
         if self.server:
             self.server.close()
         for transport in list(self.connections):
@@ -76,6 +83,12 @@ class Contact(BaseWorld):
             _ = await asyncio.gather(*tasks_to_stop, return_exceptions=True)
 
     async def start_server(self, host, port):
+        """Listen for agents until the task is cancelled. If the address cannot be used, the log says so and the contact stays without a server.
+
+        :param host: address to listen at
+        :param port: port to listen at
+        :raises asyncio.CancelledError: the task was cancelled; the server is closed by then
+        """
         try:
             self.server = await asyncio.start_server(self.accept, host, port)
             async with self.server:
@@ -92,6 +105,11 @@ class Contact(BaseWorld):
             self.log.error('The TCP contact cannot listen on %s:%s: %s', host, port, e)
 
     async def accept(self, reader, writer):
+        """Take a new connection from the server: list the agent behind it, and run the commands that wait for it in the background.
+
+        :param reader: stream with what the client sends
+        :param writer: stream to the client
+        """
         if self.server and not self.server.is_serving():
             # The server took this connection just before stop() closed it, but this handler runs only now, after stop()
             # ended the connections it knew of. Python 3.12 would wait for this one too.
@@ -103,11 +121,16 @@ class Contact(BaseWorld):
             self._start_job(self._run_instructions(session, instructions))
 
     def _start_job(self, coroutine):
+        """Run a coroutine that gives commands to agents in the background, and remember its task until it ends so that stop() can cancel it."""
         job = run_in_background(coroutine, 'A round of commands of the tcp contact')
         self.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
 
     async def operation_loop(self):
+        """Every 20 seconds, drop the sessions that have ended and start a round of commands for the others, until the task is cancelled.
+
+        :raises asyncio.CancelledError: the task was cancelled
+        """
         try:
             while True:
                 await self.tcp_handler.refresh()
@@ -125,6 +148,7 @@ class Contact(BaseWorld):
         await asyncio.gather(*(self._handle_session(session) for session in waiting))
 
     async def _handle_session(self, session):
+        """Check in for the agent of this session and send it the commands that wait for it. An error is logged. At the end the session is free for the next round."""
         try:
             _, instructions = await self.contact_svc.handle_heartbeat(paw=session.paw)
             await self._run_instructions(session, instructions)
@@ -150,6 +174,7 @@ class Contact(BaseWorld):
 
 
 class TcpSessionHandler(BaseWorld):
+    """The sessions of the agents that are connected over TCP. The contact 'tcp' sends the steps of operations through it, and the terminal of the plugin manx what a user types."""
 
     def __init__(self, services, log):
         self.services = services
@@ -284,6 +309,7 @@ class TcpSessionHandler(BaseWorld):
         return f'{folder}/{name}'
 
     async def _run_command(self, session, command):
+        """Send a command to the agent of a session once no other command runs there. Returns the status, folder, output and time that the agent reports."""
         async with session.lock:
             return await self._exchange(session, command)
 

@@ -23,9 +23,11 @@ END_CHECK = 0.2  # seconds between two looks at the connection during a pause
 
 
 class TCPSession(BaseObject):
+    """The open connection of an agent on the TCP contact, by which commands go out and answers come back. The contact has a list of them, one for each agent."""
 
     @property
     def unique(self):
+        """Hash of the paw, so all sessions of an agent count as the same one."""
         return self.hash('%s' % self.paw)
 
     @property
@@ -34,6 +36,13 @@ class TCPSession(BaseObject):
         return self._reader.at_eof() or self._writer.is_closing()
 
     def __init__(self, id, paw, reader, writer):
+        """Holds the open connection of an agent of the TCP contact.
+
+        :param id: number by which the terminal and the contact find the session
+        :param paw: paw of the agent
+        :param reader: asyncio stream with what the agent sends
+        :param writer: asyncio stream to the agent
+        """
         super().__init__()
         self.id = id
         self.paw = paw
@@ -42,6 +51,11 @@ class TCPSession(BaseObject):
         self._writer = writer
 
     def store(self, ram):
+        """Add this session to the stored ones, unless there is one for the same agent already.
+
+        :param ram: dictionary with the list `sessions`
+        :return: the stored session
+        """
         existing = self.retrieve(ram['sessions'], self.unique)
         if not existing:
             ram['sessions'].append(self)

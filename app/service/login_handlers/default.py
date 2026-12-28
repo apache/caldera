@@ -31,7 +31,17 @@ LDAP_PACKAGE_MISSING = ('LDAP login is configured, but the optional "ldap3" pack
 
 
 class DefaultLoginHandler(LoginHandlerInterface):
+    """Checks the name and password of a login form against the users of the server, or with LDAP if the setting `ldap` is there.
+
+    AuthService uses it unless the settings name another login handler. It is also the one that shows the login page if that other one fails.
+    """
+
     def __init__(self, services):
+        """Prepare the login with the users of the configuration, or with LDAP if the main configuration has the setting `ldap`.
+        The log has an error if LDAP is set up but its package is missing.
+
+        :param services: Services of the server by name; `auth_svc` is used at each login
+        """
         super().__init__(services, HANDLER_NAME)
         self.log = logging.getLogger('default_login_handler')
         self._hash_checker = HashChecker()
@@ -80,6 +90,14 @@ class DefaultLoginHandler(LoginHandlerInterface):
 
     # Adapted from demo/dictionary_auth/authz.py in aiohttp-security 0.4.0 (Apache License 2.0), see LICENSE.
     async def _check_credentials(self, user_map, username, password):
+        """Check a name and password against the users of the configuration.
+
+        :param user_map: Users by name, each with the hash of its password
+        :param username: Name from the login form
+        :param password: Password from the login form, in plain text
+        :return: True if the user exists and the password is right
+        :raises web.HTTPServiceUnavailable: too many logins are waiting to be checked
+        """
         if self._hash_checker.is_busy:  # before the user is looked up: the answer is the same for every name
             raise web.HTTPServiceUnavailable(text=BUSY_MESSAGE)
         user = user_map.get(username)
@@ -88,6 +106,13 @@ class DefaultLoginHandler(LoginHandlerInterface):
         return compared is not None and await self._hash_checker.verify(compared.password, password) and compared is user
 
     async def _ldap_login(self, username, password):
+        """Check a name and password by logging in to the LDAP server of the configuration. A user that the server does not know yet is created
+        in the red or blue group, after the groups in the directory.
+
+        :param username: Name from the login form
+        :param password: Password from the login form, in plain text
+        :return: True if the login is right; False also if the package or the LDAP server is missing, or the group cannot be found out
+        """
         try:
             import ldap3
             from ldap3.core.exceptions import LDAPException

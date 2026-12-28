@@ -24,6 +24,7 @@ from app.utility.base_planning_svc import BasePlanningService
 
 
 class PlanningService(PlanningServiceInterface, BasePlanningService):
+    """The service that planners use to turn abilities into commands for the agents of an operation, in buckets and in order, and to wait for their results."""
 
     def __init__(self, global_variable_owners=None):
         super().__init__(global_variable_owners=global_variable_owners)

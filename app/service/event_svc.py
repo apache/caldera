@@ -29,8 +29,13 @@ from app.utility.base_service import BaseService
 
 
 class EventService(EventServiceInterface, BaseService):
+    """Sends events, such as a new agent or a changed link, to the code in this server that waits for them. It uses the websocket contact for this.
+
+    Core and plugins fire events with fire_event() and wait for them with observe_event() or register_global_event_listener().
+    """
 
     def __init__(self):
+        """Registers the service as event_svc. The contact service and the configuration have to be there before. Makes the token that marks the events of this server."""
         self.log = self.add_service('event_svc', self)
         self.contact_svc = self.get_service('contact_svc')
         self.ws_uri = 'ws://{}'.format(self.get_config('app.contact.websocket'))
@@ -92,6 +97,14 @@ class EventService(EventServiceInterface, BaseService):
             self.log.error("WebSocket error: {}".format(e), exc_info=True)
 
     async def fire_event(self, exchange=None, queue=None, timestamp=True, **callback_kwargs):
+        """Tell everybody who listens that something has happened. Before the websocket contact is there, only the global listeners are told.
+
+        :param exchange: first part of the name of the event, such as 'operation'; 'caldera' if it is None
+        :param queue: second part of the name, such as 'completed'; 'general' if it is None
+        :param timestamp: True to put the time into the `metadata` of the event
+        :param callback_kwargs: what the listeners get, as JSON can hold it; `metadata` is set here
+        :raises TypeError: a value cannot be written as JSON
+        """
         exchange = exchange or self.default_exchange
         queue = queue or self.default_queue
         metadata = {}
@@ -113,13 +126,21 @@ class EventService(EventServiceInterface, BaseService):
 
 
 class _Handle:
+    """One registered listener on the websocket contact, made by EventService.observe_event(). The handler of the contact asks permits() and then calls run()."""
 
     def __init__(self, tag, callback, authorization):
+        """Keeps what the websocket contact needs to serve one listener.
+
+        :param tag: start of the path of the events it gets, '<exchange>/<queue>'
+        :param callback: coroutine function that gets the connection, the path and the services
+        :param authorization: value of the Authorization header that this server sends with its events
+        """
         self.tag = tag
         self.callback = callback
         self.authorization = authorization
 
     async def permits(self, request):
+        """True if request, which opens the connection, carries the Authorization header of this server, as each event that it fires does."""
         return secrets.compare_digest(request.headers.get('Authorization', ''), self.authorization)
 
     async def run(self, socket, path, services):

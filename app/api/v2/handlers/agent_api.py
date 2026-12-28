@@ -32,13 +32,20 @@ PAW_AND_LINK_ID = [dict(name=name, description=description, schema=dict(type='st
 
 
 class AgentApi(BaseObjectApi):
+    """Serves `/api/v2/agents`, with the commands that agents get without an operation, and `/api/v2/deploy_commands`."""
+
     def __init__(self, services):
+        """Serves the agent endpoints of the API with the managers behind them.
+
+        :param services: services of the server by name; needs auth_svc, data_svc and file_svc, uses rest_svc and planning_svc if they are there
+        """
         super().__init__(description='agent', obj_class=Agent, schema=AgentSchema, ram_key='agents',
                          id_property='paw', auth_svc=services['auth_svc'])
         self._api_manager = AgentApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'],
                                             rest_svc=services.get('rest_svc'), planning_svc=services.get('planning_svc'))
 
     def add_routes(self, app: web.Application):
+        """Register the addresses for agents, for their links and for deploy commands with app, the application of `/api/v2`."""
         router = app.router
         router.add_get('/agents', self.get_agents)
         router.add_get('/agents/{paw}', self.get_agent_by_id)
@@ -96,6 +103,12 @@ class AgentApi(BaseObjectApi):
                           summary="Kills an agent",
                           description="Marks an agent to stop after the next beacon.")
     async def kill_agent(self, request: web.Request):
+        """Tell an agent to stop. It does so after its next beacon, and stays in the list of agents.
+
+        :param request: its path has the paw of the agent
+        :return: JSON response that says 'Ok'
+        :raises JsonHttpNotFound: the caller has no agent with this paw
+        """
         target_paw = request.match_info.get('paw')
         access = await self.get_request_permissions(request)
         kill_resp = await self._api_manager.kill_agent(target_paw, access)
@@ -116,6 +129,12 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.request_schema(AgentSchema(partial=True, only=Agent.SETTINGS))
     @aiohttp_apispec.response_schema(AgentSchema, description="Returns JSON response with updated Agent fields")
     async def update_agent(self, request: web.Request):
+        """Change the settings of an agent that a user may set, see Agent.SETTINGS.
+
+        :param request: its path has the paw of the agent, its JSON body the new values
+        :return: JSON response with the agent
+        :raises JsonHttpNotFound: the caller has no agent with this paw
+        """
         agent = await self.update_object(request)
         return web.json_response(agent.display)
 
@@ -138,6 +157,12 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(AgentSchema, description="Json dictionary representation of the created or "
                                                               "updated Agent")
     async def create_or_update_agent(self, request: web.Request):
+        """Add an agent, or change the settings of a stored one, see Agent.SETTINGS. Other fields of a stored agent stay as they are.
+
+        :param request: its path has the paw of the agent, its JSON body fields of AgentSchema
+        :return: JSON response with the agent
+        :raises JsonHttpForbidden: the caller has no access to the stored agent
+        """
         agent = await self.create_or_update_object(request)
         return web.json_response(agent.display)
 
@@ -167,6 +192,14 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.request_schema(AgentLinkRequestSchema)
     @aiohttp_apispec.response_schema(LinkSchema(many=True, partial=True), description="The links that the agent got.")
     async def create_agent_links(self, request: web.Request):
+        """Give an agent the commands of an ability without an operation, and save the state of the server. The agent gets them with its next beacon.
+
+        :param request: its path has the paw of the agent, its JSON body the ability, the obfuscator and the facts, see AgentLinkRequestSchema
+        :return: JSON response with the list of the new links
+        :raises JsonHttpNotFound: there is no agent with this paw
+        :raises JsonHttpForbidden: the caller has no access to the agent
+        :raises JsonHttpBadRequest: there is no such ability or obfuscator, or the agent cannot run the ability
+        """
         access = await self.get_request_permissions(request)
         data = await self.parse_json_body(request, AgentLinkRequestSchema())
         links = await self._api_manager.create_agent_links(request.match_info['paw'], data, access)
@@ -180,6 +213,13 @@ class AgentApi(BaseObjectApi):
                           parameters=PAW_AND_LINK_ID)
     @aiohttp_apispec.response_schema(LinkResultSchema(), description="The link and its result, which is empty without an output.")
     async def get_agent_link_result(self, request: web.Request):
+        """Answer with a link that an agent got without an operation, and with its result, which is empty as long as there is no output.
+
+        :param request: its path has the paw of the agent and the id of the link
+        :return: JSON response with `link` and `result`
+        :raises JsonHttpNotFound: there is no such agent, or it has no such link
+        :raises JsonHttpForbidden: the caller has no access to the agent or the link
+        """
         access = await self.get_request_permissions(request)
         result = await self._api_manager.get_agent_link_result(request.match_info['paw'], request.match_info['link_id'], access)
         return web.json_response(result)
@@ -193,6 +233,14 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.request_schema(LinkSchema(partial=True, only=['command', 'status']))
     @aiohttp_apispec.response_schema(LinkSchema, description="The updated link.")
     async def update_agent_link(self, request: web.Request):
+        """Change the status of a link that an agent got without an operation, or its command, and save the state of the server.
+
+        :param request: its path has the paw of the agent and the id of the link, its JSON body `status`, `command` or both
+        :return: JSON response with the link
+        :raises JsonHttpNotFound: there is no such agent, or it has no such link
+        :raises JsonHttpForbidden: the caller has no access, the link is finished, or the agent has collected the command already
+        :raises JsonHttpBadRequest: the new status is not valid, or the new command is empty
+        """
         access = await self.get_request_permissions(request)
         link = await self._api_manager.update_agent_link(request.match_info['paw'], request.match_info['link_id'], self.load_json(await request.text()),
                                                          access, await self._auth_svc.get_requester(request))
@@ -205,6 +253,11 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(DeployCommandsSchema, description="Json dictionary representation of deploy "
                                                                        "commands, sorted by Ability ID")
     async def get_deploy_commands(self, request: web.Request):
+        """Answer with the commands that start an agent on a computer: those of the abilities in the `deployments` setting.
+
+        :param request: the request; nothing but its sender is used
+        :return: JSON response with `abilities`, one entry for each executor, and `app_config`, the settings that the commands refer to
+        """
         access = await self.get_request_permissions(request)
         deploy_commands = await self._api_manager.get_deploy_commands(access)
         return web.json_response(deploy_commands)
@@ -224,6 +277,11 @@ class AgentApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(DeployCommandsSchema, description="Json dictionary representation of deploy "
                                                                        "commands for the specified Ability ID")
     async def get_deploy_commands_for_ability(self, request: web.Request):
+        """Answer with the commands of one ability that starts an agent, in the form of get_deploy_commands.
+
+        :param request: its path has the id of the ability
+        :return: JSON response; the list `abilities` is empty if the caller has no such ability
+        """
         ability_id = request.match_info.get('ability_id')
         access = await self.get_request_permissions(request)
         deploy_commands = await self._api_manager.get_deploy_commands(access, ability_id)

@@ -45,6 +45,7 @@ class Contact(BaseWorld):
 
 
 class Handler(asyncio.DatagramProtocol):
+    """Receives the messages of the contact 'udp' and gives each to the handle for its tag; the tag 'beacon' is the only one."""
 
     def __init__(self, services):
         super().__init__()
@@ -55,6 +56,11 @@ class Handler(asyncio.DatagramProtocol):
         self.log = BaseWorld.create_logger('udp_handler')
 
     def datagram_received(self, data, addr):
+        """Handle one message in the background; asyncio calls it for each that arrives. A message that cannot be used is only noted in the log.
+
+        :param data: the message: JSON as bytes, with a 'tag' and the fields of a beacon
+        :param addr: address and port of the sender; an answer goes to this address
+        """
         async def handle_msg():
             try:
                 message = json.loads(data.decode())

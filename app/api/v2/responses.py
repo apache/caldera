@@ -68,6 +68,13 @@ class JsonHttpRequestEntityTooLarge(JsonHttpErrorResponse, web.HTTPRequestEntity
     """An HTTP 413 response with a json formatted body."""
 
     def __init__(self, error, details=None, max_size=0, **kwargs):  # aiohttp asks for the limit, but uses it only in a text of its own
+        """Build the response from a message and, if given, details.
+
+        :param error: what is too large, for the user
+        :param details: more about it, None for nothing
+        :param max_size: the limit in bytes for aiohttp; the body of the response does not show it
+        :param kwargs: other arguments of the aiohttp response, such as headers
+        """
         super().__init__(error, details, max_size=max_size, **kwargs)
 
 
@@ -92,6 +99,12 @@ class FormPart(BodyPartReader):
     """A part of a form. It can name charsets of its own: one for its text, and one for each name in its header."""
 
     def __init__(self, *args, **kwargs):
+        """Read the header of the part, and refuse names in it that the server cannot read.
+
+        :param args: as for BodyPartReader of aiohttp, which makes the parts
+        :param kwargs: as for BodyPartReader
+        :raises JsonHttpUnsupportedMediaType: a name comes in several pieces, or in a charset that is none of CHARSETS
+        """
         super().__init__(*args, **kwargs)
         for item in self.headers.get(hdrs.CONTENT_DISPOSITION, '').split(';'):
             name, _, value = item.partition('=')
@@ -102,6 +115,10 @@ class FormPart(BodyPartReader):
                 require_known_charset(value.partition("'")[0].strip())
 
     def get_charset(self, default: str) -> str:
+        """Return the charset that this part names for its text, or default if it names none.
+
+        :raises JsonHttpUnsupportedMediaType: the charset is none of CHARSETS
+        """
         charset = super().get_charset(default) or default
         require_known_charset(charset)
         return charset

@@ -26,6 +26,8 @@ from app.utility.base_object import BaseObject
 
 
 class PluginSchema(ma.Schema):
+    """A plugin as JSON. What it does now and at the next start (state, live, enabled_next_start) is only shown. Loading gives a Plugin."""
+
     name = ma.fields.String(required=True)
     enabled = ma.fields.Boolean()
     address = ma.fields.String()
@@ -42,6 +44,7 @@ class PluginSchema(ma.Schema):
 
 
 class Plugin(FirstClassObjectInterface, BaseObject):
+    """A plugin of the server: what its hook.py says about it, whether it is on, and what can be changed while the server runs."""
 
     schema = PluginSchema()
     display_schema = PluginSchema(only=['name', 'description', 'enabled', 'address', 'state', 'live',
@@ -62,6 +65,10 @@ class Plugin(FirstClassObjectInterface, BaseObject):
 
     @property
     def state(self) -> str:
+        """What a user sees of the plugin: 'on', 'off', 'failed' or 'needs_restart'.
+
+        'needs_restart' means that a change has left something behind, or that the plugin will not be at the next start what it is now.
+        """
         if self.leftovers:
             return 'needs_restart'
         if self.changing:
@@ -81,6 +88,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
 
     @property
     def enabled_next_start(self) -> bool:
+        """True if the plugin will be on after the next start: the setting `plugins` names it, or it is magma."""
         return self.name == 'magma' or self.name in (self.get_config('plugins') or ())
 
     def __init__(self, name='virtual', description=None, address=None, enabled=False, data_dir=None, access=None):
@@ -102,6 +110,10 @@ class Plugin(FirstClassObjectInterface, BaseObject):
         return existing
 
     def load_plugin(self):
+        """Import hook.py of the plugin, and take the description, address, access and `live` line from it. Its enable hook is not called.
+
+        :return: True, or False after an error, which is logged
+        """
         try:
             plugin = self._load_module()
             self.description = plugin.description
@@ -114,6 +126,10 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             return False
 
     async def enable(self, services):
+        """Turn the plugin on by calling the enable hook of its hook.py. An error is logged and kept in `error`, and the plugin is off then.
+
+        :param services: the services of the server by name, for the hook
+        """
         self.error, self.started = None, True
         try:
             if os.path.exists('plugins/%s/data' % self.name.lower()):
@@ -126,19 +142,31 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             self._log_error('enabling', e)
 
     def fail(self, error: BaseException) -> None:
+        """Count the plugin as off, and keep error as the reason, which the server log and a red user can see."""
         self.error = '%s: %s' % (type(error).__name__, error)
         self.enabled = False
 
     async def destroy(self, services):
+        """Call the destroy hook of the plugin, if it is on and has one, so that it can end its work when the server stops. Errors reach the caller.
+
+        :param services: the services of the server by name, for the hook
+        """
         if self.enabled:
             destroyable = self.get_hook('destroy')
             if destroyable:
                 await destroyable(services)
 
     def get_hook(self, name: str):
+        """Get the function of this name from hook.py, such as 'destroy'. None if there is none, or if hook.py cannot be imported."""
         return getattr(self._load_module(), name, None)
 
     async def expand(self, services):
+        """Call the expansion hook of the plugin, if it is on and has one. At the start of the server this comes after the data was loaded.
+
+        An error is logged and kept in `error`.
+
+        :param services: the services of the server by name, for the hook
+        """
         try:
             if self.enabled:
                 expansion = self.get_hook('expansion')
@@ -149,6 +177,7 @@ class Plugin(FirstClassObjectInterface, BaseObject):
             self._log_error('expanding', e)
 
     def _load_module(self):
+        """Import the hook.py of the plugin. Returns the module, or None after an error, which goes to the log."""
         try:
             return import_module('plugins.%s.hook' % self.name)
         except Exception as e:
@@ -163,5 +192,6 @@ class Plugin(FirstClassObjectInterface, BaseObject):
         return tuple(a for a in live if a != 'reload' or {'on', 'off'} <= set(live))
 
     def _log_error(self, action, error):
+        """Write an error of this plugin to the log: action is what was done, for example 'loading', error is the exception."""
         # The server's log reads square brackets as formatting, and the text of an error can hold anything
         logging.error('Error %s plugin=%s, %s' % (action, self.name, error), extra=dict(markup=False))

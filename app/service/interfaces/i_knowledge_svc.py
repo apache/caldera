@@ -21,6 +21,7 @@ from app.utility.base_world import BaseWorld
 
 
 class KnowledgeServiceInterface(ObjectServiceInterface):
+    """What the service for facts, relationships and rules offers to operations, links, plugins and the API. KnowledgeService implements it."""
 
     @abc.abstractmethod
     async def add_fact(self, fact, constraints=None):

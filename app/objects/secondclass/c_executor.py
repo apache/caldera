@@ -24,6 +24,8 @@ from app.objects.secondclass.c_variation import Variation, VariationSchema
 
 
 class ExecutorSchema(ma.Schema):
+    """The form of an executor in requests, answers and ability files. Only the platform is required."""
+
     name = ma.fields.String(load_default=None)
     platform = ma.fields.String(required=True)
     command = ma.fields.String(load_default=None)
@@ -40,10 +42,20 @@ class ExecutorSchema(ma.Schema):
 
     @ma.post_load
     def build_executor(self, data, **kwargs):
+        """Make an Executor from checked data; marshmallow calls it at the end of a load.
+
+        :param data: the loaded fields
+        :param kwargs: 'partial' from the load; if it is True, the data may lack fields and is only checked
+        :return: the Executor, or None for partial data
+        """
         return None if kwargs.get('partial') is True else Executor(**data)
 
 
 class Executor(BaseObject):
+    """One way to run an ability: the command for a platform and a program such as sh or psh, with its payloads, parsers, cleanup and timeout.
+
+    Each entry of additional_info can also be read as an attribute.
+    """
 
     schema = ExecutorSchema()
     display_schema = ExecutorSchema()

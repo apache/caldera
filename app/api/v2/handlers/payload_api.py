@@ -41,6 +41,8 @@ PAYLOAD_API_LOGGER_NAME = 'payload_api_handler'
 
 
 class PayloadApi(BaseApi):
+    """The requests below /api/v2/payloads: list the payload files of the users and plugins, and upload or delete those of the users."""
+
     def __init__(self, services):
         super().__init__(auth_svc=services['auth_svc'])
         self.data_svc = services['data_svc']
@@ -60,6 +62,11 @@ class PayloadApi(BaseApi):
     @aiohttp_apispec.response_schema(PayloadSchema(),
                                      description='Returns a list of all payloads in PayloadSchema format.')
     async def get_payloads(self, request: web.Request):
+        """Answer with the names of the payload files in data/payloads and in the folders of the enabled plugins. Hidden files and symbolic links are left out.
+
+        :param request: the request; its query can have `name` (a part of the name), `sort`, `add_path` and `exclude_plugins`
+        :return: json response with a list of names, or of paths with add_path
+        """
         sort: bool = request['querystring'].get('sort')
         exclude_plugins: bool = request['querystring'].get('exclude_plugins')
         add_path: bool = request['querystring'].get('add_path')
@@ -100,6 +107,12 @@ class PayloadApi(BaseApi):
         PayloadSchema(),
         description="The created payload in a list in PayloadSchema format (with name changed in case of a duplicate).")
     async def post_payloads(self, request: web.Request):
+        """Store an uploaded file in data/payloads, encrypted. If its name is taken, the new file gets a number at the end of its name.
+
+        :param request: the request, with the upload in its form field `file`
+        :return: json response with the name of the stored file in the list `payloads`
+        :raises JsonHttpBadRequest: the name is too long for a file
+        """
         # As aiohttp_apispec.form_schema already calls request.multipart(),
         # accessing the file using the prefilled request["form"] dictionary.
         file_field: web.FileField = request["form"]["file"]

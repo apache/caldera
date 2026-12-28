@@ -21,16 +21,19 @@ from app.utility.base_object import BaseObject
 
 
 class VariationSchema(ma.Schema):
+    """A variation of a command as JSON: a description and the command, both required. Loading gives a Variation."""
 
     description = ma.fields.String(required=True)
     command = ma.fields.String(required=True)
 
     @ma.post_load
     def build_variation(self, data, **kwargs):
+        """Make a Variation from the checked data. None if kwargs say that only a part of the fields was loaded."""
         return None if kwargs.get('partial') is True else Variation(**data)
 
 
 class Variation(BaseObject):
+    """Another form of the command of an executor, with a description. An Executor has a list of them."""
 
     schema = VariationSchema()
 

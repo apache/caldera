@@ -25,7 +25,13 @@ from app.objects.c_objective import Objective, ObjectiveSchema
 
 
 class ObjectiveApi(BaseObjectApi):
+    """The routes below /api/v2/objectives: list, read, create, change and replace objectives, in memory and in their files. There is none to delete one."""
+
     def __init__(self, services):
+        """Prepare the handler for /api/v2/objectives.
+
+        :param services: Services of the server by name; `auth_svc`, `data_svc` and `file_svc` are used
+        """
         super().__init__(description='objective', obj_class=Objective, schema=ObjectiveSchema, ram_key='objectives',
                          id_property='id', auth_svc=services['auth_svc'])
         self._api_manager = ObjectiveApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
@@ -92,6 +98,13 @@ class ObjectiveApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(ObjectiveSchema,
                                      description='The updated Objective in ObjectiveSchema format.')
     async def update_objective(self, request: web.Request):
+        """Change the given fields of an objective, in memory and in its file.
+
+        :param request: its address has the id, its body the new values; limits that it leaves out stay
+        :return: response with the whole objective
+        :raises JsonHttpNotFound: the caller has no such objective
+        :raises DataValidationError: the objective cannot have limits, or its file cannot be read
+        """
         objective = await self.update_on_disk_object(request)
         return web.json_response(objective.display)
 
@@ -113,5 +126,12 @@ class ObjectiveApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(ObjectiveSchema,
                                      description='A single Objective, either newly created or updated, in ObjectiveSchema format.')
     async def create_or_update_objective(self, request: web.Request):
+        """Replace an objective and its file, or create it if there is none with this id.
+
+        :param request: its address has the id, its body the other fields of the objective
+        :return: response with the objective
+        :raises JsonHttpForbidden: the objective is outside the access of the caller
+        :raises DataValidationError: the objective cannot have limits
+        """
         objective = await self.create_or_update_on_disk_object(request)
         return web.json_response(objective.display)

@@ -39,6 +39,7 @@ def api_access(func):
 
 
 class Contact(BaseWorld):
+    """The contact 'slack': agents and server leave messages for each other in a Slack channel. It works only with a valid API key in app.contact.slack.api_key."""
 
     class SlackUpload:
         def __init__(self, upload_id, filename, num_chunks):
@@ -78,6 +79,7 @@ class Contact(BaseWorld):
         return self.key
 
     async def start(self):
+        """Read the key, the channel and the bot from the settings and start to look for messages in the background. Without a valid key nothing starts."""
         if await self.valid_config():
             self.key = self.get_config('app.contact.slack.api_key')
             self.channelid = self.get_config('app.contact.slack.channel_id')

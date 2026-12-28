@@ -27,6 +27,8 @@ from app.utility.base_world import BaseWorld
 
 
 class ScheduleApi(BaseObjectApi):
+    """The routes below /api/v2/schedules: list, read, create, change, replace and delete the schedules that start operations."""
+
     def __init__(self, services):
         super().__init__(description='schedule', obj_class=Schedule, schema=ScheduleSchema, ram_key='schedules',
                          id_property='id', auth_svc=services['auth_svc'])
@@ -73,6 +75,12 @@ class ScheduleApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(ScheduleSchema, description='The response is a dump of the newly '
                                                                  'created Schedule object.')
     async def create_schedule(self, request: web.Request):
+        """Create a schedule from the request and save the state of the server, so that it is there after a restart.
+
+        :param request: its body has the fields of a schedule
+        :return: response with the new schedule
+        :raises JsonHttpBadRequest: the id is taken, or the operation in the task cannot be made
+        """
         schedule = await self.create_object(request)
         await self.save_state()
         return web.json_response(schedule.display)
@@ -92,6 +100,13 @@ class ScheduleApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(ScheduleSchema, description='The response is a dump of the newly '
                                                                  'updated Schedule object.')
     async def update_schedule(self, request: web.Request):
+        """Change the given fields of a schedule and save the state of the server, so that the change is there after a restart.
+
+        :param request: its address has the id, its body the new values
+        :return: response with the whole schedule
+        :raises JsonHttpNotFound: the caller has no such schedule
+        :raises JsonHttpBadRequest: the operation cannot have such an obfuscator
+        """
         schedule = await self.update_object(request)
         await self.save_state()
         return web.json_response(schedule.display)
@@ -111,6 +126,13 @@ class ScheduleApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(ScheduleSchema, description='The response is a dump of the newly '
                                                                  'replaced Schedule object.')
     async def create_or_update_schedule(self, request: web.Request):
+        """Replace a schedule, or create it if there is none with this id, and save the state of the server, so that it is there after a restart.
+
+        :param request: its address has the id, its body the other fields of the schedule
+        :return: response with the schedule
+        :raises JsonHttpForbidden: the schedule is outside the access of the caller
+        :raises JsonHttpBadRequest: the operation in the task cannot be made
+        """
         schedule = await self.create_or_update_object(request)
         await self.save_state()
         return web.json_response(schedule.display)
@@ -134,12 +156,25 @@ class ScheduleApi(BaseObjectApi):
     '''Overridden Methods'''
 
     async def create_object(self, request: web.Request):
+        """Create and store the schedule of a request, with the defaults of an operation for what its task leaves out.
+
+        :param request: its body has the fields of a schedule
+        :return: the stored Schedule
+        :raises JsonHttpBadRequest: the id is taken, or the operation in the task cannot be made
+        """
         data = self.load_json(await request.text())
         await self._error_if_object_with_id_exists(data.get(self.id_property))
         access = await self.get_request_permissions(request)
         return await self._create_and_dump_schedule(data, access)
 
     async def create_or_update_object(self, request: web.Request):
+        """Replace or create the schedule of a request. A replaced one keeps its team, and the operations it starts run for that team.
+
+        :param request: its address has the id, its body the other fields of the schedule
+        :return: the stored Schedule
+        :raises JsonHttpForbidden: the schedule is outside the access of the caller
+        :raises JsonHttpBadRequest: the operation in the task cannot be made
+        """
         data, access, obj_id, query, search = await self._parse_common_data_from_request(request)
         matched_obj = self._api_manager.find_object(self.ram_key, query)
         if matched_obj and matched_obj.access not in access['access']:
@@ -149,6 +184,14 @@ class ScheduleApi(BaseObjectApi):
     '''Private Methods'''
 
     async def _create_and_dump_schedule(self, data: dict, access: BaseWorld.Access, existing: Schedule = None):
+        """Check the task of a schedule, set it up as an operation, and store the schedule.
+
+        :param data: fields of the schedule from the request; its `task` is replaced by the complete operation
+        :param access: access of the caller. A schedule that exists and belongs to a team keeps the access of that team
+        :param existing: the stored schedule to replace, or None to make a new one
+        :return: the stored Schedule
+        :raises JsonHttpBadRequest: the request has no task, or its settings are not valid
+        """
         if existing and existing.access != BaseWorld.Access.APP:
             access = dict(access=(existing.access,))  # its operations run for its team, whoever else the caller belongs to
         operation = await self._api_manager.validate_and_setup_task(data.get('task'), access, existing and existing.task)

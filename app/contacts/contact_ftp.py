@@ -42,7 +42,13 @@ FTP_PASS_DEFAULT = 'caldera'
 
 
 class Contact(BaseWorld):
+    """Takes beacons, results and files of agents over FTP, and leaves its answers as files. The contact service starts and stops it."""
+
     def __init__(self, services):
+        """Read the address, the folder and the login of the FTP server from the main configuration, where missing settings get their defaults.
+
+        :param services: Services of the server by name; `contact_svc` and `file_svc` are used
+        """
         self.check_config()
         self.name = 'ftp'
         self.description = 'Accept agent beacons through ftp'
@@ -58,10 +64,12 @@ class Contact(BaseWorld):
         self.server = None
 
     async def start(self):
+        """Make the FTP server from the settings app.contact.ftp and let it listen. The contact service runs this in the background."""
         self.set_up_server()
         await self.ftp_server()
 
     async def stop(self):
+        """Close the FTP server, if there is one."""
         if self.server:
             await self.server.close()
 
@@ -104,6 +112,7 @@ class Contact(BaseWorld):
         )
 
     async def ftp_server(self):
+        """Let the server that set_up_server() has made listen on the host and port of the settings. Raises OSError if it cannot."""
         await self.server.start(host=self.host, port=self.port)
 
     def check_config(self):
@@ -120,6 +129,8 @@ class Contact(BaseWorld):
 
 
 class FtpHandler(aioftp.Server):
+    """FTP server that hands the files of agents to core: beacons and results to the contact service, other files to the collected files."""
+
     def __init__(self, user, contact_svc, file_svc, logger, host, port, username, password, user_dir):
         super().__init__(user, maximum_connections=MAX_CONNECTIONS)
         self.contact_svc = contact_svc
@@ -139,6 +150,13 @@ class FtpHandler(aioftp.Server):
         aioftp.ConnectionConditions.passive_server_started)
     @aioftp.PathPermissions(aioftp.PathPermissions.writable)
     async def stor(self, connection, rest, mode='wb'):
+        """Receive a file from an agent and hand its content to handle_agent_file(). aioftp calls this when a client sends a file.
+
+        :param connection: the connection of the agent; it gets the answers of the server
+        :param rest: the path of the file, as the agent has sent it
+        :param mode: how the file of this path is opened on the disk; the content is not written there
+        :return: True, so that the connection goes on
+        """
 
         @aioftp.ConnectionConditions(
             aioftp.ConnectionConditions.data_connection_made,
@@ -182,6 +200,14 @@ class FtpHandler(aioftp.Server):
         return True
 
     async def handle_agent_file(self, split_file_path, file_bytes):
+        """Do what the name of a received file asks for. An answer is a file in the folder of the agent.
+
+        Alive.txt is a beacon and is answered in Response.txt, Payload.txt asks for a payload, and Results.txt brings results. Every other file is
+        stored with the files that agents have collected.
+
+        :param split_file_path: the parts of the path; the last one is the name of the file, the one before it the paw
+        :param file_bytes: the content of the file; JSON if it has one of the three names
+        """
         if re.match(r'^Alive\.txt$', split_file_path[-1]):
             profile = json.loads(file_bytes.decode())
             agent, instructions = await self.contact_caldera_server(profile)
@@ -218,6 +244,12 @@ class FtpHandler(aioftp.Server):
         return agent.paw, response
 
     def write_file(self, paw, file_name, contents):
+        """Write a file into the folder of an agent below the FTP folder. If a name is not plain, or the disk has an error, only the log says so.
+
+        :param paw: the paw of the agent, which is the name of its folder
+        :param file_name: the name of the file; one that exists is replaced
+        :param contents: the content as bytes
+        """
         file_path = self._agent_file_path(paw, file_name)
         if not file_path:
             self.logger.warning('Not writing file %.100r for paw %.100r: not a plain file name in the agent '

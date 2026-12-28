@@ -36,7 +36,18 @@ STOP_TIMEOUT = 5  # seconds that the contacts get to stop, all together
 
 
 def report(func):
+    """Decorator for the method that takes a beacon: notes in the report of the contact which commands the agent was given and when.
+
+    :param func: async method of ContactService that returns an agent and its instructions
+    :return: a method that returns the same
+    """
     async def wrapper(*args, **kwargs):
+        """Take a beacon of an agent, answer with what it is to run, and note that in the report of its contact.
+
+        :param args: the contact service
+        :param kwargs: fields of the agent, such as paw, host, platform and contact, and 'results', a list with what its commands gave
+        :return: tuple of the agent and the list of its instructions
+        """
         agent, instructions = await func(*args, **kwargs)
         log = dict(paw=agent.paw, instructions=[BaseWorld.decode_bytes(i.command) for i in instructions],
                    date=BaseWorld.get_current_timestamp())
@@ -48,10 +59,15 @@ def report(func):
 
 
 class ContactService(ContactServiceInterface, BaseService):
+    """The service behind all contacts: it starts and stops them, takes the beacons and results of agents and hands out their commands.
+
+    It also keeps the report of what each contact gave to which agent.
+    """
 
     PARSE_LIMIT = 60  # seconds after which a link counts as finished even if its output is still being parsed
 
     def __init__(self):
+        """Start without contacts and tunnels. The report holds, by contact name, what each beacon got. Registers itself as contact_svc."""
         self.log = self.add_service('contact_svc', self)
         self.contacts = []
         self.tunnels = []
@@ -90,6 +106,14 @@ class ContactService(ContactServiceInterface, BaseService):
 
     @report
     async def handle_heartbeat(self, **kwargs):
+        """Take the beacon of an agent, store its results and return what it has to run now. Contacts call this for each beacon.
+
+        An agent that the server does not know is stored, joins the running operations of its group and gets its first commands, unless it had them before.
+
+        :param kwargs: fields of the beacon, such as paw, host, platform and contact; `results` is a list of mappings with the ID and output of commands
+        :return: the Agent and a list of Instruction objects; the list is empty if the beacon had results
+        :raises marshmallow.ValidationError: the beacon has too many levels, or a new agent has a field with a wrong value
+        """
         check_depth(kwargs)
         results = kwargs.pop('results', None) or []
         old_paw = kwargs.get('paw')
@@ -182,6 +206,10 @@ class ContactService(ContactServiceInterface, BaseService):
             self.log.warning('Dropped %d result(s) for unknown links from agent %.100s', unknown, agent.paw)
 
     async def _save(self, result):
+        """Store result, the Result of a command: its output as a file, and its status, process ID and finish time in the link, if there is one.
+
+        Parsing the output goes on in the background, and the link finishes after it. Errors are logged, not raised.
+        """
         try:
             link = await self.get_service('app_svc').find_link(result.id)
             if link:
@@ -254,6 +282,7 @@ class ContactService(ContactServiceInterface, BaseService):
             link.finish = finish
 
     def _finish_before_parsed(self, link, finish):
+        """Give the link the finish time although its output is still being parsed, and say so in the log. Called after PARSE_LIMIT seconds."""
         self.log.warning('Output of link %s is still being parsed after %s seconds, going on without it'
                          % (link.id, self.PARSE_LIMIT))
         link.finish = finish
@@ -268,10 +297,12 @@ class ContactService(ContactServiceInterface, BaseService):
         return result
 
     async def _start_c2_channel(self, contact):
+        """Run start() of the contact in the background and add it to the contacts of the server. An error in start() is logged."""
         run_in_background(contact.start(), 'The %s contact' % contact.name)
         self.contacts.append(contact)
 
     async def _start_c2_tunnel(self, tunnel):
+        """Run start() of the tunnel in the background and add it to the tunnels of the server. An error in start() is logged."""
         run_in_background(tunnel.start(), 'The %s tunnel' % tunnel.name)
         self.tunnels.append(tunnel)
 
@@ -280,6 +311,13 @@ class ContactService(ContactServiceInterface, BaseService):
             await contact.stop()
 
     async def _get_instructions(self, agent):
+        """Collect the commands that wait for the agent, from the running operations and from those given to it directly.
+
+        Each of them is marked as collected. While the server is stopping, nothing is handed out.
+
+        :param agent: Agent that has just sent a beacon
+        :return: list of Instruction objects
+        """
         ops = [op for op in await self.get_service('data_svc').locate('operations', match=dict(finish=None))
                if not op.belongs_to_other_team(agent.access)]  # another agent may have had this paw before
         instructions = []

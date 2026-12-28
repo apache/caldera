@@ -20,6 +20,8 @@ from marshmallow import schema
 
 
 class JsonHttpErrorSchema(schema.Schema):
+    """The JSON body of an error answer of the API: `error` is a short text, `details` can hold more. The JsonHttp errors are written with it."""
+
     error = fields.String(required=True)
     details = fields.Dict()
 

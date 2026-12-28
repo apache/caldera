@@ -35,6 +35,7 @@ def cron_for_croniter(schedule: str) -> str:
     value, and days of the week with a step (5/2) go on to Sunday (7). From version 7 on, croniter takes the first for the whole field
     and the second only to Saturday."""
     def entry(found: re.Match) -> str:
+        """Rewrite one entry of the field at place. found is a match of CRON_ENTRY; the entry comes back unchanged if there is nothing to rewrite."""
         low, high, step = found.groups()
         if place == DOW_FIELD and step and not high:
             high = '7'
@@ -58,6 +59,7 @@ def cron_for_croniter(schedule: str) -> str:
 
 
 class ScheduleSchema(ma.Schema):
+    """The fields of a schedule in requests and answers. Loading makes a Schedule; unknown fields are ignored."""
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -68,6 +70,7 @@ class ScheduleSchema(ma.Schema):
 
     @ma.validates('schedule')
     def validate_schedule(self, value, **_):
+        """Refuse a value that is no cron line, such as `5 4 * * *`, with marshmallow.ValidationError."""
         if not croniter.is_valid(cron_for_croniter(value)):
             raise ma.ValidationError("Invalid cron syntax for schedule field.")
 
@@ -77,6 +80,8 @@ class ScheduleSchema(ma.Schema):
 
 
 class Schedule(FirstClassObjectInterface, BaseObject):
+    """Starts an operation again and again at the times of a cron line, in local time. The scheduler of the server runs a copy of `task` each time."""
+
     schema = ScheduleSchema()
 
     # The time, in UTC, for which the schedule started its last operation. It is saved with the schedule, so that a server
@@ -95,6 +100,7 @@ class Schedule(FirstClassObjectInterface, BaseObject):
 
     @property
     def cron(self):
+        """The cron line in the form that croniter reads, see cron_for_croniter."""
         return cron_for_croniter(self.schedule)
 
     def __init__(self, schedule, task, id=''):

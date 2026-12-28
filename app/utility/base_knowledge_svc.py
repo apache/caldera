@@ -33,6 +33,10 @@ FACT_STORE_PATH = f"data{os.path.sep}fact_store"
 
 
 class BaseKnowledgeService(BaseService):
+    """Holds the facts, relationships and rules of the server in memory, with their constraints, and saves them to `data/fact_store`.
+
+    KnowledgeService uses it for all its work; other code goes through that service.
+    """
 
     def __init__(self):
         self.log = self.create_logger('knowledge_svc')
@@ -418,6 +422,14 @@ class BaseKnowledgeService(BaseService):
             return obj
 
     def _criterion_holds(self, obj, k, v):
+        """True if one search criterion fits a stored object.
+
+        :param obj: Fact or Relationship to look at, or a fact within a relationship
+        :param k: name of the field
+        :param v: value to look for, as it is stored or as the API shows it; a tuple fits with any of its values, a mapping fits the fields of a fact
+        :return: whether v fits; a stored wildcard as the source of a fact or the origin of a relationship fits every value
+        :raises AttributeError: obj has no field with this name
+        """
         held = getattr(obj, k)
         if type(v) is tuple:
             is_same = operator.eq if k == '_knowledge_id' else self._is_same_value  # these are never shown, and there can be thousands

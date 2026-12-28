@@ -28,7 +28,16 @@ from app.utility.config_util import CONTACT_SECRETS
 
 
 class AgentApiManager(BaseApiManager):
+    """Does the work of AgentApi: deploy commands, stopping agents, and the commands that an agent gets without an operation."""
+
     def __init__(self, data_svc, file_svc, rest_svc=None, planning_svc=None):
+        """Keep the services that the agent pages need.
+
+        :param data_svc: holds the agents, abilities and obfuscators
+        :param file_svc: passed on to BaseApiManager
+        :param rest_svc: gives commands to agents and reads their results; needed only for the links of an agent
+        :param planning_svc: explains why an agent cannot run an ability; needed only to create links
+        """
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self._rest_svc = rest_svc
         self._planning_svc = planning_svc
@@ -81,6 +90,15 @@ class AgentApiManager(BaseApiManager):
         return [link.display for link in links]
 
     async def get_agent_link_result(self, paw: str, link_id: str, access: dict) -> dict:
+        """Get a link that an agent got without an operation, and its result.
+
+        :param paw: paw of the agent
+        :param link_id: id of the link
+        :param access: access of the caller, as {'access': (...)}
+        :return: {'link': the link as the API shows it, 'result': its saved result in base64, empty if there is none}
+        :raises JsonHttpNotFound: there is no such agent, or it has no such link
+        :raises JsonHttpForbidden: the caller has no access to the agent or the link
+        """
         link = self._get_agent_link(paw, link_id, access)
         found = await self._ask_as_owner(self._rest_svc.display_result(dict(link_id=link_id), access), link_id)
         return dict(link=link.display, result=found['output'])
@@ -102,6 +120,7 @@ class AgentApiManager(BaseApiManager):
         return link.display
 
     def _get_agent(self, paw: str, access: dict) -> Agent:
+        """Return the agent with this paw. JsonHttpNotFound if there is none, JsonHttpForbidden if it does not match the caller's access."""
         agent = self.find_object('agents', {'paw': paw})
         if not agent:
             raise JsonHttpNotFound(f'Agent not found: {paw}')
@@ -110,6 +129,12 @@ class AgentApiManager(BaseApiManager):
         return agent
 
     def _get_agent_link(self, paw: str, link_id: str, access: dict) -> Link:
+        """Return the link with the id link_id that the agent with this paw got without an operation.
+
+        :param access: access of the caller, which has to match the agent
+        :raises JsonHttpNotFound: there is no such agent, or it has no such link
+        :raises JsonHttpForbidden: the caller may not use the agent
+        """
         for link in self._get_agent(paw, access).links:
             if str(link.id) == link_id:
                 return link

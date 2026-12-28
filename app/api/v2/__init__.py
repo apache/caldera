@@ -43,6 +43,12 @@ async def request_size_middleware(request, handler):
 
 
 def make_app(services, upload_max_size_mb=DEFAULT_UPLOAD_MAX_SIZE_MB):
+    """Build the application that serves everything below `/api/v2`, the routes of plugins included. server.py puts it into the server.
+
+    :param services: the services of the server by name
+    :param upload_max_size_mb: largest body of a request in MB; without a whole number above 0 it is DEFAULT_UPLOAD_MAX_SIZE_MB
+    :return: the application, which asks for a login and answers unreadable JSON with a 400
+    """
     from .responses import json_request_validation_middleware
     from .security import authentication_required_middleware_factory, pass_option_middleware
 

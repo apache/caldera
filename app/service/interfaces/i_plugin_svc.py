@@ -18,6 +18,7 @@ import abc
 
 
 class PluginServiceInterface(abc.ABC):
+    """What the plugin service offers: turn plugins on and off and reload them while the server runs. PluginService implements it, and the requests for plugins use it."""
 
     @abc.abstractmethod
     def switch(self, plugin, enabled):

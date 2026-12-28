@@ -70,6 +70,7 @@ MAX_NAME_BYTES = 255  # the longest file name that the usual file systems take
 
 
 def _is_hashed(val):
+    """True if val is text that is already an argon2id hash."""
     return isinstance(val, str) and val.startswith('$argon2id$')
 
 
@@ -95,6 +96,7 @@ class HashChecker:
     MAX_WAITING = 50
 
     def __init__(self):
+        """Start a thread for the comparisons, with none waiting yet."""
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hash_checker')
         self._waiting = 0
 
@@ -113,6 +115,12 @@ class HashChecker:
 
 
 def _names_in(setting, value):
+    """Return the (name, value) pairs of a setting that holds names; none if it is empty.
+
+    :param setting: name of the setting, for the error
+    :param value: what the configuration file has under this name
+    :raises ValueError: value is something else than a mapping of names to values
+    """
     if value and not isinstance(value, dict):
         raise ValueError('The setting %s in the configuration file has to hold names, each with its value' % setting)
     return (value or {}).items()
@@ -128,6 +136,7 @@ def each_user(users: Optional[dict]) -> Iterator[Tuple[str, str, Any]]:
 
 
 def is_plain_name(value: Any) -> bool:
+    """Whether value is a text that can be part of a command as it is: up to 128 letters, digits, '.', '_' and '-', without '.' or '-' at its start."""
     return isinstance(value, str) and PLAIN_NAME.fullmatch(value) is not None
 
 
@@ -195,6 +204,12 @@ def select_ability_ids(requested, current, abilities, access):
 
 
 def make_secure_config():
+    """Make the settings for a new installation: those of conf/default.yml, with new keys and with new passwords for the users red and blue.
+
+    The keys and passwords are printed once, because API keys and passwords are hashed after that.
+
+    :return: the settings as a dictionary, not written to a file yet
+    """
     with open('conf/default.yml', 'r') as fle:
         config = yaml.safe_load(fle)
 
@@ -268,10 +283,20 @@ def _path_beside(path):
 
 
 def _open_for_owner(path, flags):
+    """Opener for open() that gives a new file rights for its owner only. Takes path and flags, returns the file descriptor."""
     return os.open(path, flags, mode=0o600)
 
 
 def _write_beside(path, new_path, mode, content, for_owner):
+    """Write the content to a new file beside another one. If that one exists, the new file gets its owner and its access rights.
+
+    :param path: file that the new one is going to replace; it need not exist
+    :param new_path: the new file; there must be none with this name
+    :param mode: mode for open(): x for text, xb for bytes
+    :param content: all of the new content
+    :param for_owner: whether only the owner of the folder can read the new file if path does not exist
+    :raises OSError: path may not be written, or the new file could not be made or given to the owner
+    """
     exists = os.path.exists(path)
     if exists and not os.access(path, os.W_OK):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
@@ -295,6 +320,10 @@ def _give_to_owner_of_folder(new_path):
 
 
 def _copy_owner_and_rights(path, new_path):
+    """Give the file at new_path the owner, the access rights and the other attributes of the one at path, but the present time as its last change.
+
+    :raises OSError: the server may not give the file to that owner
+    """
     old, new = os.stat(path), os.stat(new_path)
     if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):
         os.chown(new_path, old.st_uid, old.st_gid)

@@ -22,6 +22,10 @@ PARSER_SIGNALS_FAILURE = 418  # Universal Teapot error code
 
 
 class BaseParser:
+    """Base of the parsers of plugins, which find facts and relationships in the output of a command. It has helpers that find common things in text.
+
+    `mappers` says which facts to make, `used_facts` are the facts in the command, `source_facts` those of the fact source of the operation.
+    """
 
     def __init__(self, parser_info):
         self.mappers = parser_info['mappers']

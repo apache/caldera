@@ -22,6 +22,7 @@ from app.utility.rule_set import RuleAction
 
 
 class RuleSchema(ma.Schema):
+    """The form of a rule of a fact source: ALLOW or DENY the facts of a trait whose value fits match, a pattern, an address or a network."""
 
     action = ma.fields.Enum(RuleAction, required=True)
     trait = ma.fields.String(required=True)
@@ -29,6 +30,12 @@ class RuleSchema(ma.Schema):
 
     @ma.post_load
     def build_rule(self, data, **kwargs):
+        """Make a Rule from checked data; marshmallow calls it at the end of a load.
+
+        :param data: the loaded fields
+        :param kwargs: 'partial' from the load; if it is True, the data may lack fields and is only checked
+        :return: the Rule, or None for partial data
+        """
         return None if kwargs.get('partial') is True else Rule(**data)
 
 

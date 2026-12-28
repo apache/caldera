@@ -25,6 +25,7 @@ from app.utility.base_world import BaseWorld
 
 
 class DataServiceInterface(ObjectServiceInterface):
+    """What the data service offers to core and plugins: reading data files, and storing, finding and removing objects. DataService implements it."""
 
     @abc.abstractmethod
     def apply(self, collection):

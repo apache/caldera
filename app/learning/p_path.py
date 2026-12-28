@@ -21,11 +21,13 @@ from app.objects.secondclass.c_fact import Fact
 
 
 class Parser:
+    """Finds paths of files in the output of commands, as facts with the trait `host.file.path`. The learning service uses it."""
 
     def __init__(self):
         self.trait = 'host.file.path'
 
     def parse(self, blob):
+        """Yield a Fact for each path of a file with an extension in blob, the output of a command as text: first the paths with '/', then those on drive C."""
         for p in re.findall(r'(\/.*?\.[\w:]+[^\s]*)', blob):
             yield Fact.load(dict(trait=self.trait, value=p))
         for p in re.findall(r'(C:\\.*?\.[\w:]+)', blob):

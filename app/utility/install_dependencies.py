@@ -32,6 +32,11 @@ CORE = 'requirements.txt'
 
 @dataclass(frozen=True)
 class Plan:
+    """What pip has to install for a choice of plugins. make_plan() creates it.
+
+    It has the names of the plugins, the requirements files, the plugins without such a file, and those whose file the user leaves out.
+    """
+
     plugins: tuple
     files: tuple
     without_manifest: tuple
@@ -39,6 +44,12 @@ class Plan:
 
 
 def configured_plugins(path):
+    """Read which plugins a settings file turns on.
+
+    :param path: the YAML file, as a Path
+    :return: the value of its `plugins`, not checked yet
+    :raises ValueError: PyYAML is missing, the file cannot be read, or it has no `plugins`
+    """
     try:
         import yaml
     except ImportError as error:
@@ -54,12 +65,25 @@ def configured_plugins(path):
 
 
 def check_names(names):
+    """Check that names is a list of plain folder names.
+
+    :param names: the names of plugins
+    :return: the names as a set
+    :raises ValueError: it is no list, or a name is empty or has characters such as a slash
+    """
     if not isinstance(names, list) or any(not isinstance(p, str) or not re.fullmatch(r'\w[\w-]*', p, flags=re.ASCII) for p in names):
         raise ValueError('Plugin selection must be a list of directory names, without paths or empty names.')
     return set(names)
 
 
 def manifest(root, name):
+    """Find the requirements file of a plugin.
+
+    :param root: folder of Caldera, as a Path
+    :param name: name of the plugin
+    :return: path of the file below root as text, or None if the plugin has none
+    :raises ValueError: the plugin has no hook.py, so its code is not there
+    """
     directory = root / 'plugins' / name
     if not (directory / 'hook.py').is_file():
         raise ValueError(f'Plugin {name} is not checked out. Run git submodule update --init --recursive or restore the plugin.')
@@ -89,6 +113,11 @@ def make_plan(root, names, skip=()):
 
 
 def pip_command(plan):
+    """Build the command that installs all requirements files of a plan at once, with the Python that runs this.
+
+    :param plan: the Plan
+    :return: list with the program and its arguments
+    """
     command = [sys.executable, '-m', 'pip', 'install']
     for requirement in plan.files:
         command.extend(['-r', requirement])
@@ -96,6 +125,13 @@ def pip_command(plan):
 
 
 def install(plan, root):
+    """Install the packages of a plan with pip, into the virtual environment that is active.
+
+    :param plan: the Plan
+    :param root: folder of Caldera, in which pip runs
+    :return: exit code of pip
+    :raises ValueError: no virtual environment is active
+    """
     if sys.prefix == sys.base_prefix:
         raise ValueError('Activate a Python virtual environment before using --install.')
     # One pip invocation resolves core and all selected plugin constraints
@@ -104,10 +140,17 @@ def install(plan, root):
 
 
 def split_names(value):
+    """Split value at its commas into a list of names. An empty text or None gives an empty list."""
     return value.split(',') if value else []
 
 
 def requested_plugins(args):
+    """Get the names of the plugins that the user asks for: from --plugins, else from the file in --config, else from conf/local.yml or conf/default.yml.
+
+    :param args: the options as main() has parsed them
+    :return: the names, not checked yet
+    :raises ValueError: the settings file cannot be used
+    """
     if args.plugins is not None:
         return split_names(args.plugins)
     if args.config is not None:
@@ -118,6 +161,10 @@ def requested_plugins(args):
 
 
 def display_plan(plan):
+    """Print a plan for the user: plugins, requirements files, what is left out, and the command for pip.
+
+    :param plan: the Plan
+    """
     print('Selected plugins (Magma is automatic): ' + ', '.join(plan.plugins))
     print('Requirements files:\n  ' + '\n  '.join(plan.files))
     if plan.without_manifest:
@@ -129,6 +176,12 @@ def display_plan(plan):
 
 
 def main(argv=None):
+    """Show from the command line what the chosen plugins need, and install it if --install is given.
+
+    :param argv: the options; those of the command line if it is None
+    :return: exit code: that of pip with --install, 1 after an error, else 0
+    :raises SystemExit: the options cannot be used, or ask for help
+    """
     parser = argparse.ArgumentParser(description='Preview Python dependencies for enabled plugins; add --install to run pip in a virtual environment.')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--config', type=Path, help='Read the plugins list from this YAML file (default: conf/local.yml, or conf/default.yml when it does not exist).')

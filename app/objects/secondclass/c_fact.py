@@ -97,9 +97,19 @@ class OriginTypeField(ma.fields.Enum):
     """The name of an origin type. An empty text is what a fact without an origin type shows."""
 
     def __init__(self, **kwargs):
+        """Make a field for the names of OriginType that takes None too. `kwargs` are those of a marshmallow field."""
         super().__init__(OriginType, allow_none=True, **kwargs)
 
     def _deserialize(self, value, attr, data, **kwargs):
+        """Read an origin type from its name.
+
+        :param value: the name, or an empty text for none
+        :param attr: name of the field, from marshmallow
+        :param data: the whole input, from marshmallow
+        :param kwargs: other arguments from marshmallow
+        :return: the OriginType, None for an empty text
+        :raises ValidationError: there is no origin type with this name
+        """
         return None if value == '' else super()._deserialize(value, attr, data, **kwargs)
 
 
@@ -151,6 +161,7 @@ def doubles_quotes(command: str, executor: str) -> bool:
 
 
 class FactSchema(ma.Schema):
+    """The fields of a fact in files, requests and answers. Loading makes a Fact; unknown fields are ignored."""
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -180,6 +191,10 @@ class FactUpdateRequestSchema(ma.Schema):
 
 
 class Fact(BaseObject):
+    """A piece of information with a name (trait) and a value, such as `host.user.name` with the value `root`. Its value is put into commands that ask for the trait.
+
+    Facts come from fact sources, users and parsed results. Two are equal if trait, value and source are the same.
+    """
 
     schema = FactSchema()
     load_schema = FactSchema(exclude=['unique'])

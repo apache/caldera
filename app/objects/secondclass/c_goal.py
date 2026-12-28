@@ -36,11 +36,13 @@ OPERATORS = {
 
 
 def check_name(name):
+    """Used for the trait of a new goal: refuse a name with a line break or another control character with marshmallow.ValidationError."""
     if any(unicodedata.category(character) in ('Cc', 'Zl', 'Zp') for character in name):
         raise ma.ValidationError('A name has one line and no control characters.')
 
 
 class GoalSchema(ma.Schema):
+    """The fields of a goal of an objective in requests and answers. Loading makes a Goal."""
 
     target = ma.fields.String(validate=check_name)
     value = ma.fields.String()
@@ -51,6 +53,7 @@ class GoalSchema(ma.Schema):
 
     @ma.pre_load
     def remove_properties(self, data, **_):
+        """Drop `achieved` from data, the raw goal, because only the server sets it. So a goal can be sent back as it was shown. Returns data."""
         if isinstance(data, dict):
             data.pop('achieved', None)
         return data
@@ -67,6 +70,7 @@ class StoredGoalSchema(GoalSchema):
 
 
 class Goal(BaseObject):
+    """A condition of an objective: at least `count` facts with the trait `target` and a value that fits `operator` and `value`."""
 
     schema = GoalSchema()
     MAX_GOAL_COUNT = 2**20
@@ -83,6 +87,11 @@ class Goal(BaseObject):
         return OPERATORS.get(operator, OPERATORS['=='])
 
     def satisfied(self, all_facts=None):
+        """Tell whether the goal is met, and note it with the facts that meet it. A goal that was met once stays met.
+
+        :param all_facts: the facts to look at; without them the last answer counts
+        :return: True if the goal is met
+        """
         met_by = [fact for fact in (all_facts or []) if self.target == fact.trait and self._is_met_by(fact.value)]
         is_met = len(met_by) >= self.count
         # This is asked again and again, so only another result is set: to set an attribute is a change of the goal. The facts
@@ -119,6 +128,7 @@ class Goal(BaseObject):
 
     @staticmethod
     def _to_number(value):
+        """Read value, of any type, as a number for a comparison. None if it is not one, or if it is infinite or NaN."""
         try:
             number = float(str(value))
         except ValueError:

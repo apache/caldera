@@ -23,6 +23,8 @@ from app.api.v2.managers.contact_api_manager import ContactApiManager
 
 
 class ContactApi(BaseApi):
+    """The routes of /api/v2 that show the contacts of the server, and the beacons that agents have sent over them."""
+
     def __init__(self, services):
         super().__init__(auth_svc=services['auth_svc'])
         self._api_manager = ContactApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'],
@@ -50,6 +52,12 @@ class ContactApi(BaseApi):
                               'description': 'Name of the contact to get beacons for, e.g. HTTP, TCP, et cetera.'
                           }])
     async def get_contact_report(self, request: web.Request):
+        """Answer with the beacons that agents of the caller have sent over one contact.
+
+        :param request: the request, with the name of the contact in its address, in any letter case
+        :return: json response with a list of beacons
+        :raises JsonHttpNotFound: no agent has sent a beacon over a contact with this name
+        """
         contact_name = request.match_info['name']
         access = await self.get_request_permissions(request)
         report = self._api_manager.get_contact_report(contact_name, access)

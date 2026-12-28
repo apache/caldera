@@ -25,6 +25,8 @@ from app.objects.c_adversary import Adversary, AdversarySchema
 
 
 class AdversaryApi(BaseObjectApi):
+    """The requests below /api/v2/adversaries. Each profile has a file, and what a profile names but does not exist is logged after each change."""
+
     def __init__(self, services):
         super().__init__(description='adversary', obj_class=Adversary, schema=AdversarySchema, ram_key='adversaries',
                          id_property='adversary_id', auth_svc=services['auth_svc'])
@@ -134,6 +136,12 @@ class AdversaryApi(BaseObjectApi):
         return web.HTTPNoContent()
 
     async def create_on_disk_object(self, request: web.Request):
+        """Create an adversary with a file from the body of a request. The id counts only as adversary_id, a field `id` is ignored.
+
+        :param request: the request, its body in the form of AdversarySchema
+        :return: the Adversary as it was loaded from its file
+        :raises JsonHttpBadRequest: an adversary with this id exists already
+        """
         data = self.load_json(await request.text())
         data.pop('id', None)
         await self._error_if_object_with_id_exists(data.get(self.id_property))
@@ -143,6 +151,12 @@ class AdversaryApi(BaseObjectApi):
         return obj
 
     async def _parse_common_data_from_request(self, request) -> (dict, dict, str, dict, dict):
+        """Read what the handlers for one adversary need from a request. A field `id` in the body is dropped, and the id in the path goes before one in the body.
+
+        :param request: the request; its body is a JSON object or empty
+        :return: the data of the body, the access of the caller, the id in the path ('' if none), the criteria to find that id, and the same with the access
+        :raises RequestUnparsableJsonError: the body has too many levels of lists and objects
+        """
         data = {}
         raw_body = await request.text()
         if raw_body:

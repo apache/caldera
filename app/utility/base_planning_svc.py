@@ -29,6 +29,11 @@ from app.utility.rule_set import RuleSet
 
 
 class BasePlanningService(BaseService):
+    """Makes links that an agent can run from links with variables: fills in facts, checks requirements, obfuscates, and leaves out what was done.
+
+    PlanningService extends it. An agent uses it for abilities that it gets without an operation.
+    """
+
     # Matches facts/variables.
     # Group 1 returns the trait, including any limits
     # Ex: '#{server.malicious.url}' => 'server.malicious.url'
@@ -198,6 +203,10 @@ class BasePlanningService(BaseService):
         completed_links = [lnk for lnk in operation.chain if lnk.paw == agent.paw and (lnk.finish or lnk.can_ignore())]
 
         def is_completed(link):
+            """Tell if this link is already finished or discarded for the agent.
+
+            One of a profile step is compared only with links of the same step, by the values that it uses or by its command.
+            """
             if link.step_id is None:
                 return any(link == done for done in completed_links if done.step_id is None)
             return any(link.used_the_same(done) or link.plaintext_command == done.plaintext_command
@@ -300,6 +309,14 @@ class BasePlanningService(BaseService):
         return obfuscated
 
     async def obfuscate_commands(self, agent, obfuscator, links):
+        """Change the commands of links with an obfuscator. `plaintext_command` of each link keeps the command as it was before.
+
+        :param agent: the agent that is to run the commands
+        :param obfuscator: the name of the obfuscator
+        :param links: list of Link, changed in place
+        :return: the same list
+        :raises CannotObfuscateError: the obfuscator is not on the server, or does not know the shell of a link on the platform of the agent
+        """
         found = await self.get_service('data_svc').locate('obfuscators', match=dict(name=obfuscator))
         if not found:
             raise CannotObfuscateError('it is not on the server')
@@ -353,6 +370,7 @@ class BasePlanningService(BaseService):
             facts.setdefault(var.trait, var)
 
         def fill_in(variable):
+            """Return the value to put in the place of a variable, a match of the pattern below, escaped for the shell and the quotes that it stands in."""
             before = copy_test[:variable.start()]
             in_quotes = stands_in_quotes(before, executor, [fact.value for fact in facts.values()])
             return facts[variable.group(1)].escaped(executor, in_quotes, doubles_quotes(before, executor))
@@ -402,6 +420,12 @@ class BasePlanningService(BaseService):
         return None
 
     async def _trim_by_limit(self, decoded_test, facts):
+        """Apply a filter in a command, such as #{trait[filters(max=3)]}, to the known values of one variable. Only the first one on each line counts.
+
+        :param decoded_test: the command as plain text
+        :param facts: the facts that the variable can have
+        :return: copies of the facts that pass the filter for their trait; `facts` as it is if no filter is for them or none of them passes
+        """
         limited_facts = []
         for limit in re.findall(self.re_limited, decoded_test):
             trait_match = re.search(self.re_trait, limit)

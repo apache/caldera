@@ -26,6 +26,7 @@ NO_PERMITS = 'Refused: this plugin does not say who may use it. Install the vers
 
 
 class Contact(BaseWorld):
+    """Listens for web sockets at the address in app.contact.websocket. The events of the server go through it, and plugins can add handles."""
 
     def __init__(self, services):
         self.name = 'websocket'
@@ -36,6 +37,7 @@ class Contact(BaseWorld):
         self.stop_future = asyncio.Future()
 
     async def start(self):
+        """Listen for web sockets until stop() is called. The contact service runs this in the background."""
         web_socket = self.get_config('app.contact.websocket')
         async with websockets.serve(self.handler.handle, *web_socket.split(':'), logger=self.log):
             await self.stop_future
@@ -57,6 +59,12 @@ class Handler:
         self.log = BaseWorld.create_logger('websocket_handler')
 
     async def handle(self, connection):
+        """Give a new connection to each handle that fits its path and permits it.
+
+        If there are such handles and none permits it, the client gets the reason and the connection is closed. An error only goes to the debug log.
+
+        :param connection: the connection of the client, with its request
+        """
         try:
             path = connection.request.path
             found = [(h, await self._refusal(h, connection.request)) for h in self.handles if path.split('/', 1)[1].startswith(h.tag)]

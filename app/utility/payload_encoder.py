@@ -64,6 +64,7 @@ def xor_file(input_file, output_file=None, key=None):
 
 
 def parse_key(value):
+    """Read the `-key` option of the command line: return value as UTF-8 bytes. An empty one raises argparse.ArgumentTypeError."""
     # A str indexes to str, which cannot be XOR'ed with an int. The server path in
     # file_svc encodes its key the same way before calling xor_bytes.
     key = value.encode()

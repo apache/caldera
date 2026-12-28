@@ -32,6 +32,8 @@ class RuleAction(Enum):
 
 
 class RuleSet:
+    """The rules of a fact source, which decide the facts that may be put into commands. Planning uses it to filter the values for a variable."""
+
     def __init__(self, rules):
         self.rules = rules
 
@@ -54,6 +56,12 @@ class RuleSet:
         return True
 
     async def _is_allowed_at(self, address, fact, rules):
+        """Go through the rules in order and return whether the last one that matches allows the fact; True if none matches.
+
+        :param address: the address to look at when the value of the fact is an address or a network, else None
+        :param fact: the fact, whose value is compared as text with the rules that have no network
+        :param rules: pairs of a rule and its network, or None in place of the network
+        """
         allowed = True
         for rule, network in rules:
             if network is None:
@@ -92,6 +100,7 @@ class RuleSet:
 
     @staticmethod
     async def _is_regex_rule_match(rule, fact):
+        """Return the match of the pattern in rule.match at the beginning of the fact's value as text, or None."""
         return re.match(rule.match, str(fact.value))
 
     def _addresses_of_rule(self, rule):

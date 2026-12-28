@@ -26,6 +26,8 @@ from app.utility.base_world import BaseWorld
 
 
 class ScheduleApiManager(OperationApiManager):
+    """Makes and changes the schedules for the API. A schedule starts an operation, so the checks of its task are those of OperationApiManager."""
+
     def __init__(self, services):
         super().__init__(services)
         self.services = services
@@ -34,6 +36,13 @@ class ScheduleApiManager(OperationApiManager):
         return super(OperationApiManager, self).find_and_update_object(ram_key, data, search)
 
     def update_object(self, obj: Any, data: dict):
+        """Change the time of a schedule, and the state, autonomous and obfuscator of its task. The rest of the task stays as it is.
+
+        :param obj: the stored Schedule
+        :param data: the new values by the name of the field; what is not given stays
+        :return: the stored schedule
+        :raises JsonHttpBadRequest: the obfuscator or the jitter of the task cannot be used
+        """
         task_data = data.get('task')
         if isinstance(task_data, dict):
             # Same rationale as OperationApiManager.update_object: the task's
@@ -56,6 +65,14 @@ class ScheduleApiManager(OperationApiManager):
         return super(OperationApiManager, self).create_object_from_schema(schema, data, access)
 
     async def validate_and_setup_task(self, data: dict, access: BaseWorld.Access, existing: Operation = None):
+        """Check the task of a schedule, and make the operation from it that the schedule starts later.
+
+        :param data: the task as a request gives it; what is missing gets its default
+        :param access: the access of the caller as {'access': (...)}; it decides which team the operation belongs to
+        :param existing: the task that the schedule has now, or None; its planner, adversary and fact source count also if they were deleted
+        :return: the Operation, which does not run yet
+        :raises JsonHttpBadRequest: there is no task, or one of its values cannot be used
+        """
         if data is None:
             raise JsonHttpBadRequest('A schedule needs a task: the operation that it starts')
         if data.get('state'):

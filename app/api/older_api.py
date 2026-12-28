@@ -38,6 +38,10 @@ PAGE_OF_PLUGIN = re.compile(r'/plugins?/([^/]+)')  # the older pages, and the pa
 
 
 def refuse() -> NoReturn:
+    """Answer that this address is gone, and name /api/v2 as what took its place.
+
+    :raises aiohttp.web.HTTPGone: always
+    """
     raise web.HTTPGone(content_type='application/json', text=json.dumps(GONE))
 
 
@@ -45,6 +49,8 @@ class OlderRequestSchema(ma.Schema):
     """The body of POST /api/rest. A list takes any field of its objects as a condition."""
 
     class Meta:
+        """Options for marshmallow: other fields are kept, because a list takes them as conditions."""
+
         unknown = ma.INCLUDE
 
     index = ma.fields.String(required=True)
@@ -56,16 +62,26 @@ class OlderApi(BaseApi):
     """Lets plugins that were written before version 5.4.0 read as before. Nothing here changes anything."""
 
     def __init__(self, services):
+        """Take the services that the reads of the older API need from services, a mapping of service name to service."""
         super().__init__(auth_svc=services.get('auth_svc'))
         self._data_svc, self._rest_svc = services.get('data_svc'), services.get('rest_svc')
         self._exfil_manager = ExfilApiManager(data_svc=self._data_svc, file_svc=services.get('file_svc'))
 
     def add_routes(self, app: web.Application):
+        """Register the addresses of the older API: one that reads, and those that are gone.
+
+        :param app: the root application of the server
+        """
         # The parameter begins right after the first slash, so that aiohttp asks the plugins before this.
         app.router.add_route(hdrs.METH_POST, '/{address:%s}' % older_interface.ADDRESS[1:], self.read)
         app.router.add_route(hdrs.METH_ANY, r'/{address:api/(?!v2$|docs$)[^/]+|%s}' % older_interface.DOWNLOAD[1:], self.refuse)
 
     async def refuse(self, request: web.Request):
+        """Answer that the address is gone. The log names the plugin whose page sent the request.
+
+        :param request: the request
+        :raises aiohttp.web.HTTPGone: always
+        """
         plugin = await self._find_plugin(request)
         if plugin and request.method in hdrs.METH_ALL:  # anybody can ask, so the log names only what there are few of
             known = request.path in (older_interface.ADDRESS, older_interface.DOWNLOAD)
@@ -73,6 +89,15 @@ class OlderApi(BaseApi):
         refuse()
 
     async def read(self, request: web.Request):
+        """Answer a request to POST /api/rest that reads: a list of objects, the result of a link, or the files that agents sent.
+
+        :param request: the request, its body in the form of OlderRequestSchema; `index` names what to read, the other fields choose from it
+        :return: json response, with only what the caller may access of the objects
+        :raises aiohttp.web.HTTPUnauthorized: the caller is not logged in
+        :raises aiohttp.web.HTTPUnprocessableEntity: a field is missing or has no valid value
+        :raises aiohttp.web.HTTPGone: `index` names nothing that can be read here
+        :raises JsonHttpBadRequest: a condition names a field that no object of the list has
+        """
         if not await self._auth_svc.is_request_authenticated(request):  # as in /api/v2: 401, and no way to the login page
             raise web.HTTPUnauthorized()
         try:
@@ -113,11 +138,13 @@ class OlderApi(BaseApi):
         return None
 
     def _describe_sender(self, request):
+        """Name the sender of a request for the log: the path of the page it came from, or else its User-Agent, each cut to 100 characters."""
         page = self._get_page(request)
         return 'The page %.100r' % page if page else 'A program (%.100r)' % request.headers.get(hdrs.USER_AGENT, '')
 
     @staticmethod
     def _get_page(request):
+        """Return the path of the page that sent the request, from its Referer header; empty if there is none or if it is not an address."""
         try:
             return urlsplit(request.headers.get(hdrs.REFERER, '')).path
         except ValueError:  # not an address

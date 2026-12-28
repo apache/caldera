@@ -55,6 +55,13 @@ MAX_PACKAGE_BYTES = 50 * 1024 * 1024
 
 
 def download(url):
+    """Fetch the package, with curl if Python cannot do it and curl is installed.
+
+    :param url: Address of the package
+    :return: Its bytes; Python stops one byte above MAX_PACKAGE_BYTES, which check_integrity refuses
+    :raises OSError: Python cannot fetch it and there is no curl
+    :raises subprocess.CalledProcessError: curl cannot fetch it either
+    """
     try:
         # PACKAGE_URL is a fixed https URL, so bandit's URL scheme check (B310) does not apply.
         with urllib.request.urlopen(url, timeout=120) as response:  # nosec B310
@@ -69,6 +76,12 @@ def download(url):
 
 
 def check_integrity(data, integrity=PACKAGE_INTEGRITY):
+    """Tell if data is the package that is expected: not too large, and with the right digest.
+
+    :param data: Bytes of the package
+    :param integrity: Algorithm and base64 digest, joined by a hyphen as the npm registry writes them
+    :return: True if both are right
+    """
     algorithm, _, expected = integrity.partition('-')
     actual = base64.b64encode(hashlib.new(algorithm, data).digest()).decode('ascii')
     return len(data) <= MAX_PACKAGE_BYTES and actual == expected
@@ -90,6 +103,11 @@ def read_package(data):
 
 
 def install(files, target):
+    """Write the fonts and their license to a folder, which is made if it is missing. Each file is replaced only when its new one is complete.
+
+    :param files: Content as bytes by file name, from read_package
+    :param target: Folder to write to
+    """
     os.makedirs(target, exist_ok=True)
     for name, content in sorted(files.items()):
         path = os.path.join(target, name)
@@ -99,10 +117,16 @@ def install(files, target):
 
 
 def missing_fonts(target):
+    """List the names in FONT_FILES that are no file in the folder target."""
     return [name for name in FONT_FILES if not os.path.isfile(os.path.join(target, name))]
 
 
 def main(argv=None):
+    """Install the fonts or, with --check, only report whether they are there.
+
+    :param argv: Arguments of the command line without the name of the program; None reads those of this process
+    :return: Exit code: 0 if the fonts are installed, 1 if some are missing or the package is refused
+    """
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--from-file', metavar='PKG',
                         help='use this copy of fontawesome-free-5.15.3.tgz instead of downloading it')

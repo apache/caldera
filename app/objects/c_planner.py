@@ -27,8 +27,11 @@ from app.objects.secondclass.c_fact import Fact, FactSchema
 
 
 class PlannerSchema(ma.Schema):
+    """A planner as JSON, as the API shows and takes it. A request cannot set its id and its module; PlannerLoadSchema reads these too."""
 
     class Meta:
+        """Fields that a request may not set, or that nobody knows, are ignored when a planner is loaded."""
+
         # A dump_only field (module, planner_id) present in a request body is
         # not a load error -- it's simply not writable. This matches
         # AdversarySchema / ObjectiveSchema, which apply the same tolerance
@@ -49,6 +52,7 @@ class PlannerSchema(ma.Schema):
 
     @ma.pre_load
     def fix_id(self, data, **_):
+        """Rename `planner_id` in data to `id`, the name that the field has as JSON. Returns data."""
         if isinstance(data, dict) and 'planner_id' in data:
             data['id'] = data.pop('planner_id')
         return data
@@ -74,6 +78,10 @@ class PlannerLoadSchema(PlannerSchema):
 
 
 class Planner(FirstClassObjectInterface, BaseObject):
+    """A way to choose the next steps of an operation: a Python module with the class LogicalPlanner, and the settings for it.
+
+    The data service stores it. Its name tells it from the others.
+    """
 
     schema = PlannerSchema()
     display_schema = PlannerSchema(exclude=['module', 'ignore_enforcement_modules'])
@@ -87,6 +95,19 @@ class Planner(FirstClassObjectInterface, BaseObject):
 
     def __init__(self, name='', planner_id='', module='', params=None, stopping_conditions=None, description=None,
                  ignore_enforcement_modules=(), allow_repeatable_abilities=False, plugin='', supports_steps=False):
+        """Create a planner: the entry that users choose for an operation, and that names the module with the logic.
+
+        :param name: name that users see; the planner is stored under it
+        :param planner_id: ID of the planner; without one it gets a random UUID
+        :param module: dotted name of the Python module that has the LogicalPlanner class
+        :param params: arguments for the LogicalPlanner, by name
+        :param stopping_conditions: facts, or mappings of trait to value, that stop the planning once all of them are found
+        :param description: text that users see
+        :param ignore_enforcement_modules: names of the requirement modules that are not applied with this planner
+        :param allow_repeatable_abilities: setting from the file of the planner; it is stored and shown
+        :param plugin: name of the plugin that it comes from
+        :param supports_steps: whether it can run profiles that have steps with their own values
+        """
         super().__init__()
         self.name = name
         self.planner_id = planner_id if planner_id else str(uuid.uuid4())
@@ -100,6 +121,11 @@ class Planner(FirstClassObjectInterface, BaseObject):
         self.supports_steps = supports_steps
 
     def store(self, ram):
+        """Add this planner to the stored ones, or pass its settings on to the stored one with the same name, which keeps its id and module.
+
+        :param ram: the stored objects of the server, as lists by kind
+        :return: the stored planner
+        """
         existing = self.retrieve(ram['planners'], self.unique)
         if not existing:
             ram['planners'].append(self)

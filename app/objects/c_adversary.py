@@ -35,20 +35,28 @@ Step = namedtuple('Step', 'step_id ability_id values position group', defaults=(
 
 
 class StepValueSchema(ma.Schema):
+    """A value that a profile sets for one of its steps: the name of a trait, and what its variable in the command is replaced with."""
 
     trait = ma.fields.String(required=True, validate=ma.validate.Length(min=1))
     value = ma.fields.Raw(required=True)
 
     @ma.post_load
     def value_to_text(self, data, **_):
+        """After loading, make a text of the value in data, for example of a number.
+
+        :raises marshmallow.ValidationError: the value is a list or an object
+        """
         if isinstance(data['value'], (dict, list)):
             raise ma.ValidationError('A value must be a text or a number.', 'value')
         return dict(data, value=str(data['value']))
 
 
 class StepMetadataSchema(ma.Schema):
+    """What a step of a profile can have besides its ability: an id, a group, and values of its own for each platform."""
 
     class Meta:
+        """Options for marshmallow: fields that this schema does not know are kept."""
+
         unknown = ma.INCLUDE
 
     step_id = ma.fields.String(validate=ma.validate.Length(min=1))
@@ -57,6 +65,12 @@ class StepMetadataSchema(ma.Schema):
 
     @ma.post_load
     def check_executor_facts(self, data, **_):
+        """After loading, write the platforms in executor_facts in lower case and check them.
+
+        :param data: the loaded metadata of a step, changed in place
+        :return: the same data
+        :raises marshmallow.ValidationError: a platform is unknown, or a platform or trait is there twice
+        """
         if 'executor_facts' in data:
             by_platform = {}
             for name, values in data['executor_facts'].items():
@@ -73,8 +87,11 @@ class StepMetadataSchema(ma.Schema):
 
 
 class StepSchema(ma.Schema):
+    """A step of a profile that is written as an object: the id of its ability, and metadata. StepField loads each such step with it."""
 
     class Meta:
+        """Options for marshmallow: fields that this schema does not know are kept."""
+
         unknown = ma.INCLUDE
 
     ability_id = ma.fields.String(required=True, validate=ma.validate.Length(min=1))
@@ -88,6 +105,15 @@ class StepField(ma.fields.Raw):
     """A profile step: an ability id, or an object with an ability id and the values of this step."""
 
     def _deserialize(self, value, attr, data, **kwargs):
+        """Read one step of a profile from a request or a file.
+
+        :param value: an ability id, or a dictionary with an ability id and the values of the step, which is not changed
+        :param attr: name of the field, from marshmallow
+        :param data: the whole input, from marshmallow
+        :param kwargs: other arguments from marshmallow
+        :return: the id as text, or a checked copy of the dictionary
+        :raises ValidationError: the step has a wrong value, too many levels, or something that JSON cannot hold
+        """
         if not isinstance(value, dict):
             return ma.fields.String().deserialize(value, attr, data, **kwargs)
         check_depth(value)
@@ -100,6 +126,7 @@ class StepField(ma.fields.Raw):
 
 
 class AdversarySchema(ma.Schema):
+    """The fields of an adversary profile, in its file and in requests; loading them makes an Adversary. A profile with `phases` gets one list of steps."""
 
     class Meta:
         unknown = ma.EXCLUDE
@@ -117,6 +144,7 @@ class AdversarySchema(ma.Schema):
 
     @ma.pre_load
     def fix_id(self, adversary, **_):
+        """Before loading, rename the field `id` of adversary, as files have it, to adversary_id."""
         if isinstance(adversary, dict) and 'id' in adversary:
             adversary['adversary_id'] = adversary.pop('id')
         return adversary
@@ -144,6 +172,7 @@ class AdversarySchema(ma.Schema):
 
     @ma.pre_load
     def remove_properties(self, data, **_):
+        """Before loading, take has_repeatable_abilities out of data, because the server works it out."""
         if isinstance(data, dict):
             data.pop('has_repeatable_abilities', None)
         return data
@@ -157,6 +186,11 @@ class AdversarySchema(ma.Schema):
 
     @ma.validates('atomic_ordering')
     def validate_step_ids(self, steps, **_):
+        """Check that no step id is used twice in a profile.
+
+        :param steps: the loaded steps, each an ability id or an object
+        :raises marshmallow.ValidationError: names the ids that are used more than once
+        """
         step_ids = [step['metadata']['step_id'] for step in steps
                     if isinstance(step, dict) and 'step_id' in step.get('metadata', {})]
         repeated = sorted(step_id for step_id, count in Counter(step_ids).items() if count > 1)
@@ -169,6 +203,10 @@ class AdversarySchema(ma.Schema):
 
 
 class Adversary(FirstClassObjectInterface, BaseObject):
+    """An adversary profile: the steps, in order, from which a planner takes the commands of an operation, and the objective that it works towards.
+
+    A step is an ability id, or a dictionary that also has metadata, such as values for this step only.
+    """
 
     schema = AdversarySchema()
 
@@ -194,6 +232,7 @@ class Adversary(FirstClassObjectInterface, BaseObject):
 
     @property
     def has_step_objects(self) -> bool:
+        """True if a step is a dictionary with its own metadata, not only an ability id. A planner has to support such steps."""
         return any(isinstance(step, dict) for step in self.atomic_ordering)
 
     @property
@@ -245,6 +284,12 @@ class Adversary(FirstClassObjectInterface, BaseObject):
         return existing
 
     def verify(self, log, abilities, objectives):
+        """Log each ability and the objective that this profile names but that does not exist. Set the default objective if it has none, and has_repeatable_abilities.
+
+        :param log: logger for the warnings
+        :param abilities: all stored abilities
+        :param objectives: all stored objectives
+        """
         for ability_id in self.ability_ids:
             if not next((ability for ability in abilities if ability.ability_id == ability_id), None):
                 log.warning('Ability referenced in adversary %s but not found: %s', self.adversary_id, ability_id)
@@ -258,10 +303,12 @@ class Adversary(FirstClassObjectInterface, BaseObject):
         self.has_repeatable_abilities = self.check_repeatable_abilities(abilities)
 
     def has_ability(self, ability):
+        """Whether a step of the profile uses the ability with this id; `ability` is the id, not an Ability."""
         return ability in self.ability_ids
 
     async def which_plugin(self):
         return self.plugin
 
     def check_repeatable_abilities(self, ability_list):
+        """Whether a step of the profile uses a repeatable ability. The abilities are looked up by their ids in ability_list, a list of Ability objects."""
         return any(ab.repeatable for ab_id in self.ability_ids for ab in ability_list if ab.ability_id == ab_id)

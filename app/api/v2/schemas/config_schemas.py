@@ -25,6 +25,8 @@ class ConfigUpdateSchema(ma.Schema):
 
 
 class AgentConfigUpdateSchema(ma.Schema):
+    """The settings for agents that a request can change: times in seconds, names, and lists of ability ids. `deployments` is only shown."""
+
     sleep_min = fields.Integer()
     sleep_max = fields.Integer()
     watchdog = fields.Integer()

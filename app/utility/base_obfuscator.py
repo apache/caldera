@@ -26,6 +26,10 @@ class CannotObfuscateError(Exception):
 
 
 class BaseObfuscator(BaseWorld):
+    """Base of the obfuscators, which rewrite the command of a link before its agent gets it.
+
+    A subclass has a method for each shell, and the property `supported_platforms` that lists the shells of each platform.
+    """
 
     def __init__(self, agent):
         self.agent = agent

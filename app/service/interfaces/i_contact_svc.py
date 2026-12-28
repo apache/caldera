@@ -19,6 +19,7 @@ import abc
 
 
 class ContactServiceInterface(abc.ABC):
+    """What the contact service offers: it starts contacts and tunnels, and handles the beacons that contacts receive. ContactService implements it."""
 
     @abc.abstractmethod
     def register_contact(self, contact):

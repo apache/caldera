@@ -20,11 +20,20 @@ from app.api.v2.responses import JsonHttpNotFound
 
 
 class ContactApiManager(BaseApiManager):
+    """Does the work behind the requests for contacts: which contacts agents have used, and the beacons that they made."""
+
     def __init__(self, data_svc, file_svc, contact_svc):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self.contact_svc = contact_svc
 
     def get_contact_report(self, contact: str, access: dict):
+        """Get the beacons that agents made over a contact, as far as the caller may access these agents.
+
+        :param contact: name of the contact, in capitals or not
+        :param access: access values of the caller under 'access'
+        :return: list of dictionaries, one for each beacon
+        :raises JsonHttpNotFound: no agent has used a contact with this name
+        """
         contact = contact.upper()
         if contact in self.contact_svc.report:
             return self.contact_svc.get_report(contact, access)

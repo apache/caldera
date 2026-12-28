@@ -19,6 +19,10 @@ import abc
 
 
 class PlanningServiceInterface(abc.ABC):
+    """What the planning service offers to operations and to the API: it makes the links of a profile, those for clean-up, and says why there is none.
+
+    PlanningService implements it.
+    """
 
     @abc.abstractmethod
     def get_links(self, operation, buckets, agent, trim):

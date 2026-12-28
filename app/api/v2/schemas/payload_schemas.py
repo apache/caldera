@@ -19,6 +19,8 @@ from marshmallow import fields, schema
 
 
 class PayloadQuerySchema(schema.Schema):
+    """The query of GET /api/v2/payloads: whether to sort, to leave out plugins and to show paths, and a text that the names must have in them."""
+
     sort = fields.Boolean(required=False, load_default=False)
     exclude_plugins = fields.Boolean(required=False, load_default=False)
     add_path = fields.Boolean(required=False, load_default=False)

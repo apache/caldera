@@ -22,6 +22,8 @@ from app.objects.c_plugin import Plugin
 
 
 class CalderaInfoSchema(schema.Schema):
+    """The answer of `/api/v2/health`: name and version of the server, the access of the caller and the plugins that are loaded."""
+
     application = fields.String()
     version = fields.String()
     access = fields.String()

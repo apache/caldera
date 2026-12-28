@@ -45,6 +45,7 @@ class PluginChangeError(Exception):
     """A plugin was not changed as asked. `details` is for the red user who asked."""
 
     def __init__(self, message, **details):
+        """Take the message for the log and the user, and as details what else the answer has, such as `plugin` or `reasons`."""
         super().__init__(message)
         self.details = details
 
@@ -81,6 +82,10 @@ class PluginService(PluginServiceInterface, BaseService):
     SHUTDOWN_WAIT = 5  # Docker gives a container 10 seconds to stop, and the state has to be saved in that time
 
     def __init__(self, config_path: str = None):
+        """Start without a running change. Create this service after the others of core, because it takes all that exist now for core services.
+
+        :param config_path: settings file that keeps the list of enabled plugins
+        """
         self.log = self.add_service('plugin_svc', self)
         self._config_path = config_path
         self._named_at_start = frozenset(self.get_config('plugins') or ())  # what the settings file asked for
@@ -92,17 +97,40 @@ class PluginService(PluginServiceInterface, BaseService):
         self._saved = True  # False while the settings file does not hold the choices made
 
     async def switch(self, plugin: Plugin, enabled: bool) -> dict:
+        """Turn a plugin on or off while the server runs, and save the choice for the next start. PluginServiceInterface says what a plugin has to do for this.
+
+        :param plugin: the Plugin
+        :param enabled: True to turn it on, False to turn it off
+        :return: dictionary with `saved`, `reasons` why a restart is needed or a file was not loaded, and `not_loaded` if objects were left out
+        :raises PluginChangeRefused: nothing was changed
+        :raises PluginChangeFailed: the change was tried and undone as far as possible
+        """
         not_loaded = await self._one_at_a_time(plugin, functools.partial(self._switch, plugin, enabled))
         return self._result(plugin, not_loaded, plugin.broken_files if enabled else ())
 
     async def reload(self, plugin: Plugin) -> dict:
+        """Turn a plugin off and on again with the code that is on disk now.
+
+        :param plugin: the Plugin
+        :return: dictionary as from switch()
+        :raises PluginChangeRefused: nothing was changed
+        :raises PluginChangeFailed: the change was tried and undone as far as possible
+        """
         not_loaded = await self._one_at_a_time(plugin, functools.partial(self._reload, plugin))
         return self._result(plugin, not_loaded, plugin.broken_files)
 
     def _result(self, plugin, not_loaded, broken_files):
+        """Put together what a user is told after a change of a plugin.
+
+        :param plugin: Plugin that was changed
+        :param not_loaded: names of its objects that core did not take, or None
+        :param broken_files: its files that could not be loaded, with the reasons
+        :return: mapping with `saved` (the settings file has the choice), `reasons` (what is open), and `not_loaded` if there is something
+        """
         return dict(saved=self._saved, reasons=[*self._restart_reasons(plugin), *broken_files], **(dict(not_loaded=not_loaded) if not_loaded else {}))
 
     async def close(self) -> None:
+        """Refuse further changes, and wait up to SHUTDOWN_WAIT seconds for one that is running. The app service calls this when the server stops."""
         self._closing = True
         try:
             await asyncio.wait_for(self._lock.acquire(), self.SHUTDOWN_WAIT)
@@ -110,6 +138,15 @@ class PluginService(PluginServiceInterface, BaseService):
             self.log.warning('Shutting down while plugin=%s is still changing', self._changing and self._changing.name)
 
     async def _one_at_a_time(self, plugin, change):
+        """Run a change of a plugin, unless another one is running. It goes on to its end even if the caller is cancelled.
+
+        :param plugin: Plugin to change; it is marked as changing meanwhile
+        :param change: coroutine function without arguments that does the change
+        :return: what change returns
+        :raises PluginChangeRefused: the server is stopping, another change is running, or the plugin is still starting
+        :raises PluginChangeFailed: the change stopped half-way because of an error
+        :raises PluginChangeError: change itself has raised it
+        """
         if self._closing:
             raise PluginChangeRefused('Caldera is shutting down', plugin=plugin.name)
         if self._lock.locked():
@@ -121,6 +158,7 @@ class PluginService(PluginServiceInterface, BaseService):
         self._changing, plugin.changing = plugin, True
 
         async def run():
+            """Run the change and free the lock at the end. An error that is no PluginChangeError marks the plugin as needing a restart."""
             try:
                 return await change()
             except PluginChangeError:
@@ -137,6 +175,14 @@ class PluginService(PluginServiceInterface, BaseService):
         return await asyncio.shield(task)
 
     async def _switch(self, plugin, enabled):
+        """Turn a plugin on or off now if it can do that while the server runs, and save the choice for the next start either way.
+
+        :param plugin: Plugin to switch
+        :param enabled: True to turn it on, False to turn it off
+        :return: names of its objects that core did not take; None if it was not turned on now
+        :raises PluginChangeRefused: a rule or something that uses the plugin does not allow it; nothing has changed
+        :raises PluginChangeFailed: the plugin did not start; the choice is not saved
+        """
         if enabled:
             self._refuse_for(self._needs_someone_at_the_server(plugin), 'The plugin cannot be turned on from a web page')
         else:
@@ -152,6 +198,13 @@ class PluginService(PluginServiceInterface, BaseService):
         return not_loaded
 
     async def _reload(self, plugin):
+        """Stop a plugin and start it with the code that is on disk now. If that does not start, the old code runs again.
+
+        :param plugin: Plugin to reload
+        :return: names of its objects that core did not take; None if stopping it left something behind, so that it was not started
+        :raises PluginChangeRefused: the plugin cannot be reloaded now; nothing has changed
+        :raises PluginChangeFailed: the new code did not start; the message says if the old code runs again
+        """
         if not plugin.enabled:
             self._refuse_for(['it is not on'], 'The plugin cannot be reloaded')
         if 'reload' not in plugin.live:
@@ -217,6 +270,10 @@ class PluginService(PluginServiceInterface, BaseService):
         application = web.Application()
 
         async def enable(services):
+            """Import hook.py of the plugin and run its enable hook with services, all services by name.
+
+            :raises PluginChangeFailed: hook.py lacks a description or address, or does not say that the plugin can be turned on while the server runs
+            """
             if 'plugins.%s.hook' % plugin.name not in sys.modules and 'on' not in self._supports_on_disk(plugin):
                 raise PluginChangeFailed('its code on disk was replaced and does not say any more that it can be turned on '
                                          'while Caldera runs')  # what ran before may have taken a minute to end
@@ -230,6 +287,11 @@ class PluginService(PluginServiceInterface, BaseService):
                 await name_uses(plugin.name)
 
         async def run(hook):
+            """Run a hook of the plugin and check what it did.
+
+            :param hook: coroutine function that takes all services by name
+            :raises PluginChangeFailed: the plugin has noted an error, or it replaced a service, special payload or packer that was there before
+            """
             await self._run_hook(hook, application)
             if plugin.error:
                 raise PluginChangeFailed(plugin.error)
@@ -300,6 +362,12 @@ class PluginService(PluginServiceInterface, BaseService):
         return leftovers
 
     async def _run_hook(self, hook, application):
+        """Run a hook of a plugin with a time limit of HOOK_LIMIT seconds. An error of the hook goes on to the caller.
+
+        :param hook: coroutine function that takes all services by name
+        :param application: web.Application that gets the routes the hook adds
+        :raises TimeLimitExceeded: the hook did not end in time
+        """
         run = functools.partial(self.get_service('app_svc').run_plugin_hook, hook, application)
         await run_with_limit(run, self.HOOK_LIMIT, self.GRACE)
 
@@ -319,10 +387,12 @@ class PluginService(PluginServiceInterface, BaseService):
 
     @staticmethod
     def _owners(entry):
+        """Return the names of the plugins whose code an entry of a list in core uses; None is among them for code of core."""
         # An obfuscator names its code in `module`, a handler of the websocket contact holds it in `callback`
         return {plugin_of(entry), plugin_of(getattr(entry, 'module', None)), plugin_of(getattr(entry, 'callback', None))}
 
     def _remove_services(self, plugin):
+        """Take the services that the plugin has registered out of the services of the server."""
         for name in [n for n, service in self.get_services().items() if plugin_of(service) == plugin.name]:
             self.remove_service(name)
 
@@ -341,6 +411,11 @@ class PluginService(PluginServiceInterface, BaseService):
         return len(set().union(*self._tasks_of(plugin)))  # looked up again, because a task that ends may start another one
 
     def _tasks_of(self, plugin):
+        """Find the running tasks that are in code of the plugin.
+
+        :param plugin: Plugin to look for
+        :return: two sets: tasks that the plugin's own code began, and tasks of core or a library that are in its code now
+        """
         its_own, inside = set(), set()
         for task in asyncio.all_tasks() - {asyncio.current_task()}:
             modules = self._modules_running(task)
@@ -393,10 +468,12 @@ class PluginService(PluginServiceInterface, BaseService):
 
     @staticmethod
     def _refuse_for(reasons, message):
+        """Raise PluginChangeRefused with the message and the reasons if there are any reasons; else do nothing."""
         if reasons:
             raise PluginChangeRefused(message, reasons=list(reasons))
 
     def _must_stay_on(self, plugin):
+        """Return the reasons why the plugin may not be turned off or reloaded: it is the web interface, or logins need it. None if there are none."""
         if plugin.name == 'magma':
             return ['it is the web interface itself']
         if plugin_of(self.get_config('auth.login.handler.module')) == plugin.name:
@@ -440,16 +517,20 @@ class PluginService(PluginServiceInterface, BaseService):
         serves = self._payloads_of(plugin)
 
         def add(reason, *named):
+            """File the reason why the plugin is in use, but only as something unseen if a red user may not see one of the named objects."""
             (reasons if self._red_may_see(*named) else unseen).add(reason)
 
         def runs_its_code(ability):
+            """True if the ability comes from the plugin, or if the code of the plugin checks its requirements or parses its output."""
             return name in {ability.plugin, *(plugin_of(r.module) for r in ability.requirements or ()),
                             *(plugin_of(p.module) for e in ability.executors for p in e.parsers or ())}
 
         def needs(ability):
+            """True if the ability runs code of the plugin or uses one of its payloads. False for None, an ability that does not exist."""
             return ability is not None and (runs_its_code(ability) or any(serves(p) for e in ability.executors for p in e.payloads))
 
         def waits(link):
+            """True if the command of the link has not finished and was not discarded or held back."""
             return not link.finish and not link.can_ignore()
 
         def is_over(operation):
@@ -460,6 +541,12 @@ class PluginService(PluginServiceInterface, BaseService):
                 frame.f_locals.get('self') is operation for task in asyncio.all_tasks() for frame in self._frames_of(task))
 
         def check_links(links, label, *named):
+            """Add a reason for each link of links that still waits and needs the plugin.
+
+            :param links: links of an operation or an agent
+            :param label: words that name this operation or agent in the reason
+            :param named: objects that the reason tells about, see add()
+            """
             for link in links:
                 ability, payloads = link.ability, link.executor.payloads if link.executor else ()  # a stored link may lack both
                 if waits(link) and (needs(ability) or any(map(serves, payloads))):
@@ -467,6 +554,12 @@ class PluginService(PluginServiceInterface, BaseService):
                         abilities.get(ability.ability_id if ability else None))
 
         def check(operation, label, *named):
+            """Add a reason for each part of an operation that needs the plugin: planner, obfuscator, abilities, objective and waiting links.
+
+            :param operation: Operation that is not over, or the one that a schedule starts
+            :param label: words that name the operation or schedule in the reason
+            :param named: objects that the reason tells about, see add()
+            """
             planner = operation.planner
             if planner and name in (planner.plugin, plugin_of(planner.module)):
                 add('%s: planner "%s"' % (label, planner.name), *named, planner)
@@ -516,12 +609,14 @@ class PluginService(PluginServiceInterface, BaseService):
         packers = {key for key, packer in file_svc.packers.items() if plugin_of(packer) == name}
 
         def entries(config):
+            """Return the (name, ID) pairs of the payloads that have an ID in the payload settings config."""
             return [(key, entry['id']) for section in ('standard_payloads', 'special_payloads')
                     for key, entry in (config.get(section) or {}).items() if isinstance(entry, dict) and entry.get('id')]
         known = entries(self.get_config(name='payloads') or {})
         own_ids = {number for _, number in entries(self.get_service('data_svc')._plugin_payloads.get(name, {}))}
 
         def serves(payload):
+            """True if a payload would come from the plugin. payload is a file name or a payload ID, with or without `packer:` before it."""
             packer, _, payload = str(payload).rpartition(':')
             names = {payload, *(key for key, number in known if number == payload)}
             return (packer in packers or payload in own_ids or bool(endings) and payload.endswith(endings)
@@ -529,6 +624,7 @@ class PluginService(PluginServiceInterface, BaseService):
         return serves
 
     def _replaced_core_services(self, plugin):
+        """Return a reason for each service of core that a service of the plugin has replaced."""
         return ['it replaced the core service "%s"' % name for name in self._core_services
                 if plugin_of(self.get_service(name)) == plugin.name]
 
@@ -537,13 +633,21 @@ class PluginService(PluginServiceInterface, BaseService):
         data_svc, found = self.get_service('data_svc'), set()
 
         def stays(kind, obj):  # false for what _detach() takes out of the saved state
+            """False for what _detach() takes out of the saved state: objects of the plugin, and its data encoders.
+
+            :param kind: name of the list in data_svc.ram that has the object
+            :param obj: object to check
+            """
             return getattr(obj, 'plugin', None) != plugin.name and (kind != 'data_encoders' or plugin_of(obj) != plugin.name)
 
         saved = [[obj for obj in objects if stays(kind, obj)] for kind, objects in data_svc.ram.items() if kind not in data_svc.NOT_SAVED]
         saved.append(vars(self.get_service('knowledge_svc')))
 
         class Finder(pickle.Pickler):
+            """Pickler that adds to `found` each class and function of the plugin that the pickled objects refer to."""
+
             def reducer_override(self, obj):
+                """Note obj if it is a class or function of the plugin. pickle calls this for objects; the answer lets it go on as usual."""
                 if (inspect.isclass(obj) or inspect.isfunction(obj)) and plugin_of(obj) == plugin.name:
                     found.add(obj.__qualname__)
                 return NotImplemented
@@ -557,10 +661,16 @@ class PluginService(PluginServiceInterface, BaseService):
 
     @staticmethod
     def _source_files(plugin):
+        """Return the paths of the Python files of the plugin: those directly in its folder and all below its app folder."""
         return [*glob.iglob('plugins/%s/*.py' % plugin.name), *glob.iglob('plugins/%s/app/**/*.py' % plugin.name, recursive=True)]
 
     @staticmethod
     def _syntax_errors(paths):
+        """Compile files without running them.
+
+        :param paths: Python files to check
+        :return: a text for each file that has an error or cannot be read, with its path and the reason
+        """
         errors = []
         for path in paths:
             try:
@@ -588,6 +698,11 @@ class PluginService(PluginServiceInterface, BaseService):
         return old
 
     def _put_modules(self, plugin, old):
+        """Bring back the modules that _take_modules() has removed, in place of what was imported since then.
+
+        :param plugin: Plugin whose modules they are; it reads its description, address and access from them again
+        :param old: modules by name, as _take_modules() has returned them
+        """
         package = 'plugins.%s' % plugin.name
         for name in [n for n in list(sys.modules) if n == package or n.startswith(package + '.')]:
             del sys.modules[name]
@@ -597,6 +712,12 @@ class PluginService(PluginServiceInterface, BaseService):
             plugin.load_plugin()
 
     def _why_not_live(self, plugin, change):
+        """Say why a plugin cannot be changed while the server runs.
+
+        :param plugin: Plugin that somebody wants to change
+        :param change: the change as a word for the text: `turned on`, `turned off` or `reloaded`
+        :return: one reason: something is left behind, the setting forbids it, or the plugin does not say that it can
+        """
         if plugin.leftovers:
             return 'an earlier change left something behind: %s' % '; '.join(plugin.leftovers)
         if self.get_config('plugins.live.enabled') not in (None, True):
@@ -604,6 +725,7 @@ class PluginService(PluginServiceInterface, BaseService):
         return 'the plugin does not say that it can be %s while Caldera runs' % change
 
     def _restart_reasons(self, plugin):
+        """Return the reasons why the plugin needs a restart of the server; an empty list if it does not."""
         if plugin.leftovers:
             return list(plugin.leftovers)
         if plugin.state == 'needs_restart':
@@ -611,6 +733,10 @@ class PluginService(PluginServiceInterface, BaseService):
         return []
 
     def _save_choice(self, plugin, enabled):
+        """Note in the settings whether the plugin is enabled at the next start, and write the list of plugins to the settings file.
+
+        If the file cannot be written, the log says so, and the next choice tries it again.
+        """
         names = list(self.get_config('plugins') or ())
         if plugin.enabled_next_start != enabled:
             names = [name for name in names if name != plugin.name] + ([plugin.name] if enabled else [])

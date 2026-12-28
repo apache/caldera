@@ -105,6 +105,8 @@ class ConfigNotFound(Exception):
 
 
 class ConfigApiManager(BaseApiManager):
+    """Shows and changes the settings of the server for the routes below /api/v2/config. Secrets are never shown, and only the settings in CHANGEABLE_CONFIG_PROPS can change."""
+
     def __init__(self, data_svc, file_svc, config_interface=None):
         super().__init__(data_svc=data_svc, file_svc=file_svc)
         self._config_interface = config_interface or BaseWorld
@@ -118,6 +120,13 @@ class ConfigApiManager(BaseApiManager):
         return filter_sensitive_props(config)
 
     def update_main_config(self, prop, value):
+        """Give one setting of the main configuration a new value.
+
+        :param prop: name of the setting
+        :param value: the new value as text; it is checked and stored in the type that the setting has
+        :raises ConfigUpdateNotAllowed: the setting cannot be changed here, or the configuration does not have it
+        :raises DataValidationError: the name is empty, or the setting cannot have this value
+        """
         validation.check_not_empty_string(prop, name='prop')
 
         if prop in CHANGEABLE_CONFIG_PROPS and prop in self._config_interface.get_config(name='main'):
@@ -143,7 +152,14 @@ class ConfigApiManager(BaseApiManager):
         return checked
 
     def _check_port_is_free(self, prop, value):
+        """Refuse a port that another listener of the server has in the main configuration. TCP and UDP are looked at apart.
+
+        :param prop: Setting that is about to change; one that is not in LISTENING_CONFIG_PROPS always passes
+        :param value: Its checked new value, a port or an address that ends with one
+        :raises DataValidationError: another setting of the same protocol has this port
+        """
         def port_of(address):
+            """Get the port as text from an address such as '0.0.0.0:7010', or from a port alone."""
             return str(address).rpartition(':')[2]
 
         for listening in LISTENING_CONFIG_PROPS:
@@ -167,6 +183,13 @@ class ConfigApiManager(BaseApiManager):
                                       name=prop, value=value)
 
     def _check_name(self, ram_key, value, prop):
+        """Check that value is the name of a stored object, for a setting that refers to one.
+
+        :param ram_key: Kind of object, such as 'planners'
+        :param value: Name to look for
+        :param prop: Setting that the error names
+        :raises DataValidationError: no object of this kind has the name
+        """
         if not self.find_object(ram_key, dict(name=value)):
             raise DataValidationError(message=f'Value must be the name of one of the {ram_key}', name=prop, value=value)
 

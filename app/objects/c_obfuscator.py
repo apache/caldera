@@ -36,6 +36,8 @@ class ObfuscatorSchema(ma.Schema):
 
 
 class Obfuscator(FirstClassObjectInterface, BaseObject):
+    """An entry in the list of obfuscators: its name, its description and the module that changes commands. An operation names the one to use."""
+
     schema = ObfuscatorSchema()
     display_schema = ObfuscatorSchema(exclude=['module'])
 
@@ -57,6 +59,11 @@ class Obfuscator(FirstClassObjectInterface, BaseObject):
         return existing
 
     def load(self, agent):
+        """Import the module of this obfuscator and make its Obfuscation for an agent. What goes wrong is logged and raised again.
+
+        :param agent: the agent that gets the commands
+        :return: the Obfuscation object of the module
+        """
         try:
             mod = import_module(self.module)
             return mod.Obfuscation(agent)

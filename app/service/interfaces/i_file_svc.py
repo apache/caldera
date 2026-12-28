@@ -23,6 +23,7 @@ from app.objects.c_operation import Operation
 
 
 class FileServiceInterface(abc.ABC):
+    """What the file service has to offer to core and plugins; FileSvc implements it."""
 
     @abc.abstractmethod
     def get_file(self, headers):

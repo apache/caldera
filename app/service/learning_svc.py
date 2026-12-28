@@ -28,6 +28,10 @@ from app.utility.base_service import BaseService
 
 
 class LearningService(LearningServiceInterface, BaseService):
+    """The service that finds facts in the output of commands that have no parser of their own. Its parsers are those in app/learning.
+
+    Its model holds the variables that stand together in a command of an ability; facts for two of them are stored as a relationship.
+    """
 
     def __init__(self):
         self.log = self.add_service('learning_svc', self)
@@ -54,6 +58,14 @@ class LearningService(LearningServiceInterface, BaseService):
         self.model = set(self.model)
 
     async def learn(self, facts, link, blob, operation=None):
+        """Look for facts in the output of a command and store them with its link. What the command had used as facts gets a higher score for each fact found.
+
+        :param facts: the facts that the operation or the agent knows
+        :param link: the link that ran the command
+        :param blob: the output as base64 text
+        :param operation: the operation of the link, None if the agent got the command without one
+        :raises UnicodeDecodeError: the output is not UTF-8
+        """
         decoded_blob = b64decode(blob).decode('utf-8')
 
         found_facts = []
@@ -67,6 +79,13 @@ class LearningService(LearningServiceInterface, BaseService):
         await self._store_results(link, found_facts, operation)
 
     async def _store_results(self, link, facts, operation=None):
+        """Save what the parsers found in the output of a link. Two facts with different traits that a command of some ability uses together are
+        saved as a relationship with the edge 'has', the others as single facts with score 1.
+
+        :param link: link that had the output; it gets the facts and relationships
+        :param facts: list of the facts found
+        :param operation: operation of the link, None if the agent got the link directly
+        """
         facts_covered = []
         for relationship in sorted(self.model, key=sorted):  # in the same order after each start: what it finds is saved
             matches = []

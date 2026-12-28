@@ -68,6 +68,7 @@ class BaseWorld:
 
     @staticmethod
     def clear_config():
+        """Forget all settings that apply_config() has set, and which of them the log has named as not usable. Tests start and end with it."""
         BaseWorld._app_configuration = {}
         BaseWorld._unusable_settings = {}
 
@@ -85,6 +86,7 @@ class BaseWorld:
         lowest, shipped = SECONDS[prop]
 
         def convert(value):
+            """Return value as a whole number of seconds, or None if it is below the lowest one allowed or is true or false."""
             seconds = int(value)
             float(seconds)  # the clock of the event loop needs one
             return None if isinstance(value, bool) or seconds < lowest else seconds  # YAML takes a word such as off for a bool
@@ -187,6 +189,7 @@ class BaseWorld:
 
     @staticmethod
     def is_uuid4(s):
+        """True if the whole text s has the form of a UUID in small letters. Which version of UUID it is does not matter."""
         if BaseWorld.re_base64.fullmatch(s):
             return True
         return False
@@ -238,8 +241,12 @@ class BaseWorld:
 
 
 class AccessSchema(ma.Schema):
+    """The access of an object as JSON, by the name of a value of BaseWorld.Access: APP, RED, BLUE or HIDDEN. An ability can have one."""
+
     access = ma.fields.Enum(BaseWorld.Access)
 
 
 class PrivilegesSchema(ma.Schema):
+    """The rights of a process as JSON, by the name of a value of BaseWorld.Privileges: User or Elevated."""
+
     privilege = ma.fields.Enum(BaseWorld.Privileges)

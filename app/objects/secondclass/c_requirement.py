@@ -22,12 +22,19 @@ from app.utility.depth_limit import check_depth
 
 
 class RequirementSchema(ma.Schema):
+    """The form of a requirement of an ability: the module that decides whether a command may run, and what it compares (relationship_match)."""
 
     module = ma.fields.String(required=True)
     relationship_match = ma.fields.List(ma.fields.Dict(validate=check_depth), required=True)
 
     @ma.post_load()
     def build_requirement(self, data, **kwargs):
+        """Make a Requirement from checked data; marshmallow calls it at the end of a load.
+
+        :param data: the loaded fields
+        :param kwargs: 'partial' from the load; if it is True, the data may lack fields and is only checked
+        :return: the Requirement, or None for partial data
+        """
         return None if kwargs.get('partial') is True else Requirement(**data)
 
 

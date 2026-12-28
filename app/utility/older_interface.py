@@ -93,6 +93,7 @@ class Use(NamedTuple):
     index: Optional[str] = None
 
     def __str__(self):
+        """The place as the log shows it, with file and line."""
         return '%s, line %d' % (self.file, self.line)
 
 
@@ -104,8 +105,15 @@ def names_callers(service: type) -> type:
 
 
 def _name_callers(function: Callable, instead: str) -> Callable:
+    """Wrap a function of the rest service so that the log names each place that calls it, once.
+
+    :param function: Function or coroutine function to wrap
+    :param instead: What the log says to use in its place
+    :return: Function that passes everything on to the wrapped one and returns what that returns
+    """
     @functools.wraps(function)
     def call(*args, **kwargs):  # not a coroutine: one that becomes a task does not know any more who made it
+        """Name the caller in the log if it is new, then call the wrapped function with the same args and kwargs."""
         module, file, line = _find_caller(sys._getframe(1))
         if _take_note(function.__name__, file, line):
             who = 'The plugin %s' % module.split('.')[1] if module.startswith('plugins.') else 'Something that is no plugin'
@@ -159,6 +167,11 @@ def find_uses(plugin: str) -> list[Use]:
 
 
 def _find_uses_in(path: str) -> list[Use]:
+    """Find the places in one file of a plugin that use the older interface. Lines that are comments do not count.
+
+    :param path: File with Python code or a part of a web page
+    :return: List of Use in the order of the file; empty if the file cannot be read
+    """
     try:
         with open(path, 'rb') as file:
             content = file.read()
@@ -192,6 +205,7 @@ def _read_arguments(text: str, start: int) -> tuple[int, int]:
 
 
 async def _in_thread(work: Callable, *args):
+    """Run work, a function that takes a while, with args in a thread and return its result, so that the server goes on meanwhile."""
     return await asyncio.get_running_loop().run_in_executor(None, work, *args)
 
 
@@ -203,6 +217,7 @@ def _take_note(*what) -> bool:
 
 
 def _join(places: list[str]) -> str:
+    """Join places for the end of a line in the log: in brackets, with a number for those above MOST_PLACES. Without places it is empty."""
     shown = places[:MOST_PLACES] + (['%d more' % (len(places) - MOST_PLACES)] if len(places) > MOST_PLACES else [])
     return ' (%s)' % '; '.join(shown) if shown else ''
 
@@ -213,5 +228,6 @@ def _shorten(file: str) -> str:
 
 
 def _write(message: str, *values) -> None:
+    """Write a warning to the log. The values are put into message as logging does it, and square brackets in them stay text."""
     # Not from the start on: the server turns off each logger that is there when it sets up its own log
     logging.getLogger('older_interface').warning(message, *values, extra=dict(markup=False))

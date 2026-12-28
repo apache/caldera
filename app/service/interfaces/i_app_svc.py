@@ -19,6 +19,7 @@ import abc
 
 
 class AppServiceInterface(abc.ABC):
+    """What the app service offers to core and plugins: the life of the server, its plugins, its contacts, its schedules and its saved state. AppService implements it."""
 
     @abc.abstractmethod
     def start_sniffer_untrusted_agents(self):

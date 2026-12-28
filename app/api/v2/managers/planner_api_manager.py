@@ -22,7 +22,10 @@ from app.api.v2.responses import JsonHttpBadRequest
 
 
 class PlannerApiManager(BaseApiManager):
+    """Changes planners and their files for the routes below /api/v2/planners. It tells planners with the same id apart by their names, so a name can stand for one planner only."""
+
     def __init__(self, data_svc, file_svc):
+        """Pass data_svc, which holds the planners, and file_svc, which saves their files, on to BaseApiManager."""
         super().__init__(data_svc=data_svc, file_svc=file_svc)
 
     async def find_and_update_on_disk_object(self, data: dict, search: dict, ram_key: str, id_property: str, obj_class: type):

@@ -30,6 +30,8 @@ DEFAULT_LOGGER_NAME = 'rest_api'
 
 
 class BaseApi(abc.ABC):
+    """What all handlers of the v2 API share: the access of the caller, reading of the body, saving of the state, and a log. Each handler registers its own routes."""
+
     def __init__(self, auth_svc, logger=None):
         self._auth_svc = auth_svc
         self._log = logger or self._create_default_logger()
@@ -53,6 +55,14 @@ class BaseApi(abc.ABC):
 
     @staticmethod
     async def parse_json_body(request: web.Request, schema: ma.Schema):
+        """Read the body of a request and check it.
+
+        :param request: the request
+        :param schema: a schema object for the body
+        :return: what the schema loads
+        :raises RequestUnparsableJsonError: the body is not JSON
+        :raises RequestValidationError: the JSON does not fit the schema
+        """
         try:
             parsed = schema.load(BaseApi.load_json(await request.text()))
         except (TypeError, json.JSONDecodeError, UnicodeDecodeError):

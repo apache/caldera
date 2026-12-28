@@ -58,6 +58,10 @@ MAGMA_DIST = 'plugins/magma/dist'
 
 
 class AppService(AppServiceInterface, BaseService):
+    """Looks after the server as a whole: plugins and contacts, the scheduler, operations that go on after a restart, the saved state and the shutdown.
+
+    server.py creates it and starts its loops. Other code gets it with get_service('app_svc').
+    """
 
     @property
     def errors(self):
@@ -70,6 +74,10 @@ class AppService(AppServiceInterface, BaseService):
         return self._application if application is None else application
 
     def __init__(self, application):
+        """Register as app_svc and start with no plugins loaded and no saved state.
+
+        :param application: the root web application, which gets the routes of the plugins; None to run without one
+        """
         self._application = application
         self.plugin_routes = PluginRoutes()
         if application is not None:
@@ -89,6 +97,10 @@ class AppService(AppServiceInterface, BaseService):
         self._served_before = set()  # the agents that got some before the server ended without saving, and have not come back
 
     async def start_sniffer_untrusted_agents(self):
+        """Trust an agent no more once it has been silent for too long. This looks again and again as long as the server runs, and logs a search that fails.
+
+        The time between two searches follows from the setting untrusted_timer of the agents and from the moment when the next agent can be overdue.
+        """
         next_check = self.get_seconds('untrusted_timer', name='agents')
         while True:
             await asyncio.sleep(next_check + 1)
@@ -134,6 +146,10 @@ class AppService(AppServiceInterface, BaseService):
         return list(found.values())
 
     async def update_operations_with_untrusted_agent(self, untrusted_agent):
+        """Tell each unfinished operation that uses an agent with this paw that the agent is no longer trusted. An error in one operation is logged and does not stop the rest.
+
+        :param untrusted_agent: the agent, with `trusted` set to False already
+        """
         all_operations = await self.get_service('data_svc').locate('operations')
         for op in all_operations:
             try:
@@ -161,6 +177,11 @@ class AppService(AppServiceInterface, BaseService):
         return op
 
     async def run_scheduler(self):
+        """Start the operation of each schedule when its time has come. This looks once a minute as long as the server runs.
+
+        What starts is a copy of the operation in the schedule: with a new id, the time in its name, and the adversary, planner and fact source as they are stored now.
+        A schedule that cannot be run is logged and skipped. If the machine slept or its clock was set, what was due in between is not started.
+        """
         interval = timedelta(seconds=60)
         look, began = self._read_clocks()
         while True:
@@ -249,6 +270,10 @@ class AppService(AppServiceInterface, BaseService):
         return now, now - timedelta(seconds=time.monotonic())
 
     async def resume_operations(self):
+        """Let the operations that had not finished when the server ended go on, each in a task of its own.
+
+        A link that has a final status but no finish time gets one first. After 10 seconds those of the operations start that are still there and unfinished.
+        """
         data_svc = self.get_service('data_svc')
         restored_ids = set()
         for op in await data_svc.locate('operations', match=dict(finish=None)):
@@ -376,6 +401,10 @@ class AppService(AppServiceInterface, BaseService):
         return len(record) == 2 and all(isinstance(ids, list) and all(isinstance(one_id, str) for one_id in ids) for ids in record)
 
     async def _save_objects(self):
+        """Save the objects, then clear the notes about commands that agents got since the last save, because the saved state has them now.
+
+        Agents that have not come back since a stop without a save stay noted. An error while saving the objects goes to the caller; one with that note is logged.
+        """
         await self.get_service('data_svc').save_state()
         if os.path.exists(COMMANDS_GIVEN):
             os.remove(COMMANDS_GIVEN)
@@ -392,12 +421,23 @@ class AppService(AppServiceInterface, BaseService):
             self.log.error('Failed to shorten %s: %s' % (SERVED_AGENTS, e))
 
     async def load_plugins(self, plugins):
+        """Load the plugins and run the enable hook of those that the settings turn on. Also set up the page templates of the server.
+
+        Each plugin starts in a task of its own, so this returns before they are done.
+
+        :param plugins: names of folders in plugins/; one that begins with a dot is left out
+        :raises SystemExit: a plugin has no folder or no hook.py
+        """
         def trim(p):
             if p.startswith('.'):
                 return False
             return True
 
         async def load(p):
+            """Load one plugin and run its enable hook if it is to be on. Its routes are kept until load_plugin_expansions serves them.
+
+            :param p: name of the plugin, which is the name of its folder in plugins
+            """
             plugin = Plugin(name=p)
             plugin.changing = True
             try:
@@ -431,6 +471,11 @@ class AppService(AppServiceInterface, BaseService):
                              'Run with --build or build the Magma plugin manually.', MAGMA_DIST)
 
     async def run_plugin_hook(self, hook, application: web.Application) -> None:
+        """Run a hook of a plugin with the services as its argument. Until it ends, `self.application` is the application of the plugin, so its routes land there.
+
+        :param hook: coroutine function that takes the services, such as Plugin.enable
+        :param application: web application that gets the routes of the plugin
+        """
         token = _plugin_application.set(application)
         try:
             await hook(self.get_services())
@@ -438,11 +483,17 @@ class AppService(AppServiceInterface, BaseService):
             _plugin_application.reset(token)
 
     def use_plugin_templates(self, name: str, use: bool) -> None:
+        """Start or stop using the page templates of a plugin. Pages that were cached before are read again.
+
+        :param name: name of the plugin
+        :param use: True to look in its templates folder too, after those of the other plugins; False to leave that folder out
+        """
         self._plugin_templates = [p for p in self._plugin_templates if p != name] + ([name] if use else [])
         # A new loader, because the pages that jinja2 has cached belong to the old one
         aiohttp_jinja2.get_env(self._application).loader = self._template_loader()
 
     def _template_loader(self):
+        """Make the loader that finds the pages: in the templates folders of the plugins in use, then in the built web interface if there is one."""
         templates = ['plugins/%s/templates' % p.lower() for p in self._plugin_templates]
         if os.path.exists(MAGMA_DIST):
             templates.append(MAGMA_DIST)
@@ -518,6 +569,10 @@ class AppService(AppServiceInterface, BaseService):
             await self.validate_requirement(requirement, params)
 
     async def load_plugin_expansions(self, plugins=()):
+        """Run the expansion hook of plugins and serve their routes. At a start of the server this follows after the data of the plugins was loaded.
+
+        :param plugins: Plugin objects to begin with; any other loaded plugin whose enable hook has ended meanwhile follows
+        """
         self._expansions_loaded = True
         for p in plugins:
             await self._expand_and_serve(p, self._plugin_applications.pop(p.name, None) or web.Application())
@@ -527,6 +582,11 @@ class AppService(AppServiceInterface, BaseService):
                 await self._expand_and_serve(p, application)
 
     async def _expand_and_serve(self, plugin, application):
+        """Run the expansion hook of a plugin, then serve its routes if it is enabled. If they cannot be served, the plugin is turned off and the error logged.
+
+        :param plugin: the plugin, whose enable hook has ended
+        :param application: the web application with the routes of the plugin; its expansion hook can add more
+        """
         await self.run_plugin_hook(plugin.expand, application)
         if plugin.enabled:
             try:
@@ -536,6 +596,10 @@ class AppService(AppServiceInterface, BaseService):
                 self.log.error('Error serving the pages of plugin=%s, %s' % (plugin.name, e))
 
     async def watch_ability_files(self):
+        """Load an ability file again after it was changed. This looks once in each `ability_refresh` seconds as long as the server runs, and logs an error.
+
+        It looks in data/abilities and in the data folders of the enabled plugins, and reads files that end in .yml or .yaml.
+        """
         took = 0  # seconds of the last round: others get their turn in it, so a file can change after its folder was read
         while True:
             refresh = self.get_seconds('ability_refresh')
@@ -578,6 +642,7 @@ class AppService(AppServiceInterface, BaseService):
 
     @staticmethod
     def _is_modified_within(path, seconds):
+        """Tell whether the file at `path` was changed in the last `seconds` seconds. False if its state cannot be read, for example because it is gone."""
         try:
             return time.time() - os.stat(path).st_mtime < seconds
         except OSError:  # removed since the folder was read, a link to nothing, or a file that the server may not see
@@ -606,12 +671,17 @@ class AppService(AppServiceInterface, BaseService):
             self.log.error('Failed to %s: %s: %s' % (action, type(e).__name__, e), extra=dict(markup=False))
 
     async def _save_configurations(self, main_config_file='default'):
+        """Write the settings to the folder conf: main, agents, and payloads without what plugins add. A failure is logged, and teardown then returns False.
+
+        :param main_config_file: name of the file for the main settings, without folder and .yml
+        """
         for cfg_name, cfg_file in [('main', main_config_file), ('agents', 'agents'), ('payloads', 'payloads')]:
             with self._log_failure('save conf/%s.yml' % cfg_file, saves=True):
                 config = self.get_service('data_svc').get_payloads_config_to_save() if cfg_name == 'payloads' else self.get_config(name=cfg_name)
                 write_config_file('conf/%s.yml' % cfg_file, yaml.dump(config))
 
     async def _destroy_plugins(self):
+        """Run the destroy hook of every enabled plugin and wait up to PLUGIN_STOP_TIMEOUT seconds for each. A failure is logged and the next plugin follows."""
         for plugin in await self._services.get('data_svc').locate('plugins', dict(enabled=True)):
             with self._log_failure('stop the %s plugin' % plugin.name):
                 stop = asyncio.ensure_future(plugin.destroy(self.get_services()))
@@ -621,6 +691,7 @@ class AppService(AppServiceInterface, BaseService):
                 stop.result()
 
     async def _write_reports(self):
+        """Write the contact reports of each team and the report of every operation to the folder `reports` in reports_dir. A failure is logged for each file."""
         file_svc = self.get_service('file_svc')
         r_dir = await file_svc.create_exfil_sub_directory('%s/reports' % self.get_config('reports_dir'))
         for access, report in self.get_service('contact_svc').get_reports_by_team().items():

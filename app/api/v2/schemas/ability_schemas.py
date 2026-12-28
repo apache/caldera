@@ -19,4 +19,6 @@ from marshmallow import fields, schema
 
 
 class AbilityFileRequestSchema(schema.Schema):
+    """The form that creates the abilities of a YAML file. The file is in the field `file`."""
+
     file = fields.Raw(required=True, metadata={'type': 'file'})

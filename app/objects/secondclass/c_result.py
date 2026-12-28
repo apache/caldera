@@ -41,6 +41,10 @@ class ResultSchema(ma.Schema):
 
 
 class Result(BaseObject):
+    """What an agent sends about one command: the id of its link, the output and errors as base64, the exit code, the status and the process id.
+
+    The contact service reads it from a beacon and puts it into the link.
+    """
 
     schema = ResultSchema()
 

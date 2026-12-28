@@ -27,6 +27,8 @@ from app.objects.secondclass.c_relationship import Relationship, RelationshipSch
 
 
 class FactApi(BaseObjectApi):
+    """Serves `/api/v2/facts` and `/api/v2/relationships`. A caller reaches only the facts and relationships that the access of the caller allows."""
+
     def __init__(self, services):
         super().__init__(description='adversary', obj_class=Fact, schema=FactSchema, ram_key='facts',
                          id_property='adversary_id', auth_svc=services['auth_svc'])
@@ -55,6 +57,12 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(FactSchema(many=True, partial=True),
                                      description='Returns a list of matching facts, dumped in `FactSchema` format.')
     async def get_facts(self, request: web.Request):
+        """Answer with the facts that have the values in the body. Without a body the list is empty.
+
+        :param request: its JSON body has fields of FactSchema
+        :return: JSON response with the list `found`
+        :raises JsonHttpBadRequest: the body is no JSON, or has a value that a fact cannot have
+        """
         access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         resp = []
@@ -76,6 +84,13 @@ class FactApi(BaseObjectApi):
                                      description='Returns a list of facts associated with operation_id, dumped in '
                                                  '`FactSchema` format.')
     async def get_facts_by_operation_id(self, request: web.Request):
+        """Answer with the facts of one operation. The id of a fact source, an agent or a link of an agent works in the same way.
+
+        :param request: its path has the id
+        :return: JSON response with the list `found`
+        :raises JsonHttpForbidden: the id belongs to something that the caller has no access to
+        :raises JsonHttpBadRequest: the facts cannot be read
+        """
         access = await self.get_request_permissions(request)
         operation_id = request.match_info.get('operation_id')
         self._api_manager.verify_source_access(operation_id, access)
@@ -101,6 +116,12 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.querystring_schema(BaseGetAllQuerySchema)
     @aiohttp_apispec.response_schema(RelationshipSchema(many=True, partial=True))
     async def get_relationships(self, request: web.Request):
+        """Answer with the relationships that have the values in the body. Without a body the list is empty.
+
+        :param request: its JSON body has fields of RelationshipSchema
+        :return: JSON response with the list `found`
+        :raises JsonHttpBadRequest: the body is no JSON, or has a value that a relationship cannot have
+        """
         access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         resp = []
@@ -123,6 +144,13 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.querystring_schema(BaseGetAllQuerySchema)
     @aiohttp_apispec.response_schema(RelationshipSchema(many=True, partial=True))
     async def get_relationships_by_operation_id(self, request: web.Request):
+        """Answer with the relationships of one operation. The id of a fact source, an agent or a link of an agent works in the same way.
+
+        :param request: its path has the id
+        :return: JSON response with the list `found`
+        :raises JsonHttpForbidden: the id belongs to something that the caller has no access to
+        :raises JsonHttpBadRequest: the relationships cannot be read
+        """
         access = await self.get_request_permissions(request)
         operation_id = request.match_info.get('operation_id')
         self._api_manager.verify_source_access(operation_id, access)
@@ -144,6 +172,13 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.request_schema(FactSchema)
     @aiohttp_apispec.response_schema(FactSchema, description='Returns the created fact, dumped in `FactSchema` format.')
     async def add_facts(self, request: web.Request):
+        """Store one fact that a user gives. Without a `source` it belongs to no operation. Its origin type is always USER.
+
+        :param request: its JSON body is a fact in the form of FactSchema
+        :return: JSON response with the list `added`: the stored facts of users with this trait, value and source
+        :raises JsonHttpForbidden: the source belongs to something that the caller has no access to
+        :raises JsonHttpBadRequest: the body is no valid fact, or its operation is finished
+        """
         access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         try:
@@ -177,6 +212,13 @@ class FactApi(BaseObjectApi):
                                      description='Returns the created relationship, dumped in `RelationshipSchema` '
                                                  'format.')
     async def add_relationships(self, request: web.Request):
+        """Store a relationship that a user gives, and its one or two facts. Without an `origin` they belong to no operation.
+
+        :param request: its JSON body is a relationship in the form of RelationshipSchema
+        :return: JSON response with the list `added`: the stored relationships that match it
+        :raises JsonHttpForbidden: the origin belongs to something that the caller has no access to
+        :raises JsonHttpBadRequest: the body is no valid relationship
+        """
         access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         try:
@@ -222,6 +264,12 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(FactSchema,
                                      description='Returns the deleted fact(s), dumped in `FactSchema` format.')
     async def delete_facts(self, request: web.Request):
+        """Delete all facts that have the values in the body and that the caller has access to, then save the state of the server.
+
+        :param request: its JSON body has fields of FactSchema. With a `source`, only facts of exactly this source are deleted
+        :return: JSON response with the list `removed`
+        :raises JsonHttpBadRequest: there is no body, or the facts cannot be deleted
+        """
         access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         if fact_data:
@@ -244,6 +292,12 @@ class FactApi(BaseObjectApi):
                                                  'format.')
     @aiohttp_apispec.request_schema(RelationshipSchema(partial=True))
     async def delete_relationships(self, request: web.Request):
+        """Delete all relationships that have the values in the body and that the caller has access to, then save the state of the server.
+
+        :param request: its JSON body has fields of RelationshipSchema. With an `origin`, only relationships of exactly this origin are deleted
+        :return: JSON response with the list `removed`
+        :raises JsonHttpBadRequest: there is no body, or the relationships cannot be deleted
+        """
         access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         if relationship_data:
@@ -267,6 +321,13 @@ class FactApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(FactSchema,
                                      description='Returns the updated fact(s), dumped in `FactSchema` format.')
     async def update_facts(self, request: web.Request):
+        """Change all facts that fit and that the caller has access to. Fields that a client cannot set are ignored.
+
+        :param request: its JSON body has `criteria`, the values to look for, and `updates`, the new values
+        :return: JSON response with the list `updated`
+        :raises JsonHttpForbidden: the new `source` belongs to something that the caller has no access to
+        :raises JsonHttpBadRequest: one of the two is missing, or a new value is not valid
+        """
         access = await self.get_request_permissions(request)
         fact_data = await self._api_manager.extract_data(request)
         if 'criteria' in fact_data and 'updates' in fact_data:
@@ -297,6 +358,13 @@ class FactApi(BaseObjectApi):
                                      description='Returns the updated relationship(s), dumped in `RelationshipSchema` '
                                                  'format.')
     async def update_relationships(self, request: web.Request):
+        """Change all relationships that fit and that the caller has access to. Read-only fields are ignored.
+
+        :param request: its JSON body has `criteria`, the values to look for, and `updates`, the new values, also for the facts in `source` and `target`
+        :return: JSON response with the list `updated`
+        :raises JsonHttpForbidden: a new origin or source belongs to something that the caller has no access to
+        :raises JsonHttpBadRequest: one of the two is missing, or a new value is not valid
+        """
         access = await self.get_request_permissions(request)
         relationship_data = await self._api_manager.extract_data(request)
         if 'criteria' in relationship_data and 'updates' in relationship_data:
@@ -314,11 +382,25 @@ class FactApi(BaseObjectApi):
         raise JsonHttpBadRequest("Need a 'criteria' to match on and 'updates' to apply.")
 
     async def _find_and_verify_facts(self, fact_data: dict, access: dict):
+        """Find the stored facts for a read request.
+
+        :param fact_data: fields that a fact must have, with their values; an empty mapping matches all facts
+        :param access: access of the caller; facts outside of it are left out
+        :return: the facts in the form that the API shows; one that cannot be shown is logged and left out
+        :raises marshmallow.ValidationError: fact_data has a field or a value that a fact cannot have
+        """
         FactSchema(partial=True).load(fact_data)
         store = await self._api_manager.find_facts(fact_data, access)
         return await self._api_manager.verify_fact_integrity(store)
 
     async def _find_and_verify_relationships(self, relationship_data: dict, access: dict):
+        """Find the stored relationships for a read request.
+
+        :param relationship_data: fields that a relationship must have, with their values; an empty mapping matches all relationships
+        :param access: access of the caller; relationships outside of it are left out
+        :return: the relationships in the form that the API shows; one that cannot be shown is logged and left out
+        :raises marshmallow.ValidationError: relationship_data has a field or a value that a relationship cannot have
+        """
         RelationshipSchema(partial=True).load(relationship_data)
         store = await self._api_manager.find_relationships(relationship_data, access)
         return await self._api_manager.verify_relationship_integrity(store)

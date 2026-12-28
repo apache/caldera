@@ -25,7 +25,10 @@ from app.objects.c_planner import Planner, PlannerSchema
 
 
 class PlannerApi(BaseObjectApi):
+    """Serves `/api/v2/planners`: list, show and change planners. They come from the data files of plugins, so none can be created or deleted here."""
+
     def __init__(self, services):
+        """Set up the shared object handlers for planners, with the services from services, a mapping of service name to service."""
         super().__init__(description='planner', obj_class=Planner, schema=PlannerSchema, ram_key='planners', id_property='planner_id',
                          auth_svc=services['auth_svc'])
         self._api_manager = PlannerApiManager(data_svc=services['data_svc'], file_svc=services['file_svc'])
@@ -83,6 +86,12 @@ class PlannerApi(BaseObjectApi):
     @aiohttp_apispec.response_schema(PlannerSchema(partial=True),
                                      description='JSON dictionary representation of the replaced Planner.')
     async def update_planner(self, request: web.Request):
+        """Change the fields of a planner that the body has, write its file and save the state of the server.
+
+        :param request: its path has the id of the planner, its JSON body fields of PlannerSchema; read-only and unknown ones are ignored
+        :return: JSON response with the planner
+        :raises JsonHttpNotFound: the caller has no planner with this id
+        """
         planner = await self.update_on_disk_object(request)
         await self.save_state()  # The next start takes a planner that was saved under another name for a second one.
         return web.json_response(planner.display)
