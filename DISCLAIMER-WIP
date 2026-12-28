@@ -36,9 +36,8 @@ of (this list is likely to be incomplete):
  - Plugins, including the web interface (magma), are git submodules hosted
    outside the ASF. They are not part of this source release and have not
    been reviewed for it. conf/default.yml enables several of them. At the
-   commits this release pins (listed in plugin-revisions.txt), 11 of the 16
-   plugin repositories carry no license file: access, builder, compass,
-   debrief, fieldmanual, gameboard, human, manx, response, ssl and training.
+   commits this release pins (listed in plugin-revisions.txt), each of the 16
+   plugin repositories carries the Apache License 2.0 in its LICENSE file.
 
  - The Dockerfile builds a container image that adds the plugins and
    third-party software downloaded at build time. Such images are not part
