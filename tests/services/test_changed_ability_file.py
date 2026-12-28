@@ -15,8 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""An ability is the same as one that is loaded for the first time when a field was taken out of its file. For fields that get
-another value see tests/api/v2/test_abilities_of_a_file.py.
+"""An ability is the same as one that is loaded for the first time when a field was taken out of its file.
 
 The fields come from the schema of an ability, and the values from the types of the fields, so a new field is tested without a
 change here."""

@@ -17,7 +17,7 @@
 
 """The log names each plugin that still uses the older interface, the line and what to use instead: once for each place, not at each call.
 The functions come from the table that the server uses, and core itself calls none of them. That our own plugins do not either:
-tests/all_plugins/test_older_interface.py. Requests to the older API: tests/api/v2/test_older_api.py."""
+tests/all_plugins/test_older_interface.py."""
 
 import ast
 import asyncio

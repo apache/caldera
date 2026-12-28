@@ -42,4 +42,4 @@ class TestWithoutPlugins:
                               '--basetemp', str(tmp_path / 'tests'), '--ignore', str(folder / Path(__file__).name)],
                              cwd=copy, capture_output=True, text=True)
         assert run.returncode == 0, run.stdout + run.stderr
-        assert int(re.search(r'(\d+) skipped', run.stdout)[1]) >= 47  # as many as on 24 Dec 2026
+        assert int(re.search(r'(\d+) skipped', run.stdout)[1]) >= 39  # as many as on 27 Dec 2026

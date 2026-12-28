@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""For test_replaces_old_api.py: what a request answers and what it changes, written down so that the answers of two addresses can be
+"""What a request answers and what it changes, written down so that the answers of two addresses can be
 compared.
 
 A server with the same objects and the same time gets one request. Everything is a flat table then: the path of a value, such as

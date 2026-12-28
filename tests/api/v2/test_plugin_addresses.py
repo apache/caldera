@@ -16,7 +16,7 @@
 # under the License.
 
 """A plugin can have routes of its own below /api/v2/plugins/<its name>/. They come and go with the plugin, and the API does for them what
-it does for each of its routes. That they answer in every other way like routes of core: tests/utility/test_plugin_routes.py.
+it does for each of its routes.
 
 The routes that a plugin must not take over come from the app."""
 

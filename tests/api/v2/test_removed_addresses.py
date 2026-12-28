@@ -16,8 +16,7 @@
 # under the License.
 
 """An address of the older API is answered with 410 and the place of its successor, whoever asks, and changes nothing. No file of ours
-names one. The addresses are those of release 5.3.0, tests/api/v2/old_api_routes.json, so none is forgotten. One of them still reads:
-test_older_api.py."""
+names one. The addresses are those of release 5.3.0, tests/api/v2/old_api_routes.json, so none is forgotten. One of them still reads."""
 
 import json
 import re
