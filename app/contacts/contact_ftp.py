@@ -22,6 +22,7 @@ import aioftp
 
 from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
+from app.utility.object_files import agent_folder
 
 MAX_CONNECTIONS = 256
 MAX_ANON_CONNECTIONS = 5
@@ -257,7 +258,7 @@ class FtpHandler(aioftp.Server):
         return await self.file_svc.get_file(payload_dict)
 
     async def submit_uploaded_file(self, paw, filename, data):
-        created_dir = os.path.normpath('/' + paw).lstrip('/')
+        created_dir = agent_folder(paw)
         saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
         await self.file_svc.save_file(filename, data, saveto_dir)
         self.logger.debug('Uploaded file: %s/%s' % (saveto_dir, filename))

@@ -17,6 +17,8 @@
 
 import logging
 import os
+import posixpath
+import re
 
 import yaml
 
@@ -24,6 +26,8 @@ from app.utility.base_world import BaseWorld
 from app.utility.config_util import MAX_NAME_BYTES
 
 FILE_TYPE = '.yml'
+# what a folder cannot be called on Windows: a character with another meaning, a dot or blank at the end, the name of a device
+NO_WINDOWS_FOLDER = re.compile(r'.*[\x00-\x1f"*:<>?\\|].*|.*[. ]|(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[1-9\xb9\xb2\xb3]) *(\..*)?', re.DOTALL | re.IGNORECASE)
 
 
 def can_be_file_name(name: str) -> bool:
@@ -33,6 +37,19 @@ def can_be_file_name(name: str) -> bool:
     except UnicodeEncodeError:
         return False
     return size <= MAX_NAME_BYTES and name not in ('', '.', '..') and os.path.basename(name) == name and '\0' not in name
+
+
+def agent_folder(name: str) -> str:
+    """
+    Name the folder for the files of an agent. It is the same on every system, and it is always inside the folder for all files.
+    :param name: how the agent names itself, '<host>-<paw>' or only its paw
+    :return: the path in the folder for all files, with '/' between its parts
+    :raises: ValueError if the server runs on Windows and no folder can have the name there
+    """
+    folder = posixpath.normpath('/' + name).lstrip('/')
+    if os.name == 'nt' and any(NO_WINDOWS_FOLDER.fullmatch(part) for part in folder.split('/')):
+        raise ValueError('No folder can have the name of this agent: %.100r' % name)
+    return folder
 
 
 async def find_object_file(file_svc, object_id: str, ram_key: str) -> str | None:

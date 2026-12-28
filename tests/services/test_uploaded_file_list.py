@@ -25,7 +25,10 @@ import ast
 import asyncio
 import json
 import logging
+import ntpath
+import os
 import string
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -153,8 +156,21 @@ async def _shown(client, **search):
     return {path: content for path, (_, content) in answers.items()}
 
 
+@pytest.fixture(params=[os.name, 'nt'], ids=['this system', 'names of Windows'])
+def system(request, monkeypatch):
+    """All modules of app/ get os.name and os.path.normpath() of the system. The files stay on this computer."""
+    if request.param != os.name:
+        path = SimpleNamespace(**{**vars(os.path), 'normpath': ntpath.normpath})
+        other = SimpleNamespace(**{**vars(os), 'name': request.param, 'path': path})
+        modules = [module for name, module in list(sys.modules.items()) if name.startswith('app.') and getattr(module, 'os', None) is os]
+        assert len(modules) >= 10
+        for module in modules:
+            monkeypatch.setattr(module, 'os', other)
+    return request.param
+
+
 @pytest.mark.parametrize('function, folder', CASES)
-async def test_uploaded_file_is_listed_for_its_operation(client, function, folder):
+async def test_uploaded_file_is_listed_for_its_operation(client, system, function, folder):
     files = {}
     for operation in await BaseService.get_service('data_svc').locate('operations'):
         before = set(Path(BaseWorld.get_config('exfil_dir')).rglob('file*'))
@@ -313,6 +329,25 @@ async def test_an_agent_with_a_long_name(web_client, host, paw, too_long):
         assert ('too long' in await answer.text()) == bool(too_long)
     folder = Path(BaseWorld.get_config('exfil_dir'))
     assert folder.exists() != bool(too_long) and (too_long or (folder / name).is_dir())
+
+
+@pytest.mark.parametrize('system', ['nt'], indirect=True)
+@pytest.mark.parametrize('function', UPLOADS)
+async def test_file_is_refused_if_windows_has_no_folder_for_it(web_client, system, tmp_path, function):
+    """No folder is made for it, and the files of the other agents are still listed."""
+    upload, only_paw = UPLOADS[function]
+    paws = ['C:\\x', 'C:x', '\\\\host\\x', '..\\..\\x', 'a:b', 'CON', 'good']
+    for paw in paws:
+        await _store(Agent(paw=paw, host='..\\' if paw != 'good' else HOST), name='op', id=paw)
+    for paw in paws[:-1]:
+        before = set(tmp_path.rglob('*'))
+        with pytest.raises((ValueError, AssertionError)):  # an answer other than 200 is an AssertionError
+            await upload(web_client, paw)
+        assert set(tmp_path.rglob('*')) == before, paw
+        assert await _shown(web_client, operation_id=paw) == {}
+    await upload(web_client, 'good')
+    assert await _shown(web_client) == await _shown(web_client, operation_id='good') == _kept()
+    assert len(_kept()) == 1
 
 
 def test_uploads_match_the_app():

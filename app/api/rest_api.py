@@ -23,7 +23,7 @@ from aiohttp_jinja2 import render_template
 
 from app.api.older_api import OlderApi, refuse
 from app.utility.base_world import BaseWorld
-from app.utility.object_files import can_be_file_name
+from app.utility.object_files import agent_folder, can_be_file_name
 
 
 class RestApi(BaseWorld):
@@ -71,8 +71,12 @@ class RestApi(BaseWorld):
         if not paw:
             self.log.warning('Refused a file from a sender that is no known agent: %.100r', sender)
             raise web.HTTPBadRequest(text='The header X-Request-Id has to name a known agent: <host>-<paw>')
-        created_dir = os.path.normpath('/' + sender).lstrip('/')
-        if any(name and not can_be_file_name(name) for name in created_dir.split('/')):
+        try:
+            created_dir = agent_folder(sender)
+            possible = all(can_be_file_name(name) for name in created_dir.split('/') if name)
+        except ValueError:
+            possible = False
+        if not possible:
             self.log.warning('Refused a file from an agent whose name no folder can have: %.100r', sender)
             raise web.HTTPBadRequest(text='No folder can have the name in the header X-Request-Id, for example because it is too long')
         saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)

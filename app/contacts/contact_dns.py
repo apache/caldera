@@ -17,7 +17,6 @@
 
 import asyncio
 import json
-import os
 import random
 import uuid
 
@@ -26,6 +25,7 @@ from enum import Enum
 
 from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
+from app.utility.object_files import agent_folder
 
 MAX_UNFINISHED_MESSAGES = 10000  # an agent has few of them at a time
 
@@ -517,7 +517,7 @@ class Handler(asyncio.DatagramProtocol):
         :return: the folder of this file
         """
         if paw and filename and directory and data:
-            created_dir = os.path.normpath('/' + directory).lstrip('/')
+            created_dir = agent_folder(directory)
             saveto_dir = saved_in or await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
             saveto_dir = await self.file_svc.save_file(filename, data, saveto_dir, keep_existing=not saved_in)
             self.log.debug('Uploaded file %s/%s' % (saveto_dir, filename))

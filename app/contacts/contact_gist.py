@@ -18,7 +18,6 @@
 import aiohttp
 import asyncio
 import json
-import os
 import re
 import uuid
 
@@ -27,6 +26,7 @@ from collections import defaultdict
 
 from app.utility.background_task import run_in_background
 from app.utility.base_world import BaseWorld
+from app.utility.object_files import agent_folder
 
 
 def api_access(func):
@@ -233,7 +233,7 @@ class Contact(BaseWorld):
     async def _submit_uploaded_file(self, paw, upload_id):
         upload_info = self.pending_uploads[paw].get(upload_id)
         if upload_info is not None:
-            created_dir = os.path.normpath('/' + paw).lstrip('/')
+            created_dir = agent_folder(paw)
             saveto_dir = await self.file_svc.create_exfil_sub_directory(dir_name=created_dir)
             unique_filename = ''.join([upload_info.filename, '-', upload_id[0:10]])
             await self.file_svc.save_file(unique_filename, upload_info.export_contents(), saveto_dir)

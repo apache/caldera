@@ -18,6 +18,7 @@
 import asyncio
 import base64
 import binascii
+import contextlib
 import itertools
 import json
 import os
@@ -40,6 +41,7 @@ from app.objects.c_operation import Operation
 from app.service.interfaces.i_file_svc import FileServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.config_util import write_file
+from app.utility.object_files import agent_folder
 from app.utility.payload_encoder import xor_bytes
 
 _SAFE_FILENAME_RE = re.compile(r'^[a-zA-Z0-9._\-]+$')
@@ -372,7 +374,10 @@ class FileSvc(FileServiceInterface, BaseService):
         :return: {folder of an agent: {folder in it, as that of an operation: {name: path of the file}}}. Without a folder in it: {folder of an agent: {name: path}}
         """
         start, files = self.get_config('exfil_dir'), {}
-        own = {os.path.normpath('/' + name).lstrip('/') for agent in agents or () for name in ('%s-%s' % (agent.host, agent.paw), agent.paw)}
+        own = set()
+        for name in (name for agent in agents or () for name in ('%s-%s' % (agent.host, agent.paw), agent.paw)):
+            with contextlib.suppress(ValueError):  # no folder can have this name, so there are no files in it
+                own.add(agent_folder(name))
         for path, _, names in os.walk(start) if start else ():
             folder = PurePath(path).relative_to(start).parts
             if names and (agents is None or self._is_folder_of(own, folder)):
