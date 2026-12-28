@@ -147,13 +147,17 @@ sha512sum --check apache-caldera-<VERSION>-incubating-src.tar.gz.sha512
 On macOS, use `shasum -a 512 --check` in place of `sha512sum --check`.
 
 They also check that the file name includes "incubating", that LICENSE,
-NOTICE and the disclaimer are present and correct, that the archive matches
-the tag, and that the tests run. The only file in the archive that is not in
-the tag is `plugin-revisions.txt`; its entries match the output of
-`git ls-tree <VERSION>-<RC> plugins/`. The server, and the tests that use
-plugin files, need the plugins. Fetch them into the unpacked archive as
-`README.md` describes, or clone the tag with `--recursive`, which gives the
-same commits.
+NOTICE and the disclaimer are present and correct, and that the archive
+matches the tag. The only file in the archive that is not in the tag is
+`plugin-revisions.txt`; its entries match the output of
+`git ls-tree <VERSION>-<RC> plugins/`.
+
+Then they install and test the unpacked archive itself, because the archive
+is what is released. The server, and the tests that use plugin files, need
+the plugins: fetch them into the unpacked archive as `README.md` describes.
+`tox -e py312` runs the tests on Python 3.12; `tox.ini` names the other
+versions. A clone of the tag is useful to compare with, but testing it does
+not replace this.
 
 Close each vote with a `[RESULT][VOTE]` email that lists the votes. If the
 candidate fails, fix the problems, tag the next candidate (`rc2` after `rc1`,
