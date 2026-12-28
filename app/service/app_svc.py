@@ -44,6 +44,7 @@ from app.service.interfaces.i_app_svc import AppServiceInterface
 from app.utility.background_task import run_in_background
 from app.utility.base_service import BaseService
 from app.utility.config_util import put_in_place, write_config_file
+from app.utility.older_interface import name_uses
 from app.utility.plugin_routes import PluginRoutes
 
 # The web application of the plugin whose hook is running in the current task
@@ -414,6 +415,8 @@ class AppService(AppServiceInterface, BaseService):
                             await self.load_plugin_expansions([plugin])
             finally:
                 plugin.changing = False
+            if plugin.enabled:  # last, because reading all files can take long: the plugin is in use by now, and stays so if this fails
+                run_in_background(name_uses(p), 'The search for the older interface in the %s plugin' % p)
 
         for plug in filter(trim, plugins):
             if not os.path.isdir('plugins/%s' % plug) or not os.path.isfile('plugins/%s/hook.py' % plug):

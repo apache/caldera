@@ -24,13 +24,18 @@ import asyncio
 import inspect
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from aiohttp import web
 
 from app.objects.c_plugin import Plugin
+from app.service.app_svc import AppService
 from app.service.rest_svc import RestService
 from app.utility import older_interface
+from app.utility.base_world import BaseWorld
 from app.utility.older_interface import ADDRESS, DOWNLOAD, FUNCTIONS, find_uses
+from tests.stopped_clock import TOO_LONG
 
 ROOT = Path(__file__).parents[2]
 
@@ -175,16 +180,22 @@ class TestTheFilesOfAPlugin:
         (folder / 'bytes.js').write_bytes(b"\xff\xfe fetch('/api/rest')")
         assert [use.file for use in find_uses('demo')] == ['plugins/demo/bytes.js'] and find_uses('nobody') == []
 
-    async def test_one_line_at_the_start_of_the_plugin(self, in_folder, lines, monkeypatch):
+    async def test_one_line_at_the_start_of_the_plugin(self, in_folder, lines, monkeypatch, data_svc):
         """Only for a plugin that has started, and not longer with each place."""
         folder = in_folder / 'plugins' / 'demo'
         folder.mkdir(parents=True)
+        (folder / 'hook.py').touch()
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(plugins=['demo']))
 
         async def start(places, enable=lambda services: asyncio.sleep(0)):
             (folder / 'page.js').write_text("fetch('/api/rest')\n" * places)
-            plugin = Plugin(name='demo')
-            monkeypatch.setattr(plugin, '_load_module', lambda: type('Hook', (), dict(enable=staticmethod(enable))))
-            await plugin.enable({})
+            hook = SimpleNamespace(description='', address='', enable=enable)
+            monkeypatch.setattr(Plugin, '_load_module', lambda plugin: hook)
+            await AppService(web.Application()).load_plugins(['demo'])
+            while tasks := asyncio.all_tasks() - {asyncio.current_task()}:  # the start, and then the search
+                assert (await asyncio.wait(tasks, timeout=TOO_LONG))[0]
+            [plugin] = await data_svc.locate('plugins', dict(name='demo'))
+            await data_svc.remove('plugins', dict(name='demo'))
             return plugin.enabled, lines()
 
         async def fail(services):

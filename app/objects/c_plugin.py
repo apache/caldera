@@ -23,7 +23,6 @@ import marshmallow as ma
 
 from app.objects.interfaces.i_object import FirstClassObjectInterface
 from app.utility.base_object import BaseObject
-from app.utility.older_interface import name_uses
 
 
 class PluginSchema(ma.Schema):
@@ -125,8 +124,6 @@ class Plugin(FirstClassObjectInterface, BaseObject):
         except Exception as e:
             self.fail(e)
             self._log_error('enabling', e)
-        if self.enabled:
-            await name_uses(self.name)
 
     def fail(self, error: BaseException) -> None:
         self.error = '%s: %s' % (type(error).__name__, error)

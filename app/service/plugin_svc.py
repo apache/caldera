@@ -34,6 +34,7 @@ from app.objects.c_plugin import Plugin
 from app.service.interfaces.i_plugin_svc import PluginServiceInterface
 from app.utility.base_service import BaseService
 from app.utility.config_util import write_config_file
+from app.utility.older_interface import name_uses
 from app.utility.time_limit import run_with_limit
 
 CONTAINERS = (dict, list, tuple, set, frozenset, deque)
@@ -225,6 +226,8 @@ class PluginService(PluginServiceInterface, BaseService):
             if 'on' not in plugin.supports:  # only now the code has run and can have changed what the file says
                 raise PluginChangeFailed('its code does not say that it can be turned on while Caldera runs')
             await plugin.enable(services)
+            if plugin.enabled:
+                await name_uses(plugin.name)
 
         async def run(hook):
             await self._run_hook(hook, application)

@@ -22,6 +22,7 @@ import logging
 import os
 import pickle
 import textwrap
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -47,6 +48,7 @@ from app.service.contact_svc import ContactService
 from app.service.data_svc import DataService
 from app.service.file_svc import FileSvc
 from app.service.knowledge_svc import KnowledgeService
+from app.utility import older_interface
 from app.utility.base_service import BaseService
 from app.utility.base_world import SECONDS, BaseWorld
 from tests.stopped_clock import TOO_LONG
@@ -456,6 +458,40 @@ class TestPluginsOfARunningServer:
     async def test_plugin_that_outlasts_the_start(self, data_svc, plugin_on_disk, monkeypatch, fail, state, pages):
         plugin, served = await self._start(AppService(web.Application()), data_svc, plugin_on_disk, monkeypatch, fail)
         assert (plugin.state, served) == (state, pages)
+
+    @pytest.mark.parametrize('error', [None, RuntimeError('of a test')], ids=['slow', 'fails'])
+    async def test_start_does_not_wait_for_the_search_for_the_older_interface(self, data_svc, plugin_on_disk, monkeypatch, caplog, error):
+        """However long that takes and however it ends, the plugin is expanded once and has the pages of both hooks."""
+        go_on, expanded, expand = threading.Event(), [], Plugin.expand
+
+        def search(plugin):
+            assert go_on.wait(TOO_LONG)
+            if error:
+                raise error
+            return []
+
+        async def note(plugin, services):
+            expanded.append(plugin.name)
+            await expand(plugin, services)
+        monkeypatch.setattr(older_interface, 'find_uses', search)
+        monkeypatch.setattr(Plugin, 'expand', note)
+        monkeypatch.setitem(BaseWorld._app_configuration, 'main', dict(plugins=['slow']))
+        plugin_on_disk('slow', **{'hook.py': SLOW_HOOK.format(fail=False)})
+        app_svc, enabled = AppService(web.Application()), []
+        await app_svc.load_plugins(['slow'])
+        try:
+            while not enabled:
+                await asyncio.sleep(0.01)
+                enabled = await data_svc.locate('plugins', dict(enabled=True))
+            await app_svc.load_plugin_expansions(enabled)
+        finally:
+            go_on.set()
+        await asyncio.wait(asyncio.all_tasks() - {asyncio.current_task()}, timeout=TOO_LONG)
+        await data_svc.remove('plugins', dict(name='slow'))
+        assert expanded == ['slow'] and enabled[0].state == 'on'
+        assert sorted({route.resource.canonical for route in app_svc.plugin_routes}) == ['/plugin/slow/gui', '/plugin/slow/more']
+        assert [record.getMessage() for record in caplog.records if 'older interface' in record.getMessage()] == (
+            ['The search for the older interface in the slow plugin failed: RuntimeError: of a test'] if error else [])
 
     async def test_watcher_leaves_the_files_of_a_plugin_that_is_off(self, data_svc, monkeypatch, tmp_path):
         app_svc, plugin, rounds = AppService(None), Plugin(name='watched', enabled=True, data_dir=str(tmp_path)), []
