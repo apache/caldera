@@ -40,6 +40,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from app.utility.support_bundle import PACKAGES
 from tests.all_plugins.plugin_files import PLUGINS, ROOT, in_caldera, packages_of, plugin_files, plugin_of
 
 CORE_LISTS = ('requirements.txt', 'requirements-ldap.txt')
@@ -190,6 +191,10 @@ class TestRequirements:
         plugins = {name: sorted(plugin for plugin, entries in plugin_lists().items() if name in entries) for name in own - imported_by_core()}
         assert {name: found for name, found in plugins.items() if found or name not in NOT_IMPORTED} == {}
         assert set(NOT_IMPORTED) <= set(plugins), 'an exception that is no longer needed'
+
+    def test_the_report_for_a_support_request_names_only_listed_packages(self):
+        named = {canonicalize_name(name) for name in PACKAGES}
+        assert len(named) >= 25 and named <= {name for entries in (*map(listed, CORE_LISTS), *plugin_lists().values()) for name in entries}
 
     def test_every_package_has_one_version_that_fits_all_who_name_it(self):
         named = defaultdict(dict)

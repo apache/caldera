@@ -38,7 +38,7 @@ PLUGINS = ('access', 'atomic', 'builder', 'compass', 'debrief', 'emu', 'fieldman
            'human', 'magma', 'manx', 'response', 'sandcat', 'ssl', 'stockpile', 'training')
 PACKAGES = ('aiohttp', 'aiohttp-apispec', 'aiohttp-jinja2', 'aiohttp-session', 'aiohttp-security',
             'argon2-cffi', 'cryptography', 'jinja2', 'PyYAML', 'marshmallow', 'packaging', 'websockets', 'rich',
-            'dirhash', 'marshmallow-enum', 'dnspython', 'asyncssh', 'aioftp', 'croniter', 'setuptools',
+            'dirhash', 'dnspython', 'asyncssh', 'aioftp', 'croniter', 'setuptools',
             'Markdown', 'reportlab', 'lxml', 'svglib', 'Sphinx', 'sphinx-rtd-theme', 'myst-parser', 'ldap3', 'pyasn1', 'docker')
 NUMBERS = {'port': (1, 65535), 'ability_refresh': (1, 2147483647),
            'client_max_size_mb': (1, 2147483647), 'api_upload_max_size_mb': (1, 2147483647)}
