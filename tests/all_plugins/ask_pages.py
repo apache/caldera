@@ -37,7 +37,7 @@ from app.objects.c_obfuscator import Obfuscator
 from app.objects.c_operation import Operation
 from app.objects.c_source import Source
 from app.objects.secondclass.c_executor import Executor
-from app.objects.secondclass.c_fact import Fact
+from app.objects.secondclass.c_fact import Fact, OriginType
 from app.objects.secondclass.c_link import Link
 from app.service.data_svc import DataService
 from app.utility.base_service import BaseService
@@ -69,7 +69,7 @@ async def add_things(access: BaseWorld.Access = BaseWorld.Access.RED) -> None:
     ability = Ability(ability_id=OWN, name=OWN, description=OWN, tactic='discovery', technique_id='T1000', technique_name=OWN, executors=[executor])
     agent = Agent(paw=OWN, host=OWN, platform='linux', executors=['sh'], username=OWN)
     adversary = Adversary(adversary_id=OWN, name=OWN, description=OWN, atomic_ordering=[OWN])
-    source = Source(id=OWN, name=OWN, facts=[Fact(trait='host.user.name', value=OWN, source=OWN)])
+    source = Source(id=OWN, name=OWN, facts=[Fact(trait='host.user.name', value=OWN, source=OWN, origin_type=OriginType.IMPORTED)])
     for thing in (ability, agent, adversary, source):
         thing.access = access
     operation = Operation(name=OWN, id=OWN, agents=[agent], adversary=adversary, source=source, access=access,
@@ -145,10 +145,11 @@ def names_and_words(page_class: type) -> tuple[tuple[str, ...], tuple[str, ...]]
 
 
 def usual_requests(page: tuple[str, str], value: str) -> list[dict]:
-    """Ask a page with `value` in every field, once as it is and once in a list."""
-    handler = getattr(pages()[page].handler, '__self__', None)
+    """Ask a page with `value` in every field, once as it is and once in a list. When it has an example, ask also with `value` in one field of that."""
+    handler, example = getattr(pages()[page].handler, '__self__', None), examples().get(page)
     names = names_and_words(type(handler))[0] if handler else []
-    return [dict.fromkeys(names, usual) for usual in ([value] if page[0] == 'GET' else [value, [value]])]
+    return [*(dict.fromkeys(names, usual) for usual in ([value] if page[0] == 'GET' else [value, [value]])),
+            *({**example, name: value} for name in (example if isinstance(example, dict) else ()))]
 
 
 def other_requests(page: tuple[str, str], value: str) -> list[dict]:

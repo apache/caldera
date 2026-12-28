@@ -175,8 +175,10 @@ class TestSecretSettings:
     async def test_no_page_shows_one(self, server, plugin_names, secrets, team, key):
         """Whatever a page answers a user of either team, also when it refuses: asked about things of that team, and then about things that do not exist."""
         await add_things(team)
-        texts = [(page, text) for page in pages() for _, text in await answers(server, page, key)]
-        texts += [(page, (await ask(server, *page, fields, key))[1]) for page in pages() for fields in usual_requests(page, 'unknown')]
+        found = [(page, *answer) for page in pages() for answer in await answers(server, page, key)]
+        found += [(page, *await ask(server, *page, fields, key)) for page in pages() for fields in usual_requests(page, 'unknown')]
+        assert {page for page, status, _ in found if status >= 500} == set(), 'What these pages show is not seen'
+        texts = [(page, text) for page, _, text in found]
         check_enough('pages', map(plugin_of_page, {page for page, _ in texts}))
         shown = {(*page, name) for page, text in texts for name, value in secrets.items() if value in text}
         if 'debrief' in plugin_names:
