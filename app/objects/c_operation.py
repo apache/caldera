@@ -473,6 +473,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             if f:
                 return dict(trait=f.trait, value=f.value, score=f.score)
         existing = await services.get('data_svc').locate('sources', match=dict(name=self.name))
+        # never write over the source that this operation was started with
+        existing = [source for source in existing if not self.source or source.id != self.source.id]
         source_id = existing[0].id if existing else str(uuid.uuid4())
         data = dict(
             id=source_id,
