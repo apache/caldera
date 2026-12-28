@@ -299,6 +299,22 @@ class TestOperationsApi:
         assert op.chain[0].id == active_link['id']
         assert op.chain[0].paw == active_link['paw']
 
+    async def test_update_operation_link_status_zero(self, api_v2_client, api_cookies, active_link):
+        payload = dict(status=0)
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=payload)
+        assert resp.status == HTTPStatus.OK
+        body = await resp.json()
+        assert body['status'] == 0
+        op = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        assert op.chain[0].status == 0
+
+    async def test_update_operation_link_invalid_status(self, api_v2_client, api_cookies, active_link):
+        op = (await BaseService.get_service('data_svc').locate('operations', {'id': '123'}))[0]
+        original_status = op.chain[0].status
+        resp = await api_v2_client.patch('/api/v2/operations/123/links/456', cookies=api_cookies, json=dict(status=999))
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        assert op.chain[0].status == original_status
+
     async def test_unauthorized_update_operation_link(self, api_v2_client):
         payload = dict(command='ls')
         resp = await api_v2_client.patch('/api/v2/operations/123/links/456', json=payload)

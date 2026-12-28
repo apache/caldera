@@ -83,7 +83,7 @@ class OperationApiManager(BaseApiManager):
             link.executor.command = command_str
             link.ability = self.build_ability(link_data.get('ability', {}), link.executor)
             link.command = self._encode_string(command_str)
-        if link_data.get('status'):
+        if link_data.get('status') is not None:
             link_status = link_data['status']
             if not link.is_valid_status(link_status):
                 raise JsonHttpBadRequest(f'Cannot update link {link_id} due to invalid link status.')

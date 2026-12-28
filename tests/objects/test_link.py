@@ -103,6 +103,17 @@ class TestLink:
         assert event_kwargs['from_status'] == -3
         assert event_kwargs['to_status'] == -5
 
+    def test_is_valid_status(self, ability, executor):
+        test_executor = executor('psh', 'windows')
+        test_ability = ability(executor=test_executor)
+        link = Link(command='bmV0IHVzZXIgYQ==', paw='123456', ability=test_ability, executor=test_executor)
+        for status in link.states.values():
+            assert link.is_valid_status(status) is True
+        assert link.is_valid_status(0) is True
+        assert link.is_valid_status(False) is False
+        assert link.is_valid_status(True) is False
+        assert link.is_valid_status(999) is False
+
     def test_link_agent_reported_time_not_present_when_none_roundtrip(self, ability, executor):
         test_executor = executor(name='psh', platform='windows')
         test_ability = ability(ability_id='123')
