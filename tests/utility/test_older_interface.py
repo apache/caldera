@@ -161,7 +161,7 @@ class TestTheFilesOfAPlugin:
         ('static/x.js', "function restRequest(kind, data, done) {}\nrestRequest('POST', data)"), ('static/x.js', "fetch('/api/restore')"),
         ('static/x.js', "fetch('/api/v2/agents')"), ('static/x.js', "restRequest('POST', data"), ('static/x.js', "fetch('/plugin/x/api/rest-of-it')"),
         ('tests/x.py', "fetch('/api/rest')"), ('node_modules/a/x.js', "fetch('/api/rest')"), ('data/x.py', "fetch('/api/rest')"),
-        ('docs/x.html', "fetch('/api/rest')"), ('.hidden/x.js', "fetch('/api/rest')"), ('README.md', 'POST /api/rest')])
+        ('docs/x.html', "fetch('/api/rest')"), ('manual/_build/html/x.html', "fetch('/api/rest')"), ('.hidden/x.js', "fetch('/api/rest')"), ('README.md', 'POST /api/rest')])
     def test_what_only_looks_like_it(self, in_folder, file, text):
         path = in_folder / 'plugins' / 'demo' / file
         path.parent.mkdir(parents=True)

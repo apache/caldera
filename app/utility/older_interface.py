@@ -66,7 +66,7 @@ FUNCTIONS = {
 LATER = 'This goes in the next release. Use instead: %s'
 
 PROGRAM, PAGES = ('.py',), ('.html', '.js', '.mjs', '.vue')
-NOT_READ = {'data', 'dist', 'docs', 'node_modules', 'payloads', 'test', 'tests'}  # folders of a plugin whose files ask this server for nothing
+NOT_READ = {'_build', 'data', 'dist', 'docs', 'node_modules', 'payloads', 'test', 'tests'}  # folders of a plugin whose files ask this server for nothing
 MOST_PLACES = 10  # in one line of the log
 MOST_SENDERS = 100  # lines about somebody who is no plugin: a client that has signed in can give itself any name
 MAY_USE = re.compile(rb'rest_svc|api/rest|download_exfil|restRequest')
