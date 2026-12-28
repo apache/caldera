@@ -149,8 +149,8 @@ On macOS, use `shasum -a 512 --check` in place of `sha512sum --check`.
 They also check that the file name includes "incubating", that LICENSE,
 NOTICE and the disclaimer are present and correct, and that the archive
 matches the tag. The only file in the archive that is not in the tag is
-`plugin-revisions.txt`; its entries match the output of
-`git ls-tree <VERSION>-<RC> plugins/`.
+`plugin-revisions.txt`; its paths and commits match the output of
+`git ls-tree <VERSION>-<RC> plugins/`, and its URLs match `.gitmodules`.
 
 Then they install and test the unpacked archive itself, because the archive
 is what is released. The server, and the tests that use plugin files, need
