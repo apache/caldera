@@ -9,11 +9,13 @@ body {
   width: 8px;
   height: 8px;
 }
+
 *::-webkit-scrollbar-thumb {
   background: #3f3f3f;
   border-radius: 10px;
   height: 50px;
 }
+
 *::-webkit-scrollbar-corner {
   background-color: #0000;
   color: white;
@@ -93,7 +95,7 @@ main.main {
   border-radius: 4px;
 }
 
-@media screen and (min-width: 1000px) {
+@media screen and (width >= 1000px) {
   .modal-card.wide {
     width: 1000px;
   }
@@ -131,6 +133,7 @@ main.main {
 .nav-item.disabled {
   color: #a0a0a0;
 }
+
 .nav-item:hover.disabled {
   background-color: transparent;
   color: #a0a0a0;
@@ -154,7 +157,7 @@ main.main {
   z-index: 10;
   display: block !important;
   margin-bottom: 0 !important;
-  padding: 10px 10px 0 10px;
+  padding: 10px 10px 0;
   background-color: #111;
 }
 
@@ -188,7 +191,7 @@ main.main {
 }
 
 .toast {
-  padding: 10px 10px !important;
+  padding: 10px !important;
   border-radius: 4px !important;
 }
 

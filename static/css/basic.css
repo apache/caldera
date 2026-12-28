@@ -51,7 +51,6 @@
   height: 23px;
   width: 23px;
   padding-bottom: 5px;
-  -webkit-filter: invert(1);
   filter: invert(1);
 }
 
@@ -174,7 +173,7 @@
   overflow: auto;
   padding: 1em 1.5em;
   display: block;
-  word-wrap: break-word;
+  overflow-wrap: break-word;
   color: var(--font-color);
   background-color: inherit;
 }
@@ -649,7 +648,7 @@ table.dataTable tr.selected td.select-checkbox::after {
   text-align: center;
 }
 
-table.dataTable input[type=text] {
+table.dataTable input[type="text"] {
   padding: 0;
   margin-top: 5px;
 }
@@ -725,7 +724,7 @@ table.dataTable input[type=text] {
 
 .op-control-text {
   text-transform: uppercase;
-  padding: 5px 5px 5px 5px;
+  padding: 5px;
   height: 30px;
   text-align: center;
   vertical-align: center;
@@ -931,13 +930,12 @@ table.dataTable input[type=text] {
 }
 
 .infolist-contents p {
-  margin-block-start: 0;
-  margin-block-end: 0;
+  margin-block: 0;
   color: white;
 }
 
 .dark-select {
-  background: rgba(0, 0, 0, 0.3);
+  background: rgb(0 0 0 / 30%);
   color: #fff;
   border-radius: 25px;
   border: none;
@@ -1059,5 +1057,5 @@ table.dataTable input[type=text] {
 
 .op-control-info-entry {
   width: fit-content;
-  padding: 0 20px 0 20px;
+  padding: 0 20px;
 }

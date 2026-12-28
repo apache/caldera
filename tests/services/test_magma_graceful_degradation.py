@@ -107,7 +107,7 @@ class TestMagmaGracefulDegradation:
             # Provide a minimal jinja2 setup so render_template has a loader
             aiohttp_jinja2.setup(
                 app_svc.application,
-                loader=jinja2.FileSystemLoader([str(CALDERA_ROOT / 'templates')]),
+                loader=jinja2.FileSystemLoader([]),
             )
 
             # Create and set the event loop before constructing RestApi so that

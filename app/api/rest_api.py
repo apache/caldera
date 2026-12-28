@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 import os
@@ -9,8 +8,6 @@ import marshmallow as ma
 from aiohttp import web
 from aiohttp_jinja2 import render_template
 
-from app.api.packs.advanced import AdvancedPack
-from app.api.packs.campaign import CampaignPack
 from app.objects.secondclass.c_link import Link
 from app.service.auth_svc import check_authorization
 from app.utility.base_world import BaseWorld
@@ -25,8 +22,6 @@ class RestApi(BaseWorld):
         self.auth_svc = services.get('auth_svc')
         self.file_svc = services.get('file_svc')
         self.rest_svc = services.get('rest_svc')
-        asyncio.get_event_loop().create_task(CampaignPack(services).enable())
-        asyncio.get_event_loop().create_task(AdvancedPack(services).enable())
 
     async def enable(self):
         # check if plugin path is present

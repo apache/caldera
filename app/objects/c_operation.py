@@ -334,8 +334,7 @@ class Operation(FirstClassObjectInterface, BaseObject):
                                                technique_name=step.ability.technique_name,
                                                technique_id=step.ability.technique_id))
                 if output and step.output:
-                    results = self.decode_bytes(file_svc.read_result_file(step.unique))
-                    step_report['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
+                    step_report['output'] = self._read_output(step, file_svc)
                 if step.agent_reported_time:
                     step_report['agent_reported_time'] = step.agent_reported_time.strftime(self.TIME_FORMAT)
                 agents_steps.setdefault(step.paw, {'steps': []})['steps'].append(step_report)
@@ -400,11 +399,21 @@ class Operation(FirstClassObjectInterface, BaseObject):
                           operation_metadata=self._get_operation_metadata_for_event_log(),
                           attack_metadata=self._get_attack_metadata_for_event_log(link.ability))
         if output and link.output:
-            results = self.decode_bytes(file_svc.read_result_file(link.unique))
-            event_dict['output'] = json.loads(results.replace('\\r\\n', '').replace('\\n', ''))
+            event_dict['output'] = self._read_output(link, file_svc)
         if link.agent_reported_time:
             event_dict['agent_reported_time'] = link.agent_reported_time.strftime(self.TIME_FORMAT)
         return event_dict
+
+    def _read_output(self, link, file_svc):
+        """The saved output of a link, each text on one line. It is empty if its file is gone."""
+        try:
+            results = json.loads(self.decode_bytes(file_svc.read_result_file(link.unique)))
+        except FileNotFoundError:
+            return dict(stdout='', stderr='', exit_code='')
+        if not isinstance(results, dict):
+            return results
+        return {name: value.replace('\r\n', '').replace('\n', '') if isinstance(value, str) else value
+                for name, value in results.items()}
 
     async def _init_source(self):
         # seed knowledge_svc with source facts
@@ -464,6 +473,8 @@ class Operation(FirstClassObjectInterface, BaseObject):
             if f:
                 return dict(trait=f.trait, value=f.value, score=f.score)
         existing = await services.get('data_svc').locate('sources', match=dict(name=self.name))
+        # never write over the source that this operation was started with
+        existing = [source for source in existing if not self.source or source.id != self.source.id]
         source_id = existing[0].id if existing else str(uuid.uuid4())
         data = dict(
             id=source_id,
@@ -482,9 +493,9 @@ class Operation(FirstClassObjectInterface, BaseObject):
         return [link for link in self.chain if link.paw == paw and not link.finish and not link.can_ignore()]
 
     async def _get_all_possible_abilities_by_agent(self, data_svc):
-        abilities = {'all_abilities': [ab for ab_id in self.adversary.atomic_ordering
-                                       for ab in await data_svc.locate('abilities', match=dict(ability_id=ab_id))]}
-        abilities_by_agent = {a.paw: abilities for a in self.agents}
+        abilities = [ab for ab_id in self.adversary.atomic_ordering
+                     for ab in await data_svc.locate('abilities', match=dict(ability_id=ab_id))]
+        abilities_by_agent = {a.paw: {'all_abilities': list(abilities)} for a in self.agents}
         for link in self.chain:
             if link.ability.ability_id not in self.adversary.atomic_ordering:
                 matching_abilities = await data_svc.locate('abilities', match=dict(ability_id=link.ability.ability_id))

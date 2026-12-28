@@ -77,7 +77,7 @@ p.command {
   color: white;
   font-size: 13px;
   font-style: italic;
-  background-color: rgba(170, 170, 170, 0.15);
+  background-color: rgb(170 170 170 / 15%);
 }
 
 #queueTimeout {

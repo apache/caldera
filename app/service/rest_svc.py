@@ -30,11 +30,7 @@ class RestService(RestServiceInterface, BaseService):
     def __init__(self):
         logging.getLogger('asyncio').setLevel(logging.WARNING)
         self.log = self.add_service('rest_svc', self)
-        try:
-            self.loop = asyncio.get_event_loop()
-        except RuntimeError:
-            self.loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(self.loop)
+        self._operation_tasks = set()
 
     async def persist_adversary(self, access, data):
         """Persist adversaries. Accepts single adversary or bulk set of adversaries.
@@ -172,7 +168,9 @@ class RestService(RestServiceInterface, BaseService):
         operation = await self._build_operation_object(access, data)
         operation.set_start_details()
         await self.get_service('data_svc').store(operation)
-        self.loop.create_task(operation.run(self.get_services()))
+        task = asyncio.create_task(operation.run(self.get_services()))
+        self._operation_tasks.add(task)
+        task.add_done_callback(self._operation_tasks.discard)
         return [operation.display]
 
     async def create_schedule(self, access, data):
@@ -372,7 +370,7 @@ class RestService(RestServiceInterface, BaseService):
             f.write(yaml.dump(content))
 
     async def _get_file_path(self, planner_id):
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % planner_id, location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % planner_id, location='planners')
         if not file_path:
             file_path = 'data/planners/%s.yml' % planner_id
         return file_path
@@ -454,7 +452,7 @@ class RestService(RestServiceInterface, BaseService):
     async def _delete_data_from_memory_and_disk(self, ram_key, identifier, data):
         await self.get_service('data_svc').remove(ram_key, data)
         _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % data.get(identifier),
-                                                                         location='data')
+                                                                         location=ram_key)
         if not file_path:
             file_path = 'data/%s/%s.yml' % (ram_key, data.get(identifier))
         if os.path.exists(file_path):
@@ -474,7 +472,7 @@ class RestService(RestServiceInterface, BaseService):
             adv['id'] = str(uuid.uuid4())
         obj_default = (await self._services.get('data_svc').locate('objectives', match=dict(name='default')))[0]
         adv['atomic_ordering'] = [list(ab_dict.values())[0] for ab_dict in adv['atomic_ordering']]
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % adv['id'], location='adversaries')
         if file_path:
             # exists
             current_adv = dict(self.strip_yml(file_path)[0])
@@ -546,7 +544,7 @@ class RestService(RestServiceInterface, BaseService):
             return []
 
         # Update or create ability
-        _, file_path = await self.get_service('file_svc').find_file_path('{}.yml'.format(ab['id']), location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('{}.yml'.format(ab['id']), location='abilities')
         if file_path:
             # Ability exists, update
             current_ability = dict(self.strip_yml(file_path)[0][0])
@@ -586,7 +584,7 @@ class RestService(RestServiceInterface, BaseService):
     async def _persist_item(self, access, object_class_name, object_class, item):
         if not item.get('id') or not item['id']:
             item['id'] = str(uuid.uuid4())
-        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % item['id'], location='data')
+        _, file_path = await self.get_service('file_svc').find_file_path('%s.yml' % item['id'], location=object_class_name)
         if file_path:
             current_item = dict(self.strip_yml(file_path)[0])
             allowed = (await self.get_service('data_svc').locate(object_class_name, dict(id=item['id'])))[0].access
@@ -634,4 +632,4 @@ class RestService(RestServiceInterface, BaseService):
 
     async def _get_operation_exfil_folders(self, operation_id):
         op = (await self.get_service('data_svc').locate('operations', match=dict(id=operation_id)))[0]
-        return [a.paw for a in op.agents]
+        return ['%s-%s' % (a.host, a.paw) for a in op.agents]

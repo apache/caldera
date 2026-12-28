@@ -10,6 +10,7 @@ def plaintext_obfuscator(test_agent):
     return Obfuscation(test_agent)
 
 
+@pytest.mark.usefixtures('data_svc')
 class TestPlainTextObfuscator:
     def test_plaintext_obfuscator(self, plaintext_obfuscator, finished_link):
         link = Link.load(finished_link)

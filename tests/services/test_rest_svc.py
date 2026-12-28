@@ -1,4 +1,9 @@
+import asyncio
 import base64
+import gc
+import os
+import uuid
+
 import pytest
 
 from unittest.mock import AsyncMock, MagicMock
@@ -14,11 +19,12 @@ from app.objects.secondclass.c_executor import Executor
 from app.objects.secondclass.c_goal import Goal
 from app.objects.c_planner import Planner
 from app.objects.c_source import Source
+from app.service.rest_svc import RestService
 from app.utility.base_world import BaseWorld
 
 
 @pytest.fixture
-async def setup_rest_svc_test(data_svc):
+async def setup_rest_svc_test(init_base_world, data_svc, knowledge_svc):
     BaseWorld.apply_config(name='main', config={'app.contact.http': '0.0.0.0',
                                                 'plugins': ['sandcat', 'stockpile'],
                                                 'crypt_salt': 'BLAH',
@@ -69,6 +75,7 @@ async def setup_rest_svc_test(data_svc):
 
 
 @pytest.mark.usefixtures(
+    "data_svc",
     "setup_rest_svc_test"
 )
 class TestRestSvc:
@@ -158,6 +165,50 @@ class TestRestSvc:
         operation[0]['host_group'][0].pop('created')
         assert want == operation[0]
 
+    def test_create_operation_runs_on_the_loop_that_serves_it(self, event_loop, data_svc):
+        built_before_serving = RestService()
+        serving_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(serving_loop)
+        try:
+            operation = serving_loop.run_until_complete(built_before_serving.create_operation(access=dict(
+                access=(built_before_serving.Access.RED, built_before_serving.Access.APP)),
+                data=dict(name='Served', group='no-agents', planner='test', source='123')))
+            serving_loop.run_until_complete(asyncio.sleep(0.1))
+            stored = serving_loop.run_until_complete(data_svc.locate('operations', match=dict(id=operation[0]['id'])))
+            objective = stored[0].display['objective']
+            assert objective
+            assert 'default' == objective['name']
+        finally:
+            asyncio.set_event_loop(event_loop)
+            serving_loop.close()
+
+    def test_create_operation_keeps_a_waiting_operation_alive(self, event_loop, rest_svc, data_svc, monkeypatch):
+        internal_rest_svc = rest_svc(event_loop)
+        destroyed = []
+
+        async def wait_on_a_future_nothing_else_holds(operation, services):
+            try:
+                await asyncio.get_running_loop().create_future()
+            except GeneratorExit:
+                destroyed.append(operation.name)
+                raise
+
+        async def create_then_collect_garbage():
+            await internal_rest_svc.create_operation(access=dict(
+                access=(internal_rest_svc.Access.RED, internal_rest_svc.Access.APP)),
+                data=dict(name='Waiting', group='no-agents', planner='test', source='123'))
+            await asyncio.sleep(0)
+            gc.collect()
+
+        monkeypatch.setattr(Operation, 'run', wait_on_a_future_nothing_else_holds)
+        try:
+            event_loop.run_until_complete(create_then_collect_garbage())
+            assert not destroyed
+        finally:
+            for task in asyncio.all_tasks(event_loop):
+                task.cancel()
+            event_loop.run_until_complete(asyncio.sleep(0))
+
     def test_delete_ability(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)
         response = event_loop.run_until_complete(internal_rest_svc.delete_ability(data=dict(ability_id='123')))
@@ -218,6 +269,46 @@ class TestRestSvc:
             f.write(data)
         response = event_loop.run_until_complete(internal_rest_svc.delete_adversary(data=dict(adversary_id='123')))
         assert 'Delete action completed' == response
+        assert not os.path.exists('data/adversaries/123.yml')
+
+    @pytest.mark.parametrize('adversary_file_exists', [True, False])
+    def test_delete_adversary_keeps_other_object_with_same_id(self, event_loop, rest_svc, file_svc, adversary_file_exists):
+        internal_rest_svc = rest_svc(event_loop)
+        object_id = str(uuid.uuid4())
+        adversary_file = 'data/adversaries/%s.yml' % object_id
+        source_file = 'data/sources/%s.yml' % object_id
+        try:
+            with open(source_file, 'w') as f:
+                f.write('id: %s\nname: source with the same id\nfacts: []\n' % object_id)
+            if adversary_file_exists:
+                with open(adversary_file, 'w') as f:
+                    f.write('id: %s\nname: test\ndescription: test\natomic_ordering: []\n' % object_id)
+            event_loop.run_until_complete(internal_rest_svc.delete_adversary(data=dict(adversary_id=object_id)))
+            assert not os.path.exists(adversary_file)
+            assert os.path.exists(source_file)
+        finally:
+            for path in (adversary_file, source_file):
+                if os.path.exists(path):
+                    os.remove(path)
+
+    def test_persist_source_does_not_overwrite_other_object_with_same_id(self, event_loop, rest_svc, file_svc):
+        internal_rest_svc = rest_svc(event_loop)
+        object_id = str(uuid.uuid4())
+        adversary_file = 'data/adversaries/%s.yml' % object_id
+        source_file = 'data/sources/%s.yml' % object_id
+        adversary_yaml = 'id: %s\nname: test\ndescription: test\natomic_ordering: []\n' % object_id
+        try:
+            with open(adversary_file, 'w') as f:
+                f.write(adversary_yaml)
+            event_loop.run_until_complete(internal_rest_svc.persist_source(
+                {'access': [BaseWorld.Access.RED]}, dict(id=object_id, name='source with the same id', facts=[])))
+            with open(adversary_file) as f:
+                assert f.read() == adversary_yaml
+            assert os.path.exists(source_file)
+        finally:
+            for path in (adversary_file, source_file):
+                if os.path.exists(path):
+                    os.remove(path)
 
     def test_delete_agent(self, event_loop, rest_svc, file_svc):
         internal_rest_svc = rest_svc(event_loop)
@@ -319,16 +410,17 @@ class TestRestSvc:
         assert agent_config.get('deadman_abilities') == want
 
     def test_list_exfil_files_with_operation_id_returns_correct_files(self, event_loop, rest_svc, data_svc):
-        """Regression test for #3155: _get_operation_exfil_folders must return paw-only keys so
-        list_exfil_files does not filter out every file when an operation_id is supplied.
+        """Agents upload to a folder named host-paw, so _get_operation_exfil_folders must return the same
+        name, or list_exfil_files filters out every file when an operation_id is supplied.
 
         The operation stored in setup_rest_svc_test has id='123' and one agent with paw='123'.
-        We mock file_svc.list_exfilled_files to return a dict keyed by that paw and verify that
-        list_exfil_files does NOT filter it out.
+        We mock file_svc.list_exfilled_files to return a dict keyed by that folder and by the folder
+        of another agent, and verify that only the other agent is filtered out.
         """
-        agent_paw = '123'
-        # Fake exfil data keyed by paw (the directory naming convention used at upload time)
-        fake_files = {agent_paw: {'subdir': {'exfil.txt': '/tmp/caldera/%s/subdir/exfil.txt' % agent_paw}}}
+        agent = event_loop.run_until_complete(data_svc.locate('operations', match=dict(id='123')))[0].agents[0]
+        folder = '%s-%s' % (agent.host, agent.paw)
+        fake_files = {name: {'subdir': {'exfil.txt': '/tmp/caldera/%s/subdir/exfil.txt' % name}}
+                      for name in (folder, 'otherhost-456')}
 
         mock_file_svc = MagicMock()
         mock_file_svc.list_exfilled_files.return_value = fake_files
@@ -338,12 +430,8 @@ class TestRestSvc:
         internal_rest_svc.add_service('data_svc', data_svc)
 
         result = event_loop.run_until_complete(internal_rest_svc.list_exfil_files({'operation_id': '123'}))
-        # The agent paw '123' should appear as a key — the file must not be filtered out
-        assert agent_paw in result, (
-            "list_exfil_files filtered out all files; paw key missing from result: %s" % result
-        )
-        assert 'subdir' in result[agent_paw]
-        assert 'exfil.txt' in result[agent_paw]['subdir']
+        assert list(result) == [folder]
+        assert 'exfil.txt' in result[folder]['subdir']
 
     def test_is_in_exfil_dir_rejects_sibling_directory(self, event_loop, rest_svc):
         """Regression test for #3155: RestApi.download_exfil_file must return HTTPNotFound

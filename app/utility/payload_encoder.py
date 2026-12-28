@@ -10,8 +10,12 @@ module.
 Additionally, payload_encoder.py can be used from the command-line to add a new encoded payload.
 
 ```
-python /path/to/payload_encoder.py input_file output_file
+python /path/to/payload_encoder.py [-key KEY] input_file output_file
 ```
+
+`-key` is text and is used as its UTF-8 bytes, the same way as the `xor_key` header. Leave it out
+for payloads the server should serve; the server decodes `.xored` files with `DEFAULT_KEY`, so a
+payload encoded with a custom key is only useful standalone.
 
 NOTE: In order for the server to detect the availability of an encoded payload, the payload file's
 name must end in the `.xored` extension.
@@ -42,9 +46,23 @@ def xor_file(input_file, output_file=None, key=None):
     return buf
 
 
+def parse_key(value):
+    # A str indexes to str, which cannot be XOR'ed with an int. The server path in
+    # file_svc encodes its key the same way before calling xor_bytes.
+    key = value.encode()
+    if not key:
+        # xor_bytes treats an empty key as "no key", so accepting one here would
+        # silently encode with DEFAULT_KEY instead of what was asked for.
+        raise argparse.ArgumentTypeError('-key must not be empty')
+    return key
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('-key', default=DEFAULT_KEY)
+    parser.add_argument('-key', default=DEFAULT_KEY, type=parse_key,
+                        help='key text, used as its UTF-8 bytes like the xor_key header. Omit it for '
+                             'payloads the server should serve: the server decodes .xored files with '
+                             'DEFAULT_KEY.')
     parser.add_argument('input')
     parser.add_argument('output')
 
