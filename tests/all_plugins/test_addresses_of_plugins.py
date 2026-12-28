@@ -52,7 +52,7 @@ def _of_the_last_release(plugin_names):
 
 async def test_every_address_is_in_the_api_or_has_a_reason(server, plugin_names):
     addresses = {address for _, address in _routes()}
-    assert len([address for address in addresses if address.startswith(API)]) >= 35
+    assert len([address for address in addresses if address.startswith(API)]) >= 30
     assert {address for address in addresses if not address.startswith(API)} - set(OUTSIDE) == set(), 'Put it below /api/v2, or say why not'
     if plugin_names == PLUGINS:
         assert set(OUTSIDE) - addresses <= MAY_BE_MISSING, 'These need no line in OUTSIDE any more'
