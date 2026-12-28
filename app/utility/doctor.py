@@ -424,10 +424,11 @@ def find_old_parts(root, with_pages=True):
 
 def diagnose(root, environment='local'):
     checks = []
-    supported = platform.system() in ('Linux', 'Darwin')
-    checks.append(Check('platform', 'PASS' if supported else 'FAIL',
-                        'Supported server platform.' if supported else 'The Caldera server requires Linux or macOS.',
-                        '' if supported else 'On Windows, run Caldera and doctor inside WSL or a Linux container.'))
+    system = platform.system()
+    tested = system in ('Linux', 'Darwin')
+    checks.append(Check('platform', 'PASS' if tested else 'WARN',
+                        'Supported server platform.' if tested else f'Caldera can run on {system or "this system"}; this setup is not fully tested.',
+                        '' if tested else 'Linux and macOS are tested. On Windows, WSL and Linux containers are a way to run Linux.'))
     supported_python = sys.version_info >= (3, 11)
     checks.append(Check('python', 'PASS' if supported_python else 'FAIL', f'Python {platform.python_version()}.',
                         '' if supported_python else 'Use Python 3.11 or later.'))

@@ -296,11 +296,16 @@ class TestDoctor(unittest.TestCase):
             checks = doctor.diagnose(self.root)
         self.assertTrue(any(c.name == 'data/results' for c in self.failures(checks)))
 
-    def test_unsupported_platform_and_python_are_reported(self):
-        with patch.object(doctor.platform, 'system', return_value='Windows'), patch.object(doctor.sys, 'version_info', (3, 10)):
+    def test_unsupported_python_is_reported(self):
+        with patch.object(doctor.sys, 'version_info', (3, 10)):
             names = [c.name for c in self.failures(doctor.diagnose(self.root))]
-        self.assertIn('platform', names)
         self.assertIn('python', names)
+
+    def test_a_system_that_is_not_fully_tested_is_a_warning(self):
+        for system, status in (('Linux', 'PASS'), ('Darwin', 'PASS'), ('Windows', 'WARN'), ('', 'WARN')):
+            with self.subTest(system=system), patch.object(doctor.platform, 'system', return_value=system):
+                check = next(c for c in doctor.diagnose(self.root) if c.name == 'platform')
+            self.assertEqual((check.status, 'not fully tested' in check.message), (status, status == 'WARN'))
 
     def test_environment_path_is_rejected(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
