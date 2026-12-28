@@ -40,6 +40,7 @@ from unittest.mock import AsyncMock
 
 import marshmallow as ma
 import pytest
+import websockets
 import yaml
 from aiohttp import web
 
@@ -62,7 +63,7 @@ from app.objects.secondclass.c_requirement import Requirement
 from app.objects.secondclass.c_rule import Rule
 from app.service.auth_svc import HEADER_API_KEY
 from app.service.data_svc import DATA_FILE_GLOBS, DataService
-from app.service.plugin_svc import PluginChangeFailed, PluginChangeRefused, PluginService
+from app.service.plugin_svc import PluginChangeFailed, PluginChangeRefused, PluginService, plugin_of
 from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from app.utility.base_world import BaseWorld
@@ -314,7 +315,7 @@ def code_of(name):
 
 
 def open_ports():
-    """How many TCP ports this process listens on, no matter who opened them."""
+    """The addresses of the TCP ports that this process listens on, no matter who opened them."""
     found = set()
     for number in map(int, os.listdir('/dev/fd')):
         try:
@@ -333,7 +334,24 @@ def open_ports():
         finally:
             sock.detach()  # it belongs to somebody else; macOS ends a process that copies or closes a guarded file
     assert found  # the test client's server
-    return len(found)
+    return found
+
+
+def serves_a_client(task, ports):
+    """Whether a server at one of these port numbers started the task for a connection, and no code of a plugin is in it.
+
+    Such a task comes and goes with its client. That may be another program, such as a second Caldera on this computer that sends its events."""
+    frames = PluginService._frames_of(task)
+    if not frames or any(plugin_of(frame.f_globals.get('__name__')) for frame in frames):
+        return False
+    held = list(frames[0].f_locals.values())
+    held += [getattr(value, 'writer', None) for value in held]  # a stream of the ftp contact holds one
+    connections = [value.transport for value in held if isinstance(value, (asyncio.BaseProtocol, asyncio.StreamWriter)) and hasattr(value, 'transport')]
+    addresses = [value.get_extra_info('sockname') for value in held + connections if isinstance(value, asyncio.BaseTransport)]
+    addresses += [value.getsockname() for value in held if isinstance(value, socket.socket) and value.fileno() != -1]
+    if not addresses:
+        return None in connections  # the client has gone, and the task is about to end
+    return any(isinstance(address, tuple) and address[1] in ports for address in addresses)
 
 
 @pytest.fixture
@@ -345,6 +363,7 @@ async def app_svc(api_v2_client, plugin_on_disk, monkeypatch):
     if tunnels:
         await asyncio.wait(tunnels, timeout=30)  # making its key can take a second, and then its port opens in the middle of a test
     app_svc.application.router.freeze()  # as in the running server
+    monkeypatch.setattr(app_svc, 'ports_of_core', {address[1] for address in open_ports()}, raising=False)
     for section, values in list(BaseWorld._app_configuration.items()):
         monkeypatch.setitem(BaseWorld._app_configuration, section, copy.deepcopy(values))
     monkeypatch.setattr(app_svc, 'sections_of_core', tuple(BaseWorld._app_configuration), raising=False)
@@ -441,8 +460,8 @@ def shape(app_svc):
             settings={(section, name): sorted(map(str, value)) if isinstance(value, list) else copy.deepcopy(value)
                       for section in app_svc.sections_of_core for name, value in BaseWorld.get_config(name=section).items()
                       if name != 'plugins' and not name.startswith('demo.')},  # what a test changes itself
-            ports=open_ports(),
-            tasks=sorted(t.get_coro().__qualname__ for t in asyncio.all_tasks() if t.get_coro().__qualname__ != 'RequestHandler.start'),
+            ports=len(open_ports()),
+            tasks=sorted(t.get_coro().__qualname__ for t in asyncio.all_tasks() if not serves_a_client(t, app_svc.ports_of_core)),
         )
     return make
 
@@ -530,6 +549,98 @@ def own_payloads(app_svc):
 
 def demo_parts():
     return sys.modules['plugins.demo.app.parts']
+
+
+class TestShape:
+    """`shape` leaves out the tasks that only serve a client of core, and finds each task that a plugin leaves behind."""
+
+    STAYS = '''
+import asyncio
+import websockets
+
+tag, servers, tasks = 'stays', [], []
+
+
+async def permits(request):
+    return True
+
+
+async def run(connection, *args):
+    await connection.wait_closed()
+
+
+async def leave_own_code():
+    tasks.append(asyncio.create_task(work()))
+
+
+async def leave_code_of_a_library():
+    tasks.append(asyncio.create_task(asyncio.Event().wait()))
+
+
+async def leave_a_connection():
+    servers.append(await websockets.serve(run, '127.0.0.1', 0))
+    return servers[0].sockets[0].getsockname()
+
+
+async def work():
+    await asyncio.Event().wait()
+'''
+
+    @pytest.fixture
+    async def new_tasks(self, shape):
+        """A function that returns the names of the tasks that shape() has found since the test began, at any moment until `there(names)` is true."""
+        before = shape()['tasks']
+
+        async def look(there):
+            found = set()
+            for _ in range(500):
+                found.update({*shape()['tasks']} - {*before, asyncio.current_task().get_coro().__qualname__})
+                if there(found):
+                    return found
+                await asyncio.sleep(0.01)
+            raise AssertionError('it did not come')
+        return look
+
+    async def test_clients_at_each_port_of_core(self, app_svc, new_tasks):
+        """They connect, wait and go. None of them is one of the server's own tasks."""
+        ports, before = app_svc.ports_of_core, asyncio.all_tasks()
+        assert len(ports) >= 3  # at least the pages, and the contacts tcp and websocket
+        clients = [socket.create_connection(('127.0.0.1', port)) for port in ports]
+        assert await new_tasks(lambda _: len(asyncio.all_tasks() - before) >= len(ports)) == set()
+        serving = asyncio.all_tasks() - before
+        for client in clients:
+            client.close()
+        assert await new_tasks(lambda _: all(task.done() for task in serving)) == set()
+
+    @pytest.mark.parametrize('of_plugin', [False, True])
+    async def test_open_websocket(self, app_svc, plugin_on_disk, new_tasks, of_plugin):
+        """The task that serves it counts only while code of a plugin runs in it."""
+        plugin_on_disk('demo', **{'app/stays.py': self.STAYS})
+        stays, served = importlib.import_module('plugins.demo.app.stays'), []
+
+        async def run(connection, *args):
+            served.append(connection)
+            await (stays.run(connection) if of_plugin else connection.wait_closed())
+
+        handler = next(c for c in app_svc.get_service('contact_svc').contacts if c.name == 'websocket').handler
+        handler.handles.append(types.SimpleNamespace(tag=stays.tag, permits=stays.permits, run=run))
+        async with websockets.connect('ws://%s/stays' % BaseWorld.get_config('app.contact.websocket'), proxy=None, ping_interval=None):
+            await new_tasks(lambda _: served)
+            assert await new_tasks(lambda _: True) == ({'serve.<locals>.protocol_handler'} if of_plugin else set())
+
+    @pytest.mark.parametrize('way', ['leave_own_code', 'leave_code_of_a_library', 'leave_a_connection'])
+    async def test_task_that_a_plugin_leaves(self, plugin_on_disk, new_tasks, way):
+        """Also when no code of the plugin is in it, or when it serves a client at a port that the plugin opened."""
+        plugin_on_disk('demo', **{'app/stays.py': self.STAYS})
+        stays, before = importlib.import_module('plugins.demo.app.stays'), asyncio.all_tasks()
+        address = await getattr(stays, way)()
+        with contextlib.closing(socket.create_connection(address)) if address else contextlib.nullcontext():
+            assert await new_tasks(lambda names: names)
+        for server in stays.servers:
+            server.close()
+            await server.wait_closed()  # else its port is still there in a later test
+        for task in asyncio.all_tasks() - before:
+            task.cancel()
 
 
 class TestOnOffReload:
