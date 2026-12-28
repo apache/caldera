@@ -136,6 +136,7 @@ class PayloadApi(BaseApi):
         })
     @aiohttp_apispec.match_info_schema(PayloadDeleteRequestSchema)
     async def delete_payloads(self, request: web.Request):
+        """Delete the payload that has the name in the address, as get_payloads lists it. The answer is 204, or 404 if data/payloads has none."""
         file_name: str = request.match_info.get("name")
 
         # Filename Input Validation
@@ -145,7 +146,10 @@ class PayloadApi(BaseApi):
         try:
             # The folder has to hold exactly this name. It may have characters that new uploads no longer get.
             payload_dir = pathlib.Path('data/payloads').resolve()
-            if file_name not in os.listdir(payload_dir) or not (payload_dir / file_name).is_file():
+            stored = os.listdir(payload_dir)
+            if file_name not in stored:  # get_payloads lists an encoded payload without the ending of its file
+                file_name = self.file_svc.add_xored_extension(file_name)
+            if file_name not in stored or not (payload_dir / file_name).is_file():
                 raise FileNotFoundError
             if (payload_dir / file_name).is_symlink():
                 raise ValueError("The payload is a symbolic link.")

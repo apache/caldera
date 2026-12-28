@@ -246,3 +246,20 @@ class TestPayloadsApi:
             resp = await api_v2_client.delete('/api/v2/payloads/' + quote(name, safe=''))
             assert resp.status == 204
             assert set(payloads.rglob('*')) == before
+
+    @pytest.mark.parametrize('stored', [['tool.exe.xored'], ['tool.exe', 'tool.exe.xored']])
+    async def test_every_name_in_the_list_can_be_deleted(self, api_v2_client, api_cookies, tmp_path, monkeypatch, stored):
+        """The list has the name of an encoded payload without the ending .xored. Of two files with one name in the list, the one with exactly this name goes first."""
+        folder = tmp_path / 'data' / 'payloads'
+        folder.mkdir(parents=True)
+        for name in stored:
+            (folder / name).touch()
+        monkeypatch.chdir(tmp_path)
+
+        for number in range(len(stored)):
+            assert sorted(os.listdir(folder)) == stored[number:]
+            resp = await api_v2_client.get('/api/v2/payloads', cookies=api_cookies, params=dict(exclude_plugins='true'))
+            [name] = await resp.json()
+            resp = await api_v2_client.delete('/api/v2/payloads/' + quote(name, safe=''), cookies=api_cookies)
+            assert resp.status == HTTPStatus.NO_CONTENT
+        assert os.listdir(folder) == []
