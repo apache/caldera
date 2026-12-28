@@ -130,20 +130,20 @@ class Ability(FirstClassObjectInterface, BaseObject):
                               f"({name_match[0].name}). Modifying name of the second ability to {self.name}...")
             ram['abilities'].append(self)
             return self.retrieve(ram['abilities'], self.unique)
-        existing.update('tactic', self.tactic)
-        existing.update('technique_name', self.technique_name)
-        existing.update('technique_id', self.technique_id)
+        for field in ('tactic', 'technique_name', 'technique_id', 'privilege'):  # None is a value of these: the ability has none
+            if getattr(existing, field) != getattr(self, field):
+                setattr(existing, field, getattr(self, field))
         existing.update('name', self.name)
         existing.update('description', self.description)
         existing._executor_map = self._executor_map  # always there, and to compare many of them is slow
         existing.update('requirements', self.requirements)
-        existing.update('privilege', self.privilege)
         existing.update('repeatable', self.repeatable)
         existing.update('buckets', self.buckets)
         existing.update('tags', self.tags)
         existing.update('singleton', self.singleton)
         existing.update('plugin', self.plugin)
         existing.update('delete_payload', self.delete_payload)
+        existing.update('additional_info', self.additional_info)
         return existing
 
     async def which_plugin(self):

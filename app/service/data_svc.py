@@ -1018,18 +1018,20 @@ class DataService(DataServiceInterface, BaseService):
         await self._verify_adversary_profiles()
 
     async def _verify_abilities(self):
-        required_fields = ['name', 'description', 'tactic', 'technique_id', 'technique_name']
         special_extensions = [special_payload for special_payload in
                               self.get_service('file_svc').special_payloads if special_payload.startswith('.')]
         for ability in await self.locate('abilities'):
-            for field in required_fields:
-                if not getattr(ability, field):
-                    setattr(ability, field, 'auto-generated')
-                    self.log.warning('Missing required field in ability %s: %s' % (ability.ability_id, field))
+            self.fill_required_fields(ability)
             try:
                 await self._verify_payloads(ability, special_extensions)
             except Exception as e:
                 self.log.error('Failed to look for the payloads of ability %s: %r', ability.ability_id, e)
+
+    def fill_required_fields(self, ability: Ability) -> None:
+        for field in ('name', 'description', 'tactic', 'technique_id', 'technique_name'):
+            if not getattr(ability, field):
+                setattr(ability, field, 'auto-generated')
+                self.log.warning('Missing required field in ability %s: %s' % (ability.ability_id, field))
 
     async def _verify_payloads(self, ability, special_extensions):
         for executor in ability.executors:

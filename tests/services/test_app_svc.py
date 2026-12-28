@@ -507,7 +507,7 @@ class TestJobsThatGoOn:
         monkeypatch.setattr(BaseWorld, '_unusable_settings', {})
         app_svc, data_svc, abilities = AppService(None), DataService(), tmp_path / 'data' / 'abilities'
         abilities.mkdir(parents=True)
-        (abilities / 'new.yml').write_text('- {id: new, name: new, executors: []}')
+        (abilities / 'new.yml').write_text('- {id: new, name: new, description: new, tactic: new, technique_id: new, technique_name: new, executors: []}')
 
         async def _start(job, value=30, later=None):
             pauses, settings = [], None if value is ... else dict.fromkeys(SECONDS, value)
@@ -586,6 +586,19 @@ class TestJobsThatGoOn:
         for name, target in (('a.yml', 'a.yml'), ('b.yml', 'new.yml/b.yml'), ('c.yml', 'nowhere')):
             Path('data/abilities', name).symlink_to(target)
         assert (await start('watch_ability_files'))[1:] == (['new'], [])
+
+    async def test_a_changed_file_gives_the_same_ability_as_a_start(self, start, monkeypatch):
+        """Also one that says little about it."""
+        path, running = Path('data/abilities/new.yml'), BaseService.get_service('data_svc')
+        await start('watch_ability_files')
+        before = running.ram['abilities'][0].display
+        path.write_text('- {id: new, executors: []}')
+        await start('watch_ability_files')
+        started = DataService()
+        monkeypatch.setitem(BaseService._services, 'file_svc', mock.Mock(special_payloads={}))
+        await started.load_ability_file(str(path), BaseWorld.Access.APP)
+        await started._verify_abilities()
+        assert [ability.display for ability in running.ram['abilities']] == [ability.display for ability in started.ram['abilities']] != [before]
 
     @pytest.mark.parametrize('job', ['start_sniffer_untrusted_agents', 'watch_ability_files'])
     async def test_an_error_in_a_round_is_logged_and_the_next_round_comes(self, start, monkeypatch, job):

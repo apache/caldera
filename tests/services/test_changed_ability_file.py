@@ -19,8 +19,7 @@
 another value see tests/api/v2/test_abilities_of_a_file.py.
 
 The fields come from the schema of an ability, and the values from the types of the fields, so a new field is tested without a
-change here. KEPT_FROM_BEFORE names the fields that still have the value from before until the next start without a saved state. The
-test of such a field fails when the field is taken over, so that its name goes out of the table."""
+change here."""
 
 import marshmallow as ma
 import pytest
@@ -35,9 +34,7 @@ NOT_FROM_THE_FILE = {
     'access': 'the server gives it to the ability',
     'plugin': 'it comes from the folder of the file',
 }
-KEPT_FROM_BEFORE = {'additional_info', 'privilege', 'tactic', 'technique_id', 'technique_name'}
 FIELDS = [name for name in Ability.schema.load_fields if name not in NOT_FROM_THE_FILE]
-TAKEN_OVER_LATER = pytest.mark.xfail(raises=AssertionError, strict=True, reason='the ability keeps the value from before')
 
 
 def _make_value(field, flag):
@@ -73,9 +70,9 @@ async def _load(tmp_path, *versions):
 class TestChangedAbilityFile:
 
     def test_the_fields_are_those_of_an_ability(self):
-        assert len(FIELDS) >= 13 and NOT_FROM_THE_FILE.keys() <= Ability.schema.load_fields.keys() and KEPT_FROM_BEFORE <= set(FIELDS)
+        assert len(FIELDS) >= 13 and NOT_FROM_THE_FILE.keys() <= Ability.schema.load_fields.keys()
 
-    @pytest.mark.parametrize('name', [pytest.param(name, marks=TAKEN_OVER_LATER if name in KEPT_FROM_BEFORE else ()) for name in FIELDS])
+    @pytest.mark.parametrize('name', FIELDS)
     async def test_a_field_that_was_taken_out_has_its_default(self, tmp_path, name):
         before = _make_ability(name != 'delete_payload')
         after = {key: value for key, value in before.items() if key != name}

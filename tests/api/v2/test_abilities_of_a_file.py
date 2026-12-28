@@ -547,7 +547,7 @@ class TestAFileIsJudgedLikeARequest:
             assert (await answer.json())[0] == first
 
     async def test_a_change_of_a_file_is_loaded_again(self, send):
-        """The server that runs makes the same of each change as a new start, but for this field."""
+        """The server that runs makes the same of each change as a new start."""
         assert (await send(example())).status == HTTPStatus.OK
         path, = map(Path, glob.glob('data/abilities/**/*.yml', recursive=True))
         text, in_memory, changes, needs_a_start = path.read_text(), BaseService.get_service('data_svc').ram['abilities'], 0, set()
@@ -563,7 +563,18 @@ class TestAFileIsJudgedLikeARequest:
                     needs_a_start.add((*parents, name)[0])
                 path.write_text(text)
                 await look_for_changed_files()
-        assert needs_a_start == {'additional_info'} and changes >= 37
+        assert needs_a_start == set() and changes >= 37
+
+    async def test_a_request_with_one_field_keeps_the_others(self, api_v2_client, send):
+        shown, = await (await send(example())).json()
+        names = [name for name in example() if name not in ('ability_id', 'plugin')]
+        assert len(names) >= 13
+        for name in names:
+            answer = await api_v2_client.patch('/api/v2/abilities/' + shown['ability_id'], json={name: changed(example()[name])}, headers=KEYS[Access.RED])
+            assert answer.status == HTTPStatus.OK, await answer.text()
+            before, shown = shown, await answer.json()
+            assert {key for key in before.keys() | shown.keys() if before.get(key) != shown.get(key)} <= {name}
+            assert name == 'executors' or before[name] != shown[name]  # the second one for the same shell takes the place of the first
 
     async def test_a_word_for_yes_or_no_is_not_kept_as_a_text(self, send):
         """The answer of the server shows no difference, but every text that is not empty counts as a yes."""

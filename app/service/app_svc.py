@@ -561,6 +561,7 @@ class AppService(AppServiceInterface, BaseService):
         abilities = await asyncio.get_running_loop().run_in_executor(None, lambda: asyncio.run(data_svc.read_ability_file(filename, plugin.access)))
         if plugin.enabled and version == self._get_version(filename):
             for ability in abilities:
+                data_svc.fill_required_fields(ability)  # as at a start
                 await data_svc.store_with_file(ability, filename)
 
     @staticmethod
