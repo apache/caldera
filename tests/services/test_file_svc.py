@@ -77,6 +77,17 @@ class TestFileService:
         assert os.path.isdir(new_dir)
         os.rmdir(new_dir)
 
+    def test_create_exfil_operation_directory_no_matching_operation(self, event_loop, file_svc, tmp_path):
+        file_svc.data_svc = MagicMock()
+        file_svc.data_svc.ram = {'operations': []}
+        path = event_loop.run_until_complete(
+            file_svc.create_exfil_operation_directory(dir_name=str(tmp_path), agent_name='abc123')
+        )
+        expected_path = os.path.join(str(tmp_path), 'abc123')
+        assert path == expected_path
+        assert os.path.isdir(path)
+        os.rmdir(path)
+
     def test_read_write_result_file(self, tmpdir, file_svc):
         link_id = '12345'
         output = 'output testing unit'
