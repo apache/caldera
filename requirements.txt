@@ -8,7 +8,7 @@ jinja2==3.1.6
 pyyaml==6.0.5
 cryptography==50.0.1
 websockets==15.0
-marshmallow==3.26.2
+marshmallow==4.4.0
 dirhash==0.5.0
 marshmallow-enum==1.5.1
 reportlab==4.5.1  # debrief and training
